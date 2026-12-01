@@ -84,6 +84,14 @@ class UnifiedSearchPlan:
             self.matched_entity_names = list(resolved.matched_entity_names)
             if self.matched_entity_names:
                 self.ranking_config.matched_entities = list(self.matched_entity_names)
+        if resolved is not None:
+            # Persisted artifacts list ``deep_strategies`` as the planned
+            # inventory; it must include the fill tiers that resolved late.
+            # A new list, so a consumer holding the exact-tier list is unaffected.
+            known = {id(strategy) for strategy in self.deep_strategies}
+            added = [strategy for strategy in resolved.fill_strategies if id(strategy) not in known]
+            if added:
+                self.deep_strategies = [*self.deep_strategies, *added]
         return resolved
 
     def cancel_pending_enhancement(self) -> None:
@@ -264,6 +272,21 @@ def _restrict_auto_sources_to_query_dialect(
     """
     if request.sources is not None or not pubmed_field_tags(request.query) or not registry.is_enabled("pubmed"):
         return dispatch_sources
+    retrieval_mode = request.retrieval_mode
+    pubmed = registry.get("pubmed")
+    if retrieval_mode != "auto" and pubmed is not None and retrieval_mode not in pubmed.capabilities.search_modes:
+        # Narrowing to PubMed would silently turn an explicit provider-native
+        # mode into a keyword search; the two requests contradict each other.
+        raise _SourceSelectionError(
+            f"PubMed field tags need PubMed, which does not support retrieval mode '{retrieval_mode}'. "
+            "Remove the field tags or drop the native_semantic/systematic option.",
+            unavailable_sources=("pubmed",),
+            available_sources=tuple(
+                source
+                for source in dispatch_sources
+                if (definition := registry.get(source)) is not None and definition.supports_primary_search
+            ),
+        )
     restricted = [
         source
         for source in dispatch_sources

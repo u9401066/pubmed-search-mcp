@@ -142,3 +142,35 @@ async def test_deferred_fill_only_reaches_sources_the_deep_search_runs() -> None
 
     assert result is not None
     assert result[1] == [pubmed_fill]
+
+
+async def test_resolved_fill_tiers_join_the_persisted_strategy_inventory() -> None:
+    """query_strategy.json lists the fill tiers that resolved after planning, once."""
+    from pubmed_search.application.session.artifact_envelope import _deep_search_payload
+    from pubmed_search.application.unified.planning import build_unified_search_plan
+    from pubmed_search.application.unified.request import normalize_unified_search_request
+    from pubmed_search.infrastructure.sources.registry import get_source_registry
+
+    async def ignore(_current: float, _total: float, _message: str) -> None:
+        return None
+
+    resolver = _SlowResolver()
+    plan = await build_unified_search_plan(
+        normalize_unified_search_request(query=QUERY, sources="pubmed", limit=10),
+        progress=ignore,
+        analyzer_factory=_ModerateAnalyzer,
+        enhancer_factory=lambda: SemanticEnhancer(entity_resolver=resolver),
+        source_registry_factory=get_source_registry,
+    )
+    assert plan.pending_enhancement is not None
+    exact_only = plan.deep_strategies
+
+    resolved = await plan.resolve_enhancement()
+    await plan.resolve_enhancement()
+
+    assert resolved is not None and resolved.fill_strategies
+    assert exact_only == [strategy for strategy in exact_only if strategy.tier == "exact"]
+    assert plan.deep_strategies == [*exact_only, *resolved.fill_strategies]
+    generated = _deep_search_payload(plan, None)["generated_strategies"]
+    assert [row["query"] for row in generated] == [strategy.query for strategy in plan.deep_strategies]
+    assert any("Propofol" in row["query"] for row in generated)

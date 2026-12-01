@@ -178,6 +178,29 @@ async def test_pubmed_field_tags_restrict_automatic_selection_to_pubmed() -> Non
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("options", ["native_semantic", "systematic"])
+async def test_pubmed_field_tags_with_a_native_mode_fail_instead_of_becoming_keyword_search(options: str) -> None:
+    """Narrowing to PubMed would silently drop the explicit retrieval mode."""
+    query = "melanoma[tiab] AND immunotherapy[tiab]"
+    request = normalize_unified_search_request(query=query, options=options)
+    analysis = AnalyzedQuery(
+        original_query=query,
+        normalized_query=query,
+        complexity=QueryComplexity.MODERATE,
+        intent=QueryIntent.EXPLORATION,
+    )
+
+    with pytest.raises(SourceSelectionError, match="does not support retrieval mode") as raised:
+        await build_unified_search_plan(
+            request,
+            progress=_ignore_progress,
+            analyzer_factory=lambda: _StaticAnalyzer(analysis),
+        )
+
+    assert raised.value.unavailable_sources == ("pubmed",)
+
+
+@pytest.mark.asyncio
 async def test_pubmed_field_tags_remain_valid_for_pubmed_only() -> None:
     query = "cancer[MeSH Terms] AND therapy[tiab]"
     request = normalize_unified_search_request(query=query, sources="pubmed", options="shallow")
