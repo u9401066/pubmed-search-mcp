@@ -140,7 +140,7 @@ uv run pre-commit run --all-files                  # test all hooks manually
 | **commit** | todo-scanner | — | Scans TODO/FIXME markers (warning only) |
 | **commit** | instruction-drift | — | Warns when tool docstrings change (review instructions.py) |
 | **commit** | evolution-cycle | — | Validates instruction/skill/hook consistency |
-| **push** | local-validation | — | Shared full local gate: lint, format, async checks, mypy, all non-live tests, including slow wheel/transport acceptance |
+| **push** | local-validation | — | Shared full local gate: every commit-stage hook above on all files (except `no-commit-to-branch` and `commit-size-guard`), lint, format, async checks, mypy, all non-live tests, including slow wheel/transport acceptance |
 | **manual** | semgrep | — | Network-dependent upstream SAST rules; invoke explicitly when needed |
 
 Run validation **before uploading**:
@@ -155,7 +155,14 @@ uv run --frozen python scripts/check_repo.py pretest --dry-run
 uv run pre-commit run semgrep --all-files --hook-stage manual
 ```
 
-The complete pretest runs lint, formatting, async consistency, mypy, all non-live
+The complete pretest first runs every commit-stage pre-commit hook on all files
+(only the commit-time branch and size guards are skipped, and an inherited
+`SKIP` is ignored), so a clone without installed hooks is still checked. It sets
+`PUBMED_HOOK_SCOPE=all`: hooks that read the staged diff themselves
+(`pass_filenames: false`) then judge every tracked file, because
+`--all-files` alone gives them nothing to check on a clean checkout. A new hook
+of that kind selects its files through `scripts/hooks/hook_scope.py`. It then
+runs lint, formatting, async consistency, mypy, all non-live
 regressions and real artifact/transport smoke in one pytest process. It also
 checks [file ownership](docs/repository-layout.json), validates the
 [publication evidence](docs/publication/README.md), regenerates the Python symbol

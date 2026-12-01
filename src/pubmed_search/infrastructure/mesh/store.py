@@ -182,7 +182,7 @@ def _apply_source(db: sqlite3.Connection, kind: SourceKind, path: Path, report: 
     record_types = SOURCE_RECORD_TYPES[kind]
     placeholders = ",".join("?" for _ in record_types)
     existing: dict[str, str] = dict(
-        db.execute(f"SELECT ui, content_hash FROM record WHERE record_type IN ({placeholders})", record_types)  # noqa: S608 - placeholders only
+        db.execute(f"SELECT ui, content_hash FROM record WHERE record_type IN ({placeholders})", record_types)  # noqa: S608  # nosec B608 - bound placeholders only
     )
     seen: set[str] = set()
     upserts: list[VocabularyRecord] = []
@@ -271,7 +271,7 @@ class MeshStoreReader:
                 batch = wanted[offset : offset + _MAX_KEYS_PER_QUERY]
                 placeholders = ",".join("?" for _ in batch)
                 for key, ui in self._db.execute(
-                    f"SELECT DISTINCT key, ui FROM term WHERE key IN ({placeholders})",  # noqa: S608 - placeholders only
+                    f"SELECT DISTINCT key, ui FROM term WHERE key IN ({placeholders})",  # noqa: S608  # nosec B608 - bound placeholders only
                     batch,
                 ):
                     uis_by_key[key].append(ui)
@@ -290,12 +290,12 @@ class MeshStoreReader:
             placeholders = ",".join("?" for _ in batch)
             terms: dict[str, list[str]] = {}
             for ui, text in self._db.execute(
-                f"SELECT ui, text FROM term WHERE ui IN ({placeholders}) ORDER BY ui, position",  # noqa: S608
+                f"SELECT ui, text FROM term WHERE ui IN ({placeholders}) ORDER BY ui, position",  # noqa: S608  # nosec B608 - bound placeholders only
                 batch,
             ):
                 terms.setdefault(ui, []).append(text)
             for ui, record_type, preferred, trees, qualifiers, last_updated in self._db.execute(
-                f"SELECT ui, record_type, preferred, tree_numbers, qualifiers, last_updated FROM record WHERE ui IN ({placeholders})",  # noqa: S608
+                f"SELECT ui, record_type, preferred, tree_numbers, qualifiers, last_updated FROM record WHERE ui IN ({placeholders})",  # noqa: S608  # nosec B608 - bound placeholders only
                 batch,
             ):
                 entry_terms = tuple(text for text in terms.get(ui, []) if text != preferred)

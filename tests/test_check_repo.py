@@ -24,8 +24,15 @@ def test_push_gate_is_installed_and_cloud_does_not_duplicate_the_full_matrix() -
     assert len(push) == 1
     assert push[0]["entry"] == "uv run --frozen python scripts/check_repo.py full"
     assert push[0]["always_run"] is True
-    plans = runpy.run_path(str(GATE))["commands"]
+    gate = runpy.run_path(str(GATE))
+    plans = gate["commands"]
     assert ("python", "scripts/perf/symbol_inventory.py") in plans("full")
+    # Every pre-commit hook runs in the push gate (not only when git hooks are
+    # installed), except the guards that judge a commit rather than the tree.
+    assert plans("full")[0] == ("pre_commit", "run", "--all-files", "--show-diff-on-failure")
+    hook_ids = {hook["id"] for repo in hooks["repos"] for hook in repo["hooks"]}
+    assert set(gate["COMMIT_ONLY_HOOKS"]) == {"no-commit-to-branch", "commit-size-guard"} <= hook_ids
+    assert not any(command[0] == "pre_commit" for command in plans("smoke"))
     full_tests = [command for command in plans("full") if command[0] == "pytest"]
     smoke_tests = [command for command in plans("smoke") if command[0] == "pytest"]
     assert len(full_tests) == len(smoke_tests) == 1
@@ -94,6 +101,20 @@ def test_gate_stops_at_first_failed_child_or_only_previews_commands(
         assert evidence["status"] == "failed"
         assert len(evidence["steps"]) == 1
         assert evidence["steps"][0]["returncode"] == 17
+
+
+def test_hook_settings_reach_only_the_pre_commit_step() -> None:
+    """``SKIP=bandit git push`` must still run bandit; the whole-tree scope must not reach pytest."""
+    step_env = runpy.run_path(str(GATE))["step_env"]
+    inherited = {"SKIP": "bandit,ruff", "PUBMED_HOOK_SCOPE": "all", "PATH": "/bin"}
+
+    hooks = step_env(("pre_commit", "run", "--all-files"), inherited)
+    tests = step_env(("pytest", "-q", "tests/"), inherited)
+
+    assert hooks["SKIP"] == "no-commit-to-branch,commit-size-guard"
+    assert hooks["PUBMED_HOOK_SCOPE"] == "all"
+    assert "PUBMED_HOOK_SCOPE" not in tests
+    assert tests["PATH"] == "/bin"
 
 
 def test_gate_reruns_after_success_and_replaces_stale_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

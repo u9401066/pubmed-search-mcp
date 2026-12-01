@@ -16,3 +16,6 @@
 /docs/archive/publication/*.tex text eol=lf
 /docs/archive/publication/*.bib text eol=lf
 /docs/archive/publication/paper-draft*.md text eol=lf
+
+# Binary documents: never diff or scan them as text.
+*.pdf binary

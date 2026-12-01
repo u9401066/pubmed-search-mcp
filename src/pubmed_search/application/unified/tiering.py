@@ -60,18 +60,18 @@ if TYPE_CHECKING:
 
 BROADENING_SCHEMA_VERSION = "search-broadening/v1"
 BROADENING_POLICY = "precision_first"
+# Largest provider request a fill phase may issue (the public per-source maximum).
 DEEP_FILL_MAX_REQUEST = 100
-"""Largest provider request a fill phase may issue (the public per-source maximum)."""
 
 EXACT_TIER = "exact"
 NARROW_TIER = "narrow"
 RELAXED_TIER = "relaxed"
 RELAXED_TIER_RANK = max(STRATEGY_TIER_RANKS.values()) + 1
 
+# Exact attempt replaced by its MeSH-corrected re-run; its records never entered the pool.
 PHASE_SUPERSEDED = "superseded"
-"""Exact attempt replaced by its MeSH-corrected re-run; its records never entered the pool."""
+# Failed re-run of a MeSH-corrected query; the original exact attempt was kept.
 PHASE_MESH_CORRECTION_FAILED = "mesh_correction_failed"
-"""Failed re-run of a MeSH-corrected query; the original exact attempt was kept."""
 UNADMITTED_PHASES = frozenset({PHASE_SUPERSEDED, PHASE_MESH_CORRECTION_FAILED})
 MECHANISM_MESH_CORRECTION = "mesh_correction"
 
@@ -82,10 +82,10 @@ SKIP_NARROWS_EXACT_QUERY = "narrows_exact_query"
 SKIP_DUPLICATE_OF_EXACT_QUERY = "duplicate_of_exact_query"
 SKIP_DEADLINE_EXHAUSTED = "deadline_exhausted"
 BLOCKED_NO_BROADER_STRATEGY = "no_broader_strategy"
+# Skips that are intended by the precision-first policy (not coverage gaps).
 POLICY_SKIP_REASONS = frozenset(
     {SKIP_LIMIT_FILLED, SKIP_BROADENING_DISABLED, SKIP_NARROWS_EXACT_QUERY, SKIP_DUPLICATE_OF_EXACT_QUERY}
 )
-"""Skips that are intended by the precision-first policy (not coverage gaps)."""
 
 _SOURCE_LABELS = {
     "pubmed": "PubMed",
@@ -336,8 +336,8 @@ class DeepFillTracker:
 # ============================================================================
 
 
+# Automatic fill phases whose provider requests may fail without changing the result.
 FILL_PHASES = frozenset({"deepen", "broaden"})
-"""Automatic fill phases whose provider requests may fail without changing the result."""
 
 
 def _executed(rows: Iterable[StrategyResult], phase: str) -> list[StrategyResult]:

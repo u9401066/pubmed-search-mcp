@@ -99,6 +99,16 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
 
 ### Changed
 
+- The pre-push gate (`scripts/check_repo.py full`) first runs every pre-commit
+  hook on all files, skipping only the commit-time branch and size guards and
+  ignoring an inherited `SKIP`. Ordinary CI never ran these hooks, so a clone or
+  cloud container without installed git hooks could push code that fails them;
+  this release had four Bandit findings and six files with stray module strings.
+  The gate sets `PUBMED_HOOK_SCOPE=all` so the ten hooks that read the staged
+  diff themselves judge every tracked file (`scripts/hooks/hook_scope.py`);
+  that found a bare `type: ignore`, two unannotated tenant-root reads, two files
+  without `from __future__ import annotations`, and a PDF diffed as text (PDFs
+  are now `binary` in `.gitattributes`).
 - Semantic enhancement maps the whole query with the local vocabulary's
   longest-first exact phrase rules in about 1 ms: "postoperative delirium" becomes
   Emergence Delirium and "EEG" Electroencephalography. Persons, publication types,

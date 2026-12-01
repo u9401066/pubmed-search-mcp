@@ -339,7 +339,7 @@ def main() -> None:
         disable_security=args.no_security,
         json_response=args.copilot_compatible,
         stateless_http=args.copilot_compatible,
-        data_dir=settings.data_dir,
+        data_dir=settings.data_dir,  # tenant-ok: root for the session registry, which splits per tenant
         workspace_dir=args.workspace_dir or settings.workspace_dir,
         mode=args.mode,
         allow_container_bind=args.allow_container_bind,
@@ -358,7 +358,7 @@ def main() -> None:
         app,
         transport=args.transport,
         port=args.port,
-        data_dir=settings.data_dir,
+        data_dir=settings.data_dir,  # tenant-ok: exports resolve tenant_export_root(data_dir, identity)
         transport_security=transport_security,
         guard=AuxiliaryApiGuard(
             verifier=token_verifier,

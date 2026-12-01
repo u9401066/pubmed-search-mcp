@@ -1,5 +1,7 @@
 """Edge contracts for deterministic article identity keys."""
 
+from __future__ import annotations
+
 from pubmed_search.domain.entities.article import UnifiedArticle
 from pubmed_search.shared.article_identity import canonical_article_key
 

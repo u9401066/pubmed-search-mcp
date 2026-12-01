@@ -36,6 +36,9 @@ GIT_REPOSITORY_ENV = (
     "GIT_NAMESPACE",
 )
 CHECK_PATHS = ("src/", "tests/", "scripts/", "run_server.py", "run_copilot.py")
+# Commit-time guards judge the commit being made (target branch, staged file
+# count), not the tree under validation. Every other pre-commit hook runs.
+COMMIT_ONLY_HOOKS = ("no-commit-to-branch", "commit-size-guard")
 SMOKE_TESTS = (
     "tests/test_release_transport_smoke.py",
     "tests/test_all_tools_mcp_acceptance.py",
@@ -52,6 +55,9 @@ def commands(profile: str) -> list[tuple[str, ...]]:
     if profile not in {"full", "pretest"}:
         raise ValueError(f"Unknown validation profile: {profile}")
     return [
+        # The pre-commit hooks first: they are fast and catch what CI never
+        # checks. A fresh clone or cloud container has no installed git hooks.
+        ("pre_commit", "run", "--all-files", "--show-diff-on-failure"),
         ("ruff", "check", *CHECK_PATHS),
         ("ruff", "format", "--check", *CHECK_PATHS),
         ("python", "scripts/check_async_tests.py"),
@@ -61,6 +67,18 @@ def commands(profile: str) -> list[tuple[str, ...]]:
         ("mypy", "src/", "tests/"),
         ("pytest", "-q", "tests/", "-m", "not integration and not container"),
     ]
+
+
+def step_env(command: tuple[str, ...], base: dict[str, str]) -> dict[str, str]:
+    """Environment for one gate step; hook settings never leak into other steps."""
+    env = {key: value for key, value in base.items() if key != "PUBMED_HOOK_SCOPE"}
+    if command[0] == "pre_commit":
+        # Replace, never extend, an inherited SKIP: the gate must not be weakened by it.
+        env["SKIP"] = ",".join(COMMIT_ONLY_HOOKS)
+        # Hooks that read the staged diff themselves judge every tracked file
+        # here, so a violation committed without installed hooks is still found.
+        env["PUBMED_HOOK_SCOPE"] = "all"
+    return env
 
 
 def _git_output(*args: str, env: dict[str, str]) -> str:
@@ -116,7 +134,7 @@ def main() -> int:
             continue
         started = time.monotonic()
         try:
-            result = subprocess.run(invocation, cwd=ROOT, env=child_env, check=False)
+            result = subprocess.run(invocation, cwd=ROOT, env=step_env(planned, child_env), check=False)
             returncode = result.returncode
         except (OSError, KeyboardInterrupt) as exc:
             returncode = 130 if isinstance(exc, KeyboardInterrupt) else 1

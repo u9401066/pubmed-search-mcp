@@ -265,4 +265,4 @@ class TestErrorContext:
 
         ctx = ErrorContext(tool_name="test")
         with pytest.raises(AttributeError):
-            ctx.tool_name = "changed"  # type: ignore
+            ctx.tool_name = "changed"  # type: ignore[misc]

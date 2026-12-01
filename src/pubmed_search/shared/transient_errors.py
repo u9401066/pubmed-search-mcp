@@ -23,11 +23,12 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.error import HTTPError, URLError
 
+# Subset of ``SourceAdapterErrorKind`` that is always retryable.
 TransientFailureKind = Literal["timeout", "transport", "http", "retryable"]
-"""Subset of ``SourceAdapterErrorKind`` that is always retryable."""
 
 RETRYABLE_HTTP_STATUS_CODES = frozenset({408, 425, 429, 500, 502, 503, 504})
 
+# Upstream-reported transient conditions (NCBI returns several as HTTP 200 errors).
 TRANSIENT_MESSAGE_MARKERS = (
     "rate limit",
     "too many requests",
@@ -38,7 +39,6 @@ TRANSIENT_MESSAGE_MARKERS = (
     "timeout",
     "database is not supported",
 )
-"""Upstream-reported transient conditions (NCBI returns several as HTTP 200 errors)."""
 
 _TRANSIENT_SSL_ERRORS = (ssl.SSLEOFError, ssl.SSLZeroReturnError, ssl.SSLSyscallError)
 _TRANSPORT_ERRORS = (ConnectionError, socket.gaierror, http.client.IncompleteRead, *_TRANSIENT_SSL_ERRORS)

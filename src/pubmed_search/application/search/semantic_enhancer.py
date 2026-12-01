@@ -124,17 +124,16 @@ class ExpandedTerm:
         return f'"{self.term}"'
 
 
+# Precision tier of one strategy.
+#
+# ``exact``: the caller's own query for a source (authoritative).
+# ``narrow``: a strict subset of the exact query; it cannot add records.
+# ``semantic``: an entity-based reformulation that may drop unresolved concepts.
+# ``broad``: a high-recall OR/title-abstract variant.
 StrategyTier = Literal["exact", "narrow", "semantic", "broad"]
-"""Precision tier of one strategy.
 
-``exact``: the caller's own query for a source (authoritative).
-``narrow``: a strict subset of the exact query; it cannot add records.
-``semantic``: an entity-based reformulation that may drop unresolved concepts.
-``broad``: a high-recall OR/title-abstract variant.
-"""
-
+# Execution order of fill tiers; ``narrow`` is never executed for filling.
 STRATEGY_TIER_RANKS: dict[str, int] = {"exact": 0, "semantic": 1, "broad": 2}
-"""Execution order of fill tiers; ``narrow`` is never executed for filling."""
 
 
 @dataclass

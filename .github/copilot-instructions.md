@@ -99,7 +99,7 @@ uv run pre-commit autoupdate
 - **instruction-drift** 工具 docstring 變更偵測 (警告, 不阻擋) (`scripts/hooks/check_instruction_drift.py`)
 
 **Push 階段自動檢查：**
-- **local-validation**：`uv run --frozen python scripts/check_repo.py full`，依序執行 lint、format、async consistency、mypy、完整非 live pytest（含 wheel/transport）。預設單 process，失敗即停止。
+- **local-validation**：`uv run --frozen python scripts/check_repo.py full`，先對全部檔案執行所有 commit 階段 hook（只略過 no-commit-to-branch 與 commit-size-guard；`PUBMED_HOOK_SCOPE=all` 讓自行讀取 staged diff 的 hook 檢查所有追蹤檔案），再依序執行 lint、format、async consistency、mypy、完整非 live pytest（含 wheel/transport）。預設單 process，失敗即停止。
 - **semgrep** 改為 `uv run pre-commit run semgrep --all-files --hook-stage manual`。一般 CI 跑共用 smoke profile 與 Windows 實際 PowerShell hook 測試；完整相容性矩陣以手動 extended checks 執行。
 - 測試價值、harness 安裝保留規則以 `AGENTS.md` 與 `CONTRIBUTING.md` 為準。
 

@@ -15,6 +15,11 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+try:  # pre-commit runs hooks as scripts; tests import them as scripts.hooks.<name>
+    from hook_scope import diff_revision
+except ModuleNotFoundError:
+    from scripts.hooks.hook_scope import diff_revision
+
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
@@ -154,7 +159,7 @@ def get_staged_diff() -> str:
         [
             "git",
             "diff",
-            "--cached",
+            *diff_revision(),
             "--no-color",
             "--no-ext-diff",
             "--unified=0",
