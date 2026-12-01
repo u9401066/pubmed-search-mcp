@@ -61,7 +61,7 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
   the recall@50 of PubMed Best Match on plain-language questions.
 - **Opt-in `core` tool profile** (`PUBMED_TOOL_PROFILE=core`): publishes 10
   research tools with 1.4 K-character English instructions instead of 44 tools
-  and 21 K characters (about 66 KB instead of 250 KB of tool definitions).
+  and 21 K characters (63 KB instead of 238 KB of tool definitions, measured on v0.13.0).
   Next-tool suggestions never name a tool outside the published profile. The
   default stays `full` until the harness evaluation compares both profiles.
 - **Local MeSH vocabulary** (`infrastructure/mesh`): NLM descriptor and
@@ -117,7 +117,9 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
 - Unpaywall search enrichment runs five lookups at a time at 20 requests/s.
 - A `unified_search` query with PubMed field tags (`[tiab]`, `[Title]`,
   `[MeSH Terms]`) and no `sources` now searches PubMed instead of failing; an
-  explicit mixed source expression is still rejected before any request.
+  explicit mixed source expression is still rejected before any request. With
+  `options="native_semantic"` or `"systematic"`, which PubMed does not support,
+  the request is rejected instead of quietly becoming a PubMed keyword search.
 
 ### Fixed
 
@@ -131,6 +133,9 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
 - A source in a long upstream rate-limit cooldown (30 s after exhausted 429
   retries) fails fast with `retry_after` instead of holding every search until the
   25 s deep-search strategy timeout.
+- The saved `query_strategy.json` now lists the entity-derived fill tiers that
+  resolved after the exact tier started; it listed only the exact tier, so
+  `generated_strategies` disagreed with `strategies_generated`.
 
 ## [0.12.0] - 2026-11-25
 

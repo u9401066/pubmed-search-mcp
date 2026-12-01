@@ -216,6 +216,7 @@ provider-specific search tool：
 | 預設 | `unified_search(query="sepsis biomarkers")` | 在一般有能力的 source plan 中做 relevance/keyword 路由。 |
 | Native semantic | `unified_search(query="mechanisms of resistance", sources="openalex", options="native_semantic")` | OpenAlex title/abstract 語意檢索；provider 最多 50 筆。 |
 | Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | 可稽核的有界 provider execution：OpenAlex cursor 與 Semantic Scholar bulk。PubMed 是 keyword-only，此 mode 會拒絕它。 |
+| Hybrid（實驗性） | `unified_search(query='"Delirium"[Mesh] AND dexmedetomidine', options="hybrid")` | 原查詢照原樣在 PubMed 執行（預設的精準優先分層）；去掉欄位標籤的翻譯版同時查 Europe PMC 全文與 OpenAlex（語意檢索，失敗時改用關鍵字）。結果以 reciprocal-rank fusion 排序並列出 `found_by`；`hybrid` 區塊揭露各通道的查詢與失敗。`breadth_quota` 為 PubMed 沒找到的紀錄保留名額。六個主題的實網試驗中，它沒有比預設搜尋找回更多研究，quota 反而降低召回（[試驗報告](reports/hybrid_search_pilot_2026-11-26.md)）；適合探索，不宜當預設。 |
 
 反覆搜尋時可用 `unified_search(query="sepsis biomarkers", options="exclude_seen")`，
 在 `limit` 截斷前排除本 session 先前 completed／partial 搜尋已回傳的 PMID 或
@@ -276,6 +277,14 @@ ClinicalTrials.gov 是明確選擇的 adjunct，不是另一個 literature-searc
 顯示三筆；JSON/TOON 保留 structured rows。Response 與 artifact 都會帶同一份版本化
 `clinical-trials-adjunct/v1` retrieval/format coverage 與 sanitized failure。
 
+#### 撤稿、關切聲明與勘誤
+
+每篇文章都有 `integrity` 區塊，不需額外請求，來源是 PubMed 的 `CommentsCorrections` 連結與出版類型、OpenAlex 的
+`is_retracted` 與 Crossref 的 `updated-by` 通知：`status` 為 `retracted`、`partially_retracted`、
+`expression_of_concern`、`corrected`、`updated` 或 `none_found`，並附 `caution` 說明、通知的 PMID 或 DOI 與檢查過的來源。
+Markdown 只對有通知的紀錄顯示 **Integrity** 行；摘要與精簡 JSON 只在有通知時才帶 `integrity`。`none_found` 代表沒有任何
+來源記錄通知，不代表該研究成立。
+
 ### 論文探索與引用脈絡
 
 ![論文探索與引用流程](images/discovery-citation-workflow.svg)
@@ -308,6 +317,9 @@ ECitMatch 找不到時，會以**不限定引用年份**的標題字詞搜尋，
 只有在找到該紀錄的標題、定位資訊或識別碼之外，還有至少兩個獨立的引用欄位相符時才提供更正；否則以
 `corrections_withheld_reason` 交由人工複核。若引用標題與紀錄衝突，或多個版本同樣吻合，也不提供更正。套用前請先確認 `matched_article` 是要引用的文獻。
 `unresolved` 列會列出 `attempted_strategies`，代表 PubMed 沒有可接受的紀錄，不等於該文獻是捏造的。
+
+
+每個驗證列另有 `integrity`；若引用的研究已撤稿或有關切聲明，回應會先列出 `integrity_alerts`，請優先告知使用者。
 
 ### 全文、圖表與圖片證據
 

@@ -29,6 +29,8 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 - **以詞組為單位的概念**：`unified_search` 會把「postoperative delirium」整體對到 Emergence Delirium、「EEG」對到 Electroencephalography；「ICU」、「ED」這類縮寫不再被對到無關的基因或化學物。每次搜尋都會比較這些概念與 PubMed 自己的詞彙對應（`mesh_concept_agreement`）。
 - **更快的搜尋**：冷啟動的實網搜尋從 9.6 秒降到 2.6 秒，來源限流冷卻期間的搜尋從 27.6 秒降到 1.6 秒。原查詢不再等待實體解析，PubTator3 解析恢復正常，冷卻中的來源直接回報 `retry_after`。[量測報告](docs/reports/performance_round_2026-12-01.md)
 - **Session 成本不再隨歷史成長**：同一 session 第 40 次搜尋的 CPU 與第 1 次相同。
+- **撤稿與勘誤通知**：每筆紀錄都帶 PubMed、OpenAlex 與 Crossref 的撤稿、關切聲明與勘誤資訊，不需額外請求；`verify_reference_list` 會把已撤稿或有關切聲明的引用列在最前面。[說明](docs/guides/TOOLS_USAGE_GUIDE.zh-TW.md#撤稿關切聲明與勘誤)
+- **供評估使用**：選用的 `core` 工具組（`PUBMED_TOOL_PROFILE=core`，10 個工具，工具定義 63 KB，原本 238 KB），以及實驗性的 `options="hybrid"`，把 PubMed 與 Europe PMC 全文、OpenAlex 融合排序。Hybrid 在[試驗](docs/reports/hybrid_search_pilot_2026-11-26.md)中沒有勝過預設搜尋，因此兩者預設都關閉。
 
 v0.12.0 新增 PMC XML 以外的全文、`fulltext_plan`、`register_fulltext` 與精簡的 JSON 搜尋紀錄（整批匯入 `articles` 時請加 `options="full_records"`）。
 

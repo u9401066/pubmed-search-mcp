@@ -14,6 +14,10 @@ surface forms (the key index alone matched "multi-PLE" for "multiple"). Parity
 Same release: PubTator3 parser fixed (live API returns arrays; prefix hits such
 as ICU→AGO1 rejected), exact tier overlaps entity resolution, cooldown fail-fast,
 keyless S2 single retry, Unpaywall 20 rps × 5, session O(n²) copy removed.
+Merged from `exp/opus-breakthrough`: integrity notices (PubMed CommentsCorrections,
+OpenAlex/Crossref retraction flags) and `verify_reference_list` `integrity_alerts`;
+`PUBMED_TOOL_PROFILE=core` (10 tools, 63 KB vs 238 KB of definitions);
+experimental `options="hybrid"` fusion, off by default (pilot did not beat default).
 Cold live search 9.6 s → 2.6 s; cooldown case 27.6 s → 1.6 s.
 Deferred: httpx E-utilities transport with keep-alive; embedding entity linker
 for abbreviations (ICU, bispectral index); harder harness suites before any

@@ -11,6 +11,9 @@
   session rollback without whole-session deep copies.
 - Done: Claude Code harness runner and description-ablation arms; 27-run pilot
   and 12-run T2 repeat (ceiling effect, no decision on tool surface yet).
+- Done (merged `exp/opus-breakthrough`): publication integrity notices and
+  `integrity_alerts`; opt-in `core` tool profile; experimental hybrid fusion and
+  its pilot.
 - Next: R1 suites with Cochrane-derived recall and ≥10 repeats; httpx E-utilities
   transport; optional embedding linker for abbreviations.
 
