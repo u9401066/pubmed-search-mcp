@@ -178,6 +178,11 @@ of a run; the native arm shares one working directory and may coordinate
 through files. Gold is fixed in the script and checked live against PubMed at
 grading time; no model judges.
 
+A third arm, `P-hub`, adds one system sentence naming the ledger and the
+purpose searches. R1 showed agents rarely adopt a tool from its description
+alone, so `P-hub` measures the hub's value once agents know it exists and is
+reported apart from the blind `A` and `P` arms.
+
 | Task | Sessions | Measures | Gold |
 |---|---|---|---|
 | `R2-screen` | planner, then three screeners in parallel, then planner | include/exclude of every candidate of a CLEF TAR 2017 topic against abstract-level judgments; every record decided; cost and wall time per correct decision | CLEF abstract qrels (pinned commit and SHA-256, like R1) |

@@ -108,7 +108,9 @@ reversals, the latest Cochrane conclusion for three questions, the empty cells
 of a delirium-prevention trial grid (PubMed counts at grading time), and a
 second session re-reading the first one's records with and without the shared
 record cache. Sessions of one run share a working directory, so native agents
-can coordinate through files. Task definitions and acceptance criteria:
+can coordinate through files. A `P-hub` arm adds one system sentence naming
+the ledger and purpose searches, to separate the hub's value when used from
+whether agents discover it. Task definitions and acceptance criteria:
 [evidence ledger and hub design](EVIDENCE_LEDGER_AND_HUB.md#r2-harness-tasks).
 
 ## Metrics

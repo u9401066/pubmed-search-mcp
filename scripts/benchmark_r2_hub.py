@@ -16,7 +16,9 @@ measures what only a shared server can give (design:
 * ``R2-repeat``: a second session asks a related question over the records the
   first one read; the arms differ only in the server's shared record cache.
 
-Arms: ``A`` native tools, ``P`` the plugin (full profile and skills), and for
+Arms: ``A`` native tools, ``P`` the plugin (full profile and skills),
+``P-hub`` the plugin with one system sentence naming the ledger and purpose
+searches (the hub's value once agents know it exists, reported apart), and for
 ``R2-repeat`` ``P-nocache`` (the plugin with ``PUBMED_RECORD_CACHE=off``).
 Every arm gets the same prompts and file tools; the sessions of one run share
 a working directory (and, for the plugin, one server data directory under it),
@@ -68,9 +70,17 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 FILE_TOOLS = "Read,Write,Edit,Glob,Grep"
+# P-hub measures the hub's value once agents know it exists (R1: agents rarely
+# adopt a tool from its description alone); report it apart from the blind arms.
+HUB_NOTE = (
+    "The pubmed-search server keeps shared work for a team: evidence_ledger (create, seed, next_batch, record, "
+    "summary, check) gives each agent its own leased batch of records and checks quotes, and unified_search "
+    "options='purpose:counter', 'purpose:conflict' or 'purpose:consensus' runs the searches that purpose needs."
+)
 ARMS: dict[str, dict[str, Any]] = {
     "A": {"plugin": False, "env": {}},
     "P": {"plugin": True, "env": {}},
+    "P-hub": {"plugin": True, "env": {}, "note": HUB_NOTE},
     "P-nocache": {"plugin": True, "env": {"PUBMED_RECORD_CACHE": "off"}},
 }
 
@@ -567,7 +577,7 @@ class Scenario:
     task_id: str
     sessions: tuple[Session, ...]
     grade: Callable[[dict[str, Any], httpx.Client], dict[str, Any]]
-    arms: tuple[str, ...] = ("A", "P")
+    arms: tuple[str, ...] = ("A", "P", "P-hub")
     prepare: Callable[[Path], None] | None = None
     answer_from: str = "last"  # "last": the final session's answer; "combined": stage1/stage2
     extra: dict[str, Any] = field(default_factory=dict)
@@ -607,7 +617,8 @@ def session_command(session: Session, agent: str, arm: str, model: str, workdir:
     prompt = session.prompt.replace("{agent}", agent)
     tools = f"{NATIVE_TOOLS},{FILE_TOOLS}"
     command = ["claude", "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose"]
-    command += ["--json-schema", json.dumps(session.schema), "--append-system-prompt", SYSTEM_NOTE]
+    note = f"{SYSTEM_NOTE} {spec['note']}" if spec.get("note") else SYSTEM_NOTE
+    command += ["--json-schema", json.dumps(session.schema), "--append-system-prompt", note]
     command += ["--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--tools", tools]
     if effort:
         command += ["--effort", effort]
@@ -709,7 +720,7 @@ def main() -> None:
     parser.add_argument("--models", default="claude-sonnet-5-5", help="comma-separated lead models")
     parser.add_argument("--worker-model", help="model of parallel workers (default: the lead model)")
     parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"))
-    parser.add_argument("--arms", default="A,P,P-nocache", help="comma-separated; tasks run only their own arms")
+    parser.add_argument("--arms", default="A,P,P-hub,P-nocache", help="comma-separated; tasks run only their own arms")
     parser.add_argument("--tasks", default=",".join(SCENARIOS))
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--max-cost-usd", type=float, default=5.0)

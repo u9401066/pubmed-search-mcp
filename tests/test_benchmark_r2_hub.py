@@ -122,3 +122,7 @@ def test_arms_differ_only_in_the_plugin_and_its_cache_setting(tmp_path: Path) ->
     assert config["mcpServers"][r2.MCP_SERVER_NAME]["env"] == {"PUBMED_RECORD_CACHE": "off"}
     assert nocache[nocache.index("--tools") + 1] == native[native.index("--tools") + 1]
     assert r2.SCENARIOS["R2-repeat"].arms == ("P", "P-nocache")
+    hub = r2.session_command(session, "screener-2", "P-hub", "m", tmp_path, None)
+    hub_note = hub[hub.index("--append-system-prompt") + 1]
+    assert hub_note.startswith(r2.SYSTEM_NOTE) and "evidence_ledger" in hub_note
+    assert "evidence_ledger" not in plugin[plugin.index("--append-system-prompt") + 1]
