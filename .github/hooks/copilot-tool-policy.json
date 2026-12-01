@@ -37,7 +37,8 @@
       "get_citation_metrics"
     ],
     "reference_verification": [
-      "verify_reference_list"
+      "verify_reference_list",
+      "evidence_check"
     ],
     "fulltext": [
       "get_fulltext",
@@ -148,6 +149,7 @@
         "get_citation_metrics",
         "read_session",
         "verify_reference_list",
+        "evidence_check",
         "get_gene_details",
         "get_compound_details",
         "diagnose_institutional_access",
@@ -201,6 +203,7 @@
       "save_literature_notes",
       "read_session",
       "verify_reference_list",
+      "evidence_check",
       "get_institutional_link",
       "diagnose_institutional_access",
       "get_gene_details",
@@ -235,6 +238,7 @@
       "read_session",
       "research_workspace",
       "verify_reference_list",
+      "evidence_check",
       "diagnose_institutional_access",
       "prepare_figure_search",
       "convert_icd_mesh",
@@ -275,6 +279,7 @@
       "save_literature_notes",
       "read_session",
       "verify_reference_list",
+      "evidence_check",
       "configure_institutional_access",
       "research_workspace",
       "get_institutional_link",
