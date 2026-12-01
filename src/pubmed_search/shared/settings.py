@@ -145,6 +145,16 @@ class AppSettings(BaseSettings):
         alias="CLINICALKEY_AI_CLIENT_SECRET",
     )
 
+    # Local MeSH vocabulary. "hybrid" uses the local copy when it is installed
+    # and fresh, otherwise NCBI E-utilities; "local" never queries NCBI for
+    # MeSH; "network" keeps every MeSH lookup on E-utilities.
+    mesh_resolver: Literal["local", "hybrid", "network"] = Field(default="hybrid", alias="PUBMED_MESH_RESOLVER")
+    mesh_dir: str | None = Field(default=None, alias="PUBMED_MESH_DIR")
+    mesh_auto_update: bool = Field(default=True, alias="PUBMED_MESH_AUTO_UPDATE")
+    mesh_update_interval_hours: float = Field(default=24.0, alias="PUBMED_MESH_UPDATE_INTERVAL_HOURS", ge=1, le=24 * 31)
+    mesh_max_age_days: int = Field(default=45, alias="PUBMED_MESH_MAX_AGE_DAYS", ge=1, le=400)
+    mesh_year: int | None = Field(default=None, alias="PUBMED_MESH_YEAR", ge=2000, le=2100)
+
     scheduler_enabled: bool = Field(default=True, alias="PUBMED_SCHEDULER_ENABLED")
     scheduler_timezone: str = Field(default="UTC", alias="PUBMED_SCHEDULER_TIMEZONE")
     scheduler_coalesce: bool = Field(default=True, alias="PUBMED_SCHEDULER_COALESCE")
@@ -193,6 +203,7 @@ class AppSettings(BaseSettings):
         "web_of_science_api_key",
         "clinicalkey_ai_client_id",
         "clinicalkey_ai_client_secret",
+        "mesh_dir",
         mode="before",
     )
     @classmethod
@@ -230,6 +241,16 @@ class AppSettings(BaseSettings):
     def fulltext_intake_roots(self) -> tuple[str, ...]:
         """Extra local directories ``register_fulltext`` may read (os.pathsep-separated)."""
         return tuple(part.strip() for part in self.fulltext_intake_roots_raw.split(os.pathsep) if part.strip())
+
+    @property
+    def mesh_root(self) -> Path:
+        """Directory of the local MeSH installation (public vocabulary, shared by all tenants)."""
+        return Path(self.mesh_dir).expanduser() if self.mesh_dir else Path(self.data_dir).expanduser() / "mesh"
+
+    @field_validator("mesh_resolver", mode="before")
+    @classmethod
+    def _normalize_mesh_resolver(cls, value: object) -> object:
+        return value.strip().lower() if isinstance(value, str) else value
 
     @property
     def disabled_sources(self) -> tuple[str, ...]:
