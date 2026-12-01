@@ -111,12 +111,14 @@ async def test_incomplete_pubmed_result_leads_with_the_full_set_calls() -> None:
     completeness = payload["completeness"]
     assert (completeness["total"], completeness["returned"], completeness["complete"]) == (300, 100, False)
     calls = completeness["full_set"]["calls"]
-    assert calls[0].startswith('save_pipeline(name="full-')
+    assert calls[0] == f'save_pipeline(name="{completeness["full_set"]["pipeline_name"]}", config=full_set.config)'
+    assert json.dumps(payload).count("retrieval: exhaustive") == 1  # the config appears once
     assert payload["next_tools"][0]["tool"] == "save_pipeline"
     assert not any("limit=50" in tool.get("example", "") for tool in payload["next_tools"])
 
     markdown = await _search(limit=100, total=300, output_format="markdown")
     assert markdown.startswith("> **Not the complete set.** PubMed matched 300 records; 100 are shown.")
+    assert "config=<the YAML below>" in markdown and "```yaml\nsteps:" in markdown
 
 
 async def test_samples_and_complete_sets_carry_no_handoff() -> None:

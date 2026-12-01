@@ -467,13 +467,17 @@ def _build_unified_section_provenance(
 
 def _format_full_set_notice(full_set: Mapping[str, Any]) -> str:
     """Leading Markdown block: the shown records are not the complete PubMed set."""
-    calls = list(full_set.get("full_set", {}).get("calls") or [])
+    details = full_set.get("full_set", {})
+    calls = [
+        str(call).replace("config=full_set.config", "config=<the YAML below>") for call in details.get("calls") or []
+    ]
     lines = [
         f"> **Not the complete set.** PubMed matched {full_set['total']} records; {full_set['returned']} are shown. "
         "To screen every record, persist the complete set once and page through it:",
     ]
     lines += [f"> {index}. `{call}`" for index, call in enumerate(calls, start=1)]
     lines.append("> Repeat step 3 with `offset=next_offset` until `next_offset` is null.")
+    lines += ["", "```yaml", str(details.get("config") or ""), "```"]
     return "\n".join(lines) + "\n"
 
 

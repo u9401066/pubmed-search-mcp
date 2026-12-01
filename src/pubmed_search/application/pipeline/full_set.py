@@ -42,11 +42,19 @@ class FullSetHandoff:
     pipeline_name: str
     config: str
 
-    def calls(self) -> list[str]:
-        """The three calls that persist the complete set and read its first page."""
-        config = self.config.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    def calls(self, *, config_ref: str | None = None) -> list[str]:
+        """The three calls that persist the complete set and read its first page.
+
+        ``config_ref`` names where the config is shown instead of repeating it
+        inline (a JSON field, a code block), so it appears once per response.
+        """
+        if config_ref is None:
+            escaped = self.config.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+            config = f'"{escaped}"'
+        else:
+            config = config_ref
         return [
-            f'save_pipeline(name="{self.pipeline_name}", config="{config}")',
+            f'save_pipeline(name="{self.pipeline_name}", config={config})',
             f'unified_search(pipeline="saved:{self.pipeline_name}")',
             f'get_pipeline_history(name="{self.pipeline_name}", view="records", offset=0, limit={FULL_SET_PAGE_SIZE})',
         ]
@@ -60,7 +68,7 @@ class FullSetHandoff:
             "full_set": {
                 "pipeline_name": self.pipeline_name,
                 "config": self.config,
-                "calls": self.calls(),
+                "calls": self.calls(config_ref="full_set.config"),
                 "page_size": FULL_SET_PAGE_SIZE,
                 "paging": "repeat get_pipeline_history with offset=next_offset until next_offset is null",
             },
