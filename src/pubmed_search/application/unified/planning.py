@@ -53,6 +53,49 @@ class UnifiedSearchPlan:
     ranking_config: RankingConfig
     effective_min_year: int | None
     effective_max_year: int | None
+    # PubTator3 entity resolution still in flight.  ``deep_strategies`` then
+    # holds only the entity-independent exact tier; ``resolve_enhancement``
+    # completes the plan before any step that reads entities.
+    pending_enhancement: asyncio.Task[DeferredEnhancement | None] | None = None
+
+    async def resolve_enhancement(self) -> DeferredEnhancement | None:
+        """Wait for deferred entity resolution and fold it into this plan.
+
+        Idempotent; safe to call from every consumer.  The task bounds its own
+        time, so this never waits longer than the enhancement budget.
+        """
+        task = self.pending_enhancement
+        if task is None:
+            return None
+        try:
+            resolved = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if not task.cancelled():
+                raise
+            resolved = None
+        if resolved is not None and self.enhanced_query is not resolved.enhanced_query:
+            self.enhanced_query = resolved.enhanced_query
+            self.matched_entity_names = list(resolved.matched_entity_names)
+            if self.matched_entity_names:
+                self.ranking_config.matched_entities = list(self.matched_entity_names)
+        return resolved
+
+    def cancel_pending_enhancement(self) -> None:
+        """Stop unfinished entity resolution when execution ends early."""
+        if self.pending_enhancement is not None and not self.pending_enhancement.done():
+            self.pending_enhancement.cancel()
+
+
+@dataclass(frozen=True)
+class DeferredEnhancement:
+    """Entity resolution that finished after the exact tier was planned."""
+
+    enhanced_query: EnhancedQuery
+    matched_entity_names: tuple[str, ...]
+    fill_strategies: tuple[SearchPlan, ...]
+
+
+ENHANCEMENT_TIMEOUT_SECONDS = 3.0
 
 
 def _build_provider_neutral_icd_query(
@@ -265,24 +308,21 @@ async def build_unified_search_plan(
         request.retrieval_mode != "auto" or analysis.complexity.value == "simple" or analysis.intent.value == "lookup"
     )
 
+    enhancer: Any = None
+    defer_enhancement = False
     if skip_enhancement:
         logger.info("Skipping semantic enhancement for the selected retrieval policy")
     else:
-        try:
-            await progress(2, 10, "Enhancing query with PubTator3...")
-            enhancer = enhancer_factory()
-            enhanced_query = await asyncio.wait_for(enhancer.enhance(query), timeout=3.0)
+        await progress(2, 10, "Enhancing query with PubTator3...")
+        enhancer = enhancer_factory()
+        # Deep search runs the caller's exact query first and needs entities
+        # only to broaden and to rank, so resolution can overlap the exact
+        # tier instead of delaying every provider request.
+        defer_enhancement = request.deep_search and callable(getattr(enhancer, "exact_strategies", None))
+        if not defer_enhancement:
+            enhanced_query = await _enhance_within_budget(enhancer, query)
             if enhanced_query and enhanced_query.entities:
                 matched_entity_names = [entity.resolved_name for entity in enhanced_query.entities]
-                logger.info(
-                    "Semantic enhancement: %s entities, %s strategies",
-                    len(enhanced_query.entities),
-                    len(enhanced_query.strategies),
-                )
-        except asyncio.TimeoutError:
-            logger.warning("Semantic enhancement timeout - continuing without")
-        except Exception as exc:
-            logger.debug("Semantic enhancement skipped (%s)", type(exc).__name__)
 
     registry = source_registry_factory()
     auto_sources = DispatchStrategy.get_sources(analysis, registry=registry)
@@ -334,13 +374,36 @@ async def build_unified_search_plan(
             available_sources=tuple(registry.list_unified_sources()),
         )
 
-    deep_strategies = _build_deep_strategies(
-        query=query,
-        provider_neutral_query=provider_neutral_query,
-        enhanced_query=enhanced_query,
-        dispatch_sources=dispatch_sources,
-        registry=registry,
-    )
+    pending_enhancement: asyncio.Task[DeferredEnhancement | None] | None = None
+    if defer_enhancement:
+        exact_only = EnhancedQuery(original_query=query, strategies=list(enhancer.exact_strategies(query)))
+        enhanced_query = exact_only
+        exact_strategies = _build_deep_strategies(
+            query=query,
+            provider_neutral_query=provider_neutral_query,
+            enhanced_query=exact_only,
+            dispatch_sources=dispatch_sources,
+            registry=registry,
+        )
+        pending_enhancement = asyncio.create_task(
+            _deferred_enhancement(
+                enhancer,
+                query=query,
+                provider_neutral_query=provider_neutral_query,
+                dispatch_sources=list(dispatch_sources),
+                registry=registry,
+                exact_strategies=exact_strategies,
+            )
+        )
+        deep_strategies = exact_strategies
+    else:
+        deep_strategies = _build_deep_strategies(
+            query=query,
+            provider_neutral_query=provider_neutral_query,
+            enhanced_query=enhanced_query,
+            dispatch_sources=dispatch_sources,
+            registry=registry,
+        )
 
     await progress(3, 10, f"Sources: {', '.join(dispatch_sources)}")
     logger.info("Selected sources: %s", dispatch_sources)
@@ -371,10 +434,67 @@ async def build_unified_search_plan(
         ranking_config=ranking_config,
         effective_min_year=request.min_year or analysis.year_from,
         effective_max_year=request.max_year or analysis.year_to,
+        pending_enhancement=pending_enhancement,
+    )
+
+
+async def _enhance_within_budget(enhancer: Any, query: str) -> EnhancedQuery | None:
+    """Run PubTator3 enhancement under the planning budget; never raise."""
+    try:
+        enhanced_query: EnhancedQuery | None = await asyncio.wait_for(
+            enhancer.enhance(query), timeout=ENHANCEMENT_TIMEOUT_SECONDS
+        )
+    except asyncio.TimeoutError:
+        logger.warning("Semantic enhancement timeout - continuing without")
+        return None
+    except Exception as exc:
+        logger.debug("Semantic enhancement skipped (%s)", type(exc).__name__)
+        return None
+    if enhanced_query and enhanced_query.entities:
+        logger.info(
+            "Semantic enhancement: %s entities, %s strategies",
+            len(enhanced_query.entities),
+            len(enhanced_query.strategies),
+        )
+    return enhanced_query
+
+
+async def _deferred_enhancement(
+    enhancer: Any,
+    *,
+    query: str,
+    provider_neutral_query: str,
+    dispatch_sources: list[str],
+    registry: Any,
+    exact_strategies: list[SearchPlan],
+) -> DeferredEnhancement | None:
+    """Resolve entities and derive the fill tiers the exact plan left out."""
+    enhanced_query = await _enhance_within_budget(enhancer, query)
+    if enhanced_query is None:
+        return None
+    full = _build_deep_strategies(
+        query=query,
+        provider_neutral_query=provider_neutral_query,
+        enhanced_query=enhanced_query,
+        dispatch_sources=dispatch_sources,
+        registry=registry,
+    )
+    planned = {(strategy.source, strategy.query, strategy_tier(strategy)) for strategy in exact_strategies}
+    fill = tuple(
+        strategy
+        for strategy in full
+        if strategy_tier(strategy) != "exact"
+        and (strategy.source, strategy.query, strategy_tier(strategy)) not in planned
+    )
+    return DeferredEnhancement(
+        enhanced_query=enhanced_query,
+        matched_entity_names=tuple(entity.resolved_name for entity in enhanced_query.entities),
+        fill_strategies=fill,
     )
 
 
 __all__ = [
+    "DeferredEnhancement",
     "UnifiedSearchPlan",
     "_apply_retrieval_capabilities",
     "_build_deep_strategies",

@@ -52,6 +52,7 @@ from .tiering import (
 if TYPE_CHECKING:
     from pubmed_search.application.search.mesh_correction import MeshCorrectionService
     from pubmed_search.application.search.ranking_algorithms import SourceDisagreement
+    from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan
 
     from .planning import ProgressReporter, UnifiedSearchPlan
     from .request import UnifiedSearchRequest
@@ -244,6 +245,18 @@ async def _correct_single_pass_pubmed(
     return search_results
 
 
+def _deferred_fill(plan: UnifiedSearchPlan) -> Callable[[], Awaitable[tuple[EnhancedQuery, list[SearchPlan]] | None]]:
+    """Expose deferred entity resolution to the broker as fill-tier strategies."""
+
+    async def resolve() -> tuple[EnhancedQuery, list[SearchPlan]] | None:
+        resolved = await plan.resolve_enhancement()
+        if resolved is None:
+            return None
+        return resolved.enhanced_query, list(resolved.fill_strategies)
+
+    return resolve
+
+
 async def execute_unified_search(
     plan: UnifiedSearchPlan,
     *,
@@ -305,6 +318,11 @@ async def execute_unified_search(
             enhanced_query = plan.enhanced_query
             await progress(4, 10, f"Deep search: {len(plan.deep_strategies)} strategies...")
             logger.info("Executing DEEP SEARCH with %s strategies", len(plan.deep_strategies))
+            # Passed only when entity resolution is still running, so brokers
+            # without the option keep working for fully planned searches.
+            deferred_kwargs = (
+                {"deferred_strategies": _deferred_fill(plan)} if plan.pending_enhancement is not None else {}
+            )
             (
                 all_results,
                 deep_search_metrics,
@@ -323,6 +341,7 @@ async def execute_unified_search(
                 # MeSH correction is separate (options="no_mesh_correction").
                 allow_broadening=request.auto_relax,
                 **({"exact_query_corrector": corrector} if corrector is not None else {}),
+                **deferred_kwargs,
             )
             for error in deep_source_errors:
                 logger.warning("Deep search source warning: %s", format_source_adapter_error(error))
@@ -546,6 +565,9 @@ async def execute_unified_search(
                 "rerun_status": corrector.rerun_status,
             }
 
+        # Ranking reads matched entities; deep search has usually resolved
+        # them already, and the wait is bounded by the enhancement budget.
+        await plan.resolve_enhancement()
         await progress(5, 10, "Aggregating results...")
         aggregator = ResultAggregator(plan.ranking_config)
         articles, stats = aggregator.aggregate(all_results)
@@ -797,6 +819,7 @@ async def execute_unified_search(
             mesh_correction=mesh_correction_disclosure,
         )
     finally:
+        plan.cancel_pending_enhancement()
         if clinical_trials_task is not None and not clinical_trials_task.done():
             clinical_trials_task.cancel()
             await asyncio.wait({clinical_trials_task}, timeout=0.1)

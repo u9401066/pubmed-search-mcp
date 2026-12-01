@@ -443,6 +443,33 @@ class SemanticEnhancer:
 
         return unique
 
+    @staticmethod
+    def exact_strategies(query: str) -> list[SearchPlan]:
+        """The caller's query on each baseline source: the ``exact`` tier.
+
+        These plans depend on no entity resolution, so the unified search can
+        start them while PubTator3 resolution is still in flight;
+        :meth:`enhance` returns the same plans alongside its fill tiers.
+        """
+        return [
+            SearchPlan(
+                name="original",
+                query=query,
+                source="pubmed",
+                priority=1,
+                expected_precision=0.7,
+                expected_recall=0.5,
+            ),
+            SearchPlan(
+                name="fulltext_epmc",
+                query=query,
+                source="europe_pmc",
+                priority=1,
+                expected_precision=0.5,
+                expected_recall=0.8,
+            ),
+        ]
+
     def _generate_strategies(
         self,
         query: str,
@@ -458,19 +485,7 @@ class SemanticEnhancer:
         The returned order is by priority, so ``strategies[0]`` keeps its
         historical meaning for callers such as the pipeline ``expand`` action.
         """
-        strategies: list[SearchPlan] = []
-
-        # Strategy 1: Original query (baseline)
-        strategies.append(
-            SearchPlan(
-                name="original",
-                query=query,
-                source="pubmed",
-                priority=1,
-                expected_precision=0.7,
-                expected_recall=0.5,
-            )
-        )
+        strategies: list[SearchPlan] = self.exact_strategies(query)
 
         # Strategy 2: MeSH expanded (if entities have MeSH IDs)
         mesh_terms = [e for e in entities if e.mesh_id]
@@ -506,18 +521,6 @@ class SemanticEnhancer:
                     tier="semantic",
                 )
             )
-
-        # Strategy 4: Full-text search on Europe PMC
-        strategies.append(
-            SearchPlan(
-                name="fulltext_epmc",
-                query=query,
-                source="europe_pmc",
-                priority=1,
-                expected_precision=0.5,
-                expected_recall=0.8,
-            )
-        )
 
         # Strategy 5: Broad title/abstract search
         broad_query = self._build_broad_query(terms)
