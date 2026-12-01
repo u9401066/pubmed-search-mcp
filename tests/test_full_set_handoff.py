@@ -88,7 +88,7 @@ def _pubmed(total: int):
     return search
 
 
-async def _search(limit: int, total: int, output_format: str = "json") -> str:
+async def _search(limit: int, total: int, output_format: str = "json", filters: str = "year:-2014") -> str:
     with patch(
         "pubmed_search.infrastructure.sources.clinical_trials.search_related_trials",
         new_callable=AsyncMock,
@@ -99,7 +99,7 @@ async def _search(limit: int, total: int, output_format: str = "json") -> str:
             query=QUERY,
             limit=limit,
             sources="pubmed",
-            filters="year:-2014",
+            filters=filters,
             output_format=output_format,
             options="shallow,no_relax",
             analyzer_factory=_Analyzer,
@@ -303,3 +303,14 @@ async def test_modes_whose_follow_up_tools_are_unpublished_refuse_up_front(
     monkeypatch.setattr(agent_output, "_PUBLISHED_TOOLS", frozenset({"unified_search", "fetch_article_details"}))
     text = await _full_set(tmp_path, ["5000000"], output_format="json")
     assert "does not publish" in text and "PUBMED_TOOL_PROFILE=full" in text
+
+
+async def test_a_filtered_search_hands_off_a_complete_set_with_the_same_scope() -> None:
+    from pubmed_search.application.unified.request import normalize_unified_search_request
+
+    payload = json.loads(await _search(limit=100, total=300, filters="species:humans,language:english"))
+
+    (call,) = payload["completeness"]["full_set"]["calls"]
+    assert '\\"Humans\\"[MeSH]' in call and "eng[la]" in call  # the filters travel inside the query
+    query = json.loads(call[len("unified_search(query=") : call.index(", sources=")])
+    assert normalize_unified_search_request(query=query, options="all").all_records  # and the call is accepted

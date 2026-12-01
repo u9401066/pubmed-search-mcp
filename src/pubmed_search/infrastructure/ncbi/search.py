@@ -110,6 +110,26 @@ CLINICAL_QUERY_FILTERS = {
     "clinical_prediction_narrow": "(Clinical Prediction Guides/Narrow[filter])",
 }
 
+
+def scope_filter_clauses(
+    *,
+    age_group: str | None = None,
+    sex: str | None = None,
+    species: str | None = None,
+    language: str | None = None,
+    clinical_query: str | None = None,
+) -> list[str]:
+    """The PubMed clauses the search applies for these scope filters (unknown values are skipped)."""
+    pairs = (
+        (age_group, AGE_GROUP_FILTERS),
+        (sex, SEX_FILTERS),
+        (species, SPECIES_FILTERS),
+        (language, LANGUAGE_FILTERS),
+        (clinical_query, CLINICAL_QUERY_FILTERS),
+    )
+    return [table[value] for value, table in pairs if value is not None and value in table]
+
+
 # MeSH Subheadings (abbreviations for /subheading syntax)
 # Reference: https://www.nlm.nih.gov/mesh/subhierarchy.html
 MESH_SUBHEADINGS = {

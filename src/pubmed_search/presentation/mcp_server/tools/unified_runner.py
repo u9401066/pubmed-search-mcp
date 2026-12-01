@@ -199,8 +199,21 @@ def _full_set_for(plan: Any, execution: Any) -> dict[str, Any] | None:
         # Deep search reports the merged PubMed count without a total; the
         # exact tier's ESearch count is the size of the query's result set.
         total = getattr(execution, "pubmed_total_count", None)
+    from pubmed_search.infrastructure.ncbi.search import scope_filter_clauses
+
+    request = plan.request
+    clauses = scope_filter_clauses(
+        age_group=request.age_group,
+        sex=request.sex,
+        species=request.species,
+        language=request.language,
+        clinical_query=request.clinical_query,
+    )
+    # options="all" keeps only year filters, so the complete-set call carries
+    # the other filters inside its query: the same scope as this search.
+    query = f"({plan.query}) AND " + " AND ".join(clauses) if clauses else plan.query
     handoff = full_set_handoff(
-        query=plan.query,
+        query=query,
         total=total,
         returned=int(returned or 0),
         requested_limit=plan.request.limit,
