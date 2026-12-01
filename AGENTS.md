@@ -67,7 +67,11 @@ tool-native locations such as `.github/copilot-instructions.md` or
   review updates manually rather than mixing files from different versions.
 - Prefer regression and public-contract tests over coverage-only assertions.
   Remove a duplicate only after identifying the stronger retained coverage.
-- Before push, run `uv run --frozen python scripts/check_repo.py full`.
+- Before push, run `uv run --frozen python scripts/check_repo.py full`. It runs
+  every pre-commit hook over all files first (only the commit-time branch and
+  size guards are skipped), because ordinary CI does not. Fresh clones and cloud
+  containers have no git hooks: run `uv run pre-commit install` before the first
+  commit so the hooks also run per commit.
   Ordinary CI verifies real runtime/artifact smoke on Ubuntu and Windows;
   extended compatibility and Mermaid checks remain explicit. Tag publication
   verifies the exact distributions and real container HTTP/MCP calls. See

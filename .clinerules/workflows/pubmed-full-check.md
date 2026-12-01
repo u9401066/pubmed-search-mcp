@@ -6,7 +6,8 @@ Run the same complete local gate used before push:
 <command>uv run --frozen python scripts/check_repo.py full</command>
 </execute_command>
 
-This runs lint, format, async consistency, types, and all non-live tests,
+This runs every commit-stage pre-commit hook on all files, then lint, format,
+async consistency, types, and all non-live tests,
 including the fresh-wheel and real MCP transport checks. A failure stops the
 gate. Use focused tests first for a narrow change; see `CONTRIBUTING.md` for
 explicit Mermaid, container, and live-provider checks.

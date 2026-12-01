@@ -32,7 +32,7 @@ invalid artifacts fail acceptance instead of silently skipping it.
 
 | Boundary | Local pretest | Ordinary CI | Tag publication |
 | --- | --- | --- | --- |
-| Lint, format, async tests, types | Required | Already local | Already local |
+| Pre-commit hooks (all files), lint, format, async tests, types | Required | Already local | Already local |
 | File ownership, publication evidence, symbol inventory, generated docs | Required | Pages/Wiki deployment retains its own checks | Already local |
 | All non-live regressions, including security/concurrency/input contracts | Required, single pytest process | Explicit extended matrix only | Already local |
 | Production stdio/HTTP, all-tool wire contract, provider HTTP workflow | Required | Ubuntu and Windows, Python 3.13 | Ubuntu, exact uploaded distributions |
