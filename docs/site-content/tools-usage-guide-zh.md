@@ -116,7 +116,7 @@ Agent 應一起修正已列出的欄位，
 | --- | --- |
 | 快速搜尋文獻 | `unified_search(query=..., limit=...)` |
 | 臨床 A vs B 比較 | Agent P/I/C/O -> `validate_pico_plan` -> `unified_search(pipeline="template: pico...")` |
-| 系統性回顧起手式 | `analyze_search_query` -> `generate_search_queries` -> PubMed 完整集合：照 `completeness` 給的呼叫（`save_pipeline` 用 `retrieval: exhaustive` -> `unified_search(pipeline="saved:<name>")` -> `get_pipeline_history(view="records")` 逐頁）；其他來源：`unified_search(options="systematic")` |
+| 系統性回顧起手式 | `analyze_search_query` -> `generate_search_queries` -> PubMed 完整集合：`unified_search(sources="pubmed", options="all")` -> 逐頁讀取 -> `pipeline_screening`；其他來源：`unified_search(options="systematic")` |
 | Provider-native 語意檢索 | `unified_search(sources="openalex", options="native_semantic")` |
 | 深挖重要論文 | `fetch_article_details` -> `find_related_articles` / `find_citing_articles` / `get_article_references` |
 | 全文 synthesis | `get_fulltext` -> `get_text_mined_terms` -> 結構化摘要 |
@@ -215,7 +215,7 @@ provider-specific search tool：
 | --- | --- | --- |
 | 預設 | `unified_search(query="sepsis biomarkers")` | 在一般有能力的 source plan 中做 relevance/keyword 路由。 |
 | Native semantic | `unified_search(query="mechanisms of resistance", sources="openalex", options="native_semantic")` | OpenAlex title/abstract 語意檢索；provider 最多 50 筆。 |
-| Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | 可稽核的有界 provider execution：OpenAlex cursor 與 Semantic Scholar bulk。PubMed 是 keyword-only，此 mode 會拒絕它，錯誤訊息會附上同一查詢的 exhaustive pipeline 呼叫。 |
+| Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | 可稽核的有界 provider execution：OpenAlex cursor 與 Semantic Scholar bulk。PubMed 是 keyword-only，此 mode 會拒絕它，錯誤訊息會附上同一查詢的 `options="all"` 呼叫。 |
 | Hybrid（實驗性） | `unified_search(query='"Delirium"[Mesh] AND dexmedetomidine', options="hybrid")` | 原查詢照原樣在 PubMed 執行（預設的精準優先分層）；去掉欄位標籤的翻譯版同時查 Europe PMC 全文與 OpenAlex（語意檢索，失敗時改用關鍵字）。結果以 reciprocal-rank fusion 排序並列出 `found_by`；`hybrid` 區塊揭露各通道的查詢與失敗。`breadth_quota` 為 PubMed 沒找到的紀錄保留名額。六個主題的實網試驗中，它沒有比預設搜尋找回更多研究，quota 反而降低召回（[試驗報告](reports/hybrid_search_pilot_2026-11-26.md)）；適合探索，不宜當預設。 |
 
 反覆搜尋時可用 `unified_search(query="sepsis biomarkers", options="exclude_seen")`，
@@ -273,12 +273,15 @@ metadata）、降低紀錄詳細度（summary → compact → 一行的 `list`�
 `options="full_records"` 時保留完整紀錄、改為省略尾端。`fetch_article_details` 保持紀錄完整，
 並寫出取得其餘 PMID 的呼叫。
 
-`limit` 至少 20、而 PubMed 命中數多於回傳數（且不超過 exhaustive 上限 10,000 筆）時，
-回應會先給取得完整集合的方法：JSON/TOON 緊接在 `tool` 之後的 `completeness` 物件
-（`total`、`returned`、`full_set.pipeline_name`、`full_set.config` 與三個 `full_set.calls`），
-Markdown 第一行則是 **Not the complete set** 區塊。這三個呼叫會為同一查詢與年份範圍保存
-exhaustive pipeline、執行它，再用 `get_pipeline_history(view="records")` 每頁 100 筆讀取。
-排序過的樣本不是全集：被要求找出所有符合條件研究的 agent，應逐頁篩選，而不是只看樣本。
+`unified_search(query=..., sources="pubmed", options="all")` 回傳查詢的每一筆 PubMed
+紀錄，而不是排序樣本：以 E-utilities History Server 取回完整 PMID 集合（上限 10,000 筆，
+超過時拒絕而非截斷），以查詢與年份範圍命名存成 exhaustive pipeline（含 PRISMA-S 紀錄），
+回傳第一頁 100 筆一行紀錄（PMID、標題、年份、期刊）、`next_page`（下一頁的
+`get_pipeline_history(view="records")` 呼叫）與 `screen`（附摘要的 `pipeline_screening`
+佇列）。排序搜尋的 `limit` 至少 20、且 PubMed 命中數多於回傳數時，回應會先給這個呼叫：
+JSON/TOON 緊接在 `tool` 之後的 `completeness.full_set.calls`，Markdown 第一行的
+**Not the complete set**。排序過的樣本不是全集：被要求找出所有符合條件研究的 agent，
+應逐頁篩選，而不是只看樣本。
 
 Agent 對一般 result envelope 做決策時，應以 structured `search_status` 為準，不要用
 rendered text 長度判斷。它會明確標示 bounded、non-exhaustive，區分

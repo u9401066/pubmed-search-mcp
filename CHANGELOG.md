@@ -41,16 +41,18 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
   `full_records` and `fetch_article_details` keep records whole and name the
   call for the rest. A 100-record default search now arrives inline at about
   43,000 characters with every record listed.
-- **Complete PubMed result sets from a search.** When `limit` is at least 20
-  and PubMed matched more records than were returned (up to 10,000),
-  `unified_search` leads with a `completeness` object (JSON) or a **Not the
-  complete set** block (Markdown) holding the three calls that save an
-  exhaustive pipeline for the same query, run it and page its records. The R1
-  harness smoke run found agents treating a 100-record ranked sample as the
-  whole set: every missed included study ranked below the first 100 of 455
-  matches. A refused `options="systematic"` PubMed search now names the same
-  pipeline, and the systematic-search skill no longer routes PubMed to
-  `options="systematic"`, which never included it.
+- **Complete PubMed result sets in one call: `unified_search(options="all")`.**
+  Retrieves every PubMed record of the query through the History Server (up to
+  10,000; larger sets are refused, not truncated), saves it as an exhaustive
+  pipeline named from the query and year range, and returns the first 100
+  one-line records with `next_page` and the `pipeline_screening` queue. The R1
+  harness found agents treating a 100-record ranked sample as the whole set:
+  every missed included study ranked below the first 100 of 455 matches, and a
+  three-call recipe for the full set was seen and ignored. A ranked search whose
+  PubMed set is larger (from `limit` 20) leads with this call in `completeness`
+  (JSON) or a **Not the complete set** line (Markdown); a refused
+  `options="systematic"` PubMed search names it too, and the systematic-search
+  skill no longer routes PubMed to `systematic`, which never included it.
 - **Publication integrity notices.** PubMed records now keep their
   `CommentsCorrections` retraction, partial-retraction, expression-of-concern,
   erratum and update links, OpenAlex works request `is_retracted`, and Crossref
