@@ -1077,6 +1077,9 @@ docker compose --env-file .env -f docker-compose.service.yml up -d
 
 The service profile uses a persistent volume, one replica/server process, a
 disabled in-process scheduler, and a host-loopback application port intended for
-a trusted same-host TLS proxy. See
+a trusted same-host TLS proxy. Both Compose files list the container
+environment explicitly, so only variables they name reach the server; the
+service profile forwards every setting in `.env.service.example`, including
+`PUBMED_MESH_RESOLVER` and `PUBMED_MESH_AUTO_UPDATE`. See
 [DEPLOYMENT.md](#/deployment) for proxy, secret, backup, and readiness
 requirements.

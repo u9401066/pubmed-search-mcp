@@ -32,7 +32,7 @@ Four blinded review cases tested whether MeSH previews improve search decisions.
 - **Faster searches**: a cold live search fell from 9.6 s to 2.6 s and a search during a source's rate-limit cooldown from 27.6 s to 1.6 s. The exact query no longer waits for entity resolution, PubTator3 resolution works again, and a cooling-down source fails fast with `retry_after`. [Measurements](docs/reports/performance_round_2026-12-01.md)
 - **Session cost no longer grows with history**: the 40th search in a session uses the same CPU as the first.
 - **Retraction and correction notices** on every record (PubMed, OpenAlex and Crossref, no extra request); `verify_reference_list` lists cited works that were retracted or received an expression of concern first. [Details](docs/guides/TOOLS_USAGE_GUIDE.md#retractions-expressions-of-concern-and-errata)
-- **For evaluation**: an opt-in `core` tool profile (`PUBMED_TOOL_PROFILE=core`, 10 tools, 63 KB instead of 238 KB of tool definitions) and an experimental `options="hybrid"` that fuses PubMed with Europe PMC full text and OpenAlex. Hybrid did not beat the default in its [pilot](docs/reports/hybrid_search_pilot_2026-11-26.md), so both stay off by default.
+- **For evaluation**: an opt-in `core` tool profile (`PUBMED_TOOL_PROFILE=core`; tool definitions shrink from 238 KB to 63 KB) and an experimental `options="hybrid"` that fuses PubMed with Europe PMC full text and OpenAlex. Hybrid did not beat the default in its [pilot](docs/reports/hybrid_search_pilot_2026-11-26.md), so both stay off by default.
 
 v0.12.0 added fulltext beyond PMC XML, `fulltext_plan`, `register_fulltext` and compact JSON search records (import `articles` wholesale with `options="full_records"`).
 

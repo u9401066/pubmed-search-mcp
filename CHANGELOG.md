@@ -133,9 +133,14 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
 - A source in a long upstream rate-limit cooldown (30 s after exhausted 429
   retries) fails fast with `retry_after` instead of holding every search until the
   25 s deep-search strategy timeout.
-- The saved `query_strategy.json` now lists the entity-derived fill tiers that
-  resolved after the exact tier started; it listed only the exact tier, so
-  `generated_strategies` disagreed with `strategies_generated`.
+- The saved `query_strategy.json` and the search run's saved plan now list the
+  entity-derived fill tiers that resolved after the exact tier started; they
+  listed only the exact tier, so `generated_strategies` disagreed with
+  `strategies_generated`.
+- `docker-compose.service.yml` forwards `PUBMED_PIPELINE_RUN_TIMEOUT_SECONDS`,
+  `PUBMED_PIPELINE_MAX_EXTERNAL_CALLS` and the MeSH settings from
+  `.env.service.example`; the compose file lists its environment explicitly, so
+  values set in `.env` never reached the container.
 
 ## [0.12.0] - 2026-11-25
 
