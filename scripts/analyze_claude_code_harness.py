@@ -139,7 +139,8 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             if task in RECALL_TOPICS:
                 for arm in arms:
                     items = [r for r in rows if (r["model"], r["task"], r["arm"]) == (model, task, arm)]
-                    clean = [float(r["grade"]["recall"]) for r in items if not r.get("leak")]
+                    # A run without a structured answer has no recall field: it recalled nothing.
+                    clean = [float(r["grade"].get("recall", 0.0)) for r in items if not r.get("leak")]
                     traces.setdefault(model, {}).setdefault(task, {})[arm] = {
                         "runs": len(items),
                         "leaked_runs": sum(bool(r.get("leak")) for r in items),

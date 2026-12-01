@@ -59,3 +59,25 @@ async def test_counter_purpose_runs_every_arm_into_the_named_ledger(
     assert payload["records"] == 2 and "next_batch" in payload["next"]["screen"]
     assert len(queries) == 4
     assert len(json.loads(read.content[0].text)["searches"]) == 4
+
+
+@pytest.mark.asyncio
+async def test_purpose_output_honours_toon_and_refuses_profiles_without_the_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import toons
+
+    from pubmed_search.presentation.mcp_server.tools import agent_output
+
+    async def esearch_snapshot(self: Any, query: str, *, retmax: int, **_: Any) -> dict[str, Any]:
+        return {"count": 1, "pmids": ["111"], "query_translation": None}
+
+    monkeypatch.setattr(LiteratureSearcher, "esearch_snapshot", esearch_snapshot)
+    async with Client(create_server(data_dir=str(tmp_path))) as client:
+        args = {"query": "melatonin AND delirium", "options": "purpose:consensus", "output_format": "toon"}
+        payload = toons.loads((await client.call_tool("unified_search", args)).content[0].text)
+        assert payload["mode"] == "purpose" and payload["records"] == 1
+
+        monkeypatch.setattr(agent_output, "_PUBLISHED_TOOLS", frozenset({"unified_search"}))
+        refused = (await client.call_tool("unified_search", {**args, "output_format": "json"})).content[0].text
+        assert "evidence_ledger" in refused and "does not publish" in refused

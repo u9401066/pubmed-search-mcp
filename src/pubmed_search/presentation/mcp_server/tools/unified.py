@@ -272,7 +272,9 @@ def register_unified_search_tools(
                                         10,000), saves it as a pipeline and returns
                                         the first 100 one-line records plus the
                                         call for the next page and the screening
-                                        queue. PubMed only; not with hybrid,
+                                        queue. PubMed only; year filters only (write
+                                        other limits in the query, e.g. humans[mh]);
+                                        not with hybrid,
                                         native_semantic, systematic, full_records,
                                         compact or pipeline.
                        purpose:counter / purpose:conflict /

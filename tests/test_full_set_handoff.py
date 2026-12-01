@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -191,15 +192,20 @@ async def test_option_all_returns_the_complete_set_in_pages_with_a_screening_que
 
     assert (payload["mode"], payload["complete"], payload["total"]) == ("all", True, 250)
     assert [row["pmid"] for row in payload["records"]] == pmids[:100]
-    name = payload["pipeline"]
-    assert payload["next_page"] == f'get_pipeline_history(name="{name}", view="records", offset=100, limit=100)'
-    assert payload["screen"].startswith(f'pipeline_screening(request={{"action":"queue","pipeline":"{name}"')
+    name, run_id = payload["pipeline"], payload["run_id"]
+    assert payload["next_page"] == (
+        f'get_pipeline_history(name="{name}", run_id="{run_id}", view="records", offset=100, limit=100)'
+    )  # pinned: another run of the same query cannot change the set mid-paging
+    assert payload["screen"].startswith(
+        f'pipeline_screening(request={{"action":"queue","pipeline":"{name}","run_id":"{run_id}"'
+    )
     last = json.loads(
         _get_pipeline_history_impl(
             runtime=runtime,  # type: ignore[arg-type]
             tool_name="get_pipeline_history",
             name=name,
             limit=100,
+            run_id=run_id,
             view="records",
             offset=200,
         )
@@ -226,3 +232,74 @@ async def test_option_all_without_pipeline_persistence_says_why() -> None:
     text = await run_unified_search(searcher=AsyncMock(), query=QUERY, options="all", pipeline_runtime=None)
 
     assert "needs pipeline persistence" in text
+
+
+async def _full_set(tmp_path: Any, pmids: list[str], **kwargs: Any) -> str:
+    from pubmed_search.application.pipeline.store import PipelineStore
+
+    from .test_pipeline_exhaustive import FakeHistorySearcher
+
+    runtime = _Runtime(PipelineStore(global_data_dir=tmp_path / "global", workspace_dir=tmp_path / "workspace"))
+    return await run_unified_search(
+        searcher=FakeHistorySearcher(pmids),
+        query=QUERY,
+        sources="pubmed",
+        options="all",
+        pipeline_runtime=runtime,  # type: ignore[arg-type]
+        **kwargs,
+    )
+
+
+async def test_a_budget_trimmed_page_points_the_next_page_after_the_records_shown(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", "6000")
+    payload = json.loads(await _full_set(tmp_path, [str(5_000_000 + n) for n in range(250)], output_format="json"))
+
+    shown = len(payload["records"])
+    assert 0 < shown < 100 and payload["response_budget"]["shown"] == shown
+    assert payload["next_offset"] == shown  # following next_page skips nothing
+    assert f"offset={shown}," in payload["next_page"]
+
+
+async def test_a_refused_complete_set_stays_valid_json(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pubmed_search.application.session.manager import SessionManager
+    from pubmed_search.presentation.mcp_server.tools import search_run_journal
+
+    manager = SessionManager(data_dir=tmp_path / "sessions")
+    monkeypatch.setattr(search_run_journal, "get_session_manager", lambda: manager)
+    raw = await _full_set(tmp_path, [str(5_000_000 + n) for n in range(10_001)], output_format="json")
+
+    payload = json.loads(raw)  # the cap refusal must parse, with its recovery information
+    assert "10,000" in raw or "10000" in raw
+    assert payload["search_run"]  # attached to the payload, not appended as Markdown
+
+
+def test_option_all_and_purposes_refuse_filters_they_cannot_apply() -> None:
+    from pubmed_search.application.unified.request import normalize_unified_search_request
+
+    for options in ("all", "purpose:counter"):
+        with pytest.raises(ValueError, match=r"keeps only year filters; express species"):
+            normalize_unified_search_request(query=QUERY, options=options, filters="species:humans")
+        assert normalize_unified_search_request(query=QUERY, options=options, filters="year:2010-2020").min_year == 2010
+
+
+async def test_markdown_pages_fit_the_budget_and_continue_after_the_records_shown(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", "4000")
+    text = await _full_set(tmp_path, [str(5_000_000 + n) for n in range(250)], output_format="markdown")
+
+    shown = len(re.findall(r"^\d+\. ", text, flags=re.MULTILINE))
+    assert len(text) <= 4000 and 0 < shown < 100
+    assert f"offset={shown}," in text
+
+
+async def test_modes_whose_follow_up_tools_are_unpublished_refuse_up_front(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pubmed_search.presentation.mcp_server.tools import agent_output
+
+    monkeypatch.setattr(agent_output, "_PUBLISHED_TOOLS", frozenset({"unified_search", "fetch_article_details"}))
+    text = await _full_set(tmp_path, ["5000000"], output_format="json")
+    assert "does not publish" in text and "PUBMED_TOOL_PROFILE=full" in text

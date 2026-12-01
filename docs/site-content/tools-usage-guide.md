@@ -510,6 +510,9 @@ search that seeded it.
 The server never decides what the evidence means: directions are the agents'
 judgments, and the arm that found a record is only a lead.
 
+Like `options="all"`, purpose searches apply only year filters; write other
+limits (species, language, age) in the query, for example `humans[mh]`.
+
 `unified_search(query, options="purpose:counter")` (also `conflict`,
 `consensus`, `evolution`) runs the same purpose searches in one call into the
 ledger `purpose-<name>-<hash>` and returns each search's count with the calls

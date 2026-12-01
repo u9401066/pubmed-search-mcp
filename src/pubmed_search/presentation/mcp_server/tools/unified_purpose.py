@@ -24,6 +24,7 @@ from pubmed_search.infrastructure.evidence_ledger import SQLiteEvidenceLedgerSto
 from pubmed_search.presentation.mcp_server.tenancy import durable_storage_denied
 from pubmed_search.shared.tenancy import current_tenant
 
+from .agent_output import serialize_structured_payload, tools_published
 from .tool_response import ResponseFormatter
 from .tool_session import get_session_registry
 
@@ -63,6 +64,13 @@ async def run_purpose_search(request: UnifiedSearchRequest, *, searcher: Any, ou
     denied = durable_storage_denied("unified_search", output_format=output_format)
     if denied:
         return denied
+    if not tools_published("evidence_ledger"):
+        return ResponseFormatter.error(
+            "Purpose searches are worked through evidence_ledger, which this server's tool profile does not publish",
+            suggestion="Run the server with PUBMED_TOOL_PROFILE=full, or use unified_search without a purpose.",
+            tool_name="unified_search",
+            output_format=output_format,
+        )
     registry = get_session_registry()
     root = registry.tenant_data_dir(current_tenant().tenant_id) if registry else None
     if not root:
@@ -101,7 +109,7 @@ async def run_purpose_search(request: UnifiedSearchRequest, *, searcher: Any, ou
         "note": "Each arm is a lead found by its search; read and judge the records before calling any of them evidence.",
     }
     if output_format in {"json", "toon"}:
-        return json.dumps(payload, ensure_ascii=False)
+        return serialize_structured_payload(payload, output_format)
     return _markdown(payload)
 
 

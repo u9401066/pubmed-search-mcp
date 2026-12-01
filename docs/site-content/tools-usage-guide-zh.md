@@ -368,6 +368,8 @@ evidence_check(
 
 伺服器不判斷證據的意義：方向是 agent 的判斷，找到紀錄的搜尋分支只是線索。
 
+與 `options="all"` 相同，目的搜尋只套用年份篩選；物種、語言、年齡等限制請寫進查詢式，例如 `humans[mh]`。
+
 `unified_search(query, options="purpose:counter")`（也可用 `conflict`、`consensus`、`evolution`）在一次呼叫中把同樣的目的搜尋放進帳本 `purpose-<name>-<hash>`，回傳每次搜尋的筆數，以及加入主張、篩選與摘要的呼叫。
 
 ### 全文、圖表與圖片證據

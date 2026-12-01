@@ -445,6 +445,7 @@ class EvidenceLedgerService:
             elif existing["question"] != question:
                 raise EvidenceLedgerError(f"Ledger {ledger_id!r} exists with another question; use another ledger name")
             known = {row["claim_id"]: row for row in unit.claims()}
+            closed_status = existing["close_status"] if existing is not None and existing["closed_at"] else None
             added: list[str] = []
             for raw in claims:
                 claim = self._claim(raw, default_id="")
@@ -456,6 +457,10 @@ class EvidenceLedgerService:
                     if known[claim["claim_id"]]["text"] != claim["text"]:
                         raise EvidenceLedgerError(f"Claim {claim['claim_id']!r} exists with another text")
                     continue
+                if closed_status:
+                    raise EvidenceLedgerError(
+                        f"Ledger {ledger_id!r} was closed ({closed_status}); it takes no new claims"
+                    )
                 if len(known) >= MAX_CLAIMS:
                     raise EvidenceLedgerError(f"At most {MAX_CLAIMS} claims per ledger")
                 position = len(known) + 1
@@ -1099,6 +1104,7 @@ class EvidenceLedgerService:
             unknown |= set(report.unknown_pmids)
         included_reports = [pmid for study in state.included_studies for pmid in state.reports_of(study)]
         fresh = await self._fetch(included_reports, fresh=True)
+        unknown |= {pmid for pmid in included_reports if pmid not in fresh}
         for pmid, row in fresh.items():
             status = assess_integrity([("pubmed", row)]).status
             if status in {"retracted", "partially_retracted", "expression_of_concern"}:

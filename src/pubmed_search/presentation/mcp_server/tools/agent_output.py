@@ -88,8 +88,12 @@ def fit_record_list_to_budget(
     output_format: OutputFormat | StructuredOutputFormat | str,
     budget_chars: int | None,
     remainder_call: Callable[[list[dict[str, Any]]], str],
+    adjust: Callable[[dict[str, Any], int], dict[str, Any]] | None = None,
 ) -> str:
     """Serialize ``payload`` within ``budget_chars`` without degrading its records.
+
+    ``adjust(candidate, shown)`` lets the caller rewrite fields that depend on
+    how many records are shown (pagination offsets) before a candidate is sized.
 
     For tools whose records are the point (full abstracts): drop JSON
     indentation first, then keep the longest prefix of ``payload[key]`` that
@@ -117,6 +121,8 @@ def fit_record_list_to_budget(
                 "rest": remainder_call(records[middle:]),
             },
         }
+        if adjust is not None:
+            candidate = adjust(candidate, middle)
         rendered = serialize_structured_payload(candidate, output_format, compact=compact)
         if len(rendered) <= budget_chars or middle == 1:
             best = rendered
@@ -166,6 +172,11 @@ def make_next_tool(tool: str, reason: str, command: str) -> dict[str, str]:
 
 
 _PUBLISHED_TOOLS: frozenset[str] | None = None
+
+
+def tools_published(*names: str) -> bool:
+    """Whether this server's tool profile publishes every named tool."""
+    return _PUBLISHED_TOOLS is None or all(name in _PUBLISHED_TOOLS for name in names)
 
 
 def set_published_tools(names: frozenset[str] | None) -> None:

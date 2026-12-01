@@ -373,3 +373,32 @@ async def test_tool_requests_validate_and_trim_batches_to_the_response_budget(tm
     assert "call next_batch again" in trimmed["response_budget"]["rest"]
     with pytest.raises(ValidationError):
         adapter.validate_python({"action": "next_batch", "ledger": "Q!", "agent": "a"})
+
+
+async def test_check_fails_when_an_included_report_cannot_be_read(tmp_path: Path, clock: Clock) -> None:
+    class Missing(Records):
+        async def fetch_details(
+            self, id_list: list[str], *, max_age_seconds: float | None = None
+        ) -> list[dict[str, Any]]:
+            rows = await super().fetch_details(id_list, max_age_seconds=max_age_seconds)
+            return [row for row in rows if row["pmid"] != "2" or max_age_seconds != 0]
+
+    service = EvidenceLedgerService(SQLiteEvidenceLedgerStore(tmp_path), Missing(), clock=clock)
+    _ledger(service, ["2"])
+    await service.record("delirium", agent="a", dispositions=[{"pmid": "2", "decision": "include"}])
+    await service.record(
+        "delirium", agent="a", findings=[{"pmid": "2", "claim_id": "c1", "direction": "not_addressed"}]
+    )
+
+    report = await service.check("delirium")
+    assert report["passed"] is False and report["unknown_pmids"] == ["2"]  # never integrity-checked
+
+
+async def test_a_closed_ledger_takes_no_new_claims_but_replays_its_own(service: EvidenceLedgerService) -> None:
+    _ledger(service, [])
+    assert service.close("delirium", agent="lead")["status"] == "complete"
+
+    replay = service.create("delirium", "Does dexmedetomidine prevent delirium?", ["Dexmedetomidine prevents delirium"])
+    assert replay["claims_added"] == []
+    with pytest.raises(EvidenceLedgerError, match="takes no new claims"):
+        service.create("delirium", "Does dexmedetomidine prevent delirium?", ["It shortens ICU stay"])

@@ -139,3 +139,22 @@ async def test_fetch_details_reads_through_the_attached_cache(tmp_path: Path, mo
     await searcher.fetch_details(["1"], max_age_seconds=0)
 
     assert upstream.calls == [["1"], ["1"]]
+
+
+async def test_cancelling_one_waiter_does_not_cancel_the_shared_fetch(cache: PublicRecordCache) -> None:
+    gate = asyncio.Event()
+    upstream = Upstream(gate=gate)
+    fetching = asyncio.create_task(cache.get_many(["1"], upstream))
+    await asyncio.sleep(0.05)
+    cancelled = asyncio.create_task(cache.get_many(["1"], upstream))
+    patient = asyncio.create_task(cache.get_many(["1"], upstream))
+    await asyncio.sleep(0.05)
+    cancelled.cancel()
+    await asyncio.sleep(0)
+    gate.set()
+
+    assert [row["pmid"] for row in await patient] == ["1"]  # another tenant's timeout is not ours
+    assert [row["pmid"] for row in await fetching] == ["1"]
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    assert upstream.calls == [["1"]]

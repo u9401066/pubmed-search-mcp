@@ -194,7 +194,8 @@ class PublicRecordCache:
                         future.set_result(fetched.get(pmid))
         shared = {}
         for pmid, future in waiting.items():
-            row = await future
+            # shield: cancelling this caller must not cancel the fetch other callers share.
+            row = await asyncio.shield(future)
             if row is not None:
                 shared[pmid] = row
         stats = {

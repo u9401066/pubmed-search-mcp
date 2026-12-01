@@ -401,3 +401,33 @@ def test_analysis_regrades_stored_answers_with_the_current_grader(tmp_path: Path
     assert (regraded["grade"], regraded["grade_at_run"]) == ({"score": 1.0}, stored)
     assert as_run["grade"] == stored
     assert "grade_at_run" not in as_run
+
+
+def test_analysis_counts_a_recall_run_without_an_answer_as_zero(tmp_path: Path) -> None:
+    from scripts import analyze_claude_code_harness as analysis
+
+    for index, grade in enumerate(({"score": 0.0, "hallucinated_items": 0, "reason": "no structured answer"}, None)):
+        run_dir = tmp_path / "claude-haiku-5-5" / f"S2a-P-{index}"
+        run_dir.mkdir(parents=True)
+        row = {
+            "task": "S2a",
+            "arm": "P",
+            "model": "claude-haiku-5-5",
+            "answer": None if grade else {"pmids": []},
+            "grade": grade or {"score": 0.5, "recall": 0.5, "returned_pmids": [], "hallucinated_items": 0},
+            # The usage fields every harness row carries.
+            "is_error": False,
+            "returncode": 0,
+            "tool_calls": {},
+            "tool_call_count": 0,
+            "turns": 1,
+            "duration_s": 1.0,
+            "wall_s": 1.0,
+            "cost_usd": 0.01,
+            "input_tokens": 10,
+            "output_tokens": 10,
+        }
+        (run_dir / "row.json").write_text(json.dumps(row))
+
+    summary = analysis.summarize(analysis.load_rows([(None, tmp_path)]))
+    assert summary["recall"]["claude-haiku-5-5"]["S2a"]["P"]["recall_without_leaks"] == 0.25

@@ -299,6 +299,15 @@ def normalize_unified_search_request(
             msg = "option 'all' lists PubMed's complete result set: use sources='pubmed' or omit sources"
             raise ValueError(msg)
 
+    scoped_filters = [
+        name for name in ("age_group", "sex", "species", "language", "clinical_query") if parsed_filters.get(name)
+    ]
+    if all_records and scoped_filters:
+        msg = (
+            f"option 'all' keeps only year filters; express {', '.join(scoped_filters)} in the query "
+            "(for example humans[mh], english[la], aged[mh]) so the complete set matches the scope"
+        )
+        raise ValueError(msg)
     purposes = [
         name for name in ("counter", "conflict", "consensus", "evolution") if parsed_options.get(f"purpose_{name}")
     ]
@@ -323,6 +332,12 @@ def normalize_unified_search_request(
             raise ValueError(msg)
         if sources is not None and sources.strip() != "pubmed":
             msg = f"option 'purpose:{purpose}' searches PubMed: use sources='pubmed' or omit sources"
+            raise ValueError(msg)
+        if scoped_filters:
+            msg = (
+                f"option 'purpose:{purpose}' keeps only year filters; express {', '.join(scoped_filters)} "
+                "in the query (for example humans[mh], english[la])"
+            )
             raise ValueError(msg)
 
     # Explicit provider-native retrieval is already a complete retrieval plan;
