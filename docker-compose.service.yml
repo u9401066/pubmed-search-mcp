@@ -35,6 +35,11 @@ services:
       PUBMED_TENANT_ISOLATION: "true"
       PUBMED_TENANT_MAX_CONCURRENCY: ${PUBMED_TENANT_MAX_CONCURRENCY:-8}
       PUBMED_DATA_DIR: /var/lib/pubmed-search-mcp
+      PUBMED_PIPELINE_RUN_TIMEOUT_SECONDS: ${PUBMED_PIPELINE_RUN_TIMEOUT_SECONDS:-120}
+      PUBMED_PIPELINE_MAX_EXTERNAL_CALLS: ${PUBMED_PIPELINE_MAX_EXTERNAL_CALLS:-40}
+      # Local MeSH vocabulary under PUBMED_DATA_DIR/mesh (public NLM files).
+      PUBMED_MESH_RESOLVER: ${PUBMED_MESH_RESOLVER:-hybrid}
+      PUBMED_MESH_AUTO_UPDATE: ${PUBMED_MESH_AUTO_UPDATE:-true}
       # Scheduling needs a separately elected leader before horizontal service
       # deployment; authenticated request workers keep it disabled.
       PUBMED_SCHEDULER_ENABLED: "false"

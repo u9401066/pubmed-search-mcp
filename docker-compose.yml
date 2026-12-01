@@ -30,6 +30,8 @@ services:
       PUBMED_ALLOWED_HOSTS: "localhost,localhost:*,127.0.0.1,127.0.0.1:*,[::1],[::1]:*"
       PUBMED_ALLOWED_ORIGINS: http://localhost:${PUBMED_LOCAL_PORT:-8765},http://127.0.0.1:${PUBMED_LOCAL_PORT:-8765}
       PUBMED_DATA_DIR: /var/lib/pubmed-search-mcp
+      PUBMED_MESH_RESOLVER: ${PUBMED_MESH_RESOLVER:-hybrid}
+      PUBMED_MESH_AUTO_UPDATE: ${PUBMED_MESH_AUTO_UPDATE:-true}
     volumes:
       - pubmed-local-data:/var/lib/pubmed-search-mcp
     restart: unless-stopped
