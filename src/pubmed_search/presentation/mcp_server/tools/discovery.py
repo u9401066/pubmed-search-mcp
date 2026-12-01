@@ -27,11 +27,13 @@ from pubmed_search.domain.value_objects import (
 )
 from pubmed_search.shared.exceptions import APIError, ErrorContext, PubMedSearchError, ServiceUnavailableError
 from pubmed_search.shared.markdown import escape_markdown_text
+from pubmed_search.shared.settings import load_settings
 
 from ._common import InputNormalizer, ResponseFormatter, format_search_results
 from .agent_output import (
     OutputFormat,
     finalize_next_tools,
+    fit_record_list_to_budget,
     is_structured_output_format,
     make_next_tool,
     make_section_provenance,
@@ -215,7 +217,37 @@ def _format_fetch_article_details_json(
             ),
         },
     }
-    return serialize_structured_payload(payload, output_format)
+    return fit_record_list_to_budget(
+        payload,
+        key="articles",
+        output_format=output_format,
+        budget_chars=load_settings().response_budget_chars or None,
+        remainder_call=lambda rest: (
+            'fetch_article_details(pmids="' + ",".join(str(row.get("pmid")) for row in rest if row.get("pmid")) + '")'
+        ),
+    )
+
+
+def _format_fetch_article_details_markdown(results: list[dict[str, Any]]) -> str:
+    """Markdown records within the response budget; the omitted tail is named as one call."""
+    text = format_search_results(results, include_doi=True)
+    budget = load_settings().response_budget_chars or None
+    if not budget or len(text) <= budget or len(results) <= 1:
+        return text
+    low, high, best = 1, len(results), None
+    while low <= high:
+        middle = (low + high) // 2
+        rest = ",".join(str(row.get("pmid")) for row in results[middle:] if row.get("pmid"))
+        rendered = format_search_results(results[:middle], include_doi=True) + (
+            f"\n\n> **Response budget:** {middle} of {len(results)} records shown to stay within {budget:,} "
+            f'characters. The rest: `fetch_article_details(pmids="{rest}")`'
+        )
+        if len(rendered) <= budget or middle == 1:
+            best = rendered
+            low = middle + 1
+        else:
+            high = middle - 1
+    return best or text
 
 
 def _format_citation_metrics_structured(
@@ -732,7 +764,7 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
             if is_structured_output_format(normalized_output_format):
                 return _format_fetch_article_details_json(normalized_pmids, results, normalized_output_format)
 
-            return format_search_results(results, include_doi=True)
+            return _format_fetch_article_details_markdown(results)
         except PubMedSearchError as exc:
             logger.warning("Article-detail lookup failed (%s)", type(exc).__name__)
             return ResponseFormatter.error(

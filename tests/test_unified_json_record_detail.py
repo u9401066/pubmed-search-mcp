@@ -165,7 +165,9 @@ async def test_default_json_records_are_agent_sized_summaries() -> None:
         assert block in payload
 
 
-async def test_full_records_option_restores_complete_records() -> None:
+async def test_full_records_option_restores_complete_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The full-record shape itself; tests/test_response_budget.py covers how a budget trims it.
+    monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", "0")
     payload = json.loads(await _search(options="full_records"))
 
     assert "record_detail" not in payload

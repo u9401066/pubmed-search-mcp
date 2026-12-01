@@ -30,6 +30,7 @@ from pubmed_search.infrastructure.sources.unified_broker import UnifiedSourceBro
 from pubmed_search.infrastructure.sources.unified_enrichment import UnifiedEnrichmentAdapter
 from pubmed_search.presentation.mcp_server.session_tools import notify_session_resources_updated
 from pubmed_search.shared.credential_sanitizer import redact_credential_assignments
+from pubmed_search.shared.settings import load_settings
 
 from .agent_output import is_structured_output_format, serialize_structured_payload
 from .artifact_memory import artifact_markdown_note, artifact_persistence_enabled, persist_tool_artifact
@@ -487,6 +488,7 @@ async def run_unified_search(
 
         await _progress(9, 10, "Formatting output...")
         full_set = _full_set_for(plan, execution)
+        response_budget_chars = load_settings().response_budget_chars or None
         if is_structured_output_format(request.output_format):
             primary_format = cast("Literal['json', 'toon']", request.output_format)
             artifact = await persist_unified_search_artifact(
@@ -533,6 +535,7 @@ async def run_unified_search(
                 hybrid=getattr(execution, "hybrid", None),
                 record_detail=request.record_detail,
                 full_set=full_set,
+                response_budget_chars=response_budget_chars,
                 retry_arguments={
                     "query": query,
                     "limit": limit,
@@ -573,6 +576,7 @@ async def run_unified_search(
             mesh_correction=execution.mesh_correction,
             hybrid=getattr(execution, "hybrid", None),
             full_set=full_set,
+            response_budget_chars=response_budget_chars,
         )
         # Markdown rendering can add a typed adjunct-format failure. Refresh
         # the provisional terminal state before embedding it in the artifact.
