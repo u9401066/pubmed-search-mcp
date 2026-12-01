@@ -1,4 +1,4 @@
-"""An incomplete PubMed result names the exhaustive pipeline that completes it."""
+"""An incomplete PubMed result names the one call that returns the complete set, and that call works."""
 
 from __future__ import annotations
 
@@ -31,7 +31,9 @@ def test_handoff_config_is_a_valid_exhaustive_pipeline_for_the_same_query() -> N
         handoff.pipeline_name
         == full_set_handoff(query=QUERY, total=9, returned=1, requested_limit=50, max_year=2014).pipeline_name
     )
-    assert handoff.calls()[1] == f'unified_search(pipeline="saved:{handoff.pipeline_name}")'
+    assert handoff.calls() == [
+        f'unified_search(query={json.dumps(QUERY)}, sources="pubmed", filters="year:-2014", options="all")'
+    ]
 
 
 @pytest.mark.parametrize(
@@ -111,14 +113,17 @@ async def test_incomplete_pubmed_result_leads_with_the_full_set_calls() -> None:
     completeness = payload["completeness"]
     assert (completeness["total"], completeness["returned"], completeness["complete"]) == (300, 100, False)
     calls = completeness["full_set"]["calls"]
-    assert calls[0] == f'save_pipeline(name="{completeness["full_set"]["pipeline_name"]}", config=full_set.config)'
-    assert json.dumps(payload).count("retrieval: exhaustive") == 1  # the config appears once
-    assert payload["next_tools"][0]["tool"] == "save_pipeline"
+    assert calls == [
+        f'unified_search(query={json.dumps(QUERY)}, sources="pubmed", filters="year:-2014", options="all")'
+    ]
+    assert (
+        payload["next_tools"][0]["tool"] == "unified_search" and 'options="all"' in payload["next_tools"][0]["example"]
+    )
     assert not any("limit=50" in tool.get("example", "") for tool in payload["next_tools"])
 
     markdown = await _search(limit=100, total=300, output_format="markdown")
     assert markdown.startswith("> **Not the complete set.** PubMed matched 300 records; 100 are shown.")
-    assert "config=<the YAML below>" in markdown and "```yaml\nsteps:" in markdown
+    assert 'options="all")`' in markdown
 
 
 async def test_samples_and_complete_sets_carry_no_handoff() -> None:
@@ -139,7 +144,7 @@ async def test_refused_pubmed_systematic_search_names_the_exhaustive_pipeline(qu
 
     sources = "pubmed" if "[tiab]" not in query else None
     request = normalize_unified_search_request(query=query, sources=sources, options="systematic")
-    with pytest.raises(SourceSelectionError, match=r'save_pipeline\(name="full-[0-9a-f]+"') as raised:
+    with pytest.raises(SourceSelectionError, match=r'unified_search\(query=.*options="all"\)') as raised:
         await build_unified_search_plan(
             request,
             progress=ignore,
@@ -147,4 +152,77 @@ async def test_refused_pubmed_systematic_search_names_the_exhaustive_pipeline(qu
             enhancer_factory=get_semantic_enhancer,
             source_registry_factory=get_source_registry,
         )
-    assert "retrieval: exhaustive" in str(raised.value)
+    assert "exhaustive pipeline" in str(raised.value)
+
+
+# ---------------------------------------------------------------------------
+# options="all": the complete set in one call (offline, History Server fake)
+# ---------------------------------------------------------------------------
+
+
+class _Runtime:
+    def __init__(self, store: Any) -> None:
+        self.store = store
+
+    def store_for_current_tenant(self) -> Any:
+        return self.store
+
+
+async def test_option_all_returns_the_complete_set_in_pages_with_a_screening_queue(tmp_path) -> None:
+    from pubmed_search.application.pipeline.store import PipelineStore
+    from pubmed_search.presentation.mcp_server.tools.pipeline_tools import _get_pipeline_history_impl
+
+    from .test_pipeline_exhaustive import FakeHistorySearcher
+
+    runtime = _Runtime(PipelineStore(global_data_dir=tmp_path / "global", workspace_dir=tmp_path / "workspace"))
+    pmids = [str(5_000_000 + index) for index in range(250)]
+
+    payload = json.loads(
+        await run_unified_search(
+            searcher=FakeHistorySearcher(pmids),
+            query=QUERY,
+            sources="pubmed",
+            filters="year:-2014",
+            options="all",
+            output_format="json",
+            pipeline_runtime=runtime,  # type: ignore[arg-type]
+        )
+    )
+
+    assert (payload["mode"], payload["complete"], payload["total"]) == ("all", True, 250)
+    assert [row["pmid"] for row in payload["records"]] == pmids[:100]
+    name = payload["pipeline"]
+    assert payload["next_page"] == f'get_pipeline_history(name="{name}", view="records", offset=100, limit=100)'
+    assert payload["screen"].startswith(f'pipeline_screening(request={{"action":"queue","pipeline":"{name}"')
+    last = json.loads(
+        _get_pipeline_history_impl(
+            runtime=runtime,  # type: ignore[arg-type]
+            tool_name="get_pipeline_history",
+            name=name,
+            limit=100,
+            view="records",
+            offset=200,
+        )
+    )
+    assert [row["pmid"] for row in last["records"]] == pmids[200:] and last["next_offset"] is None
+
+
+@pytest.mark.parametrize(
+    ("options", "sources", "message"),
+    [
+        ("all,hybrid", None, "cannot be combined with hybrid"),
+        ("all,compact", None, "cannot be combined with compact"),
+        ("all", "openalex", "use sources='pubmed' or omit sources"),
+    ],
+)
+def test_option_all_is_pubmed_only_and_exclusive(options: str, sources: str | None, message: str) -> None:
+    from pubmed_search.application.unified.request import normalize_unified_search_request
+
+    with pytest.raises(ValueError, match=message):
+        normalize_unified_search_request(query=QUERY, options=options, sources=sources)
+
+
+async def test_option_all_without_pipeline_persistence_says_why() -> None:
+    text = await run_unified_search(searcher=AsyncMock(), query=QUERY, options="all", pipeline_runtime=None)
+
+    assert "needs pipeline persistence" in text

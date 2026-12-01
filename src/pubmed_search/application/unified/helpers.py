@@ -388,6 +388,8 @@ _OPTION_FLAGS: dict[str, tuple[str, bool]] = {
     # sibling on full-text and semantic channels, fused by provider rank.
     "hybrid": ("hybrid", True),
     "breadth_quota": ("breadth_quota", True),
+    # Every PubMed record of the query, persisted and paged (not a ranked sample).
+    "all": ("all_records", True),
     # Turn OFF features (default ON)
     "no_oa": ("include_oa_links", False),
     "no_analysis": ("show_analysis", False),

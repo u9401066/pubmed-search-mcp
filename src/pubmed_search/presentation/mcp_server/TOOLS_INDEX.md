@@ -224,6 +224,7 @@ mcp_server/
     ├── tool_session.py
     ├── unified.py
     ├── unified_formatting.py
+    ├── unified_full_set.py
     ├── unified_pipeline.py
     ├── unified_runner.py
     └── vision_search.py

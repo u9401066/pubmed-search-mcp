@@ -20,6 +20,7 @@ Maintenance:
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass
 
 import yaml
@@ -33,31 +34,29 @@ FULL_SET_MIN_REQUESTED = 20
 FULL_SET_PAGE_SIZE = 100
 
 
+def full_set_call(query: str, *, min_year: int | None = None, max_year: int | None = None) -> str:
+    """The one unified_search call that retrieves and pages every PubMed record of ``query``."""
+    year_filter = ""
+    if min_year is not None or max_year is not None:
+        year_filter = f', filters="year:{min_year or ""}-{max_year or ""}"'
+    return (
+        f'unified_search(query={json.dumps(query, ensure_ascii=False)}, sources="pubmed"{year_filter}, options="all")'
+    )
+
+
 @dataclass(frozen=True)
 class FullSetHandoff:
-    """The saved pipeline that retrieves every PubMed record of one search."""
+    """The way to every PubMed record of one search, when the response holds a sample."""
 
     total: int
     returned: int
     pipeline_name: str
     config: str
+    call: str
 
-    def calls(self, *, config_ref: str | None = None) -> list[str]:
-        """The three calls that persist the complete set and read its first page.
-
-        ``config_ref`` names where the config is shown instead of repeating it
-        inline (a JSON field, a code block), so it appears once per response.
-        """
-        if config_ref is None:
-            escaped = self.config.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
-            config = f'"{escaped}"'
-        else:
-            config = config_ref
-        return [
-            f'save_pipeline(name="{self.pipeline_name}", config={config})',
-            f'unified_search(pipeline="saved:{self.pipeline_name}")',
-            f'get_pipeline_history(name="{self.pipeline_name}", view="records", offset=0, limit={FULL_SET_PAGE_SIZE})',
-        ]
+    def calls(self) -> list[str]:
+        """One call: it saves and runs the exhaustive pipeline and returns the first page."""
+        return [self.call]
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -66,11 +65,12 @@ class FullSetHandoff:
             "total": self.total,
             "returned": self.returned,
             "full_set": {
+                "calls": self.calls(),
                 "pipeline_name": self.pipeline_name,
-                "config": self.config,
-                "calls": self.calls(config_ref="full_set.config"),
-                "page_size": FULL_SET_PAGE_SIZE,
-                "paging": "repeat get_pipeline_history with offset=next_offset until next_offset is null",
+                "returns": (
+                    f"every record in pages of {FULL_SET_PAGE_SIZE} one-line records, the call for the next "
+                    "page, and the screening queue"
+                ),
             },
         }
 
@@ -96,7 +96,13 @@ def full_set_handoff(
     if requested_limit < FULL_SET_MIN_REQUESTED and not systematic_requested:
         return None
     name, config = exhaustive_pipeline(query, min_year=min_year, max_year=max_year)
-    return FullSetHandoff(total=total, returned=returned, pipeline_name=name, config=config)
+    return FullSetHandoff(
+        total=total,
+        returned=returned,
+        pipeline_name=name,
+        config=config,
+        call=full_set_call(query, min_year=min_year, max_year=max_year),
+    )
 
 
 def exhaustive_pipeline(query: str, *, min_year: int | None = None, max_year: int | None = None) -> tuple[str, str]:
@@ -120,13 +126,10 @@ def exhaustive_pipeline(query: str, *, min_year: int | None = None, max_year: in
 
 
 def exhaustive_pipeline_hint(query: str, *, min_year: int | None = None, max_year: int | None = None) -> str:
-    """One sentence with the exact calls, for errors that refuse a PubMed systematic search."""
-    name, config = exhaustive_pipeline(query, min_year=min_year, max_year=max_year)
-    escaped = config.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    """One sentence with the exact call, for errors that refuse a PubMed systematic search."""
     return (
-        "PubMed's complete result set comes from a saved pipeline with retrieval: exhaustive: "
-        f'save_pipeline(name="{name}", config="{escaped}"), then unified_search(pipeline="saved:{name}") and '
-        f'get_pipeline_history(name="{name}", view="records", offset=0, limit={FULL_SET_PAGE_SIZE}).'
+        "PubMed's complete result set comes from one call that saves and pages an exhaustive pipeline: "
+        f"{full_set_call(query, min_year=min_year, max_year=max_year)}."
     )
 
 
@@ -136,5 +139,6 @@ __all__ = [
     "FullSetHandoff",
     "exhaustive_pipeline",
     "exhaustive_pipeline_hint",
+    "full_set_call",
     "full_set_handoff",
 ]

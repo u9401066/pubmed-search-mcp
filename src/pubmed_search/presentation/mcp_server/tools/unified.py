@@ -154,9 +154,10 @@ def register_unified_search_tools(
             unified_search("melanoma AND immunotherapy",
                           sources="openalex,semantic_scholar",
                           options="systematic")
-        Every PubMed record of a query: follow the `completeness` calls
-        (save_pipeline with retrieval: exhaustive), shown when limit >= 20
-        and PubMed matched more records than were returned.
+        Every PubMed record of a query (not a ranked sample):
+            unified_search("<query>", sources="pubmed", options="all")
+        Pages of 100 one-line records plus a screening queue. A ranked
+        response whose PubMed set is larger names this call in `completeness`.
 
         Full control:
             unified_search("propofol vs remimazolam",
@@ -258,6 +259,14 @@ def register_unified_search_tools(
                                         default; use it to see which records other
                                         indexes add, not for better ranking. Not
                                         with native_semantic, systematic or pipeline.
+                       all            → every PubMed record of the query, not a ranked
+                                        sample: retrieves the complete set (up to
+                                        10,000), saves it as a pipeline and returns
+                                        the first 100 one-line records plus the
+                                        call for the next page and the screening
+                                        queue. PubMed only; not with hybrid,
+                                        native_semantic, systematic, full_records,
+                                        compact or pipeline.
                        breadth_quota  → with hybrid: keep about a quarter of slots
                                         for records PubMed did not return (lowers
                                         recall of PubMed-indexed trials)

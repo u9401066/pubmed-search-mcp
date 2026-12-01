@@ -158,6 +158,9 @@ class UnifiedSearchRequest:
     record_detail: RecordDetail = "summary"
     # options="hybrid": fuse PubMed, full-text and semantic channels by provider rank.
     hybrid: bool = False
+    # options="all": PubMed's complete result set for the query, persisted as an
+    # exhaustive pipeline run and returned as pages of one-line records.
+    all_records: bool = False
     # Hybrid only, opt-in: keep a share of slots for records PubMed did not
     # return. Off by default: the live pilot benchmark lost recall with it on.
     breadth_quota: bool = False
@@ -245,6 +248,28 @@ def normalize_unified_search_request(
         msg = "options 'compact' and 'full_records' are mutually exclusive"
         raise ValueError(msg)
     record_detail: RecordDetail = "compact" if compact_output else "full" if full_records else "summary"
+    all_records = parsed_options.get("all_records", False)
+    if all_records:
+        conflicting = [
+            name
+            for name, present in (
+                ("hybrid", hybrid),
+                ("native_semantic", native_semantic),
+                ("systematic", systematic_search),
+                ("full_records", full_records),
+                ("compact", compact_output),
+            )
+            if present
+        ]
+        if conflicting:
+            msg = f"option 'all' cannot be combined with {', '.join(conflicting)}"
+            raise ValueError(msg)
+        if pipeline:
+            msg = "option 'all' is not supported with pipeline"
+            raise ValueError(msg)
+        if sources is not None and sources.strip() != "pubmed":
+            msg = "option 'all' lists PubMed's complete result set: use sources='pubmed' or omit sources"
+            raise ValueError(msg)
 
     # Explicit provider-native retrieval is already a complete retrieval plan;
     # do not silently multiply it through semantic-expansion strategies.
@@ -290,6 +315,7 @@ def normalize_unified_search_request(
         auto_relax=False if systematic_search else parsed_options.get("auto_relax", True),
         deep_search=False if explicit_provider_mode else parsed_options.get("deep_search", True),
         hybrid=hybrid,
+        all_records=all_records,
         breadth_quota=parsed_options.get("breadth_quota", False),
         fulltext=fulltext,
         exclude_seen=parsed_options.get("exclude_seen", False),

@@ -252,10 +252,10 @@ def _build_next_actions(
     full_set_calls = handoff.get("full_set", {}).get("calls")
     if full_set_calls:
         add_action(
-            "save_pipeline",
+            "unified_search",
             (
-                f"PubMed matched {handoff['total']} records and only {handoff['returned']} are here. To screen "
-                'every record, save this pipeline, run it, then page with get_pipeline_history(view="records").'
+                f"PubMed matched {handoff['total']} records and only {handoff['returned']} are here. This call "
+                "retrieves every record and returns them in pages with a screening queue."
             ),
             str(full_set_calls[0]),
         )
@@ -467,17 +467,12 @@ def _build_unified_section_provenance(
 
 def _format_full_set_notice(full_set: Mapping[str, Any]) -> str:
     """Leading Markdown block: the shown records are not the complete PubMed set."""
-    details = full_set.get("full_set", {})
-    calls = [
-        str(call).replace("config=full_set.config", "config=<the YAML below>") for call in details.get("calls") or []
-    ]
+    calls = list(full_set.get("full_set", {}).get("calls") or [])
     lines = [
         f"> **Not the complete set.** PubMed matched {full_set['total']} records; {full_set['returned']} are shown. "
-        "To screen every record, persist the complete set once and page through it:",
+        "For every record, in pages with a screening queue:",
     ]
-    lines += [f"> {index}. `{call}`" for index, call in enumerate(calls, start=1)]
-    lines.append("> Repeat step 3 with `offset=next_offset` until `next_offset` is null.")
-    lines += ["", "```yaml", str(details.get("config") or ""), "```"]
+    lines += [f"> `{call}`" for call in calls]
     return "\n".join(lines) + "\n"
 
 
