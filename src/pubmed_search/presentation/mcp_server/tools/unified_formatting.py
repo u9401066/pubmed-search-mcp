@@ -248,12 +248,13 @@ def _build_next_actions(
             retry_command,
         )
 
-    full_set_calls = (full_set or {}).get("full_set", {}).get("calls") if full_set else None
+    handoff: Mapping[str, Any] = full_set or {}
+    full_set_calls = handoff.get("full_set", {}).get("calls")
     if full_set_calls:
         add_action(
             "save_pipeline",
             (
-                f"PubMed matched {full_set['total']} records and only {full_set['returned']} are here. To screen "
+                f"PubMed matched {handoff['total']} records and only {handoff['returned']} are here. To screen "
                 'every record, save this pipeline, run it, then page with get_pipeline_history(view="records").'
             ),
             str(full_set_calls[0]),
