@@ -123,6 +123,9 @@ def compile_semantic_scholar_bulk_query(query: str) -> str:
     return " ".join("".join(segments).split())
 
 
+_ANONYMOUS_MAX_RETRIES = 1
+
+
 class SemanticScholarClient(BaseAPIClient):
     """
     Semantic Scholar API client.
@@ -143,6 +146,11 @@ class SemanticScholarClient(BaseAPIClient):
             timeout: Request timeout in seconds
         """
         self._api_key = api_key
+        # The anonymous pool is shared by all keyless callers and is often
+        # exhausted; a long 429 retry chain there mostly delays the whole
+        # search response.  A keyed quota is our own, so it keeps the default.
+        if not api_key:
+            self._MAX_RETRIES = _ANONYMOUS_MAX_RETRIES
         super().__init__(
             timeout=timeout,
             # New API keys start at one request per second across endpoints.

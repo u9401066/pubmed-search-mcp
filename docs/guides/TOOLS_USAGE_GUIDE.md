@@ -147,6 +147,19 @@ Each feature family has a workflow diagram so users and developers can see where
 
 Use this path for `unified_search`, `validate_pico_plan`, `generate_search_queries`, `analyze_search_query`, and ICD-aware search preparation. The important boundary is that the agent performs semantic PICO extraction, while `validate_pico_plan` validates the structured handoff and returns a backend `template: pico` pipeline.
 
+#### Where MeSH answers come from
+
+MeSH mapping accepts a phrase only when it equals a record's preferred or entry term. Since v0.13.0
+the server answers these lookups from a local copy of NLM's MeSH by default (`PUBMED_MESH_RESOLVER=hybrid`),
+in about 1 ms and without sending the topic anywhere; it uses NCBI E-utilities while the local copy is
+missing or stale. `generate_search_queries` reports which one answered in `coverage.mesh_vocabulary`
+(`mode`, `source`, `production_year`) and adds each term's MeSH Unique ID as `mesh_ui` (for example
+`D003693`; `mesh_id` keeps the identifier of the answering source). `unified_search` JSON adds
+`source_metadata.pubmed.mesh_concept_agreement`: the concepts semantic enhancement mapped, how many
+PubMed's own automatic term mapping (ATM) mapped to the same heading, and the ones it mapped
+differently or not at all. ATM is broader than exact matching, so a difference is a prompt to look,
+not an error. [Modes and updates](INTEGRATIONS.md#local-mesh-vocabulary)
+
 #### MeSH headings PubMed cannot resolve
 
 PubMed reports clauses it could not resolve in ESearch's WarningList and ErrorList, for example
@@ -227,6 +240,7 @@ policy with `options` instead of looking for provider-specific search tools:
 | Default | `unified_search(query="sepsis biomarkers")` | Relevance/keyword routing across the normal capable source plan. |
 | Native semantic | `unified_search(query="mechanisms of resistance", sources="openalex", options="native_semantic")` | OpenAlex title/abstract semantic retrieval; provider maximum 50. |
 | Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | Deterministic, bounded provider execution: OpenAlex cursor and Semantic Scholar bulk. PubMed is keyword-only and is rejected in this mode. |
+| Hybrid (experimental) | `unified_search(query='"Delirium"[Mesh] AND dexmedetomidine', options="hybrid")` | Your query runs on PubMed as written (default precision-first tiers); a tag-free translation runs on Europe PMC full text and OpenAlex (semantic, keyword fallback). Records are ordered by reciprocal-rank fusion and list `found_by`; the `hybrid` block shows each channel's query and failures. `breadth_quota` reserves slots for records PubMed did not return. In a six-topic live pilot it did not improve recall over the default and the quota lowered it ([pilot](../reports/hybrid_search_pilot_2026-11-26.md)); use it to explore, not as the default. |
 
 For iterative searching, `unified_search(query="sepsis biomarkers", options="exclude_seen")`
 filters PMID or normalized DOI identities returned by earlier completed/partial
@@ -332,6 +346,17 @@ literature-source counts. Markdown renders up to three rows; JSON/TOON keeps
 the structured rows. Response and artifact both carry the same versioned
 `clinical-trials-adjunct/v1` retrieval/format coverage and sanitized failures.
 
+#### Retractions, expressions of concern and errata
+
+Every article carries an `integrity` block built without extra requests from
+PubMed `CommentsCorrections` links and publication types, OpenAlex `is_retracted`
+and Crossref `updated-by` notices: `status` is `retracted`,
+`partially_retracted`, `expression_of_concern`, `corrected`, `updated` or
+`none_found`, with a `caution` sentence, the notice PMID or DOI and the sources
+checked. Markdown shows an **Integrity** line only for flagged records; summary
+and compact JSON rows include `integrity` only when a notice exists.
+`none_found` means no provider recorded a notice, not that the work is valid.
+
 ### Article Discovery And Citation Mapping
 
 ![Article discovery and citation workflow](../images/discovery-citation-workflow.svg)
@@ -376,6 +401,10 @@ conflicts with the record or several versions match equally.
 Confirm `matched_article` before applying them. An `unresolved` row lists
 `attempted_strategies`; it means PubMed returned no acceptable record, not that
 the reference is fabricated.
+
+Each verified row also carries `integrity`, and the response lists
+`integrity_alerts` first when a cited work was retracted or received an
+expression of concern; report those to the user before anything else.
 
 ### Full Text, Figures, And Image Evidence
 

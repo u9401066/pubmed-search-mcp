@@ -15,11 +15,15 @@ line. Parsing of the Biopython payload lives in the NCBI infrastructure layer.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
+
+
+_VOCABULARY_TARGET = re.compile(r'"([^"]+)"\[(?:MeSH Terms|Supplementary Concept)(?::noexp)?\]', re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +46,19 @@ class PubMedQueryDiagnostics:
     phrases_not_found: tuple[str, ...] = ()
     fields_not_found: tuple[str, ...] = ()
     provider_error: str | None = None
+
+    def vocabulary_mappings(self) -> tuple[tuple[str, tuple[str, ...]], ...]:
+        """``(phrase, vocabulary names)`` for each ATM step that reached MeSH.
+
+        Only ``"Name"[MeSH Terms]`` and ``"Name"[Supplementary Concept]``
+        targets count; text-word expansions do not.
+        """
+        mappings: list[tuple[str, tuple[str, ...]]] = []
+        for entry in self.translation_set:
+            names = tuple(dict.fromkeys(_VOCABULARY_TARGET.findall(entry.target)))
+            if entry.source.strip() and names:
+                mappings.append((entry.source.strip(), names))
+        return tuple(mappings)
 
     @property
     def has_issues(self) -> bool:

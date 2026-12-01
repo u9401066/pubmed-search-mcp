@@ -160,6 +160,7 @@ async def persist_unified_search_artifact(
             exclude_seen_message=getattr(execution, "exclude_seen_message", None),
             broadening=getattr(execution, "broadening", None),
             mesh_correction=getattr(execution, "mesh_correction", None),
+            hybrid=getattr(execution, "hybrid", None),
         )
     except Exception as exc:
         logger.warning("Failed to prepare unified_search artifact payload (%s)", type(exc).__name__)
@@ -474,7 +475,7 @@ async def run_unified_search(
             )
             if artifact_persistence_enabled() and artifact is None:
                 journal.warnings.append("Search artifact persistence failed")
-            completed_run = await journal.complete(execution, artifact=artifact)
+            completed_run = await journal.complete(execution, artifact=artifact, plan=plan)
             await notify_session_resources_updated(ctx)
             search_run_handoff = compact_search_run_handoff(completed_run)
             return _format_as_json(
@@ -505,6 +506,7 @@ async def run_unified_search(
                 prefetched_trials=execution.prefetched_trials,
                 broadening=execution.broadening,
                 mesh_correction=execution.mesh_correction,
+                hybrid=getattr(execution, "hybrid", None),
                 record_detail=request.record_detail,
                 retry_arguments={
                     "query": query,
@@ -544,6 +546,7 @@ async def run_unified_search(
             exclude_seen_message=execution.exclude_seen_message,
             broadening=execution.broadening,
             mesh_correction=execution.mesh_correction,
+            hybrid=getattr(execution, "hybrid", None),
         )
         # Markdown rendering can add a typed adjunct-format failure. Refresh
         # the provisional terminal state before embedding it in the artifact.
@@ -560,7 +563,7 @@ async def run_unified_search(
         )
         if artifact_persistence_enabled() and artifact is None:
             journal.warnings.append("Search artifact persistence failed")
-        completed_run = await journal.complete(execution, artifact=artifact)
+        completed_run = await journal.complete(execution, artifact=artifact, plan=plan)
         await notify_session_resources_updated(ctx)
         return markdown_response + artifact_markdown_note(artifact) + search_run_markdown_note(completed_run)
 

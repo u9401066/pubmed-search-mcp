@@ -41,8 +41,12 @@ def atomic_write_text(path: str | Path, content: str, *, encoding: str = "utf-8"
         raise
 
 
-def atomic_write_json(path: str | Path, payload: Any, *, indent: int = 2) -> None:
-    """Serialize *payload* as UTF-8 JSON and atomically replace *path*."""
+def atomic_write_json(path: str | Path, payload: Any, *, indent: int | None = 2) -> None:
+    """Serialize *payload* as UTF-8 JSON and atomically replace *path*.
+
+    ``indent=None`` writes compact JSON with the C encoder; large, frequently
+    rewritten state files should use it.
+    """
     atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=indent))
 
 

@@ -78,6 +78,22 @@ def _lookup_clauses(phrase: str) -> tuple[str, ...]:
     return tuple(clauses)
 
 
+def _mesh_ui_from_entrez_uid(uid: str, record_type: RecordType) -> str | None:
+    """MeSH Unique ID for the E-utilities UIDs that encode it, else ``None``.
+
+    ``68`` + six digits is descriptor ``D`` + six digits and ``67`` + six
+    digits is supplementary concept ``C`` + six digits. Records created with
+    nine-digit MeSH UIs (``D000071257``) have unrelated E-utilities UIDs.
+    """
+    if len(uid) != 8:
+        return None
+    if uid.startswith("68") and record_type != "supplementary_concept":
+        return f"D{uid[2:]}"
+    if uid.startswith("67") and record_type == "supplementary_concept":
+        return f"C{uid[2:]}"
+    return None
+
+
 def _mesh_record_from_summary(summary: Any) -> MeshRecord | None:
     """Reduce one db=mesh ESummary document to a matchable record.
 
@@ -109,6 +125,7 @@ def _mesh_record_from_summary(summary: Any) -> MeshRecord | None:
         tree_numbers=tuple(tree for tree in trees if not tree.startswith("@")),
         record_type=record_type,
         allowed_qualifiers=tuple(dict.fromkeys(qualifiers)) if record_type == "descriptor" else (),
+        mesh_ui=_mesh_ui_from_entrez_uid(uid, record_type),
     )
 
 
@@ -167,6 +184,22 @@ class SearchStrategyGenerator:
         self._mesh_cache: TTLCache[frozenset[str], tuple[MeshRecord, ...]] = TTLCache(
             maxsize=MESH_CACHE_SIZE, ttl=MESH_CACHE_TTL
         )
+        # MeSH answers come from here unless a router (local/hybrid) is attached.
+        self._mesh_vocabulary: Any = None
+
+    def use_mesh_vocabulary(self, vocabulary: Any) -> None:
+        """Answer MeSH lookups through ``vocabulary`` (a local/hybrid router whose
+        network fallback is this generator's own ``lookup_mesh_records``)."""
+        self._mesh_vocabulary = vocabulary
+
+    @property
+    def mesh_vocabulary(self) -> Any:
+        """The vocabulary MeSH consumers should use: the attached router or this NCBI adapter."""
+        return self._mesh_vocabulary if self._mesh_vocabulary is not None else self
+
+    def mesh_vocabulary_provenance(self) -> dict[str, Any]:
+        describe = getattr(self._mesh_vocabulary, "describe", None)
+        return describe() if callable(describe) else {"mode": "network", "source": "ncbi", "reason": "mode=network"}
 
     async def _execute_entrez(self, operation, *, service_name: str, timeout: float = 45.0):
         return await execute_entrez_operation(
@@ -336,13 +369,14 @@ class SearchStrategyGenerator:
             Dict with mesh_id, preferred_term, synonyms, tree_numbers, record_type,
             search_field, matched_on and matched_term; None when no record matches.
         """
-        records = await self.lookup_mesh_records([term])
+        records = await self.mesh_vocabulary.lookup_mesh_records([term])
         match = resolve_matches(matches_for(term, records.get(term_key(term), ())))
         if match is None:
             return None
         record = match.record
         return {
             "mesh_id": record.uid,
+            "mesh_ui": record.mesh_ui,
             "preferred_term": record.preferred,
             "synonyms": record.text_synonyms(10),
             "tree_numbers": list(record.tree_numbers),
@@ -381,6 +415,7 @@ class SearchStrategyGenerator:
             "unmapped_phrases": [],
             "warnings": [],
             "mesh_coverage": mesh_coverage,
+            "mesh_vocabulary": self.mesh_vocabulary_provenance(),
             "atm_coverage": {
                 "status": "completed" if proposals is not None else "failed",
                 "attempted": 1,
@@ -394,10 +429,16 @@ class SearchStrategyGenerator:
                 "split long topics into concepts."
             )
         try:
-            records_by_key = await self.lookup_mesh_records(lookups) if lookups else {}
-        except NCBIInfrastructureError:
+            records_by_key = await self.mesh_vocabulary.lookup_mesh_records(lookups) if lookups else {}
+        except NCBIInfrastructureError as exc:
             mesh_coverage.update(status="failed", completed=0, failed=1)
-            outcome["warnings"].append("NCBI MeSH analysis was unavailable for one or more terms.")
+            if exc.operation == "local_mesh_lookup":
+                outcome["warnings"].append(
+                    "The local MeSH vocabulary is unavailable (PUBMED_MESH_RESOLVER=local); "
+                    "run `pubmed-search-mcp-mesh update` or use the hybrid resolver."
+                )
+            else:
+                outcome["warnings"].append("NCBI MeSH analysis was unavailable for one or more terms.")
             outcome["unmapped_phrases"] = list(select_mappings(phrases, {}).unmapped)
             return outcome
 
@@ -413,6 +454,7 @@ class SearchStrategyGenerator:
                 "preferred": record.preferred,
                 "synonyms": record.text_synonyms(5),
                 "mesh_id": record.uid,
+                "mesh_ui": record.mesh_ui,
                 "record_type": record.record_type,
                 "search_field": record.search_field,
                 "tree_numbers": list(record.tree_numbers),
@@ -693,6 +735,7 @@ class SearchStrategyGenerator:
             result["unmapped_phrases"] = mapping["unmapped_phrases"]
             result["coverage"]["mesh"] = mapping["mesh_coverage"]
             result["coverage"]["pubmed_atm"] = mapping["atm_coverage"]
+            result["coverage"]["mesh_vocabulary"] = mapping["mesh_vocabulary"]
             result["warnings"].extend(mapping["warnings"])
 
         # Extract keywords for Agent to use

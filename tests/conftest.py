@@ -20,6 +20,12 @@ from scripts.check_repo import GIT_REPOSITORY_ENV
 from pubmed_search.application.search.source_models import SourceSearchPage
 from tests.fixtures.release_support import ReleaseInstallation, install_release
 
+# A developer's installed local MeSH vocabulary must not change offline test
+# results, and no test may start a background NLM download. Tests that need a
+# local vocabulary build one from tests/fixtures/mesh and set these explicitly.
+os.environ.setdefault("PUBMED_MESH_DIR", tempfile.mkdtemp(prefix="pubmed-test-mesh-"))
+os.environ.setdefault("PUBMED_MESH_AUTO_UPDATE", "false")
+
 _TRUE_ENV_VALUES = frozenset({"1", "true", "yes"})
 _LIVE_TEST_OPT_IN = "PUBMED_RUN_LIVE_TESTS"
 _LIVE_TEST_OPT_OUT = "SKIP_INTEGRATION"

@@ -242,6 +242,17 @@ def test_compose_profiles_and_nginx_keep_runtime_boundaries_explicit() -> None:
     service_probe = " ".join(service["healthcheck"]["test"])
     assert "Host: $$health_host" in service_probe
     assert "PUBMED_ALLOWED_HOSTS%%,*" in service_probe
+    # The service compose file lists its environment explicitly (no env_file):
+    # every setting the example documents must be forwarded or it never
+    # reaches the container.
+    service_text = (REPO_ROOT / "docker-compose.service.yml").read_text(encoding="utf-8")
+    example_keys = [
+        line.split("=", 1)[0]
+        for line in (REPO_ROOT / ".env.service.example").read_text(encoding="utf-8").splitlines()
+        if line and not line.startswith("#") and "=" in line
+    ]
+    assert "PUBMED_MESH_RESOLVER" in example_keys
+    assert [key for key in example_keys if key not in service["environment"] and f"${{{key}" not in service_text] == []
     assert https_compose["services"]["nginx"]["image"].startswith("nginx:1.31.3-alpine@sha256:")
     assert "python:3.11.15-slim-trixie@sha256:" in dockerfile
     assert "ghcr.io/astral-sh/uv:0.11.24" in dockerfile

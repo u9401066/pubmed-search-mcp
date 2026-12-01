@@ -1,0 +1,1578 @@
+{
+  "schema_version": 1,
+  "corpus": "docs/reports/mesh-vocabulary-2026/corpus.json",
+  "local_vocabulary": {
+    "production_year": 2026,
+    "built_at": "2026-12-01T08:15:17Z"
+  },
+  "topics": 110,
+  "parity_topics": 108,
+  "topics_with_record_differences": 3,
+  "local_mappings": 350,
+  "atm": {
+    "agrees": 306,
+    "differs": 9,
+    "not_mapped": 35,
+    "agreement_rate": 0.874
+  },
+  "latency_ms": {
+    "local_median": 1.19,
+    "local_p95": 2.29,
+    "ncbi_median": 635.4,
+    "ncbi_p95": 964.8
+  },
+  "rows": [
+    {
+      "id": "pmid:43102091",
+      "topic": "Hyperimmune immunoglobulin for people with COVID-19",
+      "local_mappings": {
+        "immunoglobulin": "Immunoglobulins",
+        "covid19": "COVID-19"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43096135",
+      "topic": "Hyaluronic acid and other adherence compounds in embryo transfer media for assisted reproductive technologies",
+      "local_mappings": {
+        "hyaluronicacid": "Hyaluronic Acid",
+        "embryotransfer": "Embryo Transfer",
+        "assistedreproductivetechnology": "Reproductive Techniques, Assisted"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43083450",
+      "topic": "The role of high-dose chemotherapy with autologous stem cell transplantation in adults with mature T-cell lymphomas",
+      "local_mappings": {
+        "role": "Role",
+        "chemotherapy": "Drug Therapy",
+        "stemcelltransplantation": "Stem Cell Transplantation",
+        "adult": "Adult",
+        "tcelllymphoma": "Lymphoma, T-Cell"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43081835",
+      "topic": "Mifepristone versus other interventions for the prevention of pregnancy in reproductive-age women using emergency contraception",
+      "local_mappings": {
+        "mifepristone": "Mifepristone",
+        "pregnancy": "Pregnancy",
+        "women": "Women",
+        "emergencycontraception": "Contraception, Postcoital"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43081808",
+      "topic": "Advance care planning for children with life-limiting and life-threatening conditions",
+      "local_mappings": {
+        "advancecareplanning": "Advance Care Planning",
+        "children": "Child"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43070415",
+      "topic": "Pathogen-reduced platelets for the prevention of bleeding",
+      "local_mappings": {
+        "platelet": "Blood Platelets",
+        "bleeding": "Hemorrhage"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43061917",
+      "topic": "Neoadjuvant chemotherapy and surgery versus chemoradiotherapy for locally advanced cervical cancer",
+      "local_mappings": {
+        "neoadjuvantchemotherapy": "Neoadjuvant Therapy",
+        "surgery": "General Surgery",
+        "chemoradiotherapy": "Chemoradiotherapy",
+        "cervicalcancer": "Uterine Cervical Neoplasms"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43061896",
+      "topic": "TTR-stabilising medicines for the treatment of transthyretin amyloid cardiomyopathy",
+      "local_mappings": {
+        "medicine": "Medicine",
+        "treatment": "Therapeutics",
+        "transthyretin": "Prealbumin",
+        "amyloid": "Amyloid",
+        "cardiomyopathy": "Cardiomyopathies"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43055209",
+      "topic": "Interventions for managing immature permanent teeth with necrotic pulps",
+      "local_mappings": {
+        "teeth": "Tooth"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43055202",
+      "topic": "World Health Organization non-laboratory-based 10-year cardiovascular disease risk prediction model in adults without established disease",
+      "local_mappings": {
+        "worldhealthorganization": "World Health Organization",
+        "cardiovasculardisease": "Cardiovascular Diseases",
+        "risk": "Risk",
+        "adult": "Adult",
+        "disease": "Disease"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43051256",
+      "topic": "Curcuma longa (turmeric) or its active ingredients for osteoarthritis",
+      "local_mappings": {
+        "curcumalonga": "Curcuma",
+        "turmeric": "Curcuma",
+        "osteoarthritis": "Osteoarthritis"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43049177",
+      "topic": "Inositol for infertile women with polycystic ovary syndrome",
+      "local_mappings": {
+        "inositol": "Inositol",
+        "women": "Women",
+        "polycysticovarysyndrome": "Polycystic Ovary Syndrome"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43042775",
+      "topic": "Pulmonary rehabilitation following exacerbations of chronic obstructive pulmonary disease",
+      "local_mappings": {
+        "rehabilitation": "Rehabilitation",
+        "chronicobstructivepulmonarydisease": "Pulmonary Disease, Chronic Obstructive"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43042756",
+      "topic": "Prophylactic granulopoiesis-stimulating factors for people with solid tumors undergoing cancer treatment",
+      "local_mappings": {
+        "tumor": "Neoplasms",
+        "cancer": "Neoplasms",
+        "treatment": "Therapeutics"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43042747",
+      "topic": "Interventions for women with endometrioma prior to assisted reproductive technology",
+      "local_mappings": {
+        "women": "Women",
+        "endometrioma": "Endometriosis",
+        "assistedreproductivetechnology": "Reproductive Techniques, Assisted"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43039028",
+      "topic": "Daily iron supplementation for prevention or treatment of iron-deficiency anaemia in infants, children, and adolescents",
+      "local_mappings": {
+        "iron": "Iron",
+        "treatment": "Therapeutics",
+        "irondeficiency": "Iron Deficiencies",
+        "infant": "Infant",
+        "children": "Child",
+        "adolescent": "Adolescent"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43039027",
+      "topic": "Kangaroo mother care to reduce morbidity and mortality in low birthweight infants",
+      "local_mappings": {
+        "kangaroomothercare": "Kangaroo-Mother Care Method",
+        "morbidity": "Morbidity",
+        "mortality": "Mortality",
+        "birthweight": "Birth Weight",
+        "infant": "Infant"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43037155",
+      "topic": "Low-dose oral misoprostol for induction of labour",
+      "local_mappings": {
+        "misoprostol": "Misoprostol"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43012372",
+      "topic": "Regimens of vitamin D supplementation for women during pregnancy",
+      "local_mappings": {
+        "vitamind": "Vitamin D",
+        "women": "Women",
+        "pregnancy": "Pregnancy"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:43012369",
+      "topic": "Poly (ADP-ribose) polymerase inhibitors (PARPi) for treating advanced epithelial ovarian cancer",
+      "local_mappings": {
+        "adpribose": "Adenosine Diphosphate Ribose",
+        "epithelialovariancancer": "Carcinoma, Ovarian Epithelial"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42992515",
+      "topic": "Chest physiotherapy for pneumonia in children",
+      "local_mappings": {
+        "chest": "Thorax",
+        "pneumonia": "Pneumonia",
+        "children": "Child"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42954433",
+      "topic": "Levodopa or dopamine agonists for enhancing motor function after stroke",
+      "local_mappings": {
+        "levodopa": "Levodopa",
+        "dopamineagonist": "Dopamine Agonists",
+        "stroke": "Stroke"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42954428",
+      "topic": "Maternity versus non-maternity healthcare settings for the diagnosis of gestational diabetes or diabetes in pregnancy",
+      "local_mappings": {
+        "healthcare": "Delivery of Health Care",
+        "diagnosis": "Diagnosis",
+        "gestationaldiabete": "Diabetes, Gestational",
+        "pregnancy": "Pregnancy"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42946017",
+      "topic": "Ergonomic interventions for treating work-related complaints of the arm, neck or shoulder in adults",
+      "local_mappings": {
+        "ergonomic": "Ergonomics",
+        "arm": "Arm",
+        "neck": "Neck",
+        "shoulder": "Shoulder",
+        "adult": "Adult"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42937256",
+      "topic": "Associating liver partition and portal vein ligation for staged hepatectomy procedure versus conventional two-stage hepatectomy for colorectal liver metastasis",
+      "local_mappings": {
+        "liver": "Liver",
+        "portalvein": "Portal Vein",
+        "ligation": "Ligation",
+        "hepatectomy": "Hepatectomy",
+        "procedure": "Methods",
+        "metastasis": "Neoplasm Metastasis"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42937251",
+      "topic": "Air versus supplemental oxygen for resuscitation of term or late preterm infants at birth",
+      "local_mappings": {
+        "air": "Air",
+        "oxygen": "Oxygen",
+        "resuscitation": "Resuscitation",
+        "preterminfant": "Infant, Premature",
+        "birth": "Parturition"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42929381",
+      "topic": "Music-based interventions for people with kidney failure undergoing haemodialysis",
+      "local_mappings": {
+        "kidneyfailure": "Renal Insufficiency"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42905121",
+      "topic": "The role of allogeneic hematopoietic stem cell transplantation in adults with mature T-cell lymphomas",
+      "local_mappings": {
+        "role": "Role",
+        "hematopoieticstemcelltransplantation": "Hematopoietic Stem Cell Transplantation",
+        "adult": "Adult",
+        "tcelllymphoma": "Lymphoma, T-Cell"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42863850",
+      "topic": "Medical cannabis for the treatment of insomnia",
+      "local_mappings": {
+        "medicalcannabis": "Medical Marijuana",
+        "treatment": "Therapeutics",
+        "insomnia": "Sleep Initiation and Maintenance Disorders"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42861686",
+      "topic": "Education and training interventions for healthcare workers to prevent sexual harassment",
+      "local_mappings": {
+        "education": "Education",
+        "healthcareworker": "Health Personnel",
+        "sexualharassment": "Sexual Harassment"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42861678",
+      "topic": "Home visits following hospital discharge for families with preterm and low-birthweight infants",
+      "local_mappings": {
+        "homevisit": "House Calls",
+        "hospital": "Hospitals",
+        "family": "Family",
+        "infant": "Infant"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42852683",
+      "topic": "Near point-of-care nucleic acid amplification tests (NPOC-NAATs) using respiratory specimens for detection of pulmonary tuberculosis",
+      "local_mappings": {
+        "pointofcare": "Point-of-Care Systems",
+        "nucleicacidamplificationtest": "Nucleic Acid Amplification Techniques",
+        "pulmonarytuberculosis": "Tuberculosis, Pulmonary"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42849912",
+      "topic": "Pharmaceutical industry information and promotional strategies aimed at prescribers",
+      "local_mappings": {
+        "pharmaceuticalindustry": "Drug Industry"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42841340",
+      "topic": "Daily sedation interruption versus no daily sedation interruption for critically ill adults and children requiring invasive mechanical ventilation",
+      "local_mappings": {
+        "criticallyill": "Critical Illness",
+        "adult": "Adult",
+        "children": "Child",
+        "mechanicalventilation": "Respiration, Artificial"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42813499",
+      "topic": "Interventions for treatment of herpes labialis (cold sores on the lips)",
+      "local_mappings": {
+        "treatment": "Therapeutics",
+        "herpelabialis": "Herpes Labialis",
+        "coldsore": "Herpes Labialis",
+        "lips": "Lip"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42808289",
+      "topic": "Oral appliances for obstructive sleep apnoea in adults",
+      "local_mappings": {
+        "sleep": "Sleep",
+        "adult": "Adult"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42788405",
+      "topic": "Blood pressure targets for hypertension in people with diabetes mellitus",
+      "local_mappings": {
+        "bloodpressure": "Blood Pressure",
+        "hypertension": "Hypertension",
+        "diabetemellitus": "Diabetes Mellitus"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42781846",
+      "topic": "Red blood cell transfusion to treat or prevent complications in sickle cell disease: an overview of Cochrane reviews",
+      "local_mappings": {
+        "redbloodcelltransfusion": "Erythrocyte Transfusion",
+        "sicklecelldisease": "Anemia, Sickle Cell",
+        "review": "Review"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {
+        "review": {
+          "local": "Review",
+          "atm": [
+            "review literature as topic"
+          ]
+        }
+      }
+    },
+    {
+      "id": "pmid:42781843",
+      "topic": "Zuclopenthixol acetate for acute schizophrenia and similar major mental illnesses",
+      "local_mappings": {
+        "zuclopenthixolacetate": "clopenthixol acetate ester",
+        "schizophrenia": "Schizophrenia",
+        "mentalillnesse": "Mental Disorders"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42775611",
+      "topic": "Antifungal therapy for newborn infants with invasive fungal infection",
+      "local_mappings": {
+        "therapy": "Therapeutics",
+        "newborninfant": "Infant, Newborn",
+        "invasivefungalinfection": "Invasive Fungal Infections"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42770376",
+      "topic": "Transanal tube for the prevention of anastomotic leakage in rectal cancer surgery",
+      "local_mappings": {
+        "anastomoticleakage": "Anastomotic Leak",
+        "rectalcancer": "Rectal Neoplasms",
+        "surgery": "General Surgery"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42770374",
+      "topic": "Osmotic and stimulant laxatives for the management of childhood constipation",
+      "local_mappings": {
+        "laxative": "Laxatives",
+        "constipation": "Constipation"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42770372",
+      "topic": "Biliary anastomosis using T-tube versus no T-tube for liver transplantation in adults",
+      "local_mappings": {
+        "livertransplantation": "Liver Transplantation",
+        "adult": "Adult"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42765454",
+      "topic": "Semi-recumbent position for the prevention of ventilator-associated pneumonia in adults requiring mechanical ventilation",
+      "local_mappings": {
+        "ventilatorassociatedpneumonia": "Pneumonia, Ventilator-Associated",
+        "adult": "Adult",
+        "mechanicalventilation": "Respiration, Artificial"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42764179",
+      "topic": "Mifepristone versus other interventions for the prevention of pregnancy in reproductive-age women using emergency contraception",
+      "local_mappings": {
+        "mifepristone": "Mifepristone",
+        "pregnancy": "Pregnancy",
+        "women": "Women",
+        "emergencycontraception": "Contraception, Postcoital"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42764178",
+      "topic": "Multifactorial and multiple component interventions for preventing falls in older people living in the community",
+      "local_mappings": {
+        "fall": "Accidental Falls",
+        "community": "Residence Characteristics"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42754260",
+      "topic": "Exercise-based cardiac rehabilitation for coronary heart disease",
+      "local_mappings": {
+        "cardiacrehabilitation": "Cardiac Rehabilitation",
+        "coronaryheartdisease": "Coronary Disease"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42746927",
+      "topic": "Progesterone receptor modulators for endometriosis",
+      "local_mappings": {
+        "progesteronereceptor": "Receptors, Progesterone",
+        "endometriosis": "Endometriosis"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42746925",
+      "topic": "Pharmacological lipid-lowering therapies for primary and secondary prevention of cardiovascular disease in adults with dyslipidaemia: a systematic review and network meta-analysis",
+      "local_mappings": {
+        "therapy": "Therapeutics",
+        "secondaryprevention": "Secondary Prevention",
+        "cardiovasculardisease": "Cardiovascular Diseases",
+        "adult": "Adult",
+        "systematicreview": "Systematic Review",
+        "networkmetaanalysis": "Network Meta-Analysis"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {
+        "systematicreview": {
+          "local": "Systematic Review",
+          "atm": [
+            "systematic reviews as topic"
+          ]
+        },
+        "networkmetaanalysis": {
+          "local": "Network Meta-Analysis",
+          "atm": [
+            "network meta-analysis as topic"
+          ]
+        }
+      }
+    },
+    {
+      "id": "pmid:42746921",
+      "topic": "Vitamin D supplementation for prevention of vitamin D deficiency in preterm and low birth weight infants",
+      "local_mappings": {
+        "vitamind": "Vitamin D",
+        "vitaminddeficiency": "Vitamin D Deficiency",
+        "lowbirthweightinfant": "Infant, Low Birth Weight"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42746920",
+      "topic": "Physical activity programmes for promoting bone mineralisation and growth in preterm infants",
+      "local_mappings": {
+        "physicalactivity": "Exercise",
+        "bone": "Bone and Bones",
+        "growth": "Growth",
+        "preterminfant": "Infant, Premature"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42742038",
+      "topic": "Strategies to improve recruitment to randomised trials",
+      "local_mappings": {},
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42742033",
+      "topic": "Cardiorespiratory training for people with stroke",
+      "local_mappings": {
+        "stroke": "Stroke"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42741999",
+      "topic": "Pharmacological therapies for the prevention of fractures in men",
+      "local_mappings": {
+        "therapy": "Therapeutics",
+        "men": "Men"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42720098",
+      "topic": "Iodine supplementation for preventing iodine deficiency disorders in children and adolescents",
+      "local_mappings": {
+        "iodine": "Iodine",
+        "children": "Child",
+        "adolescent": "Adolescent"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42713886",
+      "topic": "Imaging‑based models for predicting cerebrovascular complications of carotid stenosis",
+      "local_mappings": {
+        "carotidstenosis": "Carotid Stenosis"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42713852",
+      "topic": "Thymosin-ɑ1 for people with chronic hepatitis B",
+      "local_mappings": {
+        "chronichepatitisb": "Hepatitis B, Chronic"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42713842",
+      "topic": "Holmium laser enucleation of the prostate for the treatment of lower urinary tract symptoms in men with benign prostatic hyperplasia",
+      "local_mappings": {
+        "holmiumlaser": "Lasers, Solid-State",
+        "prostate": "Prostate",
+        "treatment": "Therapeutics",
+        "lowerurinarytractsymptom": "Lower Urinary Tract Symptoms",
+        "men": "Men",
+        "benignprostatichyperplasia": "Prostatic Hyperplasia"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42695385",
+      "topic": "Long-term hormone therapy for perimenopausal and postmenopausal women",
+      "local_mappings": {
+        "hormone": "Hormones",
+        "therapy": "Therapeutics",
+        "women": "Women"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42695349",
+      "topic": "Neonatal complications in late-preterm and early-term infants: a systematic review of observational studies",
+      "local_mappings": {
+        "infant": "Infant",
+        "systematicreview": "Systematic Review",
+        "observationalstudy": "Observational Study"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {
+        "systematicreview": {
+          "local": "Systematic Review",
+          "atm": [
+            "systematic reviews as topic"
+          ]
+        },
+        "observationalstudy": {
+          "local": "Observational Study",
+          "atm": [
+            "observational studies as topic"
+          ]
+        }
+      }
+    },
+    {
+      "id": "pmid:42689525",
+      "topic": "Magnesium sulphate for women at risk of preterm birth for neuroprotection of the fetus",
+      "local_mappings": {
+        "magnesium": "Magnesium",
+        "women": "Women",
+        "risk": "Risk",
+        "pretermbirth": "Premature Birth",
+        "neuroprotection": "Neuroprotection",
+        "fetus": "Fetus"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42689503",
+      "topic": "Multisensory stimulation for promoting development and preventing morbidity in preterm infants",
+      "local_mappings": {
+        "morbidity": "Morbidity",
+        "preterminfant": "Infant, Premature"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42680183",
+      "topic": "Assistive technologies (lumbar supports and other devices) for treating chronic low back pain",
+      "local_mappings": {
+        "assistivetechnology": "Self-Help Devices",
+        "device": "Equipment and Supplies",
+        "lowbackpain": "Low Back Pain"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42677895",
+      "topic": "Factors that impact on healthcare workers' adherence with infection prevention and control (IPC) guidelines for COVID-19: a qualitative evidence synthesis",
+      "local_mappings": {
+        "healthcareworker": "Health Personnel",
+        "infection": "Infections",
+        "guideline": "Guideline",
+        "covid19": "COVID-19",
+        "evidencesynthesis": "Evidence Synthesis"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {
+        "guideline": {
+          "local": "Guideline",
+          "atm": [
+            "guidelines as topic"
+          ]
+        }
+      }
+    },
+    {
+      "id": "pmid:42677885",
+      "topic": "Interventions for replacing missing teeth: antibiotic prophylaxis for dental implant placement without bone augmentation procedures",
+      "local_mappings": {
+        "teeth": "Tooth",
+        "antibioticprophylaxis": "Antibiotic Prophylaxis",
+        "dentalimplant": "Dental Implants",
+        "bone": "Bone and Bones",
+        "procedure": "Methods"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42663176",
+      "topic": "Physical exercise training to increase cardiorespiratory fitness in people with spinal cord injury",
+      "local_mappings": {
+        "physicalexercise": "Exercise",
+        "cardiorespiratoryfitness": "Cardiorespiratory Fitness",
+        "spinalcordinjury": "Spinal Cord Injuries"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42658648",
+      "topic": "Interventions for the eradication of meticillin-resistant Staphylococcus aureus (MRSA) in people with cystic fibrosis",
+      "local_mappings": {
+        "staphylococcusaureus": "Staphylococcus aureus",
+        "mrsa": "Methicillin-Resistant Staphylococcus aureus",
+        "cysticfibrosis": "Cystic Fibrosis"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42644645",
+      "topic": "Hearing aids for mild to moderate hearing loss in adults",
+      "local_mappings": {
+        "hearingaids": "Hearing Aids",
+        "hearingloss": "Hearing Loss",
+        "adult": "Adult"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42644552",
+      "topic": "Minimizing blood sampling in preterm infants",
+      "local_mappings": {
+        "blood": "Blood",
+        "preterminfant": "Infant, Premature"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42642048",
+      "topic": "Electronic cigarettes for smoking cessation",
+      "local_mappings": {
+        "electroniccigarette": "Electronic Nicotine Delivery Systems",
+        "smokingcessation": "Smoking Cessation"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42639841",
+      "topic": "Continuation versus discontinuation of intravenous oxytocin in the active phase of labour",
+      "local_mappings": {
+        "oxytocin": "Oxytocin"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42639816",
+      "topic": "Whole-body magnetic resonance imaging (MRI) or computed tomography (CT) screening for reducing morbidity and mortality from multiple diseases in asymptomatic adults",
+      "local_mappings": {
+        "magneticresonanceimaging": "Magnetic Resonance Imaging",
+        "tomography": "Tomography",
+        "screening": "Mass Screening",
+        "morbidity": "Morbidity",
+        "mortality": "Mortality",
+        "disease": "Disease",
+        "adult": "Adult"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42635089",
+      "topic": "Synthetic versus biological patches for carotid endarterectomy",
+      "local_mappings": {
+        "biological": "Biological Products",
+        "carotidendarterectomy": "Endarterectomy, Carotid"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42633898",
+      "topic": "Interventions for preventing dengue: a mapping review",
+      "local_mappings": {
+        "dengue": "Dengue",
+        "mappingreview": "Scoping Review"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42626977",
+      "topic": "Brain-computer interface training for motor recovery after stroke",
+      "local_mappings": {
+        "braincomputerinterface": "Brain-Computer Interfaces",
+        "stroke": "Stroke"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42626936",
+      "topic": "Alpha 1 antitrypsin augmentation therapy for alpha 1 antitrypsin deficiency-associated lung disease",
+      "local_mappings": {
+        "alpha1antitrypsin": "alpha 1-Antitrypsin",
+        "therapy": "Therapeutics",
+        "lungdisease": "Lung Diseases"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42621780",
+      "topic": "Methylxanthines for the prevention or treatment of intermittent hypoxemia or respiratory insufficiency in late preterm infants",
+      "local_mappings": {
+        "methylxanthine": "methylxanthine",
+        "treatment": "Therapeutics",
+        "hypoxemia": "Hypoxia",
+        "respiratoryinsufficiency": "Respiratory Insufficiency",
+        "preterminfant": "Infant, Premature"
+      },
+      "parity": false,
+      "mapping_differences": {
+        "methylxanthine": {
+          "local": "methylxanthine",
+          "ncbi": null
+        }
+      },
+      "record_differences": {
+        "methylxanthine": {
+          "local": [
+            "methylxanthine"
+          ],
+          "ncbi": []
+        }
+      },
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42610490",
+      "topic": "Ketamine and esketamine for postoperative analgesia in gynaecological surgery",
+      "local_mappings": {
+        "ketamine": "Ketamine",
+        "esketamine": "Esketamine",
+        "analgesia": "Analgesia",
+        "surgery": "General Surgery"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {
+        "ketamine": {
+          "local": [
+            "Ketamine"
+          ],
+          "ncbi": [
+            "Esketamine",
+            "Ketamine"
+          ]
+        }
+      },
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42610488",
+      "topic": "Metabolic and bariatric surgery in adults with obesity and diabetes mellitus: a network meta-analysis",
+      "local_mappings": {
+        "bariatricsurgery": "Bariatric Surgery",
+        "adult": "Adult",
+        "obesity": "Obesity",
+        "diabetemellitus": "Diabetes Mellitus",
+        "networkmetaanalysis": "Network Meta-Analysis"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {
+        "networkmetaanalysis": {
+          "local": "Network Meta-Analysis",
+          "atm": [
+            "network meta-analysis as topic"
+          ]
+        }
+      }
+    },
+    {
+      "id": "pmid:42592869",
+      "topic": "Physical activity for the management of obesity in adolescents aged 10 to 19 years",
+      "local_mappings": {
+        "physicalactivity": "Exercise",
+        "obesity": "Obesity",
+        "adolescent": "Adolescent",
+        "aged": "Aged"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42583810",
+      "topic": "Culture media for human pre-implantation embryos in assisted reproductive technology cycles",
+      "local_mappings": {
+        "culturemedia": "Culture Media",
+        "human": "Humans",
+        "preimplantationembryo": "Blastocyst",
+        "assistedreproductivetechnology": "Reproductive Techniques, Assisted"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42578486",
+      "topic": "First-line systemic treatment for people with extensive-stage small cell lung cancer: a network meta-analysis",
+      "local_mappings": {
+        "treatment": "Therapeutics",
+        "smallcelllungcancer": "Small Cell Lung Carcinoma",
+        "networkmetaanalysis": "Network Meta-Analysis"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {
+        "networkmetaanalysis": {
+          "local": "Network Meta-Analysis",
+          "atm": [
+            "network meta-analysis as topic"
+          ]
+        }
+      }
+    },
+    {
+      "id": "pmid:42578463",
+      "topic": "Subcutaneous immunoglobulin for chronic inflammatory demyelinating polyradiculoneuropathy",
+      "local_mappings": {
+        "immunoglobulin": "Immunoglobulins",
+        "chronicinflammatorydemyelinatingpolyradiculoneuropathy": "Polyradiculoneuropathy, Chronic Inflammatory Demyelinating"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42573047",
+      "topic": "Swallowing therapy for dysphagia in acute and subacute stroke",
+      "local_mappings": {
+        "swallowing": "Deglutition",
+        "therapy": "Therapeutics",
+        "dysphagia": "Deglutition Disorders",
+        "stroke": "Stroke"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42573020",
+      "topic": "Drug-eluting balloon angioplasty versus uncoated balloon angioplasty for peripheral arterial disease of the lower limbs",
+      "local_mappings": {
+        "balloonangioplasty": "Angioplasty, Balloon",
+        "peripheralarterialdisease": "Peripheral Arterial Disease",
+        "lowerlimb": "Lower Extremity"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42559770",
+      "topic": "Faecal microbiota transplantation for treating acute lower gastrointestinal graft-versus-host disease after allogeneic haematopoietic stem cell transplantation",
+      "local_mappings": {
+        "microbiota": "Microbiota",
+        "transplantation": "Transplantation",
+        "graftversushostdisease": "Graft vs Host Disease",
+        "stemcelltransplantation": "Stem Cell Transplantation"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42559751",
+      "topic": "Timing, frequency, and glycaemic target values for self-monitoring in adults with type 1 diabetes mellitus",
+      "local_mappings": {
+        "adult": "Adult",
+        "type1diabetemellitus": "Diabetes Mellitus, Type 1"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42556821",
+      "topic": "Techniques for preparation prior to embryo transfer",
+      "local_mappings": {
+        "technique": "Methods",
+        "embryotransfer": "Embryo Transfer"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42530361",
+      "topic": "Analgesic agents versus placebo, no intervention, or alternative analgesic regimens in acute pancreatitis",
+      "local_mappings": {
+        "analgesicagent": "Analgesics",
+        "placebo": "Placebos",
+        "analgesic": "Analgesics",
+        "acutepancreatitis": "Pancreatitis"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42522859",
+      "topic": "Vestibular stimulation for promoting development and preventing morbidity in preterm infants",
+      "local_mappings": {
+        "morbidity": "Morbidity",
+        "preterminfant": "Infant, Premature"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42522792",
+      "topic": "Neoadjuvant chemotherapy before surgery versus surgery followed by chemotherapy for initial treatment in advanced epithelial ovarian cancer",
+      "local_mappings": {
+        "neoadjuvantchemotherapy": "Neoadjuvant Therapy",
+        "surgery": "General Surgery",
+        "chemotherapy": "Drug Therapy",
+        "treatment": "Therapeutics",
+        "epithelialovariancancer": "Carcinoma, Ovarian Epithelial"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42517322",
+      "topic": "Albumin for people with liver cirrhosis and bacterial infections",
+      "local_mappings": {
+        "albumin": "Albumins",
+        "livercirrhosis": "Liver Cirrhosis",
+        "bacterialinfection": "Bacterial Infections"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42495907",
+      "topic": "Therapeutic donor hypothermia following brain death to improve the quality of transplanted organs",
+      "local_mappings": {
+        "therapeutic": "Therapeutics",
+        "donor": "Tissue Donors",
+        "hypothermia": "Hypothermia",
+        "braindeath": "Brain Death"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42489156",
+      "topic": "Larger versus smaller red blood cell volume per transfusion in hospitalized adults, children and preterm neonates",
+      "local_mappings": {
+        "redbloodcell": "Erythrocytes",
+        "adult": "Adult",
+        "children": "Child",
+        "neonate": "Infant, Newborn"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42489150",
+      "topic": "Interventions for replacing missing teeth: zygomatic implants for the rehabilitation of the severely atrophic edentulous maxilla",
+      "local_mappings": {
+        "teeth": "Tooth",
+        "rehabilitation": "Rehabilitation",
+        "atrophicedentulousmaxilla": "Atrophic Maxilla"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42486497",
+      "topic": "Exercise for osteoarthritis of the hip",
+      "local_mappings": {
+        "exercise": "Exercise",
+        "osteoarthritisofthehip": "Osteoarthritis, Hip"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42483935",
+      "topic": "Prophylactic versus selective use of surfactant for preventing morbidity and mortality in preterm infants at risk of respiratory distress syndrome",
+      "local_mappings": {
+        "surfactant": "Surface-Active Agents",
+        "morbidity": "Morbidity",
+        "mortality": "Mortality",
+        "preterminfant": "Infant, Premature",
+        "risk": "Risk",
+        "respiratorydistresssyndrome": "Respiratory Distress Syndrome"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42478533",
+      "topic": "Minimally invasive trabecular meshwork surgery for open-angle glaucoma",
+      "local_mappings": {
+        "trabecularmeshwork": "Trabecular Meshwork",
+        "surgery": "General Surgery",
+        "openangleglaucoma": "Glaucoma, Open-Angle"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42466545",
+      "topic": "Venepuncture versus heel lance for blood sampling in term neonates",
+      "local_mappings": {
+        "heel": "Heel",
+        "blood": "Blood",
+        "neonate": "Infant, Newborn"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "pmid:42464966",
+      "topic": "Topical cyclosporine A therapy for dry eye disease",
+      "local_mappings": {
+        "cyclosporine": "Cyclosporine",
+        "therapy": "Therapeutics",
+        "dryeyedisease": "Dry Eye Syndromes"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "extra:0",
+      "topic": "propofol versus dexmedetomidine sedation and delirium in mechanically ventilated ICU patients",
+      "local_mappings": {
+        "propofol": "Propofol",
+        "dexmedetomidine": "Dexmedetomidine",
+        "delirium": "Delirium",
+        "patient": "Patients"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "extra:1",
+      "topic": "processed EEG monitoring to prevent postoperative delirium in older adults",
+      "local_mappings": {
+        "eeg": "Electroencephalography",
+        "postoperativedelirium": "Emergence Delirium",
+        "adult": "Adult"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "extra:2",
+      "topic": "remimazolam for procedural sedation in elderly patients",
+      "local_mappings": {
+        "remimazolam": "remimazolam",
+        "proceduralsedation": "Procedural Sedation",
+        "elderly": "Aged",
+        "patient": "Patients"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "extra:3",
+      "topic": "BRCA1 mutation breast cancer risk",
+      "local_mappings": {
+        "mutation": "Mutation",
+        "breastcancer": "Breast Neoplasms",
+        "risk": "Risk"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "extra:4",
+      "topic": "sepsis biomarkers procalcitonin emergency department",
+      "local_mappings": {
+        "sepsis": "Sepsis",
+        "biomarker": "Biomarkers",
+        "procalcitonin": "Procalcitonin",
+        "emergencydepartment": "Emergency Service, Hospital"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "extra:5",
+      "topic": "heart attack outcomes after bispectral index guided anesthesia",
+      "local_mappings": {
+        "heartattack": "Myocardial Infarction",
+        "index": "Index",
+        "anesthesia": "Anesthesia"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {
+        "index": {
+          "local": "Index",
+          "atm": [
+            "abstracting and indexing"
+          ]
+        }
+      }
+    },
+    {
+      "id": "extra:6",
+      "topic": "Ischemia/Reperfusion Injury in kidney transplantation",
+      "local_mappings": {
+        "ischemia": "Ischemia",
+        "reperfusioninjury": "Reperfusion Injury",
+        "kidneytransplantation": "Kidney Transplantation"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "extra:7",
+      "topic": "Diabetes Mellitus, Type 2 and SGLT2 inhibitors heart failure",
+      "local_mappings": {
+        "diabetemellitustype2": "Diabetes Mellitus, Type 2",
+        "sglt2inhibitor": "Sodium-Glucose Transporter 2 Inhibitors",
+        "heartfailure": "Heart Failure"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    },
+    {
+      "id": "extra:8",
+      "topic": "COVID-19 post-intensive care syndrome",
+      "local_mappings": {
+        "covid19postintensivecaresyndrome": "COVID-19 post-intensive care syndrome"
+      },
+      "parity": false,
+      "mapping_differences": {
+        "covid19": {
+          "local": null,
+          "ncbi": "COVID-19"
+        },
+        "covid19postintensivecaresyndrome": {
+          "local": "COVID-19 post-intensive care syndrome",
+          "ncbi": null
+        },
+        "postintensivecaresyndrome": {
+          "local": null,
+          "ncbi": "postintensive care syndrome"
+        }
+      },
+      "record_differences": {
+        "covid19postintensivecaresyndrome": {
+          "local": [
+            "COVID-19 post-intensive care syndrome"
+          ],
+          "ncbi": []
+        }
+      },
+      "atm_differs": {}
+    },
+    {
+      "id": "extra:9",
+      "topic": "low-dose aspirin for primary prevention of cardiovascular disease",
+      "local_mappings": {
+        "aspirin": "Aspirin",
+        "primaryprevention": "Primary Prevention",
+        "cardiovasculardisease": "Cardiovascular Diseases"
+      },
+      "parity": true,
+      "mapping_differences": {},
+      "record_differences": {},
+      "atm_differs": {}
+    }
+  ]
+}

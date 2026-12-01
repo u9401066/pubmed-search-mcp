@@ -32,6 +32,8 @@ async def test_container_serves_mcp_as_non_root(request: pytest.FixtureRequest) 
             "--env",
             "PUBMED_SCHEDULER_ENABLED=false",
             "--env",
+            "PUBMED_MESH_AUTO_UPDATE=false",
+            "--env",
             "PUBMED_LOCAL_ALLOW_CONTAINER_BIND=true",
             image,
         ],

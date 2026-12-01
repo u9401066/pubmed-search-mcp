@@ -24,6 +24,7 @@ modern MCP SDK v2 protocol, and recover common failures.
     - [Source Selection and Source Gating](#source-selection-and-source-gating)
     - [Commercial Connectors](#commercial-connectors)
     - [Getting API Keys](#getting-api-keys)
+    - [Local MeSH vocabulary](#local-mesh-vocabulary)
   - [Client Configurations](#client-configurations)
     - [VS Code / Cursor](#vs-code--cursor)
     - [Claude Desktop](#claude-desktop)
@@ -321,6 +322,7 @@ warnings. This bounded mode is not an exhaustive systematic-review claim.
 | `CLINICALKEY_AI_CLIENT_SECRET` | ClinicalKey adapter | OAuth client secret; never logged or persisted | — |
 | `CROSSREF_EMAIL` | No | Optional CrossRef polite-pool email override. Defaults to the runtime server contact email. | `NCBI_EMAIL`, CLI `--email`, or detected git email |
 | `UNPAYWALL_EMAIL` | No | Optional Unpaywall email override. Defaults to the runtime server contact email. | `NCBI_EMAIL`, CLI `--email`, or detected git email |
+| `PUBMED_TOOL_PROFILE` | No | `full` publishes all 44 tools; `core` publishes 10 research tools (`unified_search`, `generate_search_queries`, `analyze_search_query`, `fetch_article_details`, `find_related_articles`, `find_citing_articles`, `get_article_references`, `get_citation_metrics`, `get_fulltext`, `verify_reference_list`) with 1.4K-character instructions instead of 21K: 63 KB of tool definitions instead of 238 KB (measured on v0.13.0); next-tool suggestions never name an unpublished tool. Opt-in until the harness evaluation compares both | `full` |
 | `PUBMED_SEARCH_DISABLED_SOURCES` | No | Comma-separated source keys to globally disable in unified_search and cross-search | — |
 | `PUBMED_SERVER_MODE` | HTTP only | `local` for loopback development or `service` for fail-closed remote/team use | `local` |
 | `PUBMED_LOCAL_ALLOW_CONTAINER_BIND` | No | Explicit local-container exception permitting an internal `0.0.0.0` bind; the host port must still publish only to loopback | `false` |
@@ -346,6 +348,12 @@ warnings. This bounded mode is not an exhaustive systematic-review claim.
 | `PUBMED_FULLTEXT_INTAKE_ROOTS` | No | Extra local directories (OS path-separator list, e.g. Zotero storage) from which `register_fulltext` may read files, besides the workspace, the notes directory and the tenant fulltext intake folder (`<data>/fulltext/intake`); network shares and device paths are always refused, and remote authenticated callers can never register server files | empty |
 | `PUBMED_PIPELINE_RUN_TIMEOUT_SECONDS` | No | End-to-end deadline shared by every step in one pipeline run (greater than 0, at most 3600 seconds) | `120` |
 | `PUBMED_PIPELINE_MAX_EXTERNAL_CALLS` | No | Aggregate external-call quota shared by sequential and parallel steps in one pipeline run (1–1000) | `40` |
+| `PUBMED_MESH_RESOLVER` | No | Where MeSH lookups and query-concept mapping come from: `hybrid` uses the local MeSH vocabulary when it is installed and checked within `PUBMED_MESH_MAX_AGE_DAYS`, otherwise NCBI E-utilities and PubTator3; `local` never contacts NCBI or PubTator3 for MeSH; `network` keeps the pre-0.13 behaviour. See [Local MeSH vocabulary](#local-mesh-vocabulary) | `hybrid` |
+| `PUBMED_MESH_DIR` | No | Local MeSH installation directory (public NLM data shared by all tenants; about 190 MB per version, previous version kept) | `PUBMED_DATA_DIR/mesh` |
+| `PUBMED_MESH_AUTO_UPDATE` | No | Install the local vocabulary in the background on first start and check NLM for changed files; independent of `PUBMED_SCHEDULER_ENABLED` | `true` |
+| `PUBMED_MESH_UPDATE_INTERVAL_HOURS` | No | Hours between background checks (1–744); an unchanged vocabulary costs two `304` responses | `24` |
+| `PUBMED_MESH_MAX_AGE_DAYS` | No | `hybrid` falls back to NCBI when the last successful check is older than this (1–400) | `45` |
+| `PUBMED_MESH_YEAR` | No | Pin a MeSH production year (2000–2100) for reproducible runs; otherwise the UTC calendar year, or the previous year until NLM publishes it | current year |
 | `PUBMED_SCHEDULER_ENABLED` | No | Enable the saved-pipeline scheduler for a trusted local process; the authenticated service Compose profile forces it off | `true` |
 | `PUBMED_SCHEDULER_TIMEZONE` | No | Scheduler timezone | `UTC` |
 | `PUBMED_SCHEDULER_MAX_INSTANCES` | No | Maximum scheduler instances per process; it does not provide distributed leader election | `1` |
@@ -428,6 +436,59 @@ Recommended practice for future commercial sources:
 | [OpenAlex API Key](https://help.openalex.org/api/authentication/) | Follow the official authentication guide | Higher credit budget; actual rate/cost remains response-driven |
 | Scopus API Key | Elsevier Developer Portal / licensed institutional access | Adds Scopus as an explicit or `all` source when enabled |
 | Web of Science API Key | Clarivate Developer Portal / licensed institutional access | Adds Web of Science as an explicit or `all` source when enabled |
+
+### Local MeSH vocabulary
+
+Since v0.13.0 the server keeps a local copy of NLM's MeSH (descriptors and
+supplementary concept records) and answers MeSH lookups from it: exact term
+mapping in `generate_search_queries`, MeSH correction, and the concept mapping
+`unified_search` uses for its semantic fill tier and ranking. A lookup takes
+about 1 ms instead of about 650 ms through E-utilities, and no query text is
+sent anywhere. Local and NCBI lookups apply the same exact-term rules; the
+[evaluation](../reports/mesh-vocabulary-2026/README.md) lists every difference
+found on 110 review topics.
+
+| Mode (`PUBMED_MESH_RESOLVER`) | MeSH lookups | Query-concept mapping |
+| --- | --- | --- |
+| `hybrid` (default) | Local store when installed and checked within `PUBMED_MESH_MAX_AGE_DAYS`, else NCBI | Local store, plus PubTator3 for gene-symbol leftovers (`BRCA1`); PubTator3 alone when the store is unavailable |
+| `local` | Local store only; reports an unavailable vocabulary instead of contacting NCBI | Local store only; gene symbols are not resolved |
+| `network` | NCBI E-utilities (pre-0.13 behaviour) | PubTator3 |
+
+**Installation and updates.** With `PUBMED_MESH_AUTO_UPDATE=true` (default) the
+server downloads `desc{year}.gz` and `supp{year}.gz` from
+`nlmpubs.nlm.nih.gov` (about 65 MB) in the background on first start and builds
+the store in about a minute; until then `hybrid` uses NCBI. Afterwards it sends
+conditional requests every `PUBMED_MESH_UPDATE_INTERVAL_HOURS`: unchanged files
+cost two `304` responses, a changed file is rebuilt incrementally (only added,
+changed and removed records are written) and published atomically. The previous
+version is kept. The production year follows the UTC calendar year because
+PubMed switches to next year's MeSH during December year-end processing;
+`PUBMED_MESH_YEAR` pins a year.
+
+To manage it yourself, for example on a machine without background downloads:
+
+```sh
+pubmed-search-mcp-mesh update      # install or apply changed NLM files
+pubmed-search-mcp-mesh status      # version, record counts, last check
+pubmed-search-mcp-mesh verify      # integrity, counts and known lookups; non-zero on failure
+pubmed-search-mcp-mesh lookup "postoperative delirium" EEG
+```
+
+With `uvx`, run `uvx --from pubmed-search-mcp pubmed-search-mcp-mesh update`.
+
+**Provenance.** `generate_search_queries` reports `coverage.mesh_vocabulary`
+(mode, source, production year) and a `mesh_ui` (MeSH Unique ID such as
+`D003693`) per mapped term. `unified_search` JSON adds
+`source_metadata.pubmed.mesh_concept_agreement`: how the concepts it mapped
+compare with PubMed's own automatic term mapping of the same search.
+
+**Hosts and extensions.** Every option is an environment variable, so an editor
+extension can expose it as a setting and pass it in the server `env`, for
+example in VS Code `mcp.json`:
+
+```json
+"env": { "NCBI_EMAIL": "you@example.org", "PUBMED_MESH_RESOLVER": "hybrid" }
+```
 
 ---
 
@@ -786,7 +847,7 @@ configuration and review tracked project-rule updates normally.
 
 [`plugins/pubmed-search/`](../../plugins/pubmed-search/plugin.json) is an
 [Agent Plugins 1.0.0](https://agent-plugins.org/) package: `plugin.json`,
-`mcp.json` (stdio `uvx pubmed-search-mcp@0.12.0`), and the same research
+`mcp.json` (stdio `uvx pubmed-search-mcp@0.13.0`), and the same research
 skills selected by `install_research_skills.py`. Point a compatible client at
 that directory; installation, enablement, and updates stay client-managed.
 The package uses the default `~/.pubmed-search-mcp` data directory, so plugin
@@ -937,7 +998,7 @@ uv run python -m pubmed_search.presentation.mcp_server
 
 After configuring any client, verify the server is working:
 
-1. **Local stdio**: ask the AI to list PubMed tools; the v0.12.0 package and a server built from this checkout should enumerate 44 tools in the primary MCP surface.
+1. **Local stdio**: ask the AI to list PubMed tools; the v0.13.0 package and a server built from this checkout should enumerate 44 tools in the primary MCP surface.
 2. **HTTP probes**: confirm `/health`, `/ready`, and `/info`; a service-mode health probe must use an allowed `Host`.
 3. **Modern MCP call**: send authenticated `tools/list` directly, without `initialize` or `Mcp-Session-Id`.
 4. **Simple search**: ask for "CRISPR gene therapy" and confirm `unified_search` reports source counts or explicit source warnings.
@@ -1012,6 +1073,9 @@ docker compose --env-file .env -f docker-compose.service.yml up -d
 
 The service profile uses a persistent volume, one replica/server process, a
 disabled in-process scheduler, and a host-loopback application port intended for
-a trusted same-host TLS proxy. See
+a trusted same-host TLS proxy. Both Compose files list the container
+environment explicitly, so only variables they name reach the server; the
+service profile forwards every setting in `.env.service.example`, including
+`PUBMED_MESH_RESOLVER` and `PUBMED_MESH_AUTO_UPDATE`. See
 [DEPLOYMENT.md](../../DEPLOYMENT.md) for proxy, secret, backup, and readiness
 requirements.

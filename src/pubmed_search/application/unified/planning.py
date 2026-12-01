@@ -19,7 +19,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
+from pubmed_search.application.search.channel_fusion import HYBRID_CHANNELS
 from pubmed_search.application.search.query_analyzer import AnalyzedQuery, QueryAnalyzer
+from pubmed_search.application.search.query_dialect import neutralize_pubmed_query
 from pubmed_search.application.search.query_validator import pubmed_field_tags
 from pubmed_search.application.search.result_aggregator import RankingConfig
 from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan
@@ -53,6 +55,61 @@ class UnifiedSearchPlan:
     ranking_config: RankingConfig
     effective_min_year: int | None
     effective_max_year: int | None
+    # Hybrid search only: content terms for the semantic channel and the
+    # restriction clauses that had no provider-neutral equivalent.
+    hybrid_semantic_query: str = ""
+    hybrid_dropped_clauses: tuple[str, ...] = ()
+    # PubTator3 entity resolution still in flight.  ``deep_strategies`` then
+    # holds only the entity-independent exact tier; ``resolve_enhancement``
+    # completes the plan before any step that reads entities.
+    pending_enhancement: asyncio.Task[DeferredEnhancement | None] | None = None
+
+    async def resolve_enhancement(self) -> DeferredEnhancement | None:
+        """Wait for deferred entity resolution and fold it into this plan.
+
+        Idempotent; safe to call from every consumer.  The task bounds its own
+        time, so this never waits longer than the enhancement budget.
+        """
+        task = self.pending_enhancement
+        if task is None:
+            return None
+        try:
+            resolved = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if not task.cancelled():
+                raise
+            resolved = None
+        if resolved is not None and self.enhanced_query is not resolved.enhanced_query:
+            self.enhanced_query = resolved.enhanced_query
+            self.matched_entity_names = list(resolved.matched_entity_names)
+            if self.matched_entity_names:
+                self.ranking_config.matched_entities = list(self.matched_entity_names)
+        if resolved is not None:
+            # Persisted artifacts list ``deep_strategies`` as the planned
+            # inventory; it must include the fill tiers that resolved late.
+            # A new list, so a consumer holding the exact-tier list is unaffected.
+            known = {id(strategy) for strategy in self.deep_strategies}
+            added = [strategy for strategy in resolved.fill_strategies if id(strategy) not in known]
+            if added:
+                self.deep_strategies = [*self.deep_strategies, *added]
+        return resolved
+
+    def cancel_pending_enhancement(self) -> None:
+        """Stop unfinished entity resolution when execution ends early."""
+        if self.pending_enhancement is not None and not self.pending_enhancement.done():
+            self.pending_enhancement.cancel()
+
+
+@dataclass(frozen=True)
+class DeferredEnhancement:
+    """Entity resolution that finished after the exact tier was planned."""
+
+    enhanced_query: EnhancedQuery
+    matched_entity_names: tuple[str, ...]
+    fill_strategies: tuple[SearchPlan, ...]
+
+
+ENHANCEMENT_TIMEOUT_SECONDS = 3.0
 
 
 def _build_provider_neutral_icd_query(
@@ -201,6 +258,47 @@ def _apply_retrieval_capabilities(
     return selected
 
 
+def _restrict_auto_sources_to_query_dialect(
+    *,
+    request: UnifiedSearchRequest,
+    dispatch_sources: list[str],
+    registry: Any,
+) -> list[str]:
+    """Search only PubMed when automatic selection meets PubMed field syntax.
+
+    Field tags such as ``[tiab]`` or ``[MeSH Terms]`` exist only in PubMed, so
+    a caller who wrote them asked for PubMed.  An explicit source expression
+    that mixes providers still fails closed in :func:`_validate_query_dialect`.
+    """
+    if request.sources is not None or not pubmed_field_tags(request.query) or not registry.is_enabled("pubmed"):
+        return dispatch_sources
+    retrieval_mode = request.retrieval_mode
+    pubmed = registry.get("pubmed")
+    if retrieval_mode != "auto" and pubmed is not None and retrieval_mode not in pubmed.capabilities.search_modes:
+        # Narrowing to PubMed would silently turn an explicit provider-native
+        # mode into a keyword search; the two requests contradict each other.
+        raise _SourceSelectionError(
+            f"PubMed field tags need PubMed, which does not support retrieval mode '{retrieval_mode}'. "
+            "Remove the field tags or drop the native_semantic/systematic option.",
+            unavailable_sources=("pubmed",),
+            available_sources=tuple(
+                source
+                for source in dispatch_sources
+                if (definition := registry.get(source)) is not None and definition.supports_primary_search
+            ),
+        )
+    restricted = [
+        source
+        for source in dispatch_sources
+        if source == "pubmed" or (definition := registry.get(source)) is None or not definition.supports_primary_search
+    ]
+    if "pubmed" not in restricted:
+        restricted.insert(0, "pubmed")
+    if restricted != dispatch_sources:
+        logger.info("PubMed field tags: automatic source selection restricted to PubMed")
+    return restricted
+
+
 def _validate_query_dialect(
     *,
     request: UnifiedSearchRequest,
@@ -265,24 +363,21 @@ async def build_unified_search_plan(
         request.retrieval_mode != "auto" or analysis.complexity.value == "simple" or analysis.intent.value == "lookup"
     )
 
+    enhancer: Any = None
+    defer_enhancement = False
     if skip_enhancement:
         logger.info("Skipping semantic enhancement for the selected retrieval policy")
     else:
-        try:
-            await progress(2, 10, "Enhancing query with PubTator3...")
-            enhancer = enhancer_factory()
-            enhanced_query = await asyncio.wait_for(enhancer.enhance(query), timeout=3.0)
+        await progress(2, 10, "Enhancing query with PubTator3...")
+        enhancer = enhancer_factory()
+        # Deep search runs the caller's exact query first and needs entities
+        # only to broaden and to rank, so resolution can overlap the exact
+        # tier instead of delaying every provider request.
+        defer_enhancement = request.deep_search and callable(getattr(enhancer, "exact_strategies", None))
+        if not defer_enhancement:
+            enhanced_query = await _enhance_within_budget(enhancer, query)
             if enhanced_query and enhanced_query.entities:
                 matched_entity_names = [entity.resolved_name for entity in enhanced_query.entities]
-                logger.info(
-                    "Semantic enhancement: %s entities, %s strategies",
-                    len(enhanced_query.entities),
-                    len(enhanced_query.strategies),
-                )
-        except asyncio.TimeoutError:
-            logger.warning("Semantic enhancement timeout - continuing without")
-        except Exception as exc:
-            logger.debug("Semantic enhancement skipped (%s)", type(exc).__name__)
 
     registry = source_registry_factory()
     auto_sources = DispatchStrategy.get_sources(analysis, registry=registry)
@@ -301,6 +396,21 @@ async def build_unified_search_plan(
         )
 
     dispatch_sources = user_sources or auto_sources
+    hybrid_semantic_query = ""
+    hybrid_dropped_clauses: tuple[str, ...] = ()
+    if request.hybrid:
+        neutral = neutralize_pubmed_query(provider_neutral_query)
+        provider_neutral_query = neutral.boolean
+        hybrid_semantic_query = neutral.semantic
+        hybrid_dropped_clauses = neutral.dropped
+        if user_sources is None:
+            enrichment_only = [source for source in auto_sources if source not in HYBRID_CHANNELS]
+            dispatch_sources = [
+                source for source in HYBRID_CHANNELS if registry.is_enabled(source) and source not in excluded_sources
+            ] + enrichment_only
+        if not provider_neutral_query:
+            # Only restriction clauses were given: nothing to send to a neutral channel.
+            dispatch_sources = [source for source in dispatch_sources if source in {"pubmed", "crossref"}]
     if not dispatch_sources:
         msg = "No enabled sources are available for unified_search"
         raise ValueError(msg)
@@ -320,11 +430,19 @@ async def build_unified_search_plan(
         dispatch_sources=dispatch_sources,
         registry=registry,
     )
-    _validate_query_dialect(
-        request=request,
-        dispatch_sources=dispatch_sources,
-        registry=registry,
-    )
+    if not request.hybrid:
+        # Hybrid search translates the query per channel instead of narrowing
+        # or rejecting it; every other request keeps PubMed syntax on PubMed.
+        dispatch_sources = _restrict_auto_sources_to_query_dialect(
+            request=request,
+            dispatch_sources=dispatch_sources,
+            registry=registry,
+        )
+        _validate_query_dialect(
+            request=request,
+            dispatch_sources=dispatch_sources,
+            registry=registry,
+        )
     if not any(
         (definition := registry.get(source)) is not None and definition.supports_primary_search
         for source in dispatch_sources
@@ -334,13 +452,36 @@ async def build_unified_search_plan(
             available_sources=tuple(registry.list_unified_sources()),
         )
 
-    deep_strategies = _build_deep_strategies(
-        query=query,
-        provider_neutral_query=provider_neutral_query,
-        enhanced_query=enhanced_query,
-        dispatch_sources=dispatch_sources,
-        registry=registry,
-    )
+    pending_enhancement: asyncio.Task[DeferredEnhancement | None] | None = None
+    if defer_enhancement:
+        exact_only = EnhancedQuery(original_query=query, strategies=list(enhancer.exact_strategies(query)))
+        enhanced_query = exact_only
+        exact_strategies = _build_deep_strategies(
+            query=query,
+            provider_neutral_query=provider_neutral_query,
+            enhanced_query=exact_only,
+            dispatch_sources=dispatch_sources,
+            registry=registry,
+        )
+        pending_enhancement = asyncio.create_task(
+            _deferred_enhancement(
+                enhancer,
+                query=query,
+                provider_neutral_query=provider_neutral_query,
+                dispatch_sources=list(dispatch_sources),
+                registry=registry,
+                exact_strategies=exact_strategies,
+            )
+        )
+        deep_strategies = exact_strategies
+    else:
+        deep_strategies = _build_deep_strategies(
+            query=query,
+            provider_neutral_query=provider_neutral_query,
+            enhanced_query=enhanced_query,
+            dispatch_sources=dispatch_sources,
+            registry=registry,
+        )
 
     await progress(3, 10, f"Sources: {', '.join(dispatch_sources)}")
     logger.info("Selected sources: %s", dispatch_sources)
@@ -371,10 +512,69 @@ async def build_unified_search_plan(
         ranking_config=ranking_config,
         effective_min_year=request.min_year or analysis.year_from,
         effective_max_year=request.max_year or analysis.year_to,
+        pending_enhancement=pending_enhancement,
+        hybrid_semantic_query=hybrid_semantic_query,
+        hybrid_dropped_clauses=hybrid_dropped_clauses,
+    )
+
+
+async def _enhance_within_budget(enhancer: Any, query: str) -> EnhancedQuery | None:
+    """Run PubTator3 enhancement under the planning budget; never raise."""
+    try:
+        enhanced_query: EnhancedQuery | None = await asyncio.wait_for(
+            enhancer.enhance(query), timeout=ENHANCEMENT_TIMEOUT_SECONDS
+        )
+    except asyncio.TimeoutError:
+        logger.warning("Semantic enhancement timeout - continuing without")
+        return None
+    except Exception as exc:
+        logger.debug("Semantic enhancement skipped (%s)", type(exc).__name__)
+        return None
+    if enhanced_query and enhanced_query.entities:
+        logger.info(
+            "Semantic enhancement: %s entities, %s strategies",
+            len(enhanced_query.entities),
+            len(enhanced_query.strategies),
+        )
+    return enhanced_query
+
+
+async def _deferred_enhancement(
+    enhancer: Any,
+    *,
+    query: str,
+    provider_neutral_query: str,
+    dispatch_sources: list[str],
+    registry: Any,
+    exact_strategies: list[SearchPlan],
+) -> DeferredEnhancement | None:
+    """Resolve entities and derive the fill tiers the exact plan left out."""
+    enhanced_query = await _enhance_within_budget(enhancer, query)
+    if enhanced_query is None:
+        return None
+    full = _build_deep_strategies(
+        query=query,
+        provider_neutral_query=provider_neutral_query,
+        enhanced_query=enhanced_query,
+        dispatch_sources=dispatch_sources,
+        registry=registry,
+    )
+    planned = {(strategy.source, strategy.query, strategy_tier(strategy)) for strategy in exact_strategies}
+    fill = tuple(
+        strategy
+        for strategy in full
+        if strategy_tier(strategy) != "exact"
+        and (strategy.source, strategy.query, strategy_tier(strategy)) not in planned
+    )
+    return DeferredEnhancement(
+        enhanced_query=enhanced_query,
+        matched_entity_names=tuple(entity.resolved_name for entity in enhanced_query.entities),
+        fill_strategies=fill,
     )
 
 
 __all__ = [
+    "DeferredEnhancement",
     "UnifiedSearchPlan",
     "_apply_retrieval_capabilities",
     "_build_deep_strategies",

@@ -19,6 +19,12 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from pubmed_search.application.search.channel_fusion import (
+    DEFAULT_BREADTH_QUOTA,
+    HYBRID_CHANNELS,
+    fuse_channels,
+    hybrid_channel_limit,
+)
 from pubmed_search.application.search.query_validator import pubmed_field_tags
 from pubmed_search.application.search.result_aggregator import ResultAggregator
 from pubmed_search.domain.entities.article import RetrievalProvenance, UnifiedArticle
@@ -39,7 +45,8 @@ from .clinical_trials import (
     validate_clinical_trials_rows,
 )
 from .helpers import DispatchStrategy, RelaxationResult, SearchDepthMetrics
-from .mesh_correction import MESH_CORRECTED_SUFFIX, PubMedMeshCorrector
+from .mesh_agreement import concept_agreement
+from .mesh_correction import MESH_CORRECTED_SUFFIX, PubMedMeshCorrector, diagnostics_from_metadata
 from .policies import enrich_with_rank_percentiles, exclude_seen_articles, is_preprint, is_seen_article
 from .tiering import (
     UNADMITTED_PHASES,
@@ -52,6 +59,8 @@ from .tiering import (
 if TYPE_CHECKING:
     from pubmed_search.application.search.mesh_correction import MeshCorrectionService
     from pubmed_search.application.search.ranking_algorithms import SourceDisagreement
+    from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan
+    from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
 
     from .planning import ProgressReporter, UnifiedSearchPlan
     from .request import UnifiedSearchRequest
@@ -124,6 +133,8 @@ class UnifiedSearchExecutionResult:
     exclude_seen_message: str | None = None
     broadening: dict[str, Any] | None = None
     mesh_correction: dict[str, Any] | None = None
+    hybrid: dict[str, Any] | None = None
+    """Channel-fusion disclosure for ``options="hybrid"``; ``None`` otherwise."""
 
 
 def _source_error_payload(error: Any) -> dict[str, Any]:
@@ -169,6 +180,10 @@ async def _search_single_source(
     runner_options: dict[str, Any] = dict(plan.request.advanced_filters)
     if source in {"openalex", "semantic_scholar"}:
         runner_options["_retrieval_mode"] = plan.request.retrieval_mode
+    if plan.request.hybrid and source == "openalex" and plan.hybrid_semantic_query and query_override is None:
+        # The semantic channel ranks by meaning, so it gets content terms, not Boolean syntax.
+        runner_options["_retrieval_mode"] = "semantic"
+        query = plan.hybrid_semantic_query
 
     if source == "crossref":
         msg = "Crossref is an enrichment source and cannot be used as the only primary search adapter"
@@ -179,12 +194,38 @@ async def _search_single_source(
         msg = f"No search adapter is registered for source '{source}'"
         raise ValueError(msg)
 
-    outcome = validate_source_adapter_result(
-        await runner(query, limit, min_year, max_year, runner_options),
-        expected_source=source,
-        expected_operation="search",
-    )
+    semantic_channel = plan.request.hybrid and runner_options.get("_retrieval_mode") == "semantic"
+    outcome: SourceAdapterResult[UnifiedArticle] | None
+    try:
+        outcome = validate_source_adapter_result(
+            await runner(query, limit, min_year, max_year, runner_options),
+            expected_source=source,
+            expected_operation="search",
+        )
+    except Exception:
+        if not semantic_channel:
+            raise
+        outcome = None
+    if semantic_channel and (outcome is None or outcome.status == "error"):
+        # Provider-native semantic search is not available to every caller.
+        # The same content terms through keyword relevance keep the channel alive.
+        semantic_failure = outcome.errors[0].kind if outcome is not None and outcome.errors else "exception"
+        runner_options["_retrieval_mode"] = "auto"
+        outcome = validate_source_adapter_result(
+            await runner(query, limit, min_year, max_year, runner_options),
+            expected_source=source,
+            expected_operation="search",
+        )
+        outcome.metadata["provider_mode"] = "keyword_fallback"
+        outcome.metadata["semantic_fallback_reason"] = semantic_failure
+    if outcome is None:  # pragma: no cover - non-semantic failures re-raise above
+        msg = f"Source adapter '{source}' returned no result"
+        raise RuntimeError(msg)
 
+    if plan.request.hybrid:
+        outcome.metadata.setdefault("logical_query", query)
+        outcome.metadata.setdefault("physical_query", query)
+        outcome.metadata.setdefault("provider_mode", runner_options.get("_retrieval_mode", "auto"))
     outcome.metadata.setdefault("requested_mode", plan.request.retrieval_mode)
     if source != "pubmed" and plan.request.advanced_filters:
         warnings = outcome.metadata.setdefault("warnings", [])
@@ -244,6 +285,38 @@ async def _correct_single_pass_pubmed(
     return search_results
 
 
+def _pubmed_exact_diagnostics(
+    deep_metrics: SearchDepthMetrics | None, pubmed_metadata: Mapping[str, Any] | None
+) -> PubMedQueryDiagnostics | None:
+    """PubMed's diagnostics for the executed exact-tier query, if reported."""
+    if deep_metrics is not None:
+        for row in deep_metrics.strategy_results:
+            if row.source == "pubmed" and row.phase == "exact" and row.query_executed:
+                diagnostics = diagnostics_from_metadata(row.metadata)
+                if diagnostics is not None:
+                    return diagnostics
+    return diagnostics_from_metadata(dict(pubmed_metadata) if pubmed_metadata is not None else None)
+
+
+def _deferred_fill(
+    plan: UnifiedSearchPlan, allowed_sources: set[str]
+) -> Callable[[], Awaitable[tuple[EnhancedQuery, list[SearchPlan]] | None]]:
+    """Expose deferred entity resolution to the broker as fill-tier strategies.
+
+    Only sources this deep search runs may receive fill tiers (hybrid search
+    runs PubMed alone through the broker and the other channels beside it).
+    """
+
+    async def resolve() -> tuple[EnhancedQuery, list[SearchPlan]] | None:
+        resolved = await plan.resolve_enhancement()
+        if resolved is None:
+            return None
+        fill = [strategy for strategy in resolved.fill_strategies if strategy.source in allowed_sources]
+        return resolved.enhanced_query, fill
+
+    return resolve
+
+
 async def execute_unified_search(
     plan: UnifiedSearchPlan,
     *,
@@ -267,6 +340,8 @@ async def execute_unified_search(
     eligibility = _retrieval_eligibility(request)
     exact_pubmed_eligible: int | None = None
     all_results: list[list[UnifiedArticle]] = []
+    channel_results: dict[str, list[UnifiedArticle]] = {}
+    hybrid_disclosure: dict[str, Any] | None = None
     pubmed_total_count: int | None = None
     source_api_counts: dict[str, tuple[int, int | None]] = {}
     deep_search_metrics: SearchDepthMetrics | None = None
@@ -275,6 +350,7 @@ async def execute_unified_search(
     source_statuses: dict[str, str] = {}
     source_metadata: dict[str, dict[str, Any]] = {}
 
+    pubmed_exact_metadata: Mapping[str, Any] | None = None
     clinical_trials_task: asyncio.Task[list[dict[str, Any]]] | None = None
     clinical_trials_query: str | None = None
     clinical_trials_coverage = ClinicalTrialsCoverage()
@@ -300,11 +376,27 @@ async def execute_unified_search(
                 source_errors.append(error_payload)
             logger.debug("Clinical trials adjunct startup failed (%s)", type(exc).__name__)
 
+    # Hybrid search keeps the default precision-first PubMed retrieval (exact
+    # query first, disclosed fill tiers) as its primary channel and runs the
+    # provider-neutral channels beside it, one ranked request each.
+    deep_strategies = (
+        [strategy for strategy in plan.deep_strategies if strategy.source == "pubmed"]
+        if request.hybrid
+        else plan.deep_strategies
+    )
+    use_deep = bool(request.deep_search and plan.enhanced_query and deep_strategies)
     try:
-        if request.deep_search and plan.enhanced_query and plan.deep_strategies:
+        if use_deep:
             enhanced_query = plan.enhanced_query
             await progress(4, 10, f"Deep search: {len(plan.deep_strategies)} strategies...")
             logger.info("Executing DEEP SEARCH with %s strategies", len(plan.deep_strategies))
+            # Passed only when entity resolution is still running, so brokers
+            # without the option keep working for fully planned searches.
+            deferred_kwargs = (
+                {"deferred_strategies": _deferred_fill(plan, {strategy.source for strategy in deep_strategies})}
+                if plan.pending_enhancement is not None
+                else {}
+            )
             (
                 all_results,
                 deep_search_metrics,
@@ -313,16 +405,17 @@ async def execute_unified_search(
                 deep_source_errors,
             ) = await source_broker.execute_deep_search(
                 enhanced_query,
-                request.limit,
+                hybrid_channel_limit(request.limit) if request.hybrid else request.limit,
                 plan.effective_min_year,
                 plan.effective_max_year,
                 request.advanced_filters,
-                strategies=plan.deep_strategies,
+                strategies=deep_strategies,
                 eligibility=eligibility,
                 # The no_relax option opts out of every automatic broadening path;
                 # MeSH correction is separate (options="no_mesh_correction").
                 allow_broadening=request.auto_relax,
                 **({"exact_query_corrector": corrector} if corrector is not None else {}),
+                **deferred_kwargs,
             )
             for error in deep_source_errors:
                 logger.warning("Deep search source warning: %s", format_source_adapter_error(error))
@@ -412,13 +505,25 @@ async def execute_unified_search(
                 deep_search_metrics.strategies_with_results,
                 deep_search_metrics.depth_score,
             )
-        else:
-            logger.info("Using traditional source-based search (no deep search)")
-            search_sources = [source for source in plan.dispatch_sources if source != "crossref"]
+            if request.hybrid and source_statuses.get("pubmed") != "error":
+                # Exact-tier records first, then disclosed fill tiers, each in provider order.
+                channel_results["pubmed"] = [article for batch in all_results for article in batch]
+        if not use_deep or request.hybrid:
+            logger.info("Running single-pass source search")
+            search_sources = [
+                source
+                for source in plan.dispatch_sources
+                if source != "crossref" and not (use_deep and source == "pubmed")
+            ]
 
             def _build_search_call(source: str) -> SourceAdapterCall[UnifiedArticle]:
                 async def _execute() -> SourceAdapterResult[UnifiedArticle]:
-                    return await _search_single_source(source, plan, search_functions)
+                    return await _search_single_source(
+                        source,
+                        plan,
+                        search_functions,
+                        limit_override=hybrid_channel_limit(request.limit) if request.hybrid else None,
+                    )
 
                 return SourceAdapterCall(source=source, operation="search", execute=_execute)
 
@@ -426,7 +531,7 @@ async def execute_unified_search(
                 [_build_search_call(source) for source in search_sources],
                 per_call_timeout=SOURCE_SEARCH_TIMEOUT_SECONDS,
             )
-            if corrector is not None:
+            if corrector is not None and not use_deep:
                 search_results = await _correct_single_pass_pubmed(plan, search_results, search_functions, corrector)
 
             # A default simple/lookup search often has one fast primary leg. If
@@ -436,6 +541,7 @@ async def execute_unified_search(
             # and provider-native/systematic contracts remain fail-closed.
             if (
                 request.sources is None
+                and not request.hybrid
                 and request.retrieval_mode == "auto"
                 and (analysis.complexity.value == "simple" or analysis.intent.value == "lookup")
                 and not pubmed_field_tags(plan.provider_neutral_query)
@@ -513,10 +619,13 @@ async def execute_unified_search(
                 total_count = raw_total_count if isinstance(raw_total_count, int) else None
                 if articles:
                     all_results.append(articles)
+                if request.hybrid and result.status != "error":
+                    channel_results[result.source] = list(articles)
                 source_api_counts[result.source] = (len(articles), total_count)
                 source_statuses[result.source] = result.status
                 source_metadata[result.source] = attempt_metadata
                 if result.source == "pubmed":
+                    pubmed_exact_metadata = result.metadata
                     exact_pubmed_eligible = sum(
                         1 for article in articles if eligibility is None or eligibility(article)
                     )
@@ -546,6 +655,16 @@ async def execute_unified_search(
                 "rerun_status": corrector.rerun_status,
             }
 
+        # Ranking reads matched entities; deep search has usually resolved
+        # them already, and the wait is bounded by the enhancement budget.
+        await plan.resolve_enhancement()
+        agreement = concept_agreement(
+            plan.enhanced_query.entities if plan.enhanced_query is not None else (),
+            _pubmed_exact_diagnostics(deep_search_metrics, pubmed_exact_metadata),
+            concept_source=(plan.enhanced_query.metadata.get("concept_source") if plan.enhanced_query else None),
+        )
+        if agreement is not None:
+            source_metadata.setdefault("pubmed", {})["mesh_concept_agreement"] = agreement
         await progress(5, 10, "Aggregating results...")
         aggregator = ResultAggregator(plan.ranking_config)
         articles, stats = aggregator.aggregate(all_results)
@@ -667,12 +786,48 @@ async def execute_unified_search(
                 )
 
         await progress(8, 10, "Ranking results...")
+        hybrid_fusion = request.hybrid and bool(channel_results) and relaxation_result is None
         ranked = _rank_articles_deterministically(
             articles,
             aggregator,
             plan.ranking_config,
             plan.query,
         )
+        if hybrid_fusion:
+            # Order by provider ranks; the local score above only breaks ties
+            # between records no channel ranked.
+            fusion_pool = (
+                exclude_seen_articles(ranked, request.seen_pmids, request.seen_dois)
+                if request.exclude_seen and request.seen_search_count is not None
+                else ranked
+            )
+            fused, fusion_report = fuse_channels(
+                fusion_pool,
+                channel_results,
+                limit=request.limit or len(fusion_pool),
+                breadth_quota=DEFAULT_BREADTH_QUOTA if request.breadth_quota else 0.0,
+            )
+            fused_ids = {id(article) for article in fused}
+            ranked = [*fused, *(article for article in ranked if id(article) not in fused_ids)]
+            hybrid_disclosure = {
+                **fusion_report.to_dict(),
+                "queries": {
+                    source: metadata.get("physical_query")
+                    for source, metadata in source_metadata.items()
+                    if source in channel_results
+                },
+                "modes": {
+                    source: metadata.get("provider_mode")
+                    for source, metadata in source_metadata.items()
+                    if source in channel_results
+                },
+                "dropped_clauses": list(plan.hybrid_dropped_clauses),
+                "failed_channels": sorted(
+                    source
+                    for source, status in source_statuses.items()
+                    if status == "error" and source in HYBRID_CHANNELS
+                ),
+            }
         excluded_seen_count = 0
         exclude_seen_message = None
         if request.exclude_seen:
@@ -795,8 +950,10 @@ async def execute_unified_search(
             enrichment_metadata=enrichment_metadata,
             broadening=broadening,
             mesh_correction=mesh_correction_disclosure,
+            hybrid=hybrid_disclosure,
         )
     finally:
+        plan.cancel_pending_enhancement()
         if clinical_trials_task is not None and not clinical_trials_task.done():
             clinical_trials_task.cancel()
             await asyncio.wait({clinical_trials_task}, timeout=0.1)

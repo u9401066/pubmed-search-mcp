@@ -32,6 +32,29 @@ class TestAppSettings:
         assert settings.artifact_include_local_paths is False
         assert settings.fulltext_inline_max_chars == DEFAULT_FULLTEXT_INLINE_MAX_CHARS
 
+    def test_mesh_defaults_use_the_local_vocabulary_under_the_data_dir(self, monkeypatch, tmp_path):
+        for name in ("PUBMED_MESH_RESOLVER", "PUBMED_MESH_DIR", "PUBMED_MESH_AUTO_UPDATE", "PUBMED_MESH_YEAR"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("PUBMED_DATA_DIR", str(tmp_path))
+
+        settings = load_settings()
+
+        assert settings.mesh_resolver == "hybrid"
+        assert settings.mesh_auto_update is True
+        assert settings.mesh_root == tmp_path / "mesh"
+        assert settings.mesh_year is None
+
+    def test_mesh_settings_parse_and_reject_unknown_modes(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("PUBMED_MESH_RESOLVER", " Network ")
+        monkeypatch.setenv("PUBMED_MESH_DIR", str(tmp_path / "vocab"))
+        monkeypatch.setenv("PUBMED_MESH_YEAR", "2026")
+        settings = load_settings()
+        assert (settings.mesh_resolver, settings.mesh_root, settings.mesh_year) == ("network", tmp_path / "vocab", 2026)
+
+        monkeypatch.setenv("PUBMED_MESH_RESOLVER", "pubtator")
+        with pytest.raises(ValidationError):
+            load_settings()
+
     def test_artifact_runtime_settings_parse(self, monkeypatch):
         monkeypatch.setenv("PUBMED_ARTIFACT_INCLUDE_LOCAL_PATHS", "true")
         monkeypatch.setenv("PUBMED_FULLTEXT_INLINE_MAX_CHARS", "1234")

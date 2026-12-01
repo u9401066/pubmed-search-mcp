@@ -92,7 +92,7 @@ async def test_unified_search_reports_progress_and_persists_session(monkeypatch)
     async with Client(create_server()) as client:
         result = await client.call_tool(
             "unified_search",
-            {"query": "diabetes", "limit": 1},
+            {"query": "diabetes", "limit": 1, "sources": "pubmed"},
             progress_callback=on_progress,
         )
 

@@ -1,4 +1,21 @@
-# Progress (Updated: 2026-11-25)
+# Progress (Updated: 2026-12-01)
+
+## 2026-12-01 — v0.13.0 local MeSH vocabulary and search latency
+
+- Done: local MeSH store/updater/runtime/CLI; hybrid/local/network routing for
+  the strategy generator, MeSH correction and semantic enhancement; whole-query
+  phrase concept mapping; per-search ATM agreement; evaluation on 110 review
+  topics (108 parity, every difference explained).
+- Done: PubTator3 array parser and prefix-hit rejection; exact tier overlaps
+  entity resolution; cooldown fail-fast; S2 keyless retry once; Unpaywall pacing;
+  session rollback without whole-session deep copies.
+- Done: Claude Code harness runner and description-ablation arms; 27-run pilot
+  and 12-run T2 repeat (ceiling effect, no decision on tool surface yet).
+- Done (merged `exp/opus-breakthrough`): publication integrity notices and
+  `integrity_alerts`; opt-in `core` tool profile; experimental hybrid fusion and
+  its pilot.
+- Next: R1 suites with Cochrane-derived recall and ≥10 repeats; httpx E-utilities
+  transport; optional embedding linker for abbreviations.
 
 ## 2026-11-25 — v0.12.0 fulltext acquisition and agent-facing fixes
 

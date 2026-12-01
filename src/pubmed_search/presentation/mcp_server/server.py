@@ -34,10 +34,10 @@ from pubmed_search.container import ApplicationContainer
 from pubmed_search.shared.settings import DEFAULT_DATA_DIR, DEFAULT_EMAIL, load_settings
 
 from .auth import build_auth
-from .instructions import SERVER_INSTRUCTIONS
+from .instructions import CORE_SERVER_INSTRUCTIONS, SERVER_INSTRUCTIONS
 from .tenancy import build_tenancy_middleware
 from .tool_contracts import PubMedMCPServer
-from .tool_registry import build_pipeline_runtime, register_all_mcp_tools
+from .tool_registry import apply_tool_profile, build_pipeline_runtime, register_all_mcp_tools
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -176,6 +176,25 @@ def get_container(server: MCPServer[Any]) -> ApplicationContainer:
     return container
 
 
+def _start_mesh_maintenance() -> Any:
+    """Install/update the local MeSH vocabulary in the background when enabled.
+
+    Runs with ``PUBMED_MESH_AUTO_UPDATE`` and a ``local`` or ``hybrid``
+    resolver. It is independent of ``PUBMED_SCHEDULER_ENABLED`` (the
+    saved-pipeline scheduler, which service deployments turn off): it only
+    downloads public NLM files. Returns the maintenance to release on
+    shutdown; servers sharing it keep it running until the last one exits.
+    """
+    settings = load_settings()
+    from pubmed_search.infrastructure.mesh.runtime import get_mesh_runtime
+
+    runtime = get_mesh_runtime(settings)
+    maintenance = runtime.acquire_maintenance()
+    if maintenance is not None:
+        logger.info("Local MeSH maintenance started (resolver=%s)", runtime.mode)
+    return maintenance
+
+
 def _make_lifespan(
     container: ApplicationContainer,
     pipeline_runtime: PipelineToolRuntime,
@@ -189,12 +208,15 @@ def _make_lifespan(
         scheduler = pipeline_runtime.scheduler
         if scheduler is not None:
             scheduler.start()
+        mesh_maintenance = _start_mesh_maintenance()
         logger.info("Lifecycle: startup - resources ready")
         try:
             yield container
         finally:
             if scheduler is not None:
                 scheduler.shutdown()
+            if mesh_maintenance is not None:
+                await mesh_maintenance.release()
             runtime_getter = getattr(server, "get_tool_session_runtime", None)
             if callable(runtime_getter):
                 from .tools.tool_session import ToolSessionRuntime
@@ -343,7 +365,7 @@ def create_server(
     # ── Create MCP server with lifespan ─────────────────────────────────
     mcp = PubMedMCPServer(
         name,
-        instructions=SERVER_INSTRUCTIONS,
+        instructions=CORE_SERVER_INSTRUCTIONS if settings.tool_profile == "core" else SERVER_INSTRUCTIONS,
         version=__version__,
         lifespan=_make_lifespan(container, pipeline_runtime, source_runtime),
         token_verifier=token_verifier,
@@ -377,6 +399,8 @@ def create_server(
         source_runtime=source_runtime,
     )
     logger.info("Tool registration complete: %s", stats)
+    published = apply_tool_profile(mcp, settings.tool_profile)
+    logger.info("Tool profile %s publishes %d tools", settings.tool_profile, len(published))
 
     # ── Per-tenant session isolation ────────────────────────────────────
     # Tool dependencies are installed on ``mcp`` before registration and

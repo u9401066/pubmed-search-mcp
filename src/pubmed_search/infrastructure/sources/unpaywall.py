@@ -93,7 +93,12 @@ class UnpaywallClient(BaseAPIClient):
         )
         super().__init__(
             timeout=timeout,
-            min_interval=0.1,
+            # Unpaywall publishes a daily cap (100,000 calls), not a per-second
+            # rate or concurrency limit. unified_search sends at most 10 DOI
+            # lookups per search: at 10/s with two in flight they took ~1 s
+            # live and ~2.5 s at 0.5 s round trips.
+            min_interval=0.05,
+            concurrency_limit=5,
             headers={
                 "User-Agent": f"pubmed-search-mcp/1.0 (mailto:{self._email})",
                 "Accept": "application/json",

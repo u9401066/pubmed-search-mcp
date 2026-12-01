@@ -68,11 +68,13 @@ from pubmed_search.shared.source_contracts import (
 from pubmed_search.shared.transient_errors import classify_transient_error
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Awaitable, Callable, Mapping
 
     from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan
     from pubmed_search.domain.entities.article import UnifiedArticle
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
+
+    DeferredStrategies = Callable[[], Awaitable[tuple[EnhancedQuery, list[SearchPlan]] | None]]
 
 logger = logging.getLogger(__name__)
 DEEP_SEARCH_STRATEGY_TIMEOUT_SECONDS = 25.0
@@ -314,6 +316,7 @@ class UnifiedSourceBroker:
         eligibility: Callable[[UnifiedArticle], bool] | None = None,
         allow_broadening: bool = True,
         exact_query_corrector: ExactQueryCorrector | None = None,
+        deferred_strategies: DeferredStrategies | None = None,
     ) -> tuple[
         list[list[UnifiedArticle]],
         SearchDepthMetrics,
@@ -334,6 +337,7 @@ class UnifiedSourceBroker:
             eligibility=eligibility,
             allow_broadening=allow_broadening,
             exact_query_corrector=exact_query_corrector,
+            deferred_strategies=deferred_strategies,
         )
 
     async def auto_relax(
@@ -410,6 +414,7 @@ async def _execute_deep_search(
     eligibility: Callable[[UnifiedArticle], bool] | None = None,
     allow_broadening: bool = True,
     exact_query_corrector: ExactQueryCorrector | None = None,
+    deferred_strategies: DeferredStrategies | None = None,
 ) -> tuple[
     list[list[UnifiedArticle]],
     SearchDepthMetrics,
@@ -448,6 +453,11 @@ async def _execute_deep_search(
     gathering and the corrected re-run get only what is left of it, and fill
     phases that cannot start in time are skipped as ``deadline_exhausted``.
 
+    ``deferred_strategies`` supplies fill tiers whose entity resolution was
+    still running when the exact tier started.  It is awaited (the caller
+    bounds its time) after the deepen phase and before broadening, so the
+    exact tier never waits for PubTator3.
+
     Returns:
         Tuple of (all_results, depth_metrics, pubmed_total_count, source_api_counts, source_errors)
     """
@@ -460,9 +470,13 @@ async def _execute_deep_search(
         raise ValueError(msg)
 
     metrics = SearchDepthMetrics()
-    metrics.entities_resolved = len(enhanced_query.entities)
-    metrics.mesh_terms_used = len([e for e in enhanced_query.entities if e.mesh_id])
-    metrics.synonyms_expanded = len([t for t in enhanced_query.expanded_terms if t.source != "original"])
+
+    def record_enhancement(query_plan: EnhancedQuery) -> None:
+        metrics.entities_resolved = len(query_plan.entities)
+        metrics.mesh_terms_used = len([e for e in query_plan.entities if e.mesh_id])
+        metrics.synonyms_expanded = len([t for t in query_plan.expanded_terms if t.source != "original"])
+
+    record_enhancement(enhanced_query)
     metrics.strategies_generated = len(strategies)
 
     ordered = precision_first_order(strategies)
@@ -752,6 +766,19 @@ async def _execute_deep_search(
         admission = tracker.admit_fill(deeper.articles, provenance_for(attempt.strategy))
         record_attempt(deeper, admission)
         outcome.deepened_records += len(admission.accepted)
+
+    if deferred_strategies is not None:
+        resolved = await deferred_strategies()
+        if resolved is not None:
+            late_query, late_fill = resolved
+            record_enhancement(late_query)
+            known = {id(strategy) for strategy in ordered}
+            added = [strategy for strategy in late_fill if id(strategy) not in known]
+            if added:
+                ordered = precision_first_order([*ordered, *added])
+                metrics.strategies_generated += len(added)
+                for strategy in added:
+                    source_semaphores.setdefault(strategy.source, asyncio.Semaphore(max(1, per_source_concurrency)))
 
     # Phase 3: lower-precision tiers fill only the remaining slots.
     outcome.broadening_needed = not tracker.filled

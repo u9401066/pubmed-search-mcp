@@ -124,9 +124,15 @@ def _create_searcher(email: str, api_key: str | None) -> object:
 
 def _create_strategy_generator(email: str, api_key: str | None) -> object:
     """Lazy factory for SearchStrategyGenerator."""
+    from pubmed_search.infrastructure.mesh.runtime import get_mesh_runtime
     from pubmed_search.infrastructure.ncbi.strategy import SearchStrategyGenerator
 
-    return SearchStrategyGenerator(email=email, api_key=api_key or None)
+    generator = SearchStrategyGenerator(email=email, api_key=api_key or None)
+    runtime = get_mesh_runtime()
+    if runtime.mode != "network":
+        # Local or hybrid MeSH answers; this generator stays the NCBI fallback.
+        generator.use_mesh_vocabulary(runtime.router(network=None if runtime.mode == "local" else generator))
+    return generator
 
 
 def _create_mesh_correction(email: str, api_key: str | None, strategy_generator: Any) -> object:
@@ -134,7 +140,9 @@ def _create_mesh_correction(email: str, api_key: str | None, strategy_generator:
     from pubmed_search.application.search.mesh_correction import MeshCorrectionService
     from pubmed_search.infrastructure.ncbi.mesh_evidence import NCBIMeshEvidenceGateway
 
-    vocabulary = strategy_generator if hasattr(strategy_generator, "lookup_mesh_records") else None
+    vocabulary = getattr(strategy_generator, "mesh_vocabulary", None)
+    if vocabulary is None and hasattr(strategy_generator, "lookup_mesh_records"):
+        vocabulary = strategy_generator
     return MeshCorrectionService(NCBIMeshEvidenceGateway(email=email, api_key=api_key or None, vocabulary=vocabulary))
 
 

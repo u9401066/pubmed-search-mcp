@@ -1,0 +1,509 @@
+<?xml version="1.0"?>
+<SupplementalRecordSet LanguageCode = "eng">
+<SupplementalRecord SCRClass = "1">
+  <SupplementalRecordUI>C000002</SupplementalRecordUI>
+  <SupplementalRecordName>
+   <String>bevonium</String>
+  </SupplementalRecordName>
+  <LastUpdated>
+   <Year>2018</Year>
+   <Month>09</Month>
+   <Day>24</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1971</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <Note>structure given in first source
+  </Note>
+  <Frequency>1</Frequency>
+  <PreviousIndexingList>
+   <PreviousIndexing>PIPERIDINES (71-81)</PreviousIndexing>
+  </PreviousIndexingList>
+  <HeadingMappedToList>
+   <HeadingMappedTo>
+    <DescriptorReferredTo>
+     <DescriptorUI>*D001561</DescriptorUI>
+     <DescriptorName>
+      <String>Benzilates</String>
+     </DescriptorName>
+    </DescriptorReferredTo>
+   </HeadingMappedTo>
+  </HeadingMappedToList>
+    <PharmacologicalActionList>
+     <PharmacologicalAction>
+      <DescriptorReferredTo>
+       <DescriptorUI>D000894</DescriptorUI>
+        <DescriptorName>
+         <String>Anti-Inflammatory Agents, Non-Steroidal</String>
+        </DescriptorName>
+      </DescriptorReferredTo>
+     </PharmacologicalAction>
+    </PharmacologicalActionList>
+    <SourceList>
+   <Source>S Afr Med J 50(1):4;1976</Source>
+  </SourceList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0040005</ConceptUI>
+    <ConceptName>
+     <String>bevonium</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>34B0471E08</RegistryNumber>
+    </RegistryNumberList>
+    <RelatedRegistryNumberList>
+     <RelatedRegistryNumber>33371-53-8 (bevonium)</RelatedRegistryNumber>
+     <RelatedRegistryNumber>35517-05-6</RelatedRegistryNumber>
+     <RelatedRegistryNumber>5205-82-3 (bevoinum methylsulfate)</RelatedRegistryNumber>
+     <RelatedRegistryNumber>UWC15E373Z</RelatedRegistryNumber>
+    </RelatedRegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0040005</Concept1UI>
+     <Concept2UI>M0040001</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0040005</Concept1UI>
+     <Concept2UI>M0040002</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0040005</Concept1UI>
+     <Concept2UI>M0307342</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0040005</Concept1UI>
+     <Concept2UI>M0402330</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T070005</TermUI>
+      <String>bevonium</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>FDA SRS (2013)</ThesaurusID>
+       <ThesaurusID>NLM (1971)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000946882</TermUI>
+      <String>2-(hydroxymethyl)-N,N-dimethylpiperidinium benzilate</String>
+      <DateCreated>
+       <Year>2018</Year>
+       <Month>09</Month>
+       <Day>18</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2017)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0040001</ConceptUI>
+    <ConceptName>
+     <String>Acabel</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0040005</Concept1UI>
+     <Concept2UI>M0040001</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T070001</TermUI>
+      <String>Acabel</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1971)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0040002</ConceptUI>
+    <ConceptName>
+     <String>CG 201</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0040005</Concept1UI>
+     <Concept2UI>M0040002</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="LAB"  RecordPreferredTermYN="N">
+      <TermUI>T070002</TermUI>
+      <String>CG 201</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1971)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0307342</ConceptUI>
+    <ConceptName>
+     <String>bevonium sulfate (1:1)</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>35517-05-6</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0040005</Concept1UI>
+     <Concept2UI>M0307342</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T337342</TermUI>
+      <String>bevonium sulfate (1:1)</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>08</Month>
+       <Day>18</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1971)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0402330</ConceptUI>
+    <ConceptName>
+     <String>bevonium methyl sulfate</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>UWC15E373Z</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0040005</Concept1UI>
+     <Concept2UI>M0402330</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T070003</TermUI>
+      <String>bevonium methyl sulfate</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>FDA SRS (2015)</ThesaurusID>
+       <ThesaurusID>NLM (1971)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000880976</TermUI>
+      <String>bevonium metilsulfate</String>
+      <DateCreated>
+       <Year>2015</Year>
+       <Month>06</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>INN (19XX)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T070004</TermUI>
+      <String>piribenzil methyl sulfate</String>
+      <DateCreated>
+       <Year>1955</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1971)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T337343</TermUI>
+      <String>bevonium methylsulfate</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>08</Month>
+       <Day>18</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1971)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </SupplementalRecord>
+<SupplementalRecord SCRClass = "1">
+  <SupplementalRecordUI>C522201</SupplementalRecordUI>
+  <SupplementalRecordName>
+   <String>remimazolam</String>
+  </SupplementalRecordName>
+  <LastUpdated>
+   <Year>2012</Year>
+   <Month>11</Month>
+   <Day>05</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>2007</Year>
+   <Month>08</Month>
+   <Day>23</Day>
+  </DateIntroduced>
+  <Note>sedative; structure in first source
+  </Note>
+  <Frequency>167</Frequency>
+  <HeadingMappedToList>
+   <HeadingMappedTo>
+    <DescriptorReferredTo>
+     <DescriptorUI>*D001569</DescriptorUI>
+     <DescriptorName>
+      <String>Benzodiazepines</String>
+     </DescriptorName>
+    </DescriptorReferredTo>
+   </HeadingMappedTo>
+  </HeadingMappedToList>
+    <SourceList>
+   <Source>Anesthesiology 2007 Jul;107(1):60-6</Source>
+  </SourceList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0557318</ConceptUI>
+    <ConceptName>
+     <String>remimazolam</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>7V4A8U16MB</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0557318</Concept1UI>
+     <Concept2UI>M0512730</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="BRD">
+     <Concept1UI>M0557318</Concept1UI>
+     <Concept2UI>M0557316</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0557318</Concept1UI>
+     <Concept2UI>M0557317</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T789956</TermUI>
+      <String>remimazolam</String>
+      <DateCreated>
+       <Year>2011</Year>
+       <Month>05</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>FDA SRS (2013)</ThesaurusID>
+       <ThesaurusID>INN (19XX)</ThesaurusID>
+       <ThesaurusID>NLM (2011)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0512730</ConceptUI>
+    <ConceptName>
+     <String>CNS 7056</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0557318</Concept1UI>
+     <Concept2UI>M0512730</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="LAB"  RecordPreferredTermYN="N">
+      <TermUI>T704439</TermUI>
+      <String>CNS 7056</String>
+      <DateCreated>
+       <Year>2007</Year>
+       <Month>08</Month>
+       <Day>23</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2007)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0557316</ConceptUI>
+    <ConceptName>
+     <String>methyl 3-(8-bromo-1-methyl-6-(2-pyridinyl)-4H-imidazo(1,2-a)(1,4)benzodiazepin-4-yl)propanoate</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="BRD">
+     <Concept1UI>M0557318</Concept1UI>
+     <Concept2UI>M0557316</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T789952</TermUI>
+      <String>methyl 3-(8-bromo-1-methyl-6-(2-pyridinyl)-4H-imidazo(1,2-a)(1,4)benzodiazepin-4-yl)propanoate</String>
+      <DateCreated>
+       <Year>2011</Year>
+       <Month>05</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2011)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0557317</ConceptUI>
+    <ConceptName>
+     <String>ONO 2745</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0557318</Concept1UI>
+     <Concept2UI>M0557317</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="LAB"  RecordPreferredTermYN="N">
+      <TermUI>T789953</TermUI>
+      <String>ONO 2745</String>
+      <DateCreated>
+       <Year>2011</Year>
+       <Month>05</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2011)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="LAB"  RecordPreferredTermYN="N">
+      <TermUI>T789954</TermUI>
+      <String>ONO-2745</String>
+      <DateCreated>
+       <Year>2011</Year>
+       <Month>05</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2011)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="LAB"  RecordPreferredTermYN="N">
+      <TermUI>T789955</TermUI>
+      <String>ONO2745</String>
+      <DateCreated>
+       <Year>2011</Year>
+       <Month>05</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2011)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </SupplementalRecord>
+<SupplementalRecord SCRClass = "3">
+  <SupplementalRecordUI>C000657744</SupplementalRecordUI>
+  <SupplementalRecordName>
+   <String>postintensive care syndrome</String>
+  </SupplementalRecordName>
+  <LastUpdated>
+   <Year>2020</Year>
+   <Month>09</Month>
+   <Day>30</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>2020</Year>
+   <Month>03</Month>
+   <Day>11</Day>
+  </DateIntroduced>
+  <Frequency>131</Frequency>
+  <HeadingMappedToList>
+   <HeadingMappedTo>
+    <DescriptorReferredTo>
+     <DescriptorUI>*D016638</DescriptorUI>
+     <DescriptorName>
+      <String>Critical Illness</String>
+     </DescriptorName>
+    </DescriptorReferredTo>
+   </HeadingMappedTo>
+  </HeadingMappedToList>
+  <IndexingInformationList>
+   <IndexingInformation>
+     <DescriptorReferredTo>
+    <DescriptorUI>D003422</DescriptorUI>
+     <DescriptorName>
+      <String>Critical Care</String>
+      </DescriptorName>
+     </DescriptorReferredTo>
+   </IndexingInformation>
+  </IndexingInformationList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M000682939</ConceptUI>
+    <ConceptName>
+     <String>postintensive care syndrome</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T001010050</TermUI>
+      <String>postintensive care syndrome</String>
+      <DateCreated>
+       <Year>2020</Year>
+       <Month>03</Month>
+       <Day>11</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2020)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001010051</TermUI>
+      <String>post-intensive care syndrome</String>
+      <DateCreated>
+       <Year>2020</Year>
+       <Month>03</Month>
+       <Day>11</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2020)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </SupplementalRecord>
+</SupplementalRecordSet>

@@ -22,6 +22,112 @@ from pubmed_search.infrastructure.pubtator.models import (
 from pubmed_search.infrastructure.sources.base_client import APIRequestError
 from pubmed_search.shared.async_utils import RetryableOperationError
 
+# Recorded from https://www.ncbi.nlm.nih.gov/research/pubtator3-api on 2026-12-01.
+# Autocomplete and relations answer with a top-level JSON array.
+LIVE_AUTOCOMPLETE_PROPOFOL = [
+    {
+        "_id": "@CHEMICAL_Propofol",
+        "biotype": "chemical",
+        "db_id": "D015742",
+        "db": "ncbi_mesh",
+        "name": "Propofol",
+        "match": "Matched on name <m>Propofol</m>",
+    }
+]
+LIVE_AUTOCOMPLETE_BRCA1 = [
+    {
+        "_id": "@GENE_BRCA1",
+        "biotype": "gene",
+        "db_id": "672",
+        "db": "ncbi_gene",
+        "name": "BRCA1",
+        "description": "All Species",
+        "match": "Matched on name <m>BRCA1</m>",
+    },
+    {
+        "_id": "@GENE_BRCA1.L",
+        "biotype": "gene",
+        "db_id": "399391",
+        "db": "ncbi_gene",
+        "name": "brca1.L",
+        "description": "All Species",
+        "match": "Matched on name <m>brca1.L</m>",
+    },
+]
+LIVE_AUTOCOMPLETE_DELIRIUM = [
+    {
+        "_id": "@DISEASE_Delirium",
+        "biotype": "disease",
+        "db_id": "D003693",
+        "db": "ncbi_mesh",
+        "name": "Delirium",
+        "match": "Matched on name <m>Delirium</m>",
+    },
+    {
+        "_id": "@DISEASE_Neurocognitive_Disorders",
+        "biotype": "disease",
+        "db_id": "D019965",
+        "db": "ncbi_mesh",
+        "name": "Neurocognitive Disorders",
+        "match": "Matched on synonyms <m>Delirium, Dementia, Amnestic, Cognitive Disorders</m>",
+    },
+]
+LIVE_AUTOCOMPLETE_ICU = [
+    {
+        "_id": "@DISEASE_postintensive_care_syndrome",
+        "biotype": "disease",
+        "db_id": "C000657744",
+        "db": "ncbi_mesh",
+        "name": "postintensive care syndrome",
+        "match": "Multiple matches",
+    },
+    {
+        "_id": "@DISEASE_COVID_19_post_intensive_care_syndrome",
+        "biotype": "disease",
+        "db_id": "C000711429",
+        "db": "ncbi_mesh",
+        "name": "COVID-19 post-intensive care syndrome",
+        "match": "Multiple matches",
+    },
+]
+# Autocomplete matches prefixes: these three hits must never resolve.
+LIVE_AUTOCOMPLETE_PREFIX_HITS = {
+    "ICU": {
+        "_id": "@GENE_AGO1",
+        "biotype": "gene",
+        "db_id": "841262",
+        "db": "ncbi_gene",
+        "name": "AGO1",
+        "description": "All Species",
+        "match": "Matched on synonyms <m>ICU9</m>",
+    },
+    "ED": {
+        "_id": "@CHEMICAL_Edetic_Acid",
+        "biotype": "chemical",
+        "db_id": "D004492",
+        "db": "ncbi_mesh",
+        "name": "Edetic Acid",
+        "match": "Matched on name <m>Edetic Acid</m>",
+    },
+    "OR": {
+        "_id": "@DISEASE_Organizing_Pneumonia",
+        "biotype": "disease",
+        "db_id": "D000092124",
+        "db": "ncbi_mesh",
+        "name": "Organizing Pneumonia",
+        "match": "Matched on name <m>Organizing Pneumonia</m>",
+    },
+}
+LIVE_RELATIONS_PROPOFOL_TREAT = [
+    {"type": "treat", "source": "@CHEMICAL_Propofol", "target": "@DISEASE_Neoplasms", "publications": 360},
+    {
+        "type": "treat",
+        "source": "@CHEMICAL_Propofol",
+        "target": "@DISEASE_Postoperative_Nausea_and_Vomiting",
+        "publications": 234,
+    },
+]
+
 
 @pytest.fixture
 def client():
@@ -233,52 +339,88 @@ class TestRequest:
 
 
 class TestFindEntity:
+    """Payloads below were recorded from the live PubTator3 API (2026-12-01)."""
+
     @pytest.mark.asyncio
-    async def test_success(self, client):
-        with patch.object(
-            client,
-            "_request",
-            return_value={
-                "results": [
-                    {
-                        "_id": "@CHEMICAL_Propofol",
-                        "name": "Propofol",
-                        "type": "chemical",
-                        "identifier": "C12345",
-                        "score": 0.95,
-                    }
-                ]
-            },
-        ):
+    async def test_parses_the_live_top_level_array(self, client):
+        with patch.object(client, "_make_request", return_value=LIVE_AUTOCOMPLETE_PROPOFOL) as request:
             matches = await client.find_entity("propofol", concept="chemical")
-        assert len(matches) == 1
-        assert matches[0].name == "Propofol"
-        assert matches[0].entity_id == "@CHEMICAL_Propofol"
+
+        request.assert_awaited_once()
+        assert request.await_args.args[0] == "/entity/autocomplete/"
+        assert matches == [
+            EntityMatch(
+                entity_id="@CHEMICAL_Propofol",
+                name="Propofol",
+                type="chemical",
+                identifier="D015742",
+                score=1.0,
+            )
+        ]
+        assert matches[0].mesh_id == "D015742"
+
+    @pytest.mark.asyncio
+    async def test_only_a_whole_query_match_scores_as_a_name_or_synonym_hit(self, client):
+        with patch.object(client, "_make_request", return_value=LIVE_AUTOCOMPLETE_DELIRIUM + LIVE_AUTOCOMPLETE_ICU):
+            matches = await client.find_entity("delirium")
+
+        # "Neurocognitive Disorders" matched the longer synonym
+        # "Delirium, Dementia, Amnestic, Cognitive Disorders": a broader concept.
+        assert [(match.name, match.score) for match in matches] == [
+            ("Delirium", 1.0),
+            ("Neurocognitive Disorders", 0.5),
+            ("postintensive care syndrome", 0.5),
+            ("COVID-19 post-intensive care syndrome", 0.5),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_exact_synonym_hit_scores_as_a_synonym(self, client):
+        hit = {**LIVE_AUTOCOMPLETE_PREFIX_HITS["ICU"], "match": "Matched on synonyms <m>icu9</m>"}
+        with patch.object(client, "_make_request", return_value=[hit]):
+            matches = await client.find_entity("ICU9")
+
+        assert matches[0].score == 0.9
+
+    @pytest.mark.asyncio
+    async def test_gene_identifier_is_not_a_mesh_id(self, client):
+        with patch.object(client, "_make_request", return_value=LIVE_AUTOCOMPLETE_BRCA1):
+            matches = await client.find_entity("BRCA1", limit=1)
+
+        assert matches[0].type == "gene"
+        assert matches[0].identifier == "672"
+        assert matches[0].mesh_id is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("payload", [{"results": []}, [["not", "an", "object"]], "text"])
+    async def test_rejects_a_payload_that_is_not_an_array_of_objects(self, client, payload):
+        with (
+            patch.object(client, "_make_request", return_value=payload),
+            pytest.raises(APIRequestError, match="PubTator3 request failed"),
+        ):
+            await client.find_entity("propofol")
 
     @pytest.mark.asyncio
     async def test_no_results(self, client):
-        with patch.object(client, "_request", return_value=None):
+        with patch.object(client, "_make_request", return_value=None):
             matches = await client.find_entity("xyznonexistent")
         assert matches == []
 
     @pytest.mark.asyncio
     async def test_empty_results(self, client):
-        with patch.object(client, "_request", return_value={"results": []}):
+        with patch.object(client, "_make_request", return_value=[]):
             matches = await client.find_entity("nothing")
         assert matches == []
 
     @pytest.mark.asyncio
     async def test_skips_lookup_when_autocomplete_already_disabled(self, client):
         client._entity_autocomplete_disabled = True
-        with patch.object(client, "_request", new=AsyncMock()) as mock_request:
+        with patch.object(client, "_make_request", new=AsyncMock()) as mock_request:
             matches = await client.find_entity("propofol", concept="chemical")
 
         assert matches == []
         mock_request.assert_not_awaited()
 
 
-# ============================================================
-# search_by_entity
 # ============================================================
 
 
@@ -309,18 +451,36 @@ class TestSearchByEntity:
 class TestResolveEntity:
     @pytest.mark.asyncio
     async def test_success(self, client):
-        mock_match = EntityMatch(
-            entity_id="@GENE_BRCA1",
-            name="BRCA1",
-            type="gene",
-            identifier="672",
-            score=1.0,
-        )
-        with patch.object(client, "find_entity", return_value=[mock_match]):
+        with patch.object(client, "_make_request", return_value=LIVE_AUTOCOMPLETE_BRCA1[:1]):
             entity = await client.resolve_entity("BRCA1", preferred_type="gene")
         assert entity is not None
         assert entity.resolved_name == "BRCA1"
         assert entity.entity_type == "gene"
+        assert entity.ncbi_id == "672"
+
+    @pytest.mark.asyncio
+    async def test_synonym_hit_resolves(self, client):
+        mock_match = EntityMatch("@DISEASE_Delirium", "Delirium", "disease", "D003693", score=0.9)
+        with patch.object(client, "find_entity", return_value=[mock_match]):
+            entity = await client.resolve_entity("acute confusion")
+        assert entity is not None
+        assert entity.mesh_id == "D003693"
+
+    @pytest.mark.asyncio
+    async def test_fuzzy_hit_does_not_resolve(self, client):
+        """'intensive care' must not become the MeSH concept 'postintensive care syndrome'."""
+        with patch.object(client, "_make_request", return_value=LIVE_AUTOCOMPLETE_ICU[:1]):
+            entity = await client.resolve_entity("intensive care")
+        assert entity is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("abbreviation", sorted(LIVE_AUTOCOMPLETE_PREFIX_HITS))
+    async def test_prefix_hit_on_an_abbreviation_does_not_resolve(self, client, abbreviation):
+        """'ICU' must not become gene AGO1, nor 'ED' Edetic Acid, nor 'OR' Organizing Pneumonia."""
+        payload = [LIVE_AUTOCOMPLETE_PREFIX_HITS[abbreviation]]
+        with patch.object(client, "_make_request", return_value=payload):
+            entity = await client.resolve_entity(abbreviation)
+        assert entity is None
 
     @pytest.mark.asyncio
     async def test_not_found(self, client):
@@ -330,42 +490,31 @@ class TestResolveEntity:
 
 
 # ============================================================
-# find_relations
-# ============================================================
 
 
 class TestFindRelations:
     @pytest.mark.asyncio
-    async def test_success(self, client):
-        with patch.object(
-            client,
-            "_request",
-            return_value={
-                "results": [
-                    {
-                        "e1": {"id": "@CHEMICAL_Propofol", "name": "Propofol"},
-                        "type": "treat",
-                        "e2": {"id": "@DISEASE_Pain", "name": "Pain"},
-                        "count": 10,
-                        "pmids": ["111", "222"],
-                    }
-                ]
-            },
-        ):
+    async def test_parses_the_live_top_level_array(self, client):
+        with patch.object(client, "_make_request", return_value=LIVE_RELATIONS_PROPOFOL_TREAT) as request:
             rels = await client.find_relations("@CHEMICAL_Propofol", relation_type="treat", target_type="disease")
-        assert len(rels) == 1
+
+        assert request.await_args.args[0] == "/relations"
+        assert request.await_args.kwargs["params"] == {"e1": "@CHEMICAL_Propofol", "type": "treat", "e2": "disease"}
+        assert len(rels) == 2
         assert rels[0].relation_type == "treat"
-        assert rels[0].target_name == "Pain"
+        assert rels[0].source_name == "Propofol"
+        assert rels[1].target_entity == "@DISEASE_Postoperative_Nausea_and_Vomiting"
+        assert rels[1].target_name == "Postoperative Nausea and Vomiting"
+        assert rels[1].evidence_count == 234
+        assert rels[1].pmids == []
 
     @pytest.mark.asyncio
     async def test_empty(self, client):
-        with patch.object(client, "_request", return_value=None):
+        with patch.object(client, "_make_request", return_value=None):
             rels = await client.find_relations("@UNKNOWN")
         assert rels == []
 
 
-# ============================================================
-# get_annotations
 # ============================================================
 
 

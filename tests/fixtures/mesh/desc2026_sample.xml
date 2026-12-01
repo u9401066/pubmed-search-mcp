@@ -1,0 +1,4099 @@
+<?xml version="1.0"?>
+<DescriptorRecordSet LanguageCode = "eng">
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D000328</DescriptorUI>
+  <DescriptorName>
+   <String>Adult</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2015</Year>
+   <Month>06</Month>
+   <Day>23</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1966</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <AllowableQualifiersList>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000523</QualifierUI>
+      <QualifierName>
+      <String>psychology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PX</Abbreviation>
+   </AllowableQualifier>
+  </AllowableQualifiersList>
+  <Annotation>almost always check tag: NIM no qualifiers; see Manual Chapter 9
+  </Annotation>
+  <HistoryNote>66
+  </HistoryNote>
+  <PublicMeSHNote>66
+  </PublicMeSHNote>
+  <TreeNumberList>
+   <TreeNumber>M01.060.116</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0000504</ConceptUI>
+    <ConceptName>
+     <String>Adult</String>
+    </ConceptName>
+    <ScopeNote>A person having attained full growth or maturity. Adults are of 19 through 44 years of age. For a person between 19 and 24 years of age, YOUNG ADULT is available.
+    </ScopeNote>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T001075</TermUI>
+      <String>Adult</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>POPLINE (1978)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001074</TermUI>
+      <String>Adults</String>
+      <DateCreated>
+       <Year>1977</Year>
+       <Month>03</Month>
+       <Day>17</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>BIOETHICS (1989)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D001714</DescriptorUI>
+  <DescriptorName>
+   <String>Bipolar Disorder</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2024</Year>
+   <Month>08</Month>
+   <Day>09</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1981</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <AllowableQualifiersList>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000097</QualifierUI>
+      <QualifierName>
+      <String>blood</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>BL</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000134</QualifierUI>
+      <QualifierName>
+      <String>cerebrospinal fluid</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CF</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000139</QualifierUI>
+      <QualifierName>
+      <String>chemically induced</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000145</QualifierUI>
+      <QualifierName>
+      <String>classification</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CL</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000150</QualifierUI>
+      <QualifierName>
+      <String>complications</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CO</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000175</QualifierUI>
+      <QualifierName>
+      <String>diagnosis</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000178</QualifierUI>
+      <QualifierName>
+      <String>diet therapy</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000188</QualifierUI>
+      <QualifierName>
+      <String>drug therapy</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DT</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000191</QualifierUI>
+      <QualifierName>
+      <String>economics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EC</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000201</QualifierUI>
+      <QualifierName>
+      <String>enzymology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EN</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000208</QualifierUI>
+      <QualifierName>
+      <String>ethnology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000209</QualifierUI>
+      <QualifierName>
+      <String>etiology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ET</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000235</QualifierUI>
+      <QualifierName>
+      <String>genetics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>GE</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000266</QualifierUI>
+      <QualifierName>
+      <String>history</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>HI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000276</QualifierUI>
+      <QualifierName>
+      <String>immunology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>IM</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000378</QualifierUI>
+      <QualifierName>
+      <String>metabolism</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ME</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000382</QualifierUI>
+      <QualifierName>
+      <String>microbiology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>MI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000401</QualifierUI>
+      <QualifierName>
+      <String>mortality</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>MO</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000451</QualifierUI>
+      <QualifierName>
+      <String>nursing</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>NU</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000453</QualifierUI>
+      <QualifierName>
+      <String>epidemiology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EP</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000469</QualifierUI>
+      <QualifierName>
+      <String>parasitology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PS</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000473</QualifierUI>
+      <QualifierName>
+      <String>pathology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PA</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000503</QualifierUI>
+      <QualifierName>
+      <String>physiopathology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PP</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000517</QualifierUI>
+      <QualifierName>
+      <String>prevention &amp; control</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PC</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000523</QualifierUI>
+      <QualifierName>
+      <String>psychology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PX</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000534</QualifierUI>
+      <QualifierName>
+      <String>rehabilitation</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>RH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000601</QualifierUI>
+      <QualifierName>
+      <String>surgery</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>SU</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000628</QualifierUI>
+      <QualifierName>
+      <String>therapy</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>TH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000652</QualifierUI>
+      <QualifierName>
+      <String>urine</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>UR</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000821</QualifierUI>
+      <QualifierName>
+      <String>virology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>VI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000000981</QualifierUI>
+      <QualifierName>
+      <String>diagnostic imaging</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DG</Abbreviation>
+   </AllowableQualifier>
+  </AllowableQualifiersList>
+  <HistoryNote>81(63)
+  </HistoryNote>
+  <NLMClassificationNumber>WM 171.7</NLMClassificationNumber>
+  <PublicMeSHNote>81; see PSYCHOSES, MANIC-DEPRESSIVE 1963-80; see MANIC DISORDER 1984-97; for MANIC DISORDER see AFFECTIVE DISORDERS, PSYCHOTIC 1981-83
+  </PublicMeSHNote>
+  <TreeNumberList>
+   <TreeNumber>F03.600.150.500</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0002571</ConceptUI>
+    <ConceptName>
+     <String>Bipolar Disorder</String>
+    </ConceptName>
+    <ScopeNote>A major affective disorder marked by severe mood swings (manic or major depressive episodes) and a tendency to remission and recurrence.
+    </ScopeNote>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="BRD">
+     <Concept1UI>M0002571</Concept1UI>
+     <Concept2UI>M0002572</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="REL">
+     <Concept1UI>M0002571</Concept1UI>
+     <Concept2UI>M0002573</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0002571</Concept1UI>
+     <Concept2UI>M000756067</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0002571</Concept1UI>
+     <Concept2UI>M000756068</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T004982</TermUI>
+      <String>Bipolar Disorder</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <EntryVersion>BIPOLAR DIS</EntryVersion>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1966)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004982</TermUI>
+      <String>Bipolar Disorders</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004982</TermUI>
+      <String>Disorder, Bipolar</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001080701</TermUI>
+      <String>Bipolar Mood Disorder</String>
+      <DateCreated>
+       <Year>2020</Year>
+       <Month>05</Month>
+       <Day>15</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2021)</ThesaurusID>
+       <ThesaurusID>OBSSR (2021)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001080701</TermUI>
+      <String>Bipolar Mood Disorders</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001080701</TermUI>
+      <String>Disorder, Bipolar Mood</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001080701</TermUI>
+      <String>Mood Disorder, Bipolar</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001080700</TermUI>
+      <String>Manic Depression</String>
+      <DateCreated>
+       <Year>2020</Year>
+       <Month>05</Month>
+       <Day>15</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2021)</ThesaurusID>
+       <ThesaurusID>OBSSR (2021)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001080700</TermUI>
+      <String>Depression, Manic</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001080700</TermUI>
+      <String>Depressions, Manic</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004981</TermUI>
+      <String>Affective Psychosis, Bipolar</String>
+      <DateCreated>
+       <Year>1980</Year>
+       <Month>05</Month>
+       <Day>21</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>UNK (19XX)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004981</TermUI>
+      <String>Bipolar Affective Psychosis</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004981</TermUI>
+      <String>Psychoses, Bipolar Affective</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004981</TermUI>
+      <String>Psychosis, Bipolar Affective</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004983</TermUI>
+      <String>Psychoses, Manic-Depressive</String>
+      <DateCreated>
+       <Year>1980</Year>
+       <Month>05</Month>
+       <Day>21</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>UNK (19XX)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004983</TermUI>
+      <String>Psychoses, Manic Depressive</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004984</TermUI>
+      <String>Manic-Depressive Psychosis</String>
+      <DateCreated>
+       <Year>1980</Year>
+       <Month>05</Month>
+       <Day>21</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>OMIM (2013)</ThesaurusID>
+       <ThesaurusID>UNK (19XX)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004984</TermUI>
+      <String>Manic Depressive Psychosis</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004985</TermUI>
+      <String>Psychosis, Manic-Depressive</String>
+      <DateCreated>
+       <Year>1980</Year>
+       <Month>05</Month>
+       <Day>21</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>UNK (19XX)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004985</TermUI>
+      <String>Psychosis, Manic Depressive</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0002572</ConceptUI>
+    <ConceptName>
+     <String>Depression, Bipolar</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="BRD">
+     <Concept1UI>M0002571</Concept1UI>
+     <Concept2UI>M0002572</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004986</TermUI>
+      <String>Depression, Bipolar</String>
+      <DateCreated>
+       <Year>1976</Year>
+       <Month>04</Month>
+       <Day>15</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>UNK (19XX)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004986</TermUI>
+      <String>Bipolar Depression</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0002573</ConceptUI>
+    <ConceptName>
+     <String>Manic Disorder</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="REL">
+     <Concept1UI>M0002571</Concept1UI>
+     <Concept2UI>M0002573</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004987</TermUI>
+      <String>Manic Disorder</String>
+      <DateCreated>
+       <Year>1997</Year>
+       <Month>05</Month>
+       <Day>27</Day>
+      </DateCreated>
+      <EntryVersion>MANIC DIS</EntryVersion>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1998)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004987</TermUI>
+      <String>Disorder, Manic</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T004987</TermUI>
+      <String>Manic Disorders</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M000756067</ConceptUI>
+    <ConceptName>
+     <String>Bipolar Disorder Type 1</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0002571</Concept1UI>
+     <Concept2UI>M000756067</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001119529</TermUI>
+      <String>Bipolar Disorder Type 1</String>
+      <DateCreated>
+       <Year>2022</Year>
+       <Month>04</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2023)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001119530</TermUI>
+      <String>Type 1 Bipolar Disorder</String>
+      <DateCreated>
+       <Year>2022</Year>
+       <Month>04</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2023)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M000756068</ConceptUI>
+    <ConceptName>
+     <String>Bipolar Disorder Type 2</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0002571</Concept1UI>
+     <Concept2UI>M000756068</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001119531</TermUI>
+      <String>Bipolar Disorder Type 2</String>
+      <DateCreated>
+       <Year>2022</Year>
+       <Month>04</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2023)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001119532</TermUI>
+      <String>Type 2 Bipolar Disorder</String>
+      <DateCreated>
+       <Year>2022</Year>
+       <Month>04</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2023)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D003422</DescriptorUI>
+  <DescriptorName>
+   <String>Critical Care</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2015</Year>
+   <Month>06</Month>
+   <Day>26</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1975</Year>
+   <Month>09</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <AllowableQualifiersList>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000145</QualifierUI>
+      <QualifierName>
+      <String>classification</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CL</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000191</QualifierUI>
+      <QualifierName>
+      <String>economics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EC</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000266</QualifierUI>
+      <QualifierName>
+      <String>history</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>HI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000331</QualifierUI>
+      <QualifierName>
+      <String>legislation &amp; jurisprudence</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>LJ</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000379</QualifierUI>
+      <QualifierName>
+      <String>methods</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>MT</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000458</QualifierUI>
+      <QualifierName>
+      <String>organization &amp; administration</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>OG</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000523</QualifierUI>
+      <QualifierName>
+      <String>psychology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PX</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000592</QualifierUI>
+      <QualifierName>
+      <String>standards</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ST</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000639</QualifierUI>
+      <QualifierName>
+      <String>trends</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>TD</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000706</QualifierUI>
+      <QualifierName>
+      <String>statistics &amp; numerical data</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>SN</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000941</QualifierUI>
+      <QualifierName>
+      <String>ethics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ES</Abbreviation>
+   </AllowableQualifier>
+  </AllowableQualifiersList>
+  <HistoryNote>75
+  </HistoryNote>
+  <PublicMeSHNote>75
+  </PublicMeSHNote>
+  <PreviousIndexingList>
+   <PreviousIndexing>Intensive Care Units (1966-1974)</PreviousIndexing>
+   <PreviousIndexing>Nursing Care (1966-1974)</PreviousIndexing>
+  </PreviousIndexingList>
+  <TreeNumberList>
+   <TreeNumber>E02.760.190</TreeNumber>
+   <TreeNumber>N02.421.585.190</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0005333</ConceptUI>
+    <ConceptName>
+     <String>Critical Care</String>
+    </ConceptName>
+    <ScopeNote>Health care provided to a critically ill patient during a medical emergency or crisis.
+    </ScopeNote>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0005333</Concept1UI>
+     <Concept2UI>M0025915</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0005333</Concept1UI>
+     <Concept2UI>M0025916</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T009952</TermUI>
+      <String>Critical Care</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1975)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T009952</TermUI>
+      <String>Care, Critical</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0025915</ConceptUI>
+    <ConceptName>
+     <String>Intensive Care</String>
+    </ConceptName>
+    <ScopeNote>Advanced and highly specialized care provided to medical or surgical patients whose conditions are life-threatening and require comprehensive care and constant monitoring. It is usually administered in specially equipped units of a health care facility.
+    </ScopeNote>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0005333</Concept1UI>
+     <Concept2UI>M0025915</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T050925</TermUI>
+      <String>Intensive Care</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1992)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T050925</TermUI>
+      <String>Care, Intensive</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0025916</ConceptUI>
+    <ConceptName>
+     <String>Surgical Intensive Care</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0005333</Concept1UI>
+     <Concept2UI>M0025916</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T050926</TermUI>
+      <String>Surgical Intensive Care</String>
+      <DateCreated>
+       <Year>1991</Year>
+       <Month>05</Month>
+       <Day>03</Day>
+      </DateCreated>
+      <EntryVersion>SURG INTENSIVE CARE</EntryVersion>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1992)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T050926</TermUI>
+      <String>Care, Surgical Intensive</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T050927</TermUI>
+      <String>Intensive Care, Surgical</String>
+      <DateCreated>
+       <Year>1991</Year>
+       <Month>05</Month>
+       <Day>03</Day>
+      </DateCreated>
+      <EntryVersion>INTENSIVE CARE SURG</EntryVersion>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1992)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D003693</DescriptorUI>
+  <DescriptorName>
+   <String>Delirium</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2024</Year>
+   <Month>11</Month>
+   <Day>06</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1966</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <AllowableQualifiersList>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000097</QualifierUI>
+      <QualifierName>
+      <String>blood</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>BL</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000134</QualifierUI>
+      <QualifierName>
+      <String>cerebrospinal fluid</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CF</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000139</QualifierUI>
+      <QualifierName>
+      <String>chemically induced</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000145</QualifierUI>
+      <QualifierName>
+      <String>classification</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CL</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000150</QualifierUI>
+      <QualifierName>
+      <String>complications</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CO</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000175</QualifierUI>
+      <QualifierName>
+      <String>diagnosis</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000178</QualifierUI>
+      <QualifierName>
+      <String>diet therapy</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000188</QualifierUI>
+      <QualifierName>
+      <String>drug therapy</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DT</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000191</QualifierUI>
+      <QualifierName>
+      <String>economics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EC</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000201</QualifierUI>
+      <QualifierName>
+      <String>enzymology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EN</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000208</QualifierUI>
+      <QualifierName>
+      <String>ethnology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000209</QualifierUI>
+      <QualifierName>
+      <String>etiology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ET</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000235</QualifierUI>
+      <QualifierName>
+      <String>genetics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>GE</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000266</QualifierUI>
+      <QualifierName>
+      <String>history</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>HI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000276</QualifierUI>
+      <QualifierName>
+      <String>immunology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>IM</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000378</QualifierUI>
+      <QualifierName>
+      <String>metabolism</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ME</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000382</QualifierUI>
+      <QualifierName>
+      <String>microbiology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>MI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000401</QualifierUI>
+      <QualifierName>
+      <String>mortality</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>MO</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000451</QualifierUI>
+      <QualifierName>
+      <String>nursing</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>NU</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000453</QualifierUI>
+      <QualifierName>
+      <String>epidemiology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EP</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000469</QualifierUI>
+      <QualifierName>
+      <String>parasitology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PS</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000473</QualifierUI>
+      <QualifierName>
+      <String>pathology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PA</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000503</QualifierUI>
+      <QualifierName>
+      <String>physiopathology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PP</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000517</QualifierUI>
+      <QualifierName>
+      <String>prevention &amp; control</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PC</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000523</QualifierUI>
+      <QualifierName>
+      <String>psychology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PX</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000534</QualifierUI>
+      <QualifierName>
+      <String>rehabilitation</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>RH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000601</QualifierUI>
+      <QualifierName>
+      <String>surgery</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>SU</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000628</QualifierUI>
+      <QualifierName>
+      <String>therapy</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>TH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000652</QualifierUI>
+      <QualifierName>
+      <String>urine</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>UR</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000821</QualifierUI>
+      <QualifierName>
+      <String>virology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>VI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000000981</QualifierUI>
+      <QualifierName>
+      <String>diagnostic imaging</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DG</Abbreviation>
+   </AllowableQualifier>
+  </AllowableQualifiersList>
+  <Annotation>this is not the French "délire" ( = DELUSIONS)
+  </Annotation>
+  <TreeNumberList>
+   <TreeNumber>C10.597.606.337.500</TreeNumber>
+   <TreeNumber>C23.888.592.604.339.500</TreeNumber>
+   <TreeNumber>F01.700.250.500</TreeNumber>
+   <TreeNumber>F03.615.350</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0005774</ConceptUI>
+    <ConceptName>
+     <String>Delirium</String>
+    </ConceptName>
+    <ScopeNote>A disorder characterized by CONFUSION; inattentiveness; disorientation; ILLUSIONS; HALLUCINATIONS; agitation; and in some instances autonomic nervous system overactivity. It may result from toxic/metabolic conditions or structural brain lesions. (From Adams et al., Principles of Neurology, 6th ed, pp411-2)
+    </ScopeNote>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0005774</Concept1UI>
+     <Concept2UI>M0337391</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0005774</Concept1UI>
+     <Concept2UI>M0337392</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T010756</TermUI>
+      <String>Delirium</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1966)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0337391</ConceptUI>
+    <ConceptName>
+     <String>Delirium of Mixed Origin</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0005774</Concept1UI>
+     <Concept2UI>M0337391</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T372594</TermUI>
+      <String>Delirium of Mixed Origin</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>11</Month>
+       <Day>03</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2000)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T372594</TermUI>
+      <String>Mixed Origin Delirium</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T372594</TermUI>
+      <String>Mixed Origin Deliriums</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0337392</ConceptUI>
+    <ConceptName>
+     <String>Subacute Delirium</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0005774</Concept1UI>
+     <Concept2UI>M0337392</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T372595</TermUI>
+      <String>Subacute Delirium</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>11</Month>
+       <Day>03</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2000)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T372595</TermUI>
+      <String>Deliriums, Subacute</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T372595</TermUI>
+      <String>Delirium, Subacute</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T372595</TermUI>
+      <String>Subacute Deliriums</String>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D004569</DescriptorUI>
+  <DescriptorName>
+   <String>Electroencephalography</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2010</Year>
+   <Month>06</Month>
+   <Day>25</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1966</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <AllowableQualifiersList>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000009</QualifierUI>
+      <QualifierName>
+      <String>adverse effects</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>AE</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000145</QualifierUI>
+      <QualifierName>
+      <String>classification</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CL</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000187</QualifierUI>
+      <QualifierName>
+      <String>drug effects</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DE</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000191</QualifierUI>
+      <QualifierName>
+      <String>economics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EC</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000266</QualifierUI>
+      <QualifierName>
+      <String>history</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>HI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000295</QualifierUI>
+      <QualifierName>
+      <String>instrumentation</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>IS</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000379</QualifierUI>
+      <QualifierName>
+      <String>methods</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>MT</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000401</QualifierUI>
+      <QualifierName>
+      <String>mortality</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>MO</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000451</QualifierUI>
+      <QualifierName>
+      <String>nursing</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>NU</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000523</QualifierUI>
+      <QualifierName>
+      <String>psychology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PX</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000528</QualifierUI>
+      <QualifierName>
+      <String>radiation effects</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>RE</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000592</QualifierUI>
+      <QualifierName>
+      <String>standards</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ST</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000639</QualifierUI>
+      <QualifierName>
+      <String>trends</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>TD</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000662</QualifierUI>
+      <QualifierName>
+      <String>veterinary</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>VE</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000706</QualifierUI>
+      <QualifierName>
+      <String>statistics &amp; numerical data</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>SN</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000941</QualifierUI>
+      <QualifierName>
+      <String>ethics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ES</Abbreviation>
+   </AllowableQualifier>
+  </AllowableQualifiersList>
+  <NLMClassificationNumber>WL 150</NLMClassificationNumber>
+  <TreeNumberList>
+   <TreeNumber>E01.370.376.300</TreeNumber>
+   <TreeNumber>E01.370.405.245</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0007183</ConceptUI>
+    <ConceptName>
+     <String>Electroencephalography</String>
+    </ConceptName>
+    <ScopeNote>Recording of electric currents developed in the brain by means of electrodes applied to the scalp, to the surface of the brain, or placed within the substance of the brain.
+    </ScopeNote>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="REL">
+     <Concept1UI>M0007183</Concept1UI>
+     <Concept2UI>M0007184</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T013974</TermUI>
+      <String>Electroencephalography</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <EntryVersion>ELECTROENCEPHALOGR</EntryVersion>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1966)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="ABB"  RecordPreferredTermYN="N">
+      <TermUI>T013973</TermUI>
+      <String>EEG</String>
+      <DateCreated>
+       <Year>1988</Year>
+       <Month>06</Month>
+       <Day>07</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>UNK (19XX)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0007184</ConceptUI>
+    <ConceptName>
+     <String>Electroencephalogram</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="REL">
+     <Concept1UI>M0007183</Concept1UI>
+     <Concept2UI>M0007184</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T013975</TermUI>
+      <String>Electroencephalogram</String>
+      <DateCreated>
+       <Year>1988</Year>
+       <Month>06</Month>
+       <Day>07</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>UNK (19XX)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T013975</TermUI>
+      <String>Electroencephalograms</String>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D007362</DescriptorUI>
+  <DescriptorName>
+   <String>Intensive Care Units</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2020</Year>
+   <Month>05</Month>
+   <Day>27</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1966</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <AllowableQualifiersList>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000145</QualifierUI>
+      <QualifierName>
+      <String>classification</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CL</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000191</QualifierUI>
+      <QualifierName>
+      <String>economics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EC</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000266</QualifierUI>
+      <QualifierName>
+      <String>history</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>HI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000331</QualifierUI>
+      <QualifierName>
+      <String>legislation &amp; jurisprudence</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>LJ</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000458</QualifierUI>
+      <QualifierName>
+      <String>organization &amp; administration</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>OG</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000592</QualifierUI>
+      <QualifierName>
+      <String>standards</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ST</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000600</QualifierUI>
+      <QualifierName>
+      <String>supply &amp; distribution</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>SD</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000639</QualifierUI>
+      <QualifierName>
+      <String>trends</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>TD</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000706</QualifierUI>
+      <QualifierName>
+      <String>statistics &amp; numerical data</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>SN</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000941</QualifierUI>
+      <QualifierName>
+      <String>ethics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ES</Abbreviation>
+   </AllowableQualifier>
+  </AllowableQualifiersList>
+  <HistoryNote>66(63)
+  </HistoryNote>
+  <PublicMeSHNote>66
+  </PublicMeSHNote>
+  <TreeNumberList>
+   <TreeNumber>N02.278.388.493</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0011481</ConceptUI>
+    <ConceptName>
+     <String>Intensive Care Units</String>
+    </ConceptName>
+    <ScopeNote>Hospital units providing continuous surveillance and care to acutely ill patients.
+    </ScopeNote>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T022065</TermUI>
+      <String>Intensive Care Units</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>BIOETHICS (1974)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T022065</TermUI>
+      <String>Intensive Care Unit</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T022065</TermUI>
+      <String>Unit, Intensive Care</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001079117</TermUI>
+      <String>ICU Intensive Care Units</String>
+      <DateCreated>
+       <Year>2020</Year>
+       <Month>04</Month>
+       <Day>22</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2021)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D009203</DescriptorUI>
+  <DescriptorName>
+   <String>Myocardial Infarction</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2019</Year>
+   <Month>07</Month>
+   <Day>01</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1966</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <AllowableQualifiersList>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000097</QualifierUI>
+      <QualifierName>
+      <String>blood</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>BL</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000134</QualifierUI>
+      <QualifierName>
+      <String>cerebrospinal fluid</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CF</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000139</QualifierUI>
+      <QualifierName>
+      <String>chemically induced</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000145</QualifierUI>
+      <QualifierName>
+      <String>classification</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CL</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000150</QualifierUI>
+      <QualifierName>
+      <String>complications</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CO</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000151</QualifierUI>
+      <QualifierName>
+      <String>congenital</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CN</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000175</QualifierUI>
+      <QualifierName>
+      <String>diagnosis</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000178</QualifierUI>
+      <QualifierName>
+      <String>diet therapy</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000188</QualifierUI>
+      <QualifierName>
+      <String>drug therapy</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DT</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000191</QualifierUI>
+      <QualifierName>
+      <String>economics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EC</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000196</QualifierUI>
+      <QualifierName>
+      <String>embryology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EM</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000201</QualifierUI>
+      <QualifierName>
+      <String>enzymology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EN</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000208</QualifierUI>
+      <QualifierName>
+      <String>ethnology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000209</QualifierUI>
+      <QualifierName>
+      <String>etiology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ET</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000235</QualifierUI>
+      <QualifierName>
+      <String>genetics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>GE</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000266</QualifierUI>
+      <QualifierName>
+      <String>history</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>HI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000276</QualifierUI>
+      <QualifierName>
+      <String>immunology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>IM</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000378</QualifierUI>
+      <QualifierName>
+      <String>metabolism</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ME</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000382</QualifierUI>
+      <QualifierName>
+      <String>microbiology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>MI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000401</QualifierUI>
+      <QualifierName>
+      <String>mortality</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>MO</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000451</QualifierUI>
+      <QualifierName>
+      <String>nursing</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>NU</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000453</QualifierUI>
+      <QualifierName>
+      <String>epidemiology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EP</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000469</QualifierUI>
+      <QualifierName>
+      <String>parasitology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PS</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000473</QualifierUI>
+      <QualifierName>
+      <String>pathology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PA</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000503</QualifierUI>
+      <QualifierName>
+      <String>physiopathology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PP</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000517</QualifierUI>
+      <QualifierName>
+      <String>prevention &amp; control</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PC</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000523</QualifierUI>
+      <QualifierName>
+      <String>psychology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PX</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000532</QualifierUI>
+      <QualifierName>
+      <String>radiotherapy</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>RT</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000534</QualifierUI>
+      <QualifierName>
+      <String>rehabilitation</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>RH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000601</QualifierUI>
+      <QualifierName>
+      <String>surgery</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>SU</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000628</QualifierUI>
+      <QualifierName>
+      <String>therapy</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>TH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000652</QualifierUI>
+      <QualifierName>
+      <String>urine</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>UR</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000662</QualifierUI>
+      <QualifierName>
+      <String>veterinary</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>VE</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000821</QualifierUI>
+      <QualifierName>
+      <String>virology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>VI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000000981</QualifierUI>
+      <QualifierName>
+      <String>diagnostic imaging</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DG</Abbreviation>
+   </AllowableQualifier>
+  </AllowableQualifiersList>
+  <Annotation>do not coordinate with ACUTE DISEASE for "acute infarct"
+  </Annotation>
+  <HistoryNote>79; was MYOCARDIAL INFARCT 1963-78
+  </HistoryNote>
+  <NLMClassificationNumber>WG 310</NLMClassificationNumber>
+  <OnlineNote>use MYOCARDIAL INFARCTION to search MYOCARDIAL INFARCT 1966-78
+  </OnlineNote>
+  <PublicMeSHNote>79; was MYOCARDIAL INFARCT 1963-78
+  </PublicMeSHNote>
+  <SeeRelatedList>
+   <SeeRelatedDescriptor>
+    <DescriptorReferredTo>
+     <DescriptorUI>D006342</DescriptorUI>
+     <DescriptorName>
+      <String>Heart Rupture, Post-Infarction</String>
+     </DescriptorName>
+    </DescriptorReferredTo>
+   </SeeRelatedDescriptor>
+  </SeeRelatedList>
+  <TreeNumberList>
+   <TreeNumber>C14.280.647.500</TreeNumber>
+   <TreeNumber>C14.907.585.500</TreeNumber>
+   <TreeNumber>C23.550.513.355.750</TreeNumber>
+   <TreeNumber>C23.550.717.489.750</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0014340</ConceptUI>
+    <ConceptName>
+     <String>Myocardial Infarction</String>
+    </ConceptName>
+    <ScopeNote>NECROSIS of the MYOCARDIUM caused by an obstruction of the blood supply to the heart (CORONARY CIRCULATION).
+    </ScopeNote>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T027447</TermUI>
+      <String>Myocardial Infarction</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>POPLINE (1984)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T027447</TermUI>
+      <String>Infarction, Myocardial</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T027447</TermUI>
+      <String>Infarctions, Myocardial</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T027447</TermUI>
+      <String>Myocardial Infarctions</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000866941</TermUI>
+      <String>Heart Attack</String>
+      <DateCreated>
+       <Year>2014</Year>
+       <Month>09</Month>
+       <Day>22</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2016)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000866941</TermUI>
+      <String>Heart Attacks</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T027448</TermUI>
+      <String>Myocardial Infarct</String>
+      <DateCreated>
+       <Year>1993</Year>
+       <Month>04</Month>
+       <Day>22</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1994)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T027448</TermUI>
+      <String>Infarct, Myocardial</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T027448</TermUI>
+      <String>Infarcts, Myocardial</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T027448</TermUI>
+      <String>Myocardial Infarcts</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T855594</TermUI>
+      <String>Cardiovascular Stroke</String>
+      <DateCreated>
+       <Year>2014</Year>
+       <Month>02</Month>
+       <Day>25</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2015)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T855594</TermUI>
+      <String>Cardiovascular Strokes</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T855594</TermUI>
+      <String>Stroke, Cardiovascular</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T855594</TermUI>
+      <String>Strokes, Cardiovascular</String>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D015742</DescriptorUI>
+  <DescriptorName>
+   <String>Propofol</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2017</Year>
+   <Month>05</Month>
+   <Day>24</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1990</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <AllowableQualifiersList>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000008</QualifierUI>
+      <QualifierName>
+      <String>administration &amp; dosage</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>AD</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000009</QualifierUI>
+      <QualifierName>
+      <String>adverse effects</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>AE</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000031</QualifierUI>
+      <QualifierName>
+      <String>analogs &amp; derivatives</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>AA</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000032</QualifierUI>
+      <QualifierName>
+      <String>analysis</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>AN</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000037</QualifierUI>
+      <QualifierName>
+      <String>antagonists &amp; inhibitors</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>AI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000097</QualifierUI>
+      <QualifierName>
+      <String>blood</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>BL</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000134</QualifierUI>
+      <QualifierName>
+      <String>cerebrospinal fluid</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CF</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000138</QualifierUI>
+      <QualifierName>
+      <String>chemical synthesis</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CS</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000145</QualifierUI>
+      <QualifierName>
+      <String>classification</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CL</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000191</QualifierUI>
+      <QualifierName>
+      <String>economics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EC</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000266</QualifierUI>
+      <QualifierName>
+      <String>history</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>HI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000276</QualifierUI>
+      <QualifierName>
+      <String>immunology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>IM</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000302</QualifierUI>
+      <QualifierName>
+      <String>isolation &amp; purification</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>IP</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000378</QualifierUI>
+      <QualifierName>
+      <String>metabolism</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ME</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000493</QualifierUI>
+      <QualifierName>
+      <String>pharmacokinetics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PK</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000494</QualifierUI>
+      <QualifierName>
+      <String>pharmacology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PD</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000506</QualifierUI>
+      <QualifierName>
+      <String>poisoning</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PO</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000528</QualifierUI>
+      <QualifierName>
+      <String>radiation effects</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>RE</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000592</QualifierUI>
+      <QualifierName>
+      <String>standards</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ST</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000600</QualifierUI>
+      <QualifierName>
+      <String>supply &amp; distribution</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>SD</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000627</QualifierUI>
+      <QualifierName>
+      <String>therapeutic use</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>TU</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000633</QualifierUI>
+      <QualifierName>
+      <String>toxicity</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>TO</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000652</QualifierUI>
+      <QualifierName>
+      <String>urine</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>UR</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000737</QualifierUI>
+      <QualifierName>
+      <String>chemistry</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000819</QualifierUI>
+      <QualifierName>
+      <String>agonists</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>AG</Abbreviation>
+   </AllowableQualifier>
+  </AllowableQualifiersList>
+  <HistoryNote>90
+  </HistoryNote>
+  <PublicMeSHNote>90
+  </PublicMeSHNote>
+  <PreviousIndexingList>
+   <PreviousIndexing>Analgesics, Narcotic (1975-1989)</PreviousIndexing>
+   <PreviousIndexing>Anesthetics (1966-1989)</PreviousIndexing>
+   <PreviousIndexing>Phenols (1966-1989)</PreviousIndexing>
+   <PreviousIndexing>Sedatives, Nonbarbiturate (1975-1989)</PreviousIndexing>
+  </PreviousIndexingList>
+  <SeeRelatedList>
+   <SeeRelatedDescriptor>
+    <DescriptorReferredTo>
+     <DescriptorUI>D000072736</DescriptorUI>
+     <DescriptorName>
+      <String>Propofol Infusion Syndrome</String>
+     </DescriptorName>
+    </DescriptorReferredTo>
+   </SeeRelatedDescriptor>
+  </SeeRelatedList>
+    <PharmacologicalActionList>
+     <PharmacologicalAction>
+      <DescriptorReferredTo>
+       <DescriptorUI>D006993</DescriptorUI>
+        <DescriptorName>
+         <String>Hypnotics and Sedatives</String>
+        </DescriptorName>
+      </DescriptorReferredTo>
+     </PharmacologicalAction>
+     <PharmacologicalAction>
+      <DescriptorReferredTo>
+       <DescriptorUI>D018686</DescriptorUI>
+        <DescriptorName>
+         <String>Anesthetics, Intravenous</String>
+        </DescriptorName>
+      </DescriptorReferredTo>
+     </PharmacologicalAction>
+    </PharmacologicalActionList>
+  <TreeNumberList>
+   <TreeNumber>D02.455.426.559.389.657.773</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0024130</ConceptUI>
+    <ConceptName>
+     <String>Propofol</String>
+    </ConceptName>
+    <CASN1Name>Phenol, 2,6-bis(1-methylethyl)-</CASN1Name>
+    <RegistryNumberList>
+    <RegistryNumber>YI7VU623SF</RegistryNumber>
+    </RegistryNumberList>
+    <ScopeNote>An intravenous anesthetic agent which has the advantage of a very rapid onset after infusion or bolus injection plus a very short recovery period of a couple of minutes. (From Smith and Reynard, Textbook of Pharmacology, 1992, 1st ed, p206). Propofol has been used as ANTICONVULSANTS and ANTIEMETICS.
+    </ScopeNote>
+    <RelatedRegistryNumberList>
+     <RelatedRegistryNumber>2078-54-8 (Propofol)</RelatedRegistryNumber>
+    </RelatedRegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0024131</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0352337</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476032</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476033</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476034</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476037</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476038</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476039</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476040</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476041</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T046694</TermUI>
+      <String>Propofol</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>BAN (19XX)</ThesaurusID>
+       <ThesaurusID>FDA SRS (2014)</ThesaurusID>
+       <ThesaurusID>INN (19XX)</ThesaurusID>
+       <ThesaurusID>NLM (1990)</ThesaurusID>
+       <ThesaurusID>USAN (1984)</ThesaurusID>
+       <ThesaurusID>USP (19XX)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T046692</TermUI>
+      <String>Disoprofol</String>
+      <DateCreated>
+       <Year>1989</Year>
+       <Month>02</Month>
+       <Day>27</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1990)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T046696</TermUI>
+      <String>2,6-Bis(1-methylethyl)phenol</String>
+      <DateCreated>
+       <Year>1997</Year>
+       <Month>08</Month>
+       <Day>04</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1999)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T046697</TermUI>
+      <String>2,6-Diisopropylphenol</String>
+      <DateCreated>
+       <Year>1995</Year>
+       <Month>04</Month>
+       <Day>03</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>FDA SRS (2014)</ThesaurusID>
+       <ThesaurusID>NLM (1996)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T046697</TermUI>
+      <String>2,6 Diisopropylphenol</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0024131</ConceptUI>
+    <ConceptName>
+     <String>Diprivan</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0024131</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T046698</TermUI>
+      <String>Diprivan</String>
+      <DateCreated>
+       <Year>1989</Year>
+       <Month>02</Month>
+       <Day>27</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>AU</ThesaurusID>
+       <ThesaurusID>CA</ThesaurusID>
+       <ThesaurusID>ES</ThesaurusID>
+       <ThesaurusID>FR</ThesaurusID>
+       <ThesaurusID>MX</ThesaurusID>
+       <ThesaurusID>NLM (1990)</ThesaurusID>
+       <ThesaurusID>UK</ThesaurusID>
+       <ThesaurusID>US</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T619237</TermUI>
+      <String>Disoprivan</String>
+      <DateCreated>
+       <Year>2004</Year>
+       <Month>11</Month>
+       <Day>23</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>DE</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0352337</ConceptUI>
+    <ConceptName>
+     <String>ICI-35,868</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0352337</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="LAB"  RecordPreferredTermYN="N">
+      <TermUI>T046695</TermUI>
+      <String>ICI-35,868</String>
+      <DateCreated>
+       <Year>1989</Year>
+       <Month>02</Month>
+       <Day>27</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1990)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="LAB"  RecordPreferredTermYN="N">
+      <TermUI>T046695</TermUI>
+      <String>ICI 35,868</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="LAB"  RecordPreferredTermYN="N">
+      <TermUI>T046695</TermUI>
+      <String>ICI35,868</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="LAB"  RecordPreferredTermYN="N">
+      <TermUI>T046693</TermUI>
+      <String>ICI-35868</String>
+      <DateCreated>
+       <Year>1989</Year>
+       <Month>02</Month>
+       <Day>27</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1990)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="LAB"  RecordPreferredTermYN="N">
+      <TermUI>T046693</TermUI>
+      <String>ICI35868</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="LAB"  RecordPreferredTermYN="N">
+      <TermUI>T046693</TermUI>
+      <String>ICI 35868</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0476032</ConceptUI>
+    <ConceptName>
+     <String>Aquafol</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476032</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T619241</TermUI>
+      <String>Aquafol</String>
+      <DateCreated>
+       <Year>2004</Year>
+       <Month>11</Month>
+       <Day>23</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>AU</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0476033</ConceptUI>
+    <ConceptName>
+     <String>Fresofol</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476033</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T619243</TermUI>
+      <String>Fresofol</String>
+      <DateCreated>
+       <Year>2004</Year>
+       <Month>11</Month>
+       <Day>23</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>MX</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0476034</ConceptUI>
+    <ConceptName>
+     <String>Ivofol</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476034</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T619245</TermUI>
+      <String>Ivofol</String>
+      <DateCreated>
+       <Year>2004</Year>
+       <Month>11</Month>
+       <Day>23</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>ES</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0476037</ConceptUI>
+    <ConceptName>
+     <String>Recofol</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476037</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T619262</TermUI>
+      <String>Recofol</String>
+      <DateCreated>
+       <Year>2004</Year>
+       <Month>11</Month>
+       <Day>23</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>DE</ThesaurusID>
+       <ThesaurusID>ES</ThesaurusID>
+       <ThesaurusID>MX</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0476038</ConceptUI>
+    <ConceptName>
+     <String>Propofol Fresenius</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476038</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T619266</TermUI>
+      <String>Propofol Fresenius</String>
+      <DateCreated>
+       <Year>2004</Year>
+       <Month>11</Month>
+       <Day>23</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>DE</ThesaurusID>
+       <ThesaurusID>ES</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T619267</TermUI>
+      <String>Propofol MCT</String>
+      <DateCreated>
+       <Year>2004</Year>
+       <Month>11</Month>
+       <Day>23</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>DE</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0476039</ConceptUI>
+    <ConceptName>
+     <String>Propofol-Lipuro</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476039</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T619270</TermUI>
+      <String>Propofol-Lipuro</String>
+      <DateCreated>
+       <Year>2004</Year>
+       <Month>11</Month>
+       <Day>23</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>DE</ThesaurusID>
+       <ThesaurusID>ES</ThesaurusID>
+       <ThesaurusID>FR</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0476040</ConceptUI>
+    <ConceptName>
+     <String>Propofol Abbott</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476040</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T619272</TermUI>
+      <String>Propofol Abbott</String>
+      <DateCreated>
+       <Year>2004</Year>
+       <Month>11</Month>
+       <Day>23</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>ES</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0476041</ConceptUI>
+    <ConceptName>
+     <String>Propofol Rovi</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0024130</Concept1UI>
+     <Concept2UI>M0476041</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T619274</TermUI>
+      <String>Propofol Rovi</String>
+      <DateCreated>
+       <Year>2004</Year>
+       <Month>11</Month>
+       <Day>23</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>ES</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "2">
+  <DescriptorUI>D016449</DescriptorUI>
+  <DescriptorName>
+   <String>Randomized Controlled Trial</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2015</Year>
+   <Month>04</Month>
+   <Day>15</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1996</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <Annotation>this heading is used as a Publication Type; for original report of the conduct or results of a specific randomized controlled trial; a different heading RANDOMIZED CONTROLLED TRIALS AS TOPIC is used for general design, methodology, economics, etc. of randomized controlled trials
+  </Annotation>
+  <HistoryNote>2008(1991)
+  </HistoryNote>
+  <TreeNumberList>
+   <TreeNumber>V03.175.250.500.500</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0025139</ConceptUI>
+    <ConceptName>
+     <String>Randomized Controlled Trial</String>
+    </ConceptName>
+    <ScopeNote>A work that reports on a clinical trial that involves at least one test treatment and one control treatment, concurrent enrollment and follow-up of the test- and control-treated groups, and in which the treatments to be administered are selected by a random process, such as the use of a random-numbers table.
+    </ScopeNote>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T698451</TermUI>
+      <String>Randomized Controlled Trial</String>
+      <DateCreated>
+       <Year>2007</Year>
+       <Month>05</Month>
+       <Day>29</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2008)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D020927</DescriptorUI>
+  <DescriptorName>
+   <String>Dexmedetomidine</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2023</Year>
+   <Month>05</Month>
+   <Day>31</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>2000</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <AllowableQualifiersList>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000008</QualifierUI>
+      <QualifierName>
+      <String>administration &amp; dosage</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>AD</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000009</QualifierUI>
+      <QualifierName>
+      <String>adverse effects</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>AE</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000031</QualifierUI>
+      <QualifierName>
+      <String>analogs &amp; derivatives</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>AA</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000032</QualifierUI>
+      <QualifierName>
+      <String>analysis</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>AN</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000037</QualifierUI>
+      <QualifierName>
+      <String>antagonists &amp; inhibitors</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>AI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000097</QualifierUI>
+      <QualifierName>
+      <String>blood</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>BL</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000134</QualifierUI>
+      <QualifierName>
+      <String>cerebrospinal fluid</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CF</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000138</QualifierUI>
+      <QualifierName>
+      <String>chemical synthesis</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CS</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000145</QualifierUI>
+      <QualifierName>
+      <String>classification</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CL</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000191</QualifierUI>
+      <QualifierName>
+      <String>economics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EC</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000266</QualifierUI>
+      <QualifierName>
+      <String>history</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>HI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000276</QualifierUI>
+      <QualifierName>
+      <String>immunology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>IM</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000302</QualifierUI>
+      <QualifierName>
+      <String>isolation &amp; purification</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>IP</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000378</QualifierUI>
+      <QualifierName>
+      <String>metabolism</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ME</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000493</QualifierUI>
+      <QualifierName>
+      <String>pharmacokinetics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PK</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000494</QualifierUI>
+      <QualifierName>
+      <String>pharmacology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PD</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000506</QualifierUI>
+      <QualifierName>
+      <String>poisoning</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PO</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000528</QualifierUI>
+      <QualifierName>
+      <String>radiation effects</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>RE</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000592</QualifierUI>
+      <QualifierName>
+      <String>standards</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ST</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000600</QualifierUI>
+      <QualifierName>
+      <String>supply &amp; distribution</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>SD</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000627</QualifierUI>
+      <QualifierName>
+      <String>therapeutic use</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>TU</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000633</QualifierUI>
+      <QualifierName>
+      <String>toxicity</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>TO</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000652</QualifierUI>
+      <QualifierName>
+      <String>urine</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>UR</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000737</QualifierUI>
+      <QualifierName>
+      <String>chemistry</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000819</QualifierUI>
+      <QualifierName>
+      <String>agonists</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>AG</Abbreviation>
+   </AllowableQualifier>
+  </AllowableQualifiersList>
+  <HistoryNote>2000; use DEXMEDETOMIDINE (NM) 1990-1999
+  </HistoryNote>
+  <PublicMeSHNote>2000; MEDETOMIDINE (now DEXMEDETOMIDINE) was indexed under IMIDAZOLES 1990-1999
+  </PublicMeSHNote>
+  <PreviousIndexingList>
+   <PreviousIndexing>Imidazoles (1990-1999)</PreviousIndexing>
+  </PreviousIndexingList>
+    <PharmacologicalActionList>
+     <PharmacologicalAction>
+      <DescriptorReferredTo>
+       <DescriptorUI>D006993</DescriptorUI>
+        <DescriptorName>
+         <String>Hypnotics and Sedatives</String>
+        </DescriptorName>
+      </DescriptorReferredTo>
+     </PharmacologicalAction>
+     <PharmacologicalAction>
+      <DescriptorReferredTo>
+       <DescriptorUI>D018712</DescriptorUI>
+        <DescriptorName>
+         <String>Analgesics, Non-Narcotic</String>
+        </DescriptorName>
+      </DescriptorReferredTo>
+     </PharmacologicalAction>
+     <PharmacologicalAction>
+      <DescriptorReferredTo>
+       <DescriptorUI>D058647</DescriptorUI>
+        <DescriptorName>
+         <String>Adrenergic alpha-2 Receptor Agonists</String>
+        </DescriptorName>
+      </DescriptorReferredTo>
+     </PharmacologicalAction>
+    </PharmacologicalActionList>
+  <TreeNumberList>
+   <TreeNumber>D03.383.129.308.245</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0140432</ConceptUI>
+    <ConceptName>
+     <String>Dexmedetomidine</String>
+    </ConceptName>
+    <CASN1Name>1H-Imidazole, 4-(1-(2,3-dimethylphenyl)ethyl)-, (R)-</CASN1Name>
+    <RegistryNumberList>
+    <RegistryNumber>67VB76HONO</RegistryNumber>
+    </RegistryNumberList>
+    <ScopeNote>An imidazole derivative that is an agonist of ADRENERGIC ALPHA-2 RECEPTORS. It is closely related to MEDETOMIDINE, which is the racemic form of this compound.
+    </ScopeNote>
+    <RelatedRegistryNumberList>
+     <RelatedRegistryNumber>1018WH7F9I</RelatedRegistryNumber>
+     <RelatedRegistryNumber>113775-47-6 (Dexmedetomidine)</RelatedRegistryNumber>
+    </RelatedRegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M0332427</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M0332428</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M0544029</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M000759271</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M000759272</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M000759273</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M000759274</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M000759275</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M000759276</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T170437</TermUI>
+      <String>Dexmedetomidine</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>10</Month>
+       <Day>12</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>BAN (19XX)</ThesaurusID>
+       <ThesaurusID>FDA SRS (2014)</ThesaurusID>
+       <ThesaurusID>INN (19XX)</ThesaurusID>
+       <ThesaurusID>NLM (2000)</ThesaurusID>
+       <ThesaurusID>USAN (19XX)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0332427</ConceptUI>
+    <ConceptName>
+     <String>Dexmedetomidine Hydrochloride</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>1018WH7F9I</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M0332427</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T363551</TermUI>
+      <String>Dexmedetomidine Hydrochloride</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>10</Month>
+       <Day>12</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>FDA SRS (2014)</ThesaurusID>
+       <ThesaurusID>NLM (2000)</ThesaurusID>
+       <ThesaurusID>USAN (19XX)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T363551</TermUI>
+      <String>Hydrochloride, Dexmedetomidine</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0332428</ConceptUI>
+    <ConceptName>
+     <String>MPV-1440</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M0332428</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="LAB"  RecordPreferredTermYN="N">
+      <TermUI>T363552</TermUI>
+      <String>MPV-1440</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>10</Month>
+       <Day>12</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2000)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="LAB"  RecordPreferredTermYN="N">
+      <TermUI>T363552</TermUI>
+      <String>MPV1440</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="LAB"  RecordPreferredTermYN="N">
+      <TermUI>T363552</TermUI>
+      <String>MPV 1440</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0544029</ConceptUI>
+    <ConceptName>
+     <String>Precedex</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M0544029</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T766549</TermUI>
+      <String>Precedex</String>
+      <DateCreated>
+       <Year>2010</Year>
+       <Month>03</Month>
+       <Day>02</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2011)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M000759271</ConceptUI>
+    <ConceptName>
+     <String>Igalmi</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M000759271</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T001126177</TermUI>
+      <String>Igalmi</String>
+      <DateCreated>
+       <Year>2022</Year>
+       <Month>10</Month>
+       <Day>25</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2024)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M000759272</ConceptUI>
+    <ConceptName>
+     <String>Sedadex</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M000759272</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T001126178</TermUI>
+      <String>Sedadex</String>
+      <DateCreated>
+       <Year>2022</Year>
+       <Month>10</Month>
+       <Day>25</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2024)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M000759273</ConceptUI>
+    <ConceptName>
+     <String>Sileo</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M000759273</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T001126179</TermUI>
+      <String>Sileo</String>
+      <DateCreated>
+       <Year>2022</Year>
+       <Month>10</Month>
+       <Day>25</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2024)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M000759274</ConceptUI>
+    <ConceptName>
+     <String>Cepedex</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M000759274</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T001126180</TermUI>
+      <String>Cepedex</String>
+      <DateCreated>
+       <Year>2022</Year>
+       <Month>10</Month>
+       <Day>25</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2024)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M000759275</ConceptUI>
+    <ConceptName>
+     <String>Dexdor</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M000759275</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T001126181</TermUI>
+      <String>Dexdor</String>
+      <DateCreated>
+       <Year>2022</Year>
+       <Month>10</Month>
+       <Day>25</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2024)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M000759276</ConceptUI>
+    <ConceptName>
+     <String>Dexdomitor</String>
+    </ConceptName>
+    <RegistryNumberList>
+    <RegistryNumber>0</RegistryNumber>
+    </RegistryNumberList>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0140432</Concept1UI>
+     <Concept2UI>M000759276</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="TRD"  RecordPreferredTermYN="N">
+      <TermUI>T001126182</TermUI>
+      <String>Dexdomitor</String>
+      <DateCreated>
+       <Year>2022</Year>
+       <Month>10</Month>
+       <Day>25</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2024)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D000071257</DescriptorUI>
+  <DescriptorName>
+   <String>Emergence Delirium</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2021</Year>
+   <Month>10</Month>
+   <Day>18</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>2017</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <AllowableQualifiersList>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000097</QualifierUI>
+      <QualifierName>
+      <String>blood</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>BL</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000134</QualifierUI>
+      <QualifierName>
+      <String>cerebrospinal fluid</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CF</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000139</QualifierUI>
+      <QualifierName>
+      <String>chemically induced</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000145</QualifierUI>
+      <QualifierName>
+      <String>classification</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CL</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000150</QualifierUI>
+      <QualifierName>
+      <String>complications</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>CO</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000175</QualifierUI>
+      <QualifierName>
+      <String>diagnosis</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000178</QualifierUI>
+      <QualifierName>
+      <String>diet therapy</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000188</QualifierUI>
+      <QualifierName>
+      <String>drug therapy</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DT</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000191</QualifierUI>
+      <QualifierName>
+      <String>economics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EC</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000201</QualifierUI>
+      <QualifierName>
+      <String>enzymology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EN</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000208</QualifierUI>
+      <QualifierName>
+      <String>ethnology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000209</QualifierUI>
+      <QualifierName>
+      <String>etiology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ET</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000235</QualifierUI>
+      <QualifierName>
+      <String>genetics</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>GE</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000266</QualifierUI>
+      <QualifierName>
+      <String>history</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>HI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000276</QualifierUI>
+      <QualifierName>
+      <String>immunology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>IM</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000378</QualifierUI>
+      <QualifierName>
+      <String>metabolism</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>ME</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000382</QualifierUI>
+      <QualifierName>
+      <String>microbiology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>MI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000401</QualifierUI>
+      <QualifierName>
+      <String>mortality</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>MO</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000451</QualifierUI>
+      <QualifierName>
+      <String>nursing</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>NU</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000453</QualifierUI>
+      <QualifierName>
+      <String>epidemiology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>EP</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000469</QualifierUI>
+      <QualifierName>
+      <String>parasitology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PS</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000473</QualifierUI>
+      <QualifierName>
+      <String>pathology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PA</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000503</QualifierUI>
+      <QualifierName>
+      <String>physiopathology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PP</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000517</QualifierUI>
+      <QualifierName>
+      <String>prevention &amp; control</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PC</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000523</QualifierUI>
+      <QualifierName>
+      <String>psychology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>PX</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000534</QualifierUI>
+      <QualifierName>
+      <String>rehabilitation</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>RH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000601</QualifierUI>
+      <QualifierName>
+      <String>surgery</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>SU</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000628</QualifierUI>
+      <QualifierName>
+      <String>therapy</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>TH</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000652</QualifierUI>
+      <QualifierName>
+      <String>urine</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>UR</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000821</QualifierUI>
+      <QualifierName>
+      <String>virology</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>VI</Abbreviation>
+   </AllowableQualifier>
+   <AllowableQualifier>
+    <QualifierReferredTo>
+     <QualifierUI>Q000000981</QualifierUI>
+      <QualifierName>
+      <String>diagnostic imaging</String>
+      </QualifierName>
+    </QualifierReferredTo>
+    <Abbreviation>DG</Abbreviation>
+   </AllowableQualifier>
+  </AllowableQualifiersList>
+  <HistoryNote>2017
+  </HistoryNote>
+  <PublicMeSHNote>2017
+  </PublicMeSHNote>
+  <PreviousIndexingList>
+   <PreviousIndexing>Anesthesia, General/adverse effects (1967-2016)</PreviousIndexing>
+   <PreviousIndexing>Delirium (1967-2016)</PreviousIndexing>
+   <PreviousIndexing>Postoperative Complications (1967-2016)</PreviousIndexing>
+  </PreviousIndexingList>
+  <TreeNumberList>
+   <TreeNumber>C10.597.606.337.500.500</TreeNumber>
+   <TreeNumber>C23.550.767.181</TreeNumber>
+   <TreeNumber>C23.888.592.604.339.500.500</TreeNumber>
+   <TreeNumber>F01.700.250.500.500</TreeNumber>
+   <TreeNumber>F03.615.350.500</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M000613866</ConceptUI>
+    <ConceptName>
+     <String>Emergence Delirium</String>
+    </ConceptName>
+    <ScopeNote>A form of DELIRIUM which occurs after GENERAL ANESTHESIA.
+    </ScopeNote>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T000894205</TermUI>
+      <String>Emergence Delirium</String>
+      <DateCreated>
+       <Year>2016</Year>
+       <Month>01</Month>
+       <Day>26</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2017)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000894205</TermUI>
+      <String>Delirium, Emergence</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000894207</TermUI>
+      <String>Emergence Agitation</String>
+      <DateCreated>
+       <Year>2016</Year>
+       <Month>01</Month>
+       <Day>26</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2017)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000894207</TermUI>
+      <String>Agitation, Emergence</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000894207</TermUI>
+      <String>Agitations, Emergence</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000894244</TermUI>
+      <String>Anesthesia Emergence Delirium</String>
+      <DateCreated>
+       <Year>2016</Year>
+       <Month>01</Month>
+       <Day>27</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2017)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000894244</TermUI>
+      <String>Delirium, Anesthesia Emergence</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000894244</TermUI>
+      <String>Emergence Delirium, Anesthesia</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001113048</TermUI>
+      <String>Postoperative Delirium</String>
+      <DateCreated>
+       <Year>2021</Year>
+       <Month>10</Month>
+       <Day>14</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2023)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001113048</TermUI>
+      <String>Delirium, Postoperative</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001113049</TermUI>
+      <String>Post-Operative Delirium</String>
+      <DateCreated>
+       <Year>2021</Year>
+       <Month>10</Month>
+       <Day>14</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2023)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001113049</TermUI>
+      <String>Delirium, Post-Operative</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001113049</TermUI>
+      <String>Post Operative Delirium</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000894208</TermUI>
+      <String>Emergence Excitement</String>
+      <DateCreated>
+       <Year>2016</Year>
+       <Month>01</Month>
+       <Day>26</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2017)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000894208</TermUI>
+      <String>Excitement, Emergence</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000894206</TermUI>
+      <String>Agitated Emergence</String>
+      <DateCreated>
+       <Year>2016</Year>
+       <Month>01</Month>
+       <Day>26</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2017)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000894206</TermUI>
+      <String>Emergence, Agitated</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000894209</TermUI>
+      <String>Postanesthetic Excitement</String>
+      <DateCreated>
+       <Year>2016</Year>
+       <Month>01</Month>
+       <Day>26</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2017)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000894209</TermUI>
+      <String>Excitement, Postanesthetic</String>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+</DescriptorRecordSet>
