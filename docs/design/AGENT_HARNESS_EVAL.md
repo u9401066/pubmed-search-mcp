@@ -1,8 +1,11 @@
 # Agent harness evaluation — Claude Code with Haiku and Sonnet first
 
 Status: R0 pilot completed and graded on 2026-11-25
-([report](../reports/claude_code_harness_pilot_2026-11-25.md)). R1, the benchmark
-build, is proposed and has not started. No release depends on this record.
+([report](../reports/claude_code_harness_pilot_2026-11-25.md)). R1 has started:
+the runner (`scripts/benchmark_claude_code_harness.py`) and description-ablation
+arms exist, with three live-graded pilot tasks
+([2026-12-01 round](../reports/performance_round_2026-12-01.md)). The S1–S6
+suites are not built yet. No release depends on this record.
 
 ## Goal
 
@@ -32,6 +35,8 @@ differ only in the pubmed components.
 | B | MCP server only | value of the tools |
 | C0 | MCP + current `plugins/pubmed-search` skills (`--plugin-dir`) | value of today's skills |
 | C1 | MCP + improved harness (skills, hooks, subagents, commands) | value of each harness change |
+| B-compact / B-schema | MCP with compact or headline-only tool descriptions (`scripts/benchmark_tool_profile.py`) | how much description text each model needs |
+| C0-compact | B-compact + packaged skills | whether skills replace description manuals |
 
 Every run is isolated:
 - a fresh working directory;
@@ -119,7 +124,7 @@ gets its own driver:
 
 ## R1 deliverables
 
-1. `scripts/benchmark_claude_code_harness.py`, with tests, sharing grading and report code with the Codex runners.
+1. `scripts/benchmark_claude_code_harness.py`, with tests, sharing grading and report code with the Codex runners. Runner, arms and pilot graders exist (2026-12-01); sharing code with the Codex runners does not yet.
 2. Suite files S1–S6 with provenance and licences, plus train/test manifests.
 3. Server fixes for levers 1–4, each with a regression test reproduced from a pilot transcript.
 4. A C1 harness iteration report comparing A, B, C0 and C1 for Haiku and Sonnet.

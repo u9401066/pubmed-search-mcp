@@ -5,6 +5,7 @@ test suite is not a measured improvement on a public retrieval benchmark.
 
 | Evidence | Start here |
 | --- | --- |
+| Search latency, session cost and description ablation (2026-12-01) | [Performance round: cold live search 9.6 s to 2.6 s, PubTator3 and cooldown fixes, harness runner (繁中)](performance_round_2026-12-01.md), [offline before](unified_search_latency_2026-12-01_before.json), [after](unified_search_latency_2026-12-01_after.json) |
 | Claude Code harness pilot (Haiku 5.5, native vs MCP) | [2026-11-25 pilot: equal quality, 58% fewer tool calls, error-semantics and under-delivery findings](claude_code_harness_pilot_2026-11-25.md), [evaluation plan](../design/AGENT_HARNESS_EVAL.md) |
 | Blinded MeSH decisions, four completed reviews | [Frozen protocol, observed rankings, screening cost and offline replay](mesh-preflight-2017/README.md) |
 | v0.10.0 capability and documentation inventory | [Registry families and limits](../README.md#capability-inventory), [Markdown ownership and sources](markdown-catalog.csv) |

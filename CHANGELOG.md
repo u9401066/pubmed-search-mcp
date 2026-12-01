@@ -10,6 +10,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Search latency and session-cost fixes found by measuring `unified_search`
+offline (fixed-latency stand-in upstreams) and against live providers. A cold
+live search fell from 9.6 s to 3.0 s and a search inside a source cooldown
+from 26.6 s to under 2 s. Details:
+[performance round report](docs/reports/performance_round_2026-12-01.md).
+
+### Fixed
+
+- PubTator3 entity resolution never worked against the live API: autocomplete
+  and relations answer with a top-level JSON array, which the client rejected
+  as a schema error, so semantic enhancement resolved no entities while still
+  spending about 1.5 s per cold search. The relations path also requested a
+  404 URL. Fuzzy "Multiple matches" hits no longer resolve to a MeSH concept.
+- A source in a long upstream rate-limit cooldown (30 s after exhausted 429
+  retries) now fails fast with `retry_after` instead of holding every search
+  until the 25 s deep-search strategy timeout.
+
+### Changed
+
+- Deep search starts the exact tier while PubTator3 resolves entities; the
+  broker waits for entities only before broadening and ranking reads them
+  after resolution, so strategies, fill decisions and ranking are unchanged.
+- Session updates no longer deep-copy the whole session as a rollback point
+  or re-serialize it through a recursive copy; session files are compact JSON.
+  The 40th search in a session now costs the same CPU as the first.
+- Keyless Semantic Scholar requests retry a 429 once instead of three times.
+- Unpaywall search enrichment runs five lookups at a time at 20 requests/s.
+
+### Added
+
+- `scripts/perf/unified_search_latency.py`: offline latency, session-growth and
+  `tools/list` size baseline with stand-in upstreams.
+- `scripts/benchmark_claude_code_harness.py` and
+  `scripts/benchmark_tool_profile.py`: Claude Code agent harness with live
+  deterministic grading and tool-description ablation arms (full, compact,
+  headline-only, compact plus skills).
+
 ## [0.12.0] - 2026-11-25
 
 Fulltext acquisition beyond PMC XML for host agents, plus agent-facing fixes
