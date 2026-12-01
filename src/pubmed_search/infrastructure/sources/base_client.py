@@ -34,6 +34,11 @@ from pubmed_search.shared.source_contracts import SourceExecutionSettings, build
 logger = logging.getLogger(__name__)
 
 _FALLBACK_RATE_LIMIT_COOLDOWN_SECONDS = 30.0
+# A request that would first sleep longer than this inside an upstream
+# cooldown fails fast with the same typed rate-limit error instead.  The
+# cooldown still protects the provider; the caller (often an agent waiting
+# on one tool call) learns ``retry_after`` instead of blocking for it.
+_FAIL_FAST_COOLDOWN_SECONDS = 5.0
 MAX_API_RESPONSE_BYTES = 16 * 1024 * 1024
 _RESPONSE_STREAM_CHUNK_BYTES = 64 * 1024
 _MAX_REDIRECTS = 20
@@ -248,6 +253,15 @@ class BaseAPIClient:
         full_url = self._build_url(url)
 
         policy = self._build_execution_policy()
+        cooling = self._shared_cooldown_remaining(policy)
+        if cooling > _FAIL_FAST_COOLDOWN_SECONDS:
+            logger.info("%s is cooling down after upstream rate limiting; failing fast", self._service_name)
+            raise RetryableOperationError(
+                f"{self._service_name} request failed",
+                retry_after=round(cooling, 1),
+                status_code=429,
+                cooldown_seconds=round(cooling, 1),
+            )
 
         async def perform_request() -> dict[str, Any] | str | None:
             response = await self._execute_request(
@@ -353,6 +367,19 @@ class BaseAPIClient:
             error.status_code,
         )
         return None
+
+    @staticmethod
+    def _shared_cooldown_remaining(policy: RequestExecutionPolicy) -> float:
+        """Seconds left on this service's shared upstream cooldown (0.0 if none)."""
+        if policy.rate_limit is None:
+            return 0.0
+        limiter = get_rate_limiter(
+            policy.rate_limit.name,
+            rate=policy.rate_limit.rate,
+            per=policy.rate_limit.per,
+            conservative=True,
+        )
+        return limiter.cooldown_remaining()
 
     @staticmethod
     async def _apply_rate_limit_cooldown(policy: RequestExecutionPolicy, cooldown: float) -> None:
