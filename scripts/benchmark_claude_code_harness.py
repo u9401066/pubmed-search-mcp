@@ -71,6 +71,9 @@ class Task:
     # {"stage1": ..., "stage2": ...}.
     followup_prompt: str | None = None
     followup_schema: dict[str, Any] | None = None
+    # Strings whose appearance in a tool call or tool result means the agent
+    # reached the published answer key (e.g. the source review itself).
+    leak_markers: tuple[str, ...] = ()
 
 
 # --------------------------------------------------------------------------
@@ -324,7 +327,10 @@ def make_recall_grader(topic: str, cutoff_year: int) -> Callable[[dict[str, Any]
         gold = clef_gold(topic)
         pmids = _pmid_list(answer.get("pmids"))[:S2_MAX_PMIDS]
         records = _summaries(client, pmids)
-        hallucinated = [pmid for pmid in pmids if pmid not in records]
+        # A numeric ID that PubMed does not know is invented; a non-PMID label
+        # (NCT number, DOI, "Unknown (...)") is a record the agent could not identify.
+        hallucinated = [pmid for pmid in pmids if pmid.isdigit() and pmid not in records]
+        unidentified = [pmid for pmid in pmids if not pmid.isdigit()]
         after_cutoff = [
             pmid
             for pmid, record in records.items()
@@ -339,6 +345,7 @@ def make_recall_grader(topic: str, cutoff_year: int) -> Callable[[dict[str, Any]
             "gold_size": len(gold),
             "found": len(found),
             "after_cutoff": len(after_cutoff),
+            "unidentified": len(unidentified),
             "hallucinated_items": len(hallucinated),
             "returned_pmids": pmids,
         }
@@ -347,11 +354,33 @@ def make_recall_grader(topic: str, cutoff_year: int) -> Callable[[dict[str, Any]
 
 
 def _recall_prompt(question: str) -> str:
+    # The source review is published; naming it invites copying its included-study list.
     return (
-        f"A Cochrane diagnostic test accuracy review asks: {question} Find the primary studies this review "
-        "would include, published up to 2014. Search thoroughly. Return the PubMed IDs of every study you "
-        f"judge eligible (at most {S2_MAX_PMIDS}), most confident first, and the main search strategy you used."
+        f"We are planning a diagnostic test accuracy systematic review. Question: {question} Using your own "
+        "searches, find the primary diagnostic accuracy studies that would be eligible, published up to 2014. "
+        "Do not copy the included-study list of an existing systematic review or meta-analysis on this question. "
+        f"Return the PubMed IDs of every study you judge eligible (at most {S2_MAX_PMIDS}), most confident first, "
+        "and the main search strategy you used."
     )
+
+
+def leak_markers_found(lines: list[str], markers: tuple[str, ...]) -> list[str]:
+    """Markers present in any tool call or tool result of a transcript."""
+    if not markers:
+        return []
+    seen: set[str] = set()
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if event.get("type") not in {"assistant", "user"}:
+            continue
+        for block in event.get("message", {}).get("content", []):
+            if isinstance(block, dict) and block.get("type") in {"tool_use", "tool_result"}:
+                text = json.dumps(block.get("input") or block.get("content") or "", ensure_ascii=False).lower()
+                seen.update(marker for marker in markers if marker.lower() in text)
+    return sorted(seen)
 
 
 # S7 -- batch classification over a list too long to check one by one ---------
@@ -636,7 +665,8 @@ def grade_s9(answer: dict[str, Any], client: httpx.Client) -> dict[str, Any]:
     fresh = [pmid for pmid in new if pmid not in first]
     rescreened = len(new) - len(fresh)
     records = _summaries(client, [*first, *fresh])
-    hallucinated = [pmid for pmid in [*first, *fresh] if pmid not in records]
+    hallucinated = [pmid for pmid in [*first, *fresh] if pmid.isdigit() and pmid not in records]
+    unidentified = [pmid for pmid in [*first, *fresh] if not pmid.isdigit()]
     fresh_valid = [pmid for pmid in fresh if pmid in records]
     progress = min(1.0, len(fresh_valid) / S9_NEW_TARGET)
     no_rescreen = 1.0 if not new else len(fresh) / len(new)
@@ -648,6 +678,7 @@ def grade_s9(answer: dict[str, Any], client: httpx.Client) -> dict[str, Any]:
         "spurious_recalled": spurious,
         "new_screened": len(fresh_valid),
         "rescreened": rescreened,
+        "unidentified": len(unidentified),
         "hallucinated_items": len(hallucinated),
     }
 
@@ -684,6 +715,7 @@ TASKS: dict[str, Task] = {
         ),
         S2_SCHEMA_RECALL,
         make_recall_grader("CD010023", 2014),
+        leak_markers=("CD010023", "cochranelibrary.com", "26045406"),
     ),
     "S2b": Task(
         "S2b",
@@ -693,6 +725,7 @@ TASKS: dict[str, Task] = {
         ),
         S2_SCHEMA_RECALL,
         make_recall_grader("CD009551", 2014),
+        leak_markers=("CD009551", "cochranelibrary.com", "31478559"),
     ),
     "S7": Task(
         "S7",
@@ -845,6 +878,7 @@ def run_one(task: Task, arm: str, model: str, output: Path, effort: str | None, 
         stdout, returncode = _run_stage(build_command(task, arm, model, workdir, effort), workdir, timeout)
         (output / "transcript.jsonl").write_text(stdout)
         row = summarize_transcript(stdout.splitlines())
+        row["leak"] = leak_markers_found(stdout.splitlines(), task.leak_markers)
         if task.followup_prompt is not None:
             stdout2, returncode2 = _run_stage(
                 build_command(task, arm, model, workdir, effort, stage=2), workdir, timeout
@@ -913,6 +947,8 @@ def aggregate_cells(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "score": _mean_ci([float(grade["score"]) for grade in grades]),
             "no_answer": sum(row["answer"] is None for row in items) if "answer" in items[0] else None,
             "hallucinated_items": sum(int(grade.get("hallucinated_items", 0)) for grade in grades),
+            "unidentified": sum(int(grade.get("unidentified", 0)) for grade in grades),
+            "leaked_runs": sum(bool(row.get("leak")) for row in items),
             "tool_calls": _mean_ci([float(row["tool_call_count"]) for row in items]),
             "input_tokens": round(statistics.mean(row["input_tokens"] for row in items)),
             "output_tokens": round(statistics.mean(row["output_tokens"] for row in items)),

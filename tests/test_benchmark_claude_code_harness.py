@@ -220,14 +220,15 @@ def test_recall_task_scores_recall_and_flags_invented_and_late_records(monkeypat
     grade = make_recall_grader("CD000000", 2014)
 
     with _eutils_client(summaries) as client:
-        result = grade({"pmids": ["1", "2", "9", "77777777", "1"]}, client)
+        result = grade({"pmids": ["1", "2", "9", "77777777", "1", "NCT00000001"]}, client)
 
     assert result["recall"] == 0.5
     assert result["score"] == 0.5
-    assert result["returned"] == 4
-    assert result["precision"] == 0.5
+    assert result["returned"] == 5
+    assert result["precision"] == 0.4
     assert result["after_cutoff"] == 1
-    assert result["hallucinated_items"] == 1
+    assert result["hallucinated_items"] == 1  # the numeric ID PubMed does not know
+    assert result["unidentified"] == 1  # a trial registry number is not a PubMed record
 
 
 def test_s7_scores_f1_against_live_publication_types_and_counts_ids_outside_the_list(monkeypatch) -> None:
@@ -344,3 +345,24 @@ def test_cells_report_confidence_intervals_and_run_to_run_stability() -> None:
     assert cell["score"]["ci95"] > 0
     assert cell["stability_jaccard"] == round((1 + 0 + 0) / 3, 3)
     assert cell["cost_usd_total"] == 0.3
+
+
+def test_reaching_the_source_review_is_flagged_as_a_leak() -> None:
+    from scripts.benchmark_claude_code_harness import leak_markers_found
+
+    lines = _stream(
+        {
+            "type": "assistant",
+            "message": {
+                "content": [
+                    {"type": "tool_use", "name": "WebFetch", "input": {"url": "https://www.CochraneLibrary.com/x"}}
+                ]
+            },
+        },
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": "see review CD009551"}]}},
+        {"type": "result", "structured_output": {"pmids": ["CD009551"]}},  # the answer itself is not a tool call
+    )
+
+    assert leak_markers_found(lines, ("CD009551", "cochranelibrary.com")) == ["CD009551", "cochranelibrary.com"]
+    assert leak_markers_found(lines[:1], ("CD009551",)) == []
+    assert TASKS["S2a"].leak_markers and "Cochrane" not in TASKS["S2a"].prompt
