@@ -48,6 +48,16 @@ class TestInit:
         finally:
             await c.close()
 
+    async def test_keyless_pool_retries_once_and_a_keyed_quota_keeps_the_default(self):
+        anonymous = SemanticScholarClient()
+        keyed = SemanticScholarClient(api_key="test-key")
+        try:
+            assert anonymous._build_execution_policy().retry.max_attempts == 2
+            assert keyed._build_execution_policy().retry.max_attempts == 4
+        finally:
+            await anonymous.close()
+            await keyed.close()
+
     async def test_api_key_is_not_forwarded_across_origin_redirect(self):
         requests: list[httpx.Request] = []
 
