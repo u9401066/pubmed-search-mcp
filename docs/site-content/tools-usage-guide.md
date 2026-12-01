@@ -303,6 +303,18 @@ public facade has no cursor-resume argument. Consult
 [Semantic Scholar](#/semantic-scholar-api), and [OpenAlex](#/openalex-api)
 before interpreting provider totals or continuing a search.
 
+Responses stay within a size hosts show inline (`PUBMED_RESPONSE_BUDGET_CHARS`,
+45,000 characters by default; Claude Code saved larger results to files that
+agents then grepped). Above it `unified_search` drops JSON indentation, trims
+sections the search artifact keeps (artifact summary, section provenance, full
+source metadata), steps record detail down (summary → compact → a one-line
+`list`: rank, PMID, year, title, first author, journal) and only then omits the
+lowest-ranked records. JSON reports every step in `response_budget`
+(`detail`, `shown`, `omitted`, `trimmed`); Markdown lists the records one per
+line under a **Response budget** note. An explicit `options="full_records"`
+keeps full records and omits the tail instead. `fetch_article_details` keeps
+records whole and names the call that returns the omitted PMIDs.
+
 When `limit` is at least 20 and PubMed matched more records than were returned
 (up to the 10,000-record exhaustive cap), the response leads with the way to the
 complete set: a `completeness` object right after `tool` in JSON/TOON

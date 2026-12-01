@@ -264,6 +264,15 @@ Continuation data 目前只作為 provenance；公開 facade 尚無 cursor-resum
 [Source Contracts](#/source-contracts)、[Semantic Scholar](#/semantic-scholar-api) 與
 [OpenAlex](#/openalex-api)。
 
+回應大小控制在宿主能直接顯示的範圍內（`PUBMED_RESPONSE_BUDGET_CHARS`，預設 45,000 字元；
+Claude Code 會把更大的結果存成檔案，agent 只能再用 grep 讀）。超過時 `unified_search` 依序：
+拿掉 JSON 縮排、精簡 artifact 已保存的段落（artifact 摘要、section provenance、完整 source
+metadata）、降低紀錄詳細度（summary → compact → 一行的 `list`：排名、PMID、年份、標題、
+第一作者、期刊），最後才省略排名最後的紀錄。JSON 在 `response_budget`（`detail`、`shown`、
+`omitted`、`trimmed`）逐步揭露；Markdown 在 **Response budget** 說明下每筆一行列出。明確指定
+`options="full_records"` 時保留完整紀錄、改為省略尾端。`fetch_article_details` 保持紀錄完整，
+並寫出取得其餘 PMID 的呼叫。
+
 `limit` 至少 20、而 PubMed 命中數多於回傳數（且不超過 exhaustive 上限 10,000 筆）時，
 回應會先給取得完整集合的方法：JSON/TOON 緊接在 `tool` 之後的 `completeness` 物件
 （`total`、`returned`、`full_set.pipeline_name`、`full_set.config` 與三個 `full_set.calls`），

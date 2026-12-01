@@ -31,6 +31,16 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
 
 ### Added
 
+- **Responses that hosts show inline.** `unified_search` and
+  `fetch_article_details` stay within `PUBMED_RESPONSE_BUDGET_CHARS` (45,000
+  characters). Claude Code saved 147-490 KB search results to files in the R1
+  harness; agents grepped them for PMIDs and missed what the response said.
+  Over budget a response drops JSON indentation, trims sections the artifact
+  keeps, steps record detail down to a one-line `list`, and only then omits the
+  lowest-ranked records, reporting each step in `response_budget`; explicit
+  `full_records` and `fetch_article_details` keep records whole and name the
+  call for the rest. A 100-record default search now arrives inline at about
+  43,000 characters with every record listed.
 - **Complete PubMed result sets from a search.** When `limit` is at least 20
   and PubMed matched more records than were returned (up to 10,000),
   `unified_search` leads with a `completeness` object (JSON) or a **Not the
