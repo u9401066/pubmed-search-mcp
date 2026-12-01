@@ -87,12 +87,15 @@ def _html_response(text: str = PMC_ARTICLE_PAGE, status: int = 200) -> httpx.Res
 )
 def test_crafted_pages_parse_or_fail_typed_in_well_under_a_second(body: str) -> None:
     html = f'<html><head><link rel="canonical" href="{PAGE_URL}"></head><body><article>{body}</article></body></html>'
-    started = time.perf_counter()
+    # CPU time, not wall time: the bound is on the parser's work, and wall time
+    # also counts every other process on a loaded machine (the pre-push gate
+    # failed node-flood at >1 s while three benchmark runs shared the CPU).
+    started = time.process_time()
     try:
         parse_pmc_article_html(html, pmcid=FIXTURE_PMCID)
     except ProviderSchemaError:
         pass
-    assert time.perf_counter() - started < 1.0
+    assert time.process_time() - started < 1.0
 
 
 # ----------------------------------------------------------------------------
