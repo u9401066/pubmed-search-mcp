@@ -394,7 +394,7 @@ from ...infrastructure.ncbi import LiteratureSearcher
 ## 🎯 Project Overview
 
 PubMed Search MCP is a **professional literature research assistant** that provides:
-- **44 MCP Tools** for literature search and analysis
+- **45 MCP Tools** for literature search and analysis
 - **Multi-source search**: PubMed, Europe PMC (33M+), CORE (200M+)
 - **NCBI databases**: Gene, PubChem, ClinVar
 - **Full text access**: Direct XML/text retrieval
@@ -573,11 +573,12 @@ unified_search(query="<combined_boolean_query>")
 
 
 ### 引用驗證
-*Reference list verification with PubMed evidence*
+*Reference list verification and pre-delivery evidence checks against PubMed*
 
 | Tool | Purpose |
 |------|---------|
 | `verify_reference_list` | Verify a plain-text reference list against PubMed evidence. |
+| `evidence_check` | Check an answer's cited records, quotes and numbers before delivering it. |
 
 
 ### 圖表擷取

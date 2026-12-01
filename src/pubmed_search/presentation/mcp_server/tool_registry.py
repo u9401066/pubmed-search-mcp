@@ -135,8 +135,8 @@ TOOL_CATEGORIES: dict[str, dict[str, Any]] = {
     },
     "reference_verification": {
         "name": "引用驗證",
-        "description": "Reference list verification with PubMed evidence",
-        "tools": ["verify_reference_list"],
+        "description": "Reference list verification and pre-delivery evidence checks against PubMed",
+        "tools": ["verify_reference_list", "evidence_check"],
     },
     "fulltext": {
         "name": "全文工具",
@@ -249,6 +249,7 @@ TOOL_PROFILES: dict[str, tuple[str, ...] | None] = {
         "get_citation_metrics",
         "get_fulltext",
         "verify_reference_list",
+        "evidence_check",
     ),
 }
 
