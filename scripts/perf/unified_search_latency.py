@@ -165,7 +165,17 @@ def install_stand_ins(stack: ExitStack, searcher: Any, clock: Clock, rows: int) 
             await asyncio.sleep(clock.latency)
         if "pubtator" in str(request.url) and "autocomplete" in str(request.url):
             term = request.url.params.get("query", "term")
-            body = {"results": [{"_id": f"@CHEMICAL_{term}", "name": term.title(), "type": "chemical"}]}
+            # The live autocomplete endpoint answers with a top-level array.
+            body = [
+                {
+                    "_id": f"@CHEMICAL_{term}",
+                    "biotype": "chemical",
+                    "db_id": "D000001",
+                    "db": "ncbi_mesh",
+                    "name": term.title(),
+                    "match": f"Matched on name <m>{term}</m>",
+                }
+            ]
             return httpx.Response(200, json=body, request=request)
         return httpx.Response(404, json={"status": "not found"}, request=request)
 
