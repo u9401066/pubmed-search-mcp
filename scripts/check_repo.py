@@ -36,6 +36,9 @@ GIT_REPOSITORY_ENV = (
     "GIT_NAMESPACE",
 )
 CHECK_PATHS = ("src/", "tests/", "scripts/", "run_server.py", "run_copilot.py")
+# Commit-time guards judge the commit being made (target branch, staged file
+# count), not the tree under validation. Every other pre-commit hook runs.
+COMMIT_ONLY_HOOKS = ("no-commit-to-branch", "commit-size-guard")
 SMOKE_TESTS = (
     "tests/test_release_transport_smoke.py",
     "tests/test_all_tools_mcp_acceptance.py",
@@ -52,6 +55,9 @@ def commands(profile: str) -> list[tuple[str, ...]]:
     if profile not in {"full", "pretest"}:
         raise ValueError(f"Unknown validation profile: {profile}")
     return [
+        # The pre-commit hooks first: they are fast and catch what CI never
+        # checks. A fresh clone or cloud container has no installed git hooks.
+        ("pre_commit", "run", "--all-files", "--show-diff-on-failure"),
         ("ruff", "check", *CHECK_PATHS),
         ("ruff", "format", "--check", *CHECK_PATHS),
         ("python", "scripts/check_async_tests.py"),
@@ -90,6 +96,8 @@ def main() -> int:
         pytest_args += ("--container-image", args.container_image)
     report_path = args.report or ROOT / "build" / "validation" / f"{args.profile}.json"
     child_env = {key: value for key, value in os.environ.items() if key not in GIT_REPOSITORY_ENV}
+    # Replace, never extend, an inherited SKIP: the gate must not be weakened by it.
+    child_env["SKIP"] = ",".join(COMMIT_ONLY_HOOKS)
     report: dict[str, Any] = {
         "schema_version": 1,
         "profile": args.profile,
