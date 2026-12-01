@@ -116,3 +116,29 @@ async def test_entity_fill_tiers_still_run_when_the_exact_query_under_fills() ->
     assert queries[0] == QUERY
     assert any("Propofol" in query for query in queries[1:])
     assert payload["broadening"]["applied"] is True
+
+
+async def test_deferred_fill_only_reaches_sources_the_deep_search_runs() -> None:
+    """Hybrid search sends only PubMed through the broker; other channels get no fill tiers."""
+    from types import SimpleNamespace
+
+    from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan
+    from pubmed_search.application.unified.execution import _deferred_fill
+    from pubmed_search.application.unified.planning import DeferredEnhancement
+
+    pubmed_fill = SearchPlan(name="entity_semantic", query='"Propofol"[MeSH Terms]', source="pubmed", tier="semantic")
+    other_fill = SearchPlan(name="broad", query="propofol", source="openalex", tier="broad")
+    resolved = DeferredEnhancement(
+        enhanced_query=EnhancedQuery(original_query=QUERY),
+        matched_entity_names=("Propofol",),
+        fill_strategies=(pubmed_fill, other_fill),
+    )
+
+    async def done() -> DeferredEnhancement:
+        return resolved
+
+    plan = SimpleNamespace(resolve_enhancement=done)
+    result = await _deferred_fill(plan, {"pubmed"})()  # type: ignore[arg-type]
+
+    assert result is not None
+    assert result[1] == [pubmed_fill]

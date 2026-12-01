@@ -16,8 +16,11 @@ A local, versioned MeSH vocabulary and a round of search latency fixes found by
 measuring `unified_search` offline (fixed-latency stand-in upstreams) and against
 live providers. A cold live search fell from 9.6 s to 2.6 s and a search during a
 source's rate-limit cooldown from 27.6 s to 1.6 s; MeSH lookups take about 1 ms
-instead of about 650 ms. Details: [performance round](docs/reports/performance_round_2026-12-01.md),
-[local MeSH evaluation](docs/reports/mesh-vocabulary-2026/README.md).
+instead of about 650 ms. Records now carry retraction and correction notices, and
+an opt-in `core` tool profile and an experimental hybrid search ship for evaluation.
+Details: [performance round](docs/reports/performance_round_2026-12-01.md),
+[local MeSH evaluation](docs/reports/mesh-vocabulary-2026/README.md),
+[hybrid search pilot](docs/reports/hybrid_search_pilot_2026-11-26.md).
 
 **Upgrade note:** on first start the server downloads NLM's MeSH (`desc{year}.gz`
 and `supp{year}.gz` from `nlmpubs.nlm.nih.gov`, about 65 MB) in the background and
@@ -28,6 +31,39 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
 
 ### Added
 
+- **Publication integrity notices.** PubMed records now keep their
+  `CommentsCorrections` retraction, partial-retraction, expression-of-concern,
+  erratum and update links, OpenAlex works request `is_retracted`, and Crossref
+  `updated-by` notices are read when present. Every article carries an
+  `integrity` block (`status`, `caution`, the notice PMID or DOI, and which
+  sources were checked). No extra request is made.
+- `unified_search` Markdown and `fetch_article_details` show an **Integrity**
+  line only for flagged records; summary and compact JSON rows include
+  `integrity` only when a notice exists, so clean rows do not grow.
+- `verify_reference_list` adds per-row `integrity` and a top-level
+  `integrity_alerts` list, and puts a caution note first when a cited work was
+  retracted or received an expression of concern. A `none_found` status means
+  no provider recorded a notice; it is not a validity judgement.
+- **Experimental hybrid search (`unified_search(options="hybrid")`).** The
+  caller's query runs on PubMed as written (default precision-first tiers,
+  MeSH and field tags included) while a tag-free translation runs on Europe PMC
+  full text and OpenAlex (semantic, with keyword fallback). Records are ordered
+  by reciprocal-rank fusion of provider ranks and list `found_by`; the `hybrid`
+  block discloses each channel's query and mode, clauses applied on PubMed
+  only, and failed channels. `breadth_quota` optionally reserves slots for
+  records PubMed did not return. Opt-in; the default search is unchanged.
+  **Measured, not assumed:** in the live pilot benchmark
+  (`scripts/benchmark_hybrid_search.py`, six systematic-review topics, proxy
+  gold) hybrid did not improve recall over the default, the quota lowered it,
+  and OpenAlex semantic search was unavailable on every run without an API key.
+- **Retrieval benchmark** dispatchable from CI (`run_hybrid_benchmark`), no LLM
+  calls. Its first runs also measured the default search at about four times
+  the recall@50 of PubMed Best Match on plain-language questions.
+- **Opt-in `core` tool profile** (`PUBMED_TOOL_PROFILE=core`): publishes 10
+  research tools with 1.4 K-character English instructions instead of 44 tools
+  and 21 K characters (about 66 KB instead of 250 KB of tool definitions).
+  Next-tool suggestions never name a tool outside the published profile. The
+  default stays `full` until the harness evaluation compares both profiles.
 - **Local MeSH vocabulary** (`infrastructure/mesh`): NLM descriptor and
   supplementary-concept XML is stream-parsed into a SQLite store indexed by the
   same term key exact matching uses. It answers `lookup_mesh_records` for
