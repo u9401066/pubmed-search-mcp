@@ -30,6 +30,7 @@ generate_search_queries
 → PubMed 完整集合：unified_search(..., sources="pubmed", options="all") → 逐頁讀取 → pipeline_screening 篩選
 → 補充來源：unified_search(sources="openalex,semantic_scholar", options="systematic")
 → prepare_export / pipeline_screening
+→ 交付前：evidence_check(items=[...], expected_pmids=<納入集合>)
 ```
 
 ## 要找出所有符合條件的研究（PubMed 完整集合）
@@ -48,6 +49,10 @@ unified_search(query=query, sources="pubmed", filters="year:-2014", options="all
 - `screen`：`pipeline_screening` 的待篩佇列（附摘要，每頁 15 筆），用 `action: "record"` 寫回決定；每一筆都有決定，交付的清單才可能完整。
 
 一般排序搜尋若 `limit` ≥ 20 而 PubMed 命中數多於回傳數，JSON 的 `completeness.full_set.calls` 與 Markdown 第一行 **Not the complete set** 都會給出這個呼叫。
+
+## 交付前檢查
+
+交付證據表或納入清單前，呼叫 `evidence_check`：每筆給 `pmid`，有引文時附逐字 `quote`（出自摘要），有人數等數字時附 `number`；把篩選後的納入集合放進 `expected_pmids`。它會指出不存在的 PMID、非逐字引文、不在引文中的數字、已撤稿紀錄、遺漏、集合外與重複的紀錄。修正後再交付；`passed: true` 才代表這些機械檢查都通過，不代表研究支持你的結論。
 
 > 目前沒有公開的獨立合併工具工作流。每一次 `unified_search` 本身就會做多來源整合與去重；如果你跑多輪策略，做法應該是比較各輪結果、調整查詢，或把流程保存成 pipeline，而不是依賴舊版 merge 思路。
 

@@ -4,7 +4,7 @@
 
 # PubMed Search MCP Tools Usage Guide
 
-Capability-first guide for using the 44-tool PubMed Search MCP surface without treating the tool list as a menu to memorize.
+Capability-first guide for using the 45-tool PubMed Search MCP surface without treating the tool list as a menu to memorize.
 
 **Language**: **English** | [繁體中文](#/tools-usage-guide-zh)
 
@@ -17,7 +17,7 @@ Capability-first guide for using the 44-tool PubMed Search MCP surface without t
 
 ## Input formats and validation
 
-All 44 tools use a shared input contract (metadata `contractVersion: 4`).
+All 45 tools use a shared input contract (metadata `contractVersion: 4`).
 The server first corrects unambiguous representations, then validates the entire
 request before executing the tool. Prefer native JSON; `tools/list.inputSchema`
 also advertises the supported alternatives.
@@ -137,6 +137,7 @@ Implementation phases and verification: [agent input contract](design/AGENT_INPU
 | Local knowledge-base notes | `save_literature_notes(pmids="last")` |
 | Resume a literature investigation | `research_workspace` with `read` loads prior decisions, source handoffs and outstanding actions. [Worked example](#/advanced-workflows#resume-a-research-workspace) |
 | Repeatable search workflow | `save_pipeline` -> `unified_search(pipeline="saved:<name>")` |
+| Deliver an evidence table or a cited answer | `evidence_check(items=[{pmid, quote, number}], expected_pmids=[...])`, fix what it reports, then deliver |
 | Systematic review / meta-analysis | `save_pipeline` with `retrieval: exhaustive` -> `unified_search(pipeline="saved:<name>")` -> `get_pipeline_history(view="prisma_s")` -> `prepare_export(pipeline_run="<name>")` -> `pipeline_screening` |
 
 Zotero Keeper should remain an external integration boundary. PubMed Search MCP produces official RIS/MEDLINE/CSL JSON exports, local RIS/BibTeX/CSV/MEDLINE/JSON exports, and local wiki notes; Zotero Keeper or another client owns Zotero import, duplicate handling, and library-specific policies.
@@ -435,6 +436,33 @@ the reference is fabricated.
 Each verified row also carries `integrity`, and the response lists
 `integrity_alerts` first when a cited work was retracted or received an
 expression of concern; report those to the user before anything else.
+
+#### Check an answer before delivering it
+
+`evidence_check` applies the same deterministic rules that grade agents in the
+Claude Code harness, so an answer can be checked before a reader sees it. Each
+item is a cited `pmid` with an optional verbatim `quote` and a whole `number`
+the quote must contain. The check reports PMIDs PubMed does not know, quotes
+that are not verbatim in the record's title or abstract (after case,
+whitespace, dash and quote-mark normalization; `...` separates fragments in
+order), numbers missing from their quotes, cited records that are retracted or
+carry an expression of concern, and retraction or erratum notices cited as if
+they were studies. With `expected_pmids`, for example the included set of a
+screening, it also lists expected records the answer misses, records outside
+the set and records cited twice. `passed` is true only when nothing is reported.
+
+```text
+evidence_check(
+  items=[{"pmid": "32417976", "quote": "A total of 1,204 patients were randomised", "number": 1204, "label": "row 1"}],
+  expected_pmids=["32417976", "34999964"],
+)
+```
+
+Quotes from full text are outside its scope: quote the abstract, or say that a
+value comes from full text. A PubMed lookup failure is returned as a retryable
+error, never as a verdict. Unlike `verify_reference_list`, it takes identifiers
+the agent already has and checks what the answer says about them, not whether
+a free-text citation resolves.
 
 ### Full Text, Figures, And Image Evidence
 

@@ -31,6 +31,16 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
 
 ### Added
 
+- **`evidence_check`: check an answer before delivering it** (45th tool). The
+  deterministic graders of the Claude Code harness are now a product check: for
+  each cited PMID it confirms the record exists, the quote is verbatim in its
+  title or abstract (case, whitespace, dash and quote-mark normalized; `...`
+  separates ordered fragments) and the reported number is in its quote; it
+  flags retracted records and notices cited as studies, and with
+  `expected_pmids` lists missed, out-of-set and duplicate records. The matching
+  rules live in `domain.services.quote_grounding`, shared with the harness, so
+  the product check and the evaluation cannot drift. It is part of the `core`
+  profile.
 - **Responses that hosts show inline.** `unified_search` and
   `fetch_article_details` stay within `PUBMED_RESPONSE_BUDGET_CHARS` (45,000
   characters). Claude Code saved 147-490 KB search results to files in the R1
@@ -81,9 +91,9 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
 - **Retrieval benchmark** dispatchable from CI (`run_hybrid_benchmark`), no LLM
   calls. Its first runs also measured the default search at about four times
   the recall@50 of PubMed Best Match on plain-language questions.
-- **Opt-in `core` tool profile** (`PUBMED_TOOL_PROFILE=core`): publishes 10
-  research tools with 1.4 K-character English instructions instead of 44 tools
-  and 21 K characters (63 KB instead of 238 KB of tool definitions, measured on v0.13.0).
+- **Opt-in `core` tool profile** (`PUBMED_TOOL_PROFILE=core`): publishes 11
+  research tools with 1.7 K-character English instructions instead of 45 tools
+  and 21 K characters (70 KB instead of 245 KB of tool definitions, measured on v0.13.0).
   Next-tool suggestions never name a tool outside the published profile. The
   default stays `full` until the harness evaluation compares both profiles.
 - **Local MeSH vocabulary** (`infrastructure/mesh`): NLM descriptor and

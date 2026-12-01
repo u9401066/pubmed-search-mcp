@@ -1,6 +1,6 @@
 # PubMed Search MCP 工具使用指南
 
-這是一份能力導向指南，目標是讓 agent 和使用者不用死背 44 個 MCP tool，也能穩定選到正確流程。
+這是一份能力導向指南，目標是讓 agent 和使用者不用死背 45 個 MCP tool，也能穩定選到正確流程。
 
 **語言**: [English](TOOLS_USAGE_GUIDE.md) | **繁體中文**
 
@@ -13,7 +13,7 @@
 
 ## 輸入格式與防呆
 
-全部 44 個工具共用輸入契約（metadata `contractVersion: 4`）。系統會先自動校正
+全部 45 個工具共用輸入契約（metadata `contractVersion: 4`）。系統會先自動校正
 可確定原意的格式，再完整驗證參數，通過後才執行工具。建議優先傳原生 JSON；
 `tools/list.inputSchema` 也會列出可接受的替代表示法。
 
@@ -120,6 +120,7 @@ Agent 應一起修正已列出的欄位，
 | 本機知識庫筆記 | `save_literature_notes(pmids="last")` |
 | 接續一項文獻調查 | 用 `research_workspace` 的 `read` 讀回決策、可用的來源查詢與待辦。[接手案例](ADVANCED_RESEARCH_WORKFLOWS.zh-TW.md#接續研究工作區) |
 | 可重複搜尋流程 | `save_pipeline` -> `unified_search(pipeline="saved:<name>")` |
+| 交付證據表或附引用的答案 | `evidence_check(items=[{pmid, quote, number}], expected_pmids=[...])`，修正回報的問題後再交付 |
 
 Zotero Keeper 應維持在外部整合邊界。PubMed Search MCP 負責產生 official RIS/MEDLINE/CSL JSON、local RIS/BibTeX/CSV/MEDLINE/JSON 匯出與本機 wiki notes；Zotero 匯入、duplicate 處理、library-specific policy 交給 Zotero Keeper 或其他 client。
 
@@ -335,6 +336,19 @@ ECitMatch 找不到時，會以**不限定引用年份**的標題字詞搜尋，
 
 
 每個驗證列另有 `integrity`；若引用的研究已撤稿或有關切聲明，回應會先列出 `integrity_alerts`，請優先告知使用者。
+
+#### 交付前檢查答案
+
+`evidence_check` 套用 Claude Code harness 評分 agent 時使用的同一套確定性規則，讓答案在讀者看到之前先經過檢查。每個 item 是一筆引用的 `pmid`，可附逐字 `quote` 與該引文必須包含的整數 `number`。檢查會回報 PubMed 不認得的 PMID、不是逐字出自該紀錄標題或摘要的引文（比對前會統一大小寫、空白、破折號與引號；`...` 依序分隔片段）、不在引文中的數字、已撤稿或有 expression of concern 的引用紀錄，以及被當成研究引用的撤稿或勘誤公告。提供 `expected_pmids`（例如篩選後的納入集合）時，還會列出答案遺漏的預期紀錄、集合外的紀錄與重複引用。只有什麼都沒回報時 `passed` 才為 true。
+
+```text
+evidence_check(
+  items=[{"pmid": "32417976", "quote": "A total of 1,204 patients were randomised", "number": 1204, "label": "row 1"}],
+  expected_pmids=["32417976", "34999964"],
+)
+```
+
+全文引文不在檢查範圍內：請引用摘要，或註明數值來自全文。PubMed 查詢失敗會以可重試的錯誤回傳，不會當成檢查結論。它和 `verify_reference_list` 不同：輸入是 agent 已有的識別碼，檢查的是答案對它們的陳述，而不是自由文字引用能否對應到紀錄。
 
 ### 全文、圖表與圖片證據
 
