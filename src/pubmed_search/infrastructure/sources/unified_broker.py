@@ -78,13 +78,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 DEEP_SEARCH_STRATEGY_TIMEOUT_SECONDS = 25.0
+# One deep search never runs longer than this many strategy timeouts (75 s by default).
+#
+# The bound covers the exact tier, the MeSH correction (evidence gathering and
+# the corrected re-run) and every fill phase; whatever has not started when it
+# elapses is skipped and disclosed as ``deadline_exhausted``.
 DEEP_SEARCH_OVERALL_TIMEOUT_FACTOR = 3
-"""One deep search never runs longer than this many strategy timeouts (75 s by default).
-
-The bound covers the exact tier, the MeSH correction (evidence gathering and
-the corrected re-run) and every fill phase; whatever has not started when it
-elapses is skipped and disclosed as ``deadline_exhausted``.
-"""
 DEEP_SEARCH_MAX_CONCURRENCY = 4
 DEEP_SEARCH_PER_SOURCE_CONCURRENCY = 1
 ProviderRetrievalMode = Literal["auto", "semantic", "systematic"]

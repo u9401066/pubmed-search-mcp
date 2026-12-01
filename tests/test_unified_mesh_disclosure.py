@@ -35,10 +35,10 @@ def _flagged(query: str, clause: str = PACU) -> dict[str, object]:
     return {"provider_metadata": {"query_diagnostics": diagnostics.to_dict()}}
 
 
+# Exact heading fix that must drop an invalid qualifier: not equivalent inside a NOT.
 EMERGENCE_PK = '"Emergence Deliriums/pharmacokinetics"[Mesh]'
-"""Exact heading fix that must drop an invalid qualifier: not equivalent inside a NOT."""
+# Exact heading fix that keeps every restriction: equivalent, safe inside a NOT.
 EMERGENCE = '"Emergence Deliriums"[Mesh]'
-"""Exact heading fix that keeps every restriction: equivalent, safe inside a NOT."""
 
 
 @pytest.mark.parametrize(

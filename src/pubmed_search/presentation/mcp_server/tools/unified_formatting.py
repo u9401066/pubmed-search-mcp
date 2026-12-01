@@ -57,8 +57,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 DEFAULT_STRUCTURED_RESPONSE_MAX_CHARS = 500_000
+# Abstract prefix kept in default summary records (about 1.2 KB per PubMed record).
 ABSTRACT_SNIPPET_CHARS = 400
-"""Abstract prefix kept in default summary records (about 1.2 KB per PubMed record)."""
 TINY_STRUCTURED_RESPONSE_CAP_CHARS = 100
 PRETRUNCATE_STRUCTURED_RESPONSE_CAP_CHARS = 1_000
 _TOOL_ARGUMENT_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
