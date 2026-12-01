@@ -128,8 +128,9 @@ def _record_size(record: dict[str, Any]) -> int:
     return len(json.dumps(record, ensure_ascii=False, indent=2))
 
 
-async def test_default_json_records_are_agent_sized_summaries() -> None:
-    raw = await _search()
+async def test_summary_json_records_are_agent_sized() -> None:
+    # Up to 20 records summary is the default; a 30-record scan asks for it explicitly.
+    raw = await _search(options="summary")
     payload = json.loads(raw)
     articles = payload["articles"]
 
@@ -165,7 +166,9 @@ async def test_default_json_records_are_agent_sized_summaries() -> None:
         assert block in payload
 
 
-async def test_full_records_option_restores_complete_records() -> None:
+async def test_full_records_option_restores_complete_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The full-record shape itself; tests/test_response_budget.py covers how a budget trims it.
+    monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", "0")
     payload = json.loads(await _search(options="full_records"))
 
     assert "record_detail" not in payload
@@ -195,8 +198,8 @@ async def test_compact_and_full_records_are_mutually_exclusive() -> None:
     assert "mutually exclusive" in payload["error"]
 
 
-async def test_default_toon_records_are_summaries_too() -> None:
-    payload = toons.loads(await _search(output_format="toon"))
+async def test_summary_toon_records_are_summaries_too() -> None:
+    payload = toons.loads(await _search(output_format="toon", options="summary"))
 
     assert payload["record_detail"]["level"] == "summary"
     assert "abstract_snippet" in payload["articles"][0]

@@ -154,6 +154,12 @@ def register_unified_search_tools(
             unified_search("melanoma AND immunotherapy",
                           sources="openalex,semantic_scholar",
                           options="systematic")
+        Every PubMed record of a query (not a ranked sample):
+            unified_search("<query>", sources="pubmed", options="all")
+        Pages of 100 one-line records plus a screening queue. A ranked
+        response whose PubMed set is larger names this call in `completeness`.
+        Evidence that contradicts a claim (agents rarely search for it):
+            unified_search("<claim query>", options="purpose:counter")
 
         Full control:
             unified_search("propofol vs remimazolam",
@@ -238,6 +244,12 @@ def register_unified_search_tools(
                        no_oa          → skip Unpaywall OA link enrichment
                        no_analysis    → hide query analysis section in output
                        no_scores      → hide ranking scores and rank percentiles
+                       list           → one line per record (PMID, year, title,
+                                        journal, type, integrity) with lean,
+                                        compact output; the default when limit
+                                        > 20, because a large request is a scan
+                       summary        → agent-sized summary records (abstract
+                                        snippet); the default up to 20 records
                        full_records   → complete JSON/TOON article records instead
                                         of the default summary records
                        compact        → minimal JSON/TOON previews (no abstract),
@@ -255,6 +267,26 @@ def register_unified_search_tools(
                                         default; use it to see which records other
                                         indexes add, not for better ranking. Not
                                         with native_semantic, systematic or pipeline.
+                       all            → every PubMed record of the query, not a ranked
+                                        sample: retrieves the complete set (up to
+                                        10,000), saves it as a pipeline and returns
+                                        the first 100 one-line records plus the
+                                        call for the next page and the screening
+                                        queue. PubMed only; year filters only (write
+                                        other limits in the query, e.g. humans[mh]);
+                                        not with hybrid,
+                                        native_semantic, systematic, full_records,
+                                        compact or pipeline.
+                       purpose:counter / purpose:conflict /
+                       purpose:consensus / purpose:evolution
+                                      → run the purpose's PubMed searches (counter:
+                                        negated results, comments, retraction
+                                        notices, stopped trials; conflict: primary
+                                        studies; consensus: reviews, guidelines,
+                                        trials; evolution: all and syntheses) into
+                                        the evidence_ledger named in the response,
+                                        with each search's count. Records are leads
+                                        to screen there, not judgments.
                        breadth_quota  → with hybrid: keep about a quarter of slots
                                         for records PubMed did not return (lowers
                                         recall of PubMed-indexed trials)

@@ -14,7 +14,7 @@ The PubMed search code can be traced to November 25, 2025 in `med-paper-assistan
 
 | Choose a version | Start here |
 | --- | --- |
-| Published v0.13.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.13.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **44 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
+| Published v0.13.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.13.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
 | Development checkout | Build the plugin from this checkout with the command below to test local changes. |
 
 ```sh
@@ -32,7 +32,7 @@ Four blinded review cases tested whether MeSH previews improve search decisions.
 - **Faster searches**: a cold live search fell from 9.6 s to 2.6 s and a search during a source's rate-limit cooldown from 27.6 s to 1.6 s. The exact query no longer waits for entity resolution, PubTator3 resolution works again, and a cooling-down source fails fast with `retry_after`. [Measurements](docs/reports/performance_round_2026-12-01.md)
 - **Session cost no longer grows with history**: the 40th search in a session uses the same CPU as the first.
 - **Retraction and correction notices** on every record (PubMed, OpenAlex and Crossref, no extra request); `verify_reference_list` lists cited works that were retracted or received an expression of concern first. [Details](docs/guides/TOOLS_USAGE_GUIDE.md#retractions-expressions-of-concern-and-errata)
-- **For evaluation**: an opt-in `core` tool profile (`PUBMED_TOOL_PROFILE=core`; tool definitions shrink from 238 KB to 63 KB) and an experimental `options="hybrid"` that fuses PubMed with Europe PMC full text and OpenAlex. Hybrid did not beat the default in its [pilot](docs/reports/hybrid_search_pilot_2026-11-26.md), so both stay off by default.
+- **For evaluation**: an opt-in `core` tool profile (`PUBMED_TOOL_PROFILE=core`; tool definitions shrink from 245 KB to 70 KB) and an experimental `options="hybrid"` that fuses PubMed with Europe PMC full text and OpenAlex. Hybrid did not beat the default in its [pilot](docs/reports/hybrid_search_pilot_2026-11-26.md), so both stay off by default.
 
 v0.12.0 added fulltext beyond PMC XML, `fulltext_plan`, `register_fulltext` and compact JSON search records (import `articles` wholesale with `options="full_records"`).
 
@@ -40,7 +40,7 @@ Details: [CHANGELOG](CHANGELOG.md).
 
 ## Start with a research question
 
-For example, ask the agent to trace the early development of cochlear implants and leave the next paper to read for a colleague. Choose a workflow before memorizing 44 tool names.
+For example, ask the agent to trace the early development of cochlear implants and leave the next paper to read for a colleague. Choose a workflow before memorizing 46 tool names.
 
 | Research task | What the agent can do |
 | --- | --- |
@@ -65,13 +65,13 @@ The `search-run/v1` journal also covers inline, `saved:<name>`, or `dry_run=true
 | --- | --- |
 | stdio or loopback HTTP | Trusted single-user deployment with a durable `default` tenant. The HTTP entry point is `pubmed-search-mcp-http --mode local --host 127.0.0.1`. |
 | Authenticated service | `--mode service` fails closed without a bearer principal. Authenticated callers cannot load `file:` pipelines or choose a server-host note path. The service Compose scheduler is disabled. [Deployment](DEPLOYMENT.md) |
-| Copilot Studio | Set `PUBMED_AUTH_TOKENS` and an assigned `NGROK_DOMAIN` before using `scripts/start-copilot-studio.sh --with-ngrok`. The local smoke launcher exercises the same canonical 44-tool strict registry. [Copilot integration](copilot-studio/README.md) |
+| Copilot Studio | Set `PUBMED_AUTH_TOKENS` and an assigned `NGROK_DOMAIN` before using `scripts/start-copilot-studio.sh --with-ngrok`. The local smoke launcher exercises the same canonical 46-tool strict registry. [Copilot integration](copilot-studio/README.md) |
 
 Modern 2026-07-28 clients use MCP SDK v2 requests. Python applications can call `pubmed_search.api` directly. The optional `pubmed-browser-fetch-broker` runs on a machine with an authorized browser session. [Integration guide](docs/guides/INTEGRATIONS.md) · [Python facade](docs/design/PYTHON_SDK_AND_HTTP_CLI_DESIGN.md)
 
 ## Skills and development
 
-**Usage Skills (12)** are shipped with the release plugin. **Development Skills (15)** stay in the repository for contributors. [Plugin skills](plugins/pubmed-search/skills/) · [Architecture](ARCHITECTURE.md) · [Testing](docs/development/TESTING.md) · [Contributing](CONTRIBUTING.md)
+**Usage Skills (13)** are shipped with the release plugin. **Development Skills (15)** stay in the repository for contributors. [Plugin skills](plugins/pubmed-search/skills/) · [Architecture](ARCHITECTURE.md) · [Testing](docs/development/TESTING.md) · [Contributing](CONTRIBUTING.md)
 
 ## Citation and license
 

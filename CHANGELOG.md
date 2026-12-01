@@ -31,6 +31,72 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
 
 ### Added
 
+- **`evidence_check`: check an answer before delivering it** (45th tool). The
+  deterministic graders of the Claude Code harness are now a product check: for
+  each cited PMID it confirms the record exists, the quote is verbatim in its
+  title or abstract (case, whitespace, dash and quote-mark normalized; `...`
+  separates ordered fragments) and the reported number is in its quote; it
+  flags retracted records and notices cited as studies, and with
+  `expected_pmids` lists missed, out-of-set and duplicate records. The matching
+  rules live in `domain.services.quote_grounding`, shared with the harness, so
+  the product check and the evaluation cannot drift. It is part of the `core`
+  profile.
+- **`evidence_ledger`: shared, checked evidence state for one question** (46th
+  tool). Claims, candidate records, include/exclude dispositions and findings
+  (a direction per study and claim with a verbatim quote) live in a tenant's
+  SQLite file, one transaction per command, so several agents and processes
+  can work one question. `next_batch` leases work to an agent so agents
+  working at the same time never get the same record; expired leases return to
+  the queue; submissions are idempotent; dual review, conflicts, adjudication
+  and report-to-study links are supported. Quotes are checked at write time,
+  `check` re-verifies them and reads retraction status fresh, and `close` is
+  refused while work is open unless forced with a note. Purpose searches seed a
+  ledger and are logged with their counts: `counter` (negated results,
+  comments, retraction notices, stopped trials), `conflict`, `consensus`,
+  `evolution`, `related` and `gap` (count grid); `unified_search` takes
+  `options="purpose:counter|conflict|consensus|evolution"` to run them in one
+  call. Design:
+  [evidence ledger and hub](docs/design/EVIDENCE_LEDGER_AND_HUB.md); a new
+  `pubmed-evidence-ledger` skill describes the team workflow.
+- **Shared record cache with request coalescing** (`PUBMED_RECORD_CACHE`,
+  `PUBMED_RECORD_CACHE_TTL_HOURS`). PubMed records read by `fetch_details` are
+  public, so one cache under `<data dir>/public/records.sqlite` serves every
+  tenant and agent of a server and survives restarts; each entry keeps
+  `fetched_at`. Concurrent requests for one PMID share one upstream call, which
+  matters when several agents work one record set under NCBI's three requests
+  per second. Entries older than 24 hours are read again; `evidence_check`
+  always reads fresh records so a new retraction is never missed.
+- **Lean scans and field projection.** The R1 re-test showed the inline
+  budget alone did not make a strong model cheaper with the plugin than
+  natively: native agents read summarized pages, the plugin's records stayed in
+  context. `unified_search` with more than 20 records (or `options="list"`)
+  returns one line per record and drops sections the search artifact keeps
+  (next-tool suggestions stay, retries first), with compact JSON (20 records: 23.8 to 9.6 K characters);
+  `options="summary"` keeps abstract snippets. `fetch_article_details(fields=...)`
+  returns only the requested fields (for example
+  `"publication_types,integrity"`), one small row per record.
+- **Responses that hosts show inline.** `unified_search` and
+  `fetch_article_details` stay within `PUBMED_RESPONSE_BUDGET_CHARS` (45,000
+  characters). Claude Code saved 147-490 KB search results to files in the R1
+  harness; agents grepped them for PMIDs and missed what the response said.
+  Over budget a response drops JSON indentation, trims sections the artifact
+  keeps, steps record detail down to a one-line `list`, and only then omits the
+  lowest-ranked records, reporting each step in `response_budget`; explicit
+  `full_records` and `fetch_article_details` keep records whole and name the
+  call for the rest. A 100-record default search now arrives inline at about
+  43,000 characters with every record listed.
+- **Complete PubMed result sets in one call: `unified_search(options="all")`.**
+  Retrieves every PubMed record of the query through the History Server (up to
+  10,000; larger sets are refused, not truncated), saves it as an exhaustive
+  pipeline named from the query and year range, and returns the first 100
+  one-line records with `next_page` and the `pipeline_screening` queue. The R1
+  harness found agents treating a 100-record ranked sample as the whole set:
+  every missed included study ranked below the first 100 of 455 matches, and a
+  three-call recipe for the full set was seen and ignored. A ranked search whose
+  PubMed set is larger (from `limit` 20) leads with this call in `completeness`
+  (JSON) or a **Not the complete set** line (Markdown); a refused
+  `options="systematic"` PubMed search names it too, and the systematic-search
+  skill no longer routes PubMed to `systematic`, which never included it.
 - **Publication integrity notices.** PubMed records now keep their
   `CommentsCorrections` retraction, partial-retraction, expression-of-concern,
   erratum and update links, OpenAlex works request `is_retracted`, and Crossref
@@ -59,9 +125,9 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
 - **Retrieval benchmark** dispatchable from CI (`run_hybrid_benchmark`), no LLM
   calls. Its first runs also measured the default search at about four times
   the recall@50 of PubMed Best Match on plain-language questions.
-- **Opt-in `core` tool profile** (`PUBMED_TOOL_PROFILE=core`): publishes 10
-  research tools with 1.4 K-character English instructions instead of 44 tools
-  and 21 K characters (63 KB instead of 238 KB of tool definitions, measured on v0.13.0).
+- **Opt-in `core` tool profile** (`PUBMED_TOOL_PROFILE=core`): publishes 11
+  research tools with 1.7 K-character English instructions instead of 45 tools
+  and 21 K characters (70 KB instead of 245 KB of tool definitions, measured on v0.13.0).
   Next-tool suggestions never name a tool outside the published profile. The
   default stays `full` until the harness evaluation compares both profiles.
 - **Local MeSH vocabulary** (`infrastructure/mesh`): NLM descriptor and

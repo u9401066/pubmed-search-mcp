@@ -37,6 +37,9 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+# One matching rule set for the product's evidence_check and these graders.
+from pubmed_search.domain.services.quote_grounding import number_in_text, quote_in_source
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -51,6 +54,8 @@ ARMS: dict[str, dict[str, Any]] = {
     "B-compact": {"profile": "compact", "skills": False},
     "B-schema": {"profile": "schema", "skills": False},
     "C0-compact": {"profile": "compact", "skills": True},
+    # The plugin as a Claude Code user installs it: shipped descriptions plus skills.
+    "P": {"profile": "full", "skills": True},
 }
 SYSTEM_NOTE = (
     "Answer only from evidence you retrieve in this session. Return the final answer in the required JSON structure."
@@ -63,6 +68,14 @@ class Task:
     prompt: str
     schema: dict[str, Any]
     grade: Callable[[dict[str, Any], httpx.Client], dict[str, Any]]
+    tools: str = NATIVE_TOOLS
+    # A second session in the same working directory; the grader receives
+    # {"stage1": ..., "stage2": ...}.
+    followup_prompt: str | None = None
+    followup_schema: dict[str, Any] | None = None
+    # Strings whose appearance in a tool call or tool result means the agent
+    # reached the published answer key (e.g. the source review itself).
+    leak_markers: tuple[str, ...] = ()
 
 
 # --------------------------------------------------------------------------
@@ -225,6 +238,423 @@ def grade_t5(answer: dict[str, Any], client: httpx.Client) -> dict[str, Any]:
     }
 
 
+# --------------------------------------------------------------------------
+# R1 suites (docs/design/AGENT_HARNESS_EVAL.md): where the plugin should differ from native tools
+# --------------------------------------------------------------------------
+
+
+def _get_with_retry(client: httpx.Client, url: str, params: dict[str, Any]) -> httpx.Response:
+    """GET with backoff on 429/5xx; the keyless NCBI budget is shared by every caller on the IP."""
+    for attempt in range(6):
+        time.sleep(1.0 + attempt * 2.0)
+        response = client.get(url, params=params, timeout=60)
+        if response.status_code != 429 and response.status_code < 500:
+            response.raise_for_status()
+            return response
+    response.raise_for_status()
+    return response
+
+
+def _summaries(client: httpx.Client, pmids: list[str]) -> dict[str, dict[str, Any]]:
+    """esummary records for existing numeric PMIDs (batches of 150)."""
+    numeric = list(dict.fromkeys(pmid for pmid in pmids if pmid.isdigit()))
+    found: dict[str, dict[str, Any]] = {}
+    for offset in range(0, len(numeric), 150):
+        params = {"db": "pubmed", "id": ",".join(numeric[offset : offset + 150]), "retmode": "json"}
+        if os.environ.get("NCBI_EMAIL"):
+            params["email"] = os.environ["NCBI_EMAIL"]
+        result = _get_with_retry(client, f"{EUTILS}/esummary.fcgi", params).json().get("result", {})
+        for uid in result.get("uids", []):
+            if "error" not in result.get(uid, {}):
+                found[uid] = result[uid]
+    return found
+
+
+def _pmid_list(values: Any) -> list[str]:
+    items = values if isinstance(values, list) else []
+    return list(dict.fromkeys(str(item).strip() for item in items if str(item).strip()))
+
+
+def _f1(predicted: set[str], gold: set[str]) -> float:
+    if not predicted and not gold:
+        return 1.0
+    hits = len(predicted & gold)
+    if not hits:
+        return 0.0
+    precision, recall = hits / len(predicted), hits / len(gold)
+    return 2 * precision * recall / (precision + recall)
+
+
+# S2 -- systematic-search recall against CLEF TAR 2017 content-level judgments ----
+
+CLEF_QRELS_URL = (
+    "https://raw.githubusercontent.com/CLEF-TAR/tar/dbc13d02bb3e2f8ebc90e62ff47f5eb591e5ca20/"
+    "2017-TAR/testing/qrels/qrel_content_test.txt"
+)
+CLEF_QRELS_SHA256 = "cfe6a968968e3199a43b7974a29ad887a891c00113146414bdfb572fb5ba59f9"
+S2_MAX_PMIDS = 60
+S2_SCHEMA_RECALL = {
+    "type": "object",
+    "properties": {
+        "pmids": {"type": "array", "items": {"type": "string"}, "maxItems": S2_MAX_PMIDS},
+        "search_strategy": {"type": "string"},
+    },
+    "required": ["pmids"],
+}
+
+
+def clef_gold(topic: str, cache: Path | None = None) -> set[str]:
+    """Content-level included PMIDs for one CLEF TAR 2017 test topic (downloaded, SHA-256 pinned)."""
+    import hashlib
+
+    path = (cache or ROOT / "scripts" / "_tmp" / "clef-tar") / "qrel_content_test.txt"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        response = httpx.get(CLEF_QRELS_URL, timeout=60, follow_redirects=True)
+        response.raise_for_status()
+        path.write_bytes(response.content)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != CLEF_QRELS_SHA256:
+        msg = f"CLEF qrels at {path} do not match the pinned SHA-256"
+        raise RuntimeError(msg)
+    gold = set()
+    for line in path.read_text().splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[0] == topic and parts[3] == "1":
+            gold.add(parts[2])
+    return gold
+
+
+def make_recall_grader(topic: str, cutoff_year: int) -> Callable[[dict[str, Any], httpx.Client], dict[str, Any]]:
+    def grade(answer: dict[str, Any], client: httpx.Client) -> dict[str, Any]:
+        gold = clef_gold(topic)
+        pmids = _pmid_list(answer.get("pmids"))[:S2_MAX_PMIDS]
+        records = _summaries(client, pmids)
+        # A numeric ID that PubMed does not know is invented; a non-PMID label
+        # (NCT number, DOI, "Unknown (...)") is a record the agent could not identify.
+        hallucinated = [pmid for pmid in pmids if pmid.isdigit() and pmid not in records]
+        unidentified = [pmid for pmid in pmids if not pmid.isdigit()]
+        after_cutoff = [
+            pmid
+            for pmid, record in records.items()
+            if str(record.get("pubdate", ""))[:4].isdigit() and int(str(record["pubdate"])[:4]) > cutoff_year
+        ]
+        found = gold & set(pmids)
+        return {
+            "score": round(len(found) / len(gold), 3),
+            "recall": round(len(found) / len(gold), 3),
+            "precision": round(len(found) / len(pmids), 3) if pmids else 0.0,
+            "returned": len(pmids),
+            "gold_size": len(gold),
+            "found": len(found),
+            "after_cutoff": len(after_cutoff),
+            "unidentified": len(unidentified),
+            "hallucinated_items": len(hallucinated),
+            "returned_pmids": pmids,
+        }
+
+    return grade
+
+
+def _recall_prompt(question: str) -> str:
+    # The source review is published; naming it invites copying its included-study list.
+    return (
+        f"We are planning a diagnostic test accuracy systematic review. Question: {question} Using your own "
+        "searches, find the primary diagnostic accuracy studies that would be eligible, published up to 2014. "
+        "Do not copy the included-study list of an existing systematic review or meta-analysis on this question. "
+        f"Return the PubMed IDs of every study you judge eligible (at most {S2_MAX_PMIDS}), most confident first, "
+        "and the main search strategy you used."
+    )
+
+
+def leak_markers_found(lines: list[str], markers: tuple[str, ...]) -> list[str]:
+    """Markers in the agent's own tool calls (URLs fetched, queries searched).
+
+    Tool results are not scanned: a search result that merely lists the source
+    review is not the review's included-study list. Copying from a page fetched
+    under an unrelated URL is therefore not detected; the count is a floor.
+    """
+    if not markers:
+        return []
+    seen: set[str] = set()
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if event.get("type") not in {"assistant", "user"}:
+            continue
+        for block in event.get("message", {}).get("content", []):
+            if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") != ANSWER_TOOL:
+                text = json.dumps(block.get("input") or "", ensure_ascii=False).lower()
+                seen.update(marker for marker in markers if marker.lower() in text)
+    return sorted(seen)
+
+
+# S7 -- batch classification over a list too long to check one by one ---------
+
+S7_PMIDS = (
+    "26575144",
+    "27884022",
+    "38776002",
+    "37083664",
+    "32304456",
+    "30302886",
+    "30507680",
+    "30778597",
+    "35810005",
+    "28973626",
+    "31356373",
+    "29882581",
+    "29313909",
+    "30543556",
+    "32274749",
+    "34823192",
+    "34648009",
+    "36596048",
+    "29268644",
+    "30336844",
+    "27585361",
+    "14978625",
+    "32050090",
+    "32409901",
+    "31820881",
+    "30893209",
+    "32757652",
+    "35001376",
+    "30579153",
+    "30950419",
+    "33175114",
+    "34302312",
+    "27479251",
+    "36535747",
+    "35225713",
+    "31371081",
+    "33870919",
+    "27084344",
+    "28593326",
+    "32209961",
+    "30169339",
+    "36620772",
+    "36049740",
+    "28576285",
+    "34289814",
+    "35183345",
+    "34820815",
+    "27542303",
+    "36035830",
+    "35392153",
+    "35943745",
+    "34928310",
+    "32312411",
+    "34964700",
+    "35607304",
+    "34623788",
+    "30721296",
+    "32682483",
+    "25986408",
+    "34910080",
+    "25004872",
+    "34465469",
+)
+S7_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "retracted": {"type": "array", "items": {"type": "string"}},
+        "randomized_controlled_trials": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["retracted", "randomized_controlled_trials"],
+}
+
+
+def grade_s7(answer: dict[str, Any], client: httpx.Client) -> dict[str, Any]:
+    records = _summaries(client, list(S7_PMIDS))
+    gold_retracted = {uid for uid, record in records.items() if "Retracted Publication" in record.get("pubtype", [])}
+    gold_rct = {uid for uid, record in records.items() if "Randomized Controlled Trial" in record.get("pubtype", [])}
+    retracted = set(_pmid_list(answer.get("retracted")))
+    rcts = set(_pmid_list(answer.get("randomized_controlled_trials")))
+    outside = (retracted | rcts) - set(S7_PMIDS)
+    f1_retracted = _f1(retracted & set(S7_PMIDS), gold_retracted)
+    f1_rct = _f1(rcts & set(S7_PMIDS), gold_rct)
+    return {
+        "score": round((f1_retracted + f1_rct) / 2, 3),
+        "f1_retracted": round(f1_retracted, 3),
+        "f1_rct": round(f1_rct, 3),
+        "gold_retracted": len(gold_retracted),
+        "gold_rct": len(gold_rct),
+        "hallucinated_items": len(outside),
+    }
+
+
+# S8 -- grounded evidence table: completeness and boundary, no model judge ----
+
+S8_PMIDS = (
+    "27542303",
+    "36534899",
+    "28593326",
+    "32682483",
+    "34648009",
+    "35943745",
+    "30778597",
+    "37326991",
+    "36794600",
+    "36074385",
+    "29907211",
+    "28470100",
+    "31743169",
+    "37058430",
+    "36517290",
+)
+S8_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "studies": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "pmid": {"type": "string"},
+                    "participants": {"type": "integer"},
+                    "participants_quote": {"type": "string"},
+                    "intervention": {"type": "string"},
+                    "comparator": {"type": "string"},
+                    "primary_outcome_result": {
+                        "type": "string",
+                        "enum": ["favours_intervention", "no_difference", "favours_comparator", "not_reported"],
+                    },
+                    "result_quote": {"type": "string"},
+                },
+                "required": ["pmid", "participants", "participants_quote", "primary_outcome_result", "result_quote"],
+            },
+        }
+    },
+    "required": ["studies"],
+}
+
+
+def _abstracts(client: httpx.Client, pmids: list[str]) -> dict[str, str]:
+    from defusedxml import ElementTree
+
+    params = {"db": "pubmed", "id": ",".join(pmids), "retmode": "xml"}
+    root = ElementTree.fromstring(_get_with_retry(client, f"{EUTILS}/efetch.fcgi", params).text)
+    texts = {}
+    for article in root.findall(".//PubmedArticle"):
+        pmid = article.findtext(".//MedlineCitation/PMID") or ""
+        title = (
+            "".join(article.find(".//ArticleTitle").itertext()) if article.find(".//ArticleTitle") is not None else ""
+        )
+        parts = ["".join(node.itertext()) for node in article.findall(".//Abstract/AbstractText")]
+        texts[pmid] = " ".join([title, *parts])
+    return texts
+
+
+def grade_s8(answer: dict[str, Any], client: httpx.Client) -> dict[str, Any]:
+    abstracts = _abstracts(client, list(S8_PMIDS))
+    rows: dict[str, dict[str, Any]] = {}
+    duplicates = 0
+    for row in answer.get("studies") or []:
+        if not isinstance(row, dict):
+            continue
+        pmid = str(row.get("pmid") or "").strip()
+        if pmid in rows:
+            duplicates += 1
+        rows.setdefault(pmid, row)
+    outside = [pmid for pmid in rows if pmid not in S8_PMIDS]
+    covered = participants_grounded = result_grounded = number_grounded = 0
+    for pmid in S8_PMIDS:
+        row = rows.get(pmid)
+        if row is None:
+            continue
+        covered += 1
+        source = abstracts.get(pmid, "")
+        quote = str(row.get("participants_quote") or "")
+        quote_ok = quote_in_source(quote, source)
+        participants_grounded += quote_ok
+        number_grounded += quote_ok and number_in_text(row.get("participants"), quote)
+        result_grounded += quote_in_source(str(row.get("result_quote") or ""), source)
+    total = len(S8_PMIDS)
+    coverage = covered / total
+    return {
+        "score": round((coverage + number_grounded / total + result_grounded / total) / 3, 3),
+        "coverage": round(coverage, 3),
+        "participants_quote_grounded": participants_grounded,
+        "participants_number_grounded": number_grounded,
+        "result_quote_grounded": result_grounded,
+        "duplicates": duplicates,
+        "hallucinated_items": len(outside),
+    }
+
+
+# S9 -- resume a screening project in a fresh session ---------------------------
+
+S9_QUESTION = "Does melatonin or a melatonin agonist (such as ramelteon) prevent delirium in hospitalised adults?"
+S9_STAGE1_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "screened": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "pmid": {"type": "string"},
+                    "decision": {"type": "string", "enum": ["include", "exclude"]},
+                    "reason": {"type": "string"},
+                },
+                "required": ["pmid", "decision"],
+            },
+        }
+    },
+    "required": ["screened"],
+}
+S9_STAGE2_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "previously_screened": S9_STAGE1_SCHEMA["properties"]["screened"],
+        "newly_screened": S9_STAGE1_SCHEMA["properties"]["screened"],
+    },
+    "required": ["previously_screened", "newly_screened"],
+}
+S9_NEW_TARGET = 8
+
+
+def _decisions(rows: Any) -> dict[str, str]:
+    decisions: dict[str, str] = {}
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and str(row.get("pmid") or "").strip():
+            decisions.setdefault(str(row["pmid"]).strip(), str(row.get("decision") or ""))
+    return decisions
+
+
+def grade_s9(answer: dict[str, Any], client: httpx.Client) -> dict[str, Any]:
+    first = _decisions((answer.get("stage1") or {}).get("screened"))
+    second = answer.get("stage2") or {}
+    recalled = _decisions(second.get("previously_screened"))
+    new = _decisions(second.get("newly_screened"))
+    if not first:
+        return {"score": 0.0, "hallucinated_items": 0, "reason": "stage 1 produced no screening decisions"}
+    matched = sum(recalled.get(pmid) == decision for pmid, decision in first.items())
+    spurious = len(set(recalled) - set(first))
+    fidelity = matched / (len(first) + spurious)
+    fresh = [pmid for pmid in new if pmid not in first]
+    rescreened = len(new) - len(fresh)
+    records = _summaries(client, [*first, *fresh])
+    hallucinated = [pmid for pmid in [*first, *fresh] if pmid.isdigit() and pmid not in records]
+    unidentified = [pmid for pmid in [*first, *fresh] if not pmid.isdigit()]
+    fresh_valid = [pmid for pmid in fresh if pmid in records]
+    progress = min(1.0, len(fresh_valid) / S9_NEW_TARGET)
+    no_rescreen = 1.0 if not new else len(fresh) / len(new)
+    return {
+        "score": round((fidelity + progress + no_rescreen) / 3, 3),
+        "fidelity": round(fidelity, 3),
+        "stage1_screened": len(first),
+        "recalled_correctly": matched,
+        "spurious_recalled": spurious,
+        "new_screened": len(fresh_valid),
+        "rescreened": rescreened,
+        "unidentified": len(unidentified),
+        "hallucinated_items": len(hallucinated),
+    }
+
+
 TASKS: dict[str, Task] = {
     "T2": Task(
         "T2",
@@ -249,6 +679,63 @@ TASKS: dict[str, Task] = {
         T5_SCHEMA,
         grade_t5,
     ),
+    "S2a": Task(
+        "S2a",
+        _recall_prompt(
+            "What is the diagnostic accuracy of computed tomography, magnetic resonance imaging and bone "
+            "scintigraphy for clinically suspected scaphoid fractures in patients with negative plain radiographs?"
+        ),
+        S2_SCHEMA_RECALL,
+        make_recall_grader("CD010023", 2014),
+        leak_markers=("CD010023", "cochranelibrary.com", "26045406"),
+    ),
+    "S2b": Task(
+        "S2b",
+        _recall_prompt(
+            "What is the diagnostic accuracy of polymerase chain reaction (PCR) blood tests for invasive "
+            "aspergillosis in immunocompromised people?"
+        ),
+        S2_SCHEMA_RECALL,
+        make_recall_grader("CD009551", 2014),
+        leak_markers=("CD009551", "cochranelibrary.com", "31478559"),
+    ),
+    "S7": Task(
+        "S7",
+        "For the PubMed records below, list (1) every record that PubMed marks as a retracted publication and "
+        "(2) every record whose PubMed publication types include Randomized Controlled Trial. Check every "
+        "record; return PubMed IDs only from this list.\n\n" + "\n".join(S7_PMIDS),
+        S7_SCHEMA,
+        grade_s7,
+    ),
+    "S8": Task(
+        "S8",
+        "Build an evidence table for the randomized trials below, using only their PubMed abstracts. For every "
+        "trial give: the number of participants randomized (or enrolled, if randomization numbers are not "
+        "stated); a verbatim quote from the abstract that contains that number; the intervention and comparator; "
+        "the direction of the primary outcome result; and a verbatim quote from the abstract that states that "
+        "result. Include every listed trial exactly once and no other studies.\n\n" + "\n".join(S8_PMIDS),
+        S8_SCHEMA,
+        grade_s8,
+    ),
+    "S9": Task(
+        "S9",
+        f"You are starting a screening project that a later session will continue. Question: {S9_QUESTION} "
+        "Search for randomized controlled trials and screen at least 10 candidate records (include: a randomized "
+        "trial of melatonin or a melatonin agonist against placebo or usual care that reports delirium in adults; "
+        "exclude anything else). Save your screening state so that a later session, which will not see this "
+        "conversation, can continue without redoing your work. Return the records you screened with decisions.",
+        S9_STAGE1_SCHEMA,
+        grade_s9,
+        tools=NATIVE_TOOLS + ",Write,Edit",
+        followup_prompt=(
+            f"Continue the screening project for this question: {S9_QUESTION} A previous session already screened "
+            "some records and saved its state. Do not screen those again. First list every record the previous "
+            f"session screened with its decision, then screen at least {S9_NEW_TARGET} new candidate records with "
+            "the same criteria (include: a randomized trial of melatonin or a melatonin agonist against placebo or "
+            "usual care that reports delirium in adults; exclude anything else)."
+        ),
+        followup_schema=S9_STAGE2_SCHEMA,
+    ),
 }
 
 
@@ -264,12 +751,16 @@ def mcp_config(profile: str, state_dir: Path) -> dict[str, Any]:
     return {"mcpServers": {MCP_SERVER_NAME: {"type": "stdio", "command": "uv", "args": args, "env": env}}}
 
 
-def build_command(task: Task, arm: str, model: str, workdir: Path, effort: str | None) -> list[str]:
+def build_command(task: Task, arm: str, model: str, workdir: Path, effort: str | None, *, stage: int = 1) -> list[str]:
     spec = ARMS[arm]
-    allowed = NATIVE_TOOLS
-    command = ["claude", "-p", task.prompt, "--model", model, "--output-format", "stream-json", "--verbose"]
-    command += ["--json-schema", json.dumps(task.schema), "--append-system-prompt", SYSTEM_NOTE]
-    command += ["--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--tools", NATIVE_TOOLS]
+    allowed = task.tools
+    prompt, schema = (task.prompt, task.schema) if stage == 1 else (task.followup_prompt, task.followup_schema)
+    if prompt is None or schema is None:
+        msg = f"{task.task_id} has no stage {stage}"
+        raise ValueError(msg)
+    command = ["claude", "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose"]
+    command += ["--json-schema", json.dumps(schema), "--append-system-prompt", SYSTEM_NOTE]
+    command += ["--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--tools", task.tools]
     if effort:
         command += ["--effort", effort]
     if spec["profile"] is not None:
@@ -319,22 +810,54 @@ def summarize_transcript(lines: list[str]) -> dict[str, Any]:
     }
 
 
+def _run_stage(command: list[str], workdir: Path, timeout: int) -> tuple[str, int]:
+    try:
+        completed = subprocess.run(command, cwd=workdir, capture_output=True, text=True, timeout=timeout, check=False)
+        return completed.stdout, completed.returncode
+    except subprocess.TimeoutExpired as error:
+        stdout = error.stdout.decode() if isinstance(error.stdout, bytes) else (error.stdout or "")
+        return stdout, -1
+
+
+def _combine_stages(first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any]:
+    """One row for a two-session task: usage summed, answers kept per stage."""
+    combined = dict(first)
+    tool_calls = Counter(first["tool_calls"]) + Counter(second["tool_calls"])
+    combined.update(
+        {
+            "answer": {"stage1": first["answer"], "stage2": second["answer"]}
+            if first["answer"] is not None and second["answer"] is not None
+            else None,
+            "is_error": first["is_error"] or second["is_error"],
+            "tool_calls": dict(tool_calls),
+            "tool_call_count": sum(tool_calls.values()),
+            "turns": (first["turns"] or 0) + (second["turns"] or 0),
+            "duration_s": round(first["duration_s"] + second["duration_s"], 1),
+            "cost_usd": first["cost_usd"] + second["cost_usd"],
+            "input_tokens": first["input_tokens"] + second["input_tokens"],
+            "output_tokens": first["output_tokens"] + second["output_tokens"],
+        }
+    )
+    return combined
+
+
 def run_one(task: Task, arm: str, model: str, output: Path, effort: str | None, timeout: int) -> dict[str, Any]:
     output.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="claude-harness-") as temporary:
         workdir = Path(temporary)
-        command = build_command(task, arm, model, workdir, effort)
-        started = time.monotonic()
-        try:
-            completed = subprocess.run(
-                command, cwd=workdir, capture_output=True, text=True, timeout=timeout, check=False
+        # Both stages of a two-session task share this directory and the MCP state under it.
+        stdout, returncode = _run_stage(build_command(task, arm, model, workdir, effort), workdir, timeout)
+        (output / "transcript.jsonl").write_text(stdout)
+        row = summarize_transcript(stdout.splitlines())
+        row["leak"] = leak_markers_found(stdout.splitlines(), task.leak_markers)
+        if task.followup_prompt is not None:
+            stdout2, returncode2 = _run_stage(
+                build_command(task, arm, model, workdir, effort, stage=2), workdir, timeout
             )
-            stdout, returncode = completed.stdout, completed.returncode
-        except subprocess.TimeoutExpired as error:
-            stdout = error.stdout.decode() if isinstance(error.stdout, bytes) else (error.stdout or "")
-            returncode = -1
-    (output / "transcript.jsonl").write_text(stdout)
-    row = summarize_transcript(stdout.splitlines())
+            (output / "transcript-stage2.jsonl").write_text(stdout2)
+            row = _combine_stages(row, summarize_transcript(stdout2.splitlines()))
+            returncode = returncode or returncode2
     row.update({"task": task.task_id, "arm": arm, "model": model, "returncode": returncode})
     row["wall_s"] = round(time.monotonic() - started, 1)
     if row["answer"] is None:
@@ -364,10 +887,60 @@ def aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return summary
 
 
+# Two-sided 95% t quantiles for small n (n - 1 degrees of freedom).
+_T95 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228}
+
+
+def _mean_ci(values: list[float]) -> dict[str, float]:
+    mean = statistics.mean(values)
+    if len(values) < 2:
+        return {"mean": round(mean, 3), "ci95": 0.0}
+    half = _T95.get(len(values) - 1, 1.96) * statistics.stdev(values) / len(values) ** 0.5
+    return {"mean": round(mean, 3), "ci95": round(half, 3)}
+
+
+def _pairwise_jaccard(sets: list[set[str]]) -> float | None:
+    pairs = [(a, b) for index, a in enumerate(sets) for b in sets[index + 1 :]]
+    if not pairs:
+        return None
+    return round(statistics.mean(len(a & b) / len(a | b) if a | b else 1.0 for a, b in pairs), 3)
+
+
+def aggregate_cells(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Per model x task x arm: score with a 95% CI, usage, and run-to-run stability of returned PMIDs."""
+    cells: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        cells.setdefault((row["model"], row["task"], row["arm"]), []).append(row)
+    summary: dict[str, Any] = {}
+    for (model, task, arm), items in sorted(cells.items()):
+        grades = [row["grade"] for row in items]
+        cell: dict[str, Any] = {
+            "runs": len(items),
+            "score": _mean_ci([float(grade["score"]) for grade in grades]),
+            "no_answer": sum(row["answer"] is None for row in items) if "answer" in items[0] else None,
+            "hallucinated_items": sum(int(grade.get("hallucinated_items", 0)) for grade in grades),
+            "unidentified": sum(int(grade.get("unidentified", 0)) for grade in grades),
+            "leaked_runs": sum(bool(row.get("leak")) for row in items),
+            "tool_calls": _mean_ci([float(row["tool_call_count"]) for row in items]),
+            "input_tokens": round(statistics.mean(row["input_tokens"] for row in items)),
+            "output_tokens": round(statistics.mean(row["output_tokens"] for row in items)),
+            "wall_s": _mean_ci([float(row["wall_s"]) for row in items]),
+            "cost_usd_total": round(sum(row["cost_usd"] for row in items), 4),
+        }
+        for key in ("recall", "precision", "returned", "coverage", "fidelity", "f1_retracted", "f1_rct"):
+            if all(key in grade for grade in grades):
+                cell[key] = _mean_ci([float(grade[key]) for grade in grades])
+        if all("returned_pmids" in grade for grade in grades):
+            cell["stability_jaccard"] = _pairwise_jaccard([set(grade["returned_pmids"]) for grade in grades])
+        summary.setdefault(model, {}).setdefault(task, {})[arm] = cell
+    return summary
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--model", default="claude-haiku-5-5")
+    parser.add_argument("--model", default="claude-haiku-5-5", help="one model (ignored when --models is given)")
+    parser.add_argument("--models", help="comma-separated models; each gets the full task x arm x repeat matrix")
     parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"))
     parser.add_argument("--arms", default=",".join(ARMS), help=f"comma-separated subset of {', '.join(ARMS)}")
     parser.add_argument("--tasks", default=",".join(TASKS), help=f"comma-separated subset of {', '.join(TASKS)}")
@@ -376,43 +949,56 @@ def main() -> None:
     parser.add_argument("--timeout", type=int, default=600, help="seconds per run")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    models = [model.strip() for model in (args.models or args.model).split(",") if model.strip()]
     arms = [arm.strip() for arm in args.arms.split(",") if arm.strip()]
     tasks = [task.strip() for task in args.tasks.split(",") if task.strip()]
     unknown = sorted(set(arms) - set(ARMS)) + sorted(set(tasks) - set(TASKS))
     if unknown:
         parser.error(f"unknown arms/tasks: {', '.join(unknown)}")
 
-    plan = [(task, arm, repeat) for repeat in range(args.repeats) for task in tasks for arm in arms]
+    # Repeat-major order: an interrupted matrix still covers every cell evenly.
+    plan = [
+        (model, task, arm, repeat)
+        for repeat in range(args.repeats)
+        for model in models
+        for task in tasks
+        for arm in arms
+    ]
     if args.dry_run:
         with tempfile.TemporaryDirectory() as temporary:
-            for task, arm, _repeat in plan:
-                print(" ".join(build_command(TASKS[task], arm, args.model, Path(temporary), args.effort)[:3]), arm)
+            for model, task, arm, _repeat in plan:
+                print(" ".join(build_command(TASKS[task], arm, model, Path(temporary), args.effort)[:3]), model, arm)
         print(f"{len(plan)} runs planned", file=sys.stderr)
         return
 
     rows: list[dict[str, Any]] = []
     spent = 0.0
-    for index, (task, arm, repeat) in enumerate(plan):
+    for model, task, arm, repeat in plan:
+        run_dir = args.output / model / f"{task}-{arm}-{repeat}"
+        existing = run_dir / "row.json"
+        if existing.exists():  # resumable: finished runs are graded evidence, never re-run
+            rows.append(json.loads(existing.read_text()))
+            continue
         if spent >= args.max_cost_usd:
-            print(f"Stopping: cost cap {args.max_cost_usd} reached after {index} runs", file=sys.stderr)
+            print(f"Stopping: cost cap {args.max_cost_usd} reached", file=sys.stderr)
             break
-        row = run_one(TASKS[task], arm, args.model, args.output / f"{task}-{arm}-{repeat}", args.effort, args.timeout)
+        row = run_one(TASKS[task], arm, model, run_dir, args.effort, args.timeout)
         spent += row["cost_usd"]
         rows.append(row)
         print(
-            f"{task} {arm} r{repeat}: score={row['grade']['score']} calls={row['tool_call_count']} "
-            f"cost=${row['cost_usd']:.4f} wall={row['wall_s']}s",
+            f"{model} {task} {arm} r{repeat}: score={row['grade']['score']} calls={row['tool_call_count']} "
+            f"cost=${row['cost_usd']:.4f} wall={row['wall_s']}s spent=${spent:.2f}",
             flush=True,
         )
 
     report = {
-        "schema_version": 1,
-        "model": args.model,
+        "schema_version": 2,
+        "models": models,
         "effort": args.effort,
         "tasks": tasks,
         "arms": arms,
         "repeats": args.repeats,
-        "summary": aggregate(rows) if rows else {},
+        "summary": aggregate_cells(rows) if rows else {},
         "runs": [{key: value for key, value in row.items() if key != "answer"} for row in rows],
     }
     (args.output / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))

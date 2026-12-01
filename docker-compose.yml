@@ -32,6 +32,7 @@ services:
       PUBMED_DATA_DIR: /var/lib/pubmed-search-mcp
       PUBMED_MESH_RESOLVER: ${PUBMED_MESH_RESOLVER:-hybrid}
       PUBMED_MESH_AUTO_UPDATE: ${PUBMED_MESH_AUTO_UPDATE:-true}
+      PUBMED_RECORD_CACHE: ${PUBMED_RECORD_CACHE:-on}
     volumes:
       - pubmed-local-data:/var/lib/pubmed-search-mcp
     restart: unless-stopped

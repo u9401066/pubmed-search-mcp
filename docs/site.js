@@ -247,7 +247,7 @@ const DOC_PAGES = [
     audience: "developer",
     title: "Quick Reference",
     titleByLang: { zh: "快速索引" },
-    blurb: "Fast lookup for all 44 MCP tools across 16 registry categories.",
+    blurb: "Fast lookup for all 46 MCP tools across 16 registry categories.",
     blurbByLang: { zh: "42 個 MCP tools 與 16 個 registry categories 的快速查找。" },
     keywords: "42 tools 16 categories tool index parameters",
     file: "site-content/quick-reference.md",
@@ -482,6 +482,30 @@ const MCP_TOOLS_DATA = [
       en: "Verify plain-text reference list against PubMed evidence for title match and identifiers.",
     },
     example: 'verify_reference_list(reference_text="Doi M, et al. BJA 2020...")',
+    docLink: "tools-usage-guide",
+  },
+  {
+    name: "evidence_check",
+    cat: "reference_verification",
+    catName: { zh: "引用驗證", en: "Reference Check" },
+    icon: "✅",
+    summary: {
+      zh: "交付前檢查答案：PMID 是否存在、引文是否逐字出自摘要、數字是否在引文中，以及預期清單是否恰好涵蓋一次。",
+      en: "Check an answer before delivery: PMIDs exist, quotes are verbatim in the abstract, numbers sit in their quotes, and an expected set is covered once.",
+    },
+    example: 'evidence_check(items=[{"pmid":"32417976","quote":"...","number":120}], expected_pmids=["32417976"])',
+    docLink: "tools-usage-guide",
+  },
+  {
+    name: "evidence_ledger",
+    cat: "reference_verification",
+    catName: { zh: "引用驗證", en: "Reference Check" },
+    icon: "📒",
+    summary: {
+      zh: "一個研究問題的共享證據帳本：多個 agent 以租約分工篩選與擷取，伺服器記錄搜尋、檢查逐字引文、標出衝突並保證完整後才結案。",
+      en: "Shared evidence ledger for one question: agents lease screening and extraction work; the server logs searches, checks verbatim quotes, flags conflicts and closes only when complete.",
+    },
+    example: 'evidence_ledger(request={"action":"next_batch","ledger":"iqcode","agent":"screener-1","kind":"screen"})',
     docLink: "tools-usage-guide",
   },
   {
@@ -1715,11 +1739,11 @@ function renderNav(filter = "") {
 // ──────────────────────────────────────────────────────────────────────────
 
 const TOOL_CATEGORIES_LIST = [
-  { key: "all", labelZh: "全部 (44)", labelEn: "All (44)" },
+  { key: "all", labelZh: "全部 (46)", labelEn: "All (46)" },
   { key: "search", labelZh: "🔍 核心搜尋 (1)", labelEn: "🔍 Search (1)" },
   { key: "query_intelligence", labelZh: "🧠 查詢智能 (3)", labelEn: "🧠 Query Intel (3)" },
   { key: "discovery", labelZh: "📑 文章探索 (5)", labelEn: "📑 Discovery (5)" },
-  { key: "reference_verification", labelZh: "🔬 引用驗證 (1)", labelEn: "🔬 Reference Check (1)" },
+  { key: "reference_verification", labelZh: "🔬 引用驗證 (3)", labelEn: "🔬 Reference Check (3)" },
   { key: "fulltext", labelZh: "📄 全文工具 (3)", labelEn: "📄 Full Text (3)" },
   { key: "figure", labelZh: "🖼️ 圖表擷取 (1)", labelEn: "🖼️ Figures (1)" },
   { key: "ncbi_extended", labelZh: "🧬 基因與化合物 (7)", labelEn: "🧬 Genes & Drugs (7)" },

@@ -2,11 +2,11 @@
 
 這是公開 MCP 工具介面的 canonical 繁體中文稽核。唯一真相來源是
 `tool_registry.py` 的 runtime registry；配套測試會直接讀取該 registry，文件一旦
-漂移就會失敗。本修訂版公開 **16 類、44 個工具**，已刪除的 alias 不再屬於契約。
+漂移就會失敗。本修訂版公開 **16 類、46 個工具**，已刪除的 alias 不再屬於契約。
 
 | 稽核項目 | Canonical 值 |
 | --- | --- |
-| 公開工具 | 44 |
+| 公開工具 | 46 |
 | Registry 類別 | 16 |
 | MCP 契約 metadata | `contractVersion: 4` |
 | 文字回應上限 | 所有文字區塊合計 500,000 個 Unicode 字元 |
@@ -99,7 +99,7 @@ provider；「local-only」表示工具契約不需要這類存取。
 - 目前工具回傳 Markdown、JSON/TOON encoded text 或 multimodal content，因此
   不發布會誤導 client 的 structured output schema。
 
-最終 runtime-derived schema audit 確認 44 個 tool 各有唯一 owner，registry 沒有
+最終 runtime-derived schema audit 確認 46 個 tool 各有唯一 owner，registry 沒有
 missing/extra。74 個 object schema 全部遞迴封閉；215 個 string、array、integer、
 number node 全有明確上界；10 個 tagged union 全都有精確 discriminator mapping、
 required tag 與 constant variant value。每個 required parameter 都存在、每個
@@ -187,7 +187,7 @@ cancel，拒絕 cancellation 的工作則隔離在每個 server 最多 32 個項
 不再重造 detached-task lifecycle。
 
 Registry 不包含會隨環境變數出現的隱藏工具。舊 profiling monkeypatch 與
-`get_performance_metrics` 已刪除，舊 profiling env 無法改變 44-tool 契約。
+`get_performance_metrics` 已刪除，舊 profiling env 無法改變 46-tool 契約。
 未使用的 standalone FastAPI presentation tree 與 stdio background-HTTP launcher 也已移除；
 支援的 HTTP transport 來自 canonical MCP server，只額外 mount 明確、tenant-guarded
 的 cache/session companion routes。
@@ -273,6 +273,8 @@ Dependency 欄列出主要 application service、store 或 external adapter，�
 | Tool | 角色 | 主要依賴與關係 | Side effect 與契約 |
 | --- | --- | --- | --- |
 | `verify_reference_list` | 解析有界 reference list，逐筆以 PubMed 證據驗證。 | Reference verification service、PubMed search 與 confidence scoring；回傳逐筆證據而非虛構 citation。 | none；strict bounded references；read-only、idempotent、open-world。 |
+| `evidence_check` | 交付前檢查答案引用的 PMID、逐字引文與數字，以及對預期清單的涵蓋。 | Evidence check service 與 agent harness 評分共用的 domain 引文比對規則；PubMed 紀錄與 integrity 狀態。 | none；strict bounded items（200）；read-only、idempotent、open-world；確定性檢查，不用模型評判。 |
+| `evidence_ledger` | 一個研究問題的共享證據狀態：主張、紀錄、多個 agent 以租約分工的篩選與擷取、附已驗證引文的發現、衝突、目的搜尋與結案。 | Evidence ledger service 與 SQLite store（每個指令一個 transaction）、PubMed 目的搜尋配方、以 evidence_check 重新驗證。 | write；租戶專屬帳本、strict action union、衝突的提交識別碼會被拒絕、仍有未完成工作時拒絕結案；idempotent、open-world。 |
 
 ### 5. `fulltext` — 全文與 text mining
 

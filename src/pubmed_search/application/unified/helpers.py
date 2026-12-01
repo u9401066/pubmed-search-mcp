@@ -380,6 +380,10 @@ _OPTION_FLAGS: dict[str, tuple[str, bool]] = {
     "exclude_seen": ("exclude_seen", True),
     # Structured (JSON/TOON) responses carry summary records by default.
     "full_records": ("full_records", True),
+    # One line per record (identity, year, title, journal, type, integrity).
+    "list": ("list_records", True),
+    # Agent-sized summaries even for scans of more than 20 records.
+    "summary": ("summary_records", True),
     # Provider-neutral retrieval policies.  These remain options on the one
     # unified_search facade; they never become provider-shaped MCP tools.
     "native_semantic": ("native_semantic", True),
@@ -388,6 +392,13 @@ _OPTION_FLAGS: dict[str, tuple[str, bool]] = {
     # sibling on full-text and semantic channels, fused by provider rank.
     "hybrid": ("hybrid", True),
     "breadth_quota": ("breadth_quota", True),
+    # Every PubMed record of the query, persisted and paged (not a ranked sample).
+    "all": ("all_records", True),
+    # Purpose searches seed a shared evidence ledger (application.evidence_ledger.purposes).
+    "purpose:counter": ("purpose_counter", True),
+    "purpose:conflict": ("purpose_conflict", True),
+    "purpose:consensus": ("purpose_consensus", True),
+    "purpose:evolution": ("purpose_evolution", True),
     # Turn OFF features (default ON)
     "no_oa": ("include_oa_links", False),
     "no_analysis": ("show_analysis", False),

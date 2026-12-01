@@ -158,6 +158,19 @@ class AppSettings(BaseSettings):
     mesh_max_age_days: int = Field(default=45, alias="PUBMED_MESH_MAX_AGE_DAYS", ge=1, le=400)
     mesh_year: int | None = Field(default=None, alias="PUBMED_MESH_YEAR", ge=2000, le=2100)
 
+    # Largest search response, in characters, that a host shows inline. Above it
+    # unified_search steps record detail down (full -> summary -> compact -> list)
+    # and then omits the lowest-ranked records, saying so; 0 disables the budget.
+    # Claude Code shows about 25,000 tokens per tool result. Dense JSON runs
+    # 2.5-3 characters per token: in the R1 harness a 41,000-character result
+    # was shown and a 63,000-character one was saved to a file instead.
+    response_budget_chars: int = Field(default=45_000, alias="PUBMED_RESPONSE_BUDGET_CHARS", ge=0, le=2_000_000)
+    # Shared cache of public PubMed records (fetch_details) under
+    # <data dir>/public/records.sqlite, with in-flight coalescing; "off" reads
+    # PubMed every time. Retraction-sensitive checks always read fresh records.
+    record_cache: bool = Field(default=True, alias="PUBMED_RECORD_CACHE")
+    record_cache_ttl_hours: float = Field(default=24.0, alias="PUBMED_RECORD_CACHE_TTL_HOURS", ge=0, le=8760)
+
     scheduler_enabled: bool = Field(default=True, alias="PUBMED_SCHEDULER_ENABLED")
     scheduler_timezone: str = Field(default="UTC", alias="PUBMED_SCHEDULER_TIMEZONE")
     scheduler_coalesce: bool = Field(default=True, alias="PUBMED_SCHEDULER_COALESCE")

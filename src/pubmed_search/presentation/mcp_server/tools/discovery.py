@@ -27,11 +27,13 @@ from pubmed_search.domain.value_objects import (
 )
 from pubmed_search.shared.exceptions import APIError, ErrorContext, PubMedSearchError, ServiceUnavailableError
 from pubmed_search.shared.markdown import escape_markdown_text
+from pubmed_search.shared.settings import load_settings
 
 from ._common import InputNormalizer, ResponseFormatter, format_search_results
 from .agent_output import (
     OutputFormat,
     finalize_next_tools,
+    fit_record_list_to_budget,
     is_structured_output_format,
     make_next_tool,
     make_section_provenance,
@@ -132,6 +134,101 @@ def _validate_citation_metric_inputs(
         raise ValueError("min_percentile must be between 0 and 100")
 
 
+# Fields an agent can ask fetch_article_details for. Projection keeps a batch of
+# hundreds of records small: in the R1 harness a 300-record classification task
+# cost twice as much with full records as with files, because every page stayed
+# in context; native agents only ever saw a summarized answer.
+ARTICLE_FIELDS = (
+    "title",
+    "year",
+    "journal",
+    "doi",
+    "pmc_id",
+    "authors",
+    "abstract",
+    "publication_types",
+    "mesh_terms",
+    "keywords",
+    "integrity",
+    "design",
+)
+
+
+def parse_article_fields(value: str | None) -> tuple[str, ...] | None:
+    """Validated field projection for fetch_article_details, or ``None`` for full records."""
+    if value is None or not value.strip():
+        return None
+    fields = tuple(dict.fromkeys(token.strip() for token in value.split(",") if token.strip()))
+    unknown = [field for field in fields if field not in ARTICLE_FIELDS]
+    if unknown:
+        msg = f"unknown fields {', '.join(unknown)}; choose from {', '.join(ARTICLE_FIELDS)}"
+        raise ValueError(msg)
+    return fields
+
+
+def _project_article(article: dict[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
+    row: dict[str, Any] = {"pmid": str(article.get("pmid") or "")}
+    for field in fields:
+        if field == "integrity":
+            row["integrity"] = assess_integrity([("pubmed", article)]).status
+        elif field == "design":
+            from pubmed_search.domain.services.study_design import classify_study_design
+
+            row["design"] = classify_study_design(
+                article.get("publication_types"), article.get("mesh_terms"), title=article.get("title")
+            ).family
+        elif field == "year":
+            row["year"] = str(article.get("year") or "")
+        elif field in {"authors", "publication_types", "mesh_terms", "keywords"}:
+            row[field] = [str(value) for value in article.get(field) or []]
+        else:
+            row[field] = article.get(field) or ""
+    return row
+
+
+def _format_projection(
+    requested_pmids: list[str], articles: list[dict[str, Any]], fields: tuple[str, ...], output_format: str
+) -> str:
+    rows = [_project_article(article, fields) for article in articles]
+    found = {row["pmid"] for row in rows}
+    missing = [pmid for pmid in requested_pmids if pmid not in found]
+    payload: dict[str, Any] = {
+        "tool": "fetch_article_details",
+        "fields": list(fields),
+        "article_count": len(rows),
+        "missing_pmids": missing,
+        "articles": rows,
+    }
+    field_arg = ",".join(fields)
+
+    def rest_call(rest: list[dict[str, Any]]) -> str:
+        return f'fetch_article_details(pmids="{",".join(row["pmid"] for row in rest)}", fields="{field_arg}")'
+
+    budget = load_settings().response_budget_chars or None
+    if is_structured_output_format(output_format):
+        return fit_record_list_to_budget(
+            payload, key="articles", output_format=output_format, budget_chars=budget, remainder_call=rest_call
+        )
+    lines = [f"## {len(rows)} articles: {field_arg}", "", "| PMID | " + " | ".join(fields) + " |"]
+    lines.append("|" + "---|" * (len(fields) + 1))
+    shown = 0
+    for row in rows:
+        cells = [
+            escape_markdown_text("; ".join(value) if isinstance(value, list) else str(value))
+            for value in (row[field] for field in fields)
+        ]
+        line = f"| {row['pmid']} | " + " | ".join(cells) + " |"
+        if budget and shown and sum(len(text) + 1 for text in lines) + len(line) > budget - 400:
+            break
+        lines.append(line)
+        shown += 1
+    if missing:
+        lines += ["", f"PubMed returned no record for: {', '.join(missing)}"]
+    if shown < len(rows):
+        lines += ["", f"{len(rows) - shown} more within the response budget: `{rest_call(rows[shown:])}`"]
+    return "\n".join(lines)
+
+
 def _format_fetch_article_details_json(
     requested_pmids: list[str],
     articles: list[dict[str, Any]],
@@ -215,7 +312,37 @@ def _format_fetch_article_details_json(
             ),
         },
     }
-    return serialize_structured_payload(payload, output_format)
+    return fit_record_list_to_budget(
+        payload,
+        key="articles",
+        output_format=output_format,
+        budget_chars=load_settings().response_budget_chars or None,
+        remainder_call=lambda rest: (
+            'fetch_article_details(pmids="' + ",".join(str(row.get("pmid")) for row in rest if row.get("pmid")) + '")'
+        ),
+    )
+
+
+def _format_fetch_article_details_markdown(results: list[dict[str, Any]]) -> str:
+    """Markdown records within the response budget; the omitted tail is named as one call."""
+    text = format_search_results(results, include_doi=True)
+    budget = load_settings().response_budget_chars or None
+    if not budget or len(text) <= budget or len(results) <= 1:
+        return text
+    low, high, best = 1, len(results), None
+    while low <= high:
+        middle = (low + high) // 2
+        rest = ",".join(str(row.get("pmid")) for row in results[middle:] if row.get("pmid"))
+        rendered = format_search_results(results[:middle], include_doi=True) + (
+            f"\n\n> **Response budget:** {middle} of {len(results)} records shown to stay within {budget:,} "
+            f'characters. The rest: `fetch_article_details(pmids="{rest}")`'
+        )
+        if len(rendered) <= budget or middle == 1:
+            best = rendered
+            low = middle + 1
+        else:
+            high = middle - 1
+    return best or text
 
 
 def _format_citation_metrics_structured(
@@ -636,9 +763,24 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
     async def fetch_article_details(
         pmids: ExplicitPMIDBatchInput,
         output_format: Literal["markdown", "json", "toon"] = "markdown",
+        fields: Annotated[
+            str | None,
+            Field(
+                default=None,
+                max_length=300,
+                description=(
+                    "Comma-separated fields to return instead of full records, e.g. "
+                    '"publication_types,integrity" or "title,year,abstract". One of: ' + ", ".join(ARTICLE_FIELDS)
+                ),
+            ),
+        ] = None,
     ) -> str:
         """
         Fetch detailed information for one or more PubMed articles.
+
+        For many records, ask only for what you need with ``fields`` (one small
+        row per record): classifying 300 records by type or retraction status
+        is ``fields="publication_types,integrity"``, one call.
 
         Args:
             pmids: PubMed IDs - accepts multiple formats:
@@ -673,9 +815,21 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                 output_format=normalized_output_format,
             )
 
+        try:
+            projection = parse_article_fields(fields)
+        except ValueError as exc:
+            return ResponseFormatter.error(
+                error=exc,
+                example='fetch_article_details(pmids="12345678,87654321", fields="publication_types,integrity")',
+                tool_name="fetch_article_details",
+                output_format=normalized_output_format,
+            )
+
         logger.info("Fetching details for %s PMID values", len(normalized_pmids))
         try:
             results = await searcher.fetch_details(normalized_pmids)
+            if projection is not None and results:
+                return _format_projection(normalized_pmids, results, projection, normalized_output_format)
 
             if not results:
                 if is_structured_output_format(normalized_output_format):
@@ -732,7 +886,7 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
             if is_structured_output_format(normalized_output_format):
                 return _format_fetch_article_details_json(normalized_pmids, results, normalized_output_format)
 
-            return format_search_results(results, include_doi=True)
+            return _format_fetch_article_details_markdown(results)
         except PubMedSearchError as exc:
             logger.warning("Article-detail lookup failed (%s)", type(exc).__name__)
             return ResponseFormatter.error(

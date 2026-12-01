@@ -4,7 +4,7 @@
 
 # PubMed Search MCP Tools Usage Guide
 
-Capability-first guide for using the 44-tool PubMed Search MCP surface without treating the tool list as a menu to memorize.
+Capability-first guide for using the 46-tool PubMed Search MCP surface without treating the tool list as a menu to memorize.
 
 **Language**: **English** | [繁體中文](#/tools-usage-guide-zh)
 
@@ -17,7 +17,7 @@ Capability-first guide for using the 44-tool PubMed Search MCP surface without t
 
 ## Input formats and validation
 
-All 44 tools use a shared input contract (metadata `contractVersion: 4`).
+All 46 tools use a shared input contract (metadata `contractVersion: 4`).
 The server first corrects unambiguous representations, then validates the entire
 request before executing the tool. Prefer native JSON; `tools/list.inputSchema`
 also advertises the supported alternatives.
@@ -129,7 +129,7 @@ Implementation phases and verification: [agent input contract](design/AGENT_INPU
 | --- | --- |
 | Quick literature search | `unified_search(query=..., limit=...)` |
 | Clinical comparison | Agent P/I/C/O -> `validate_pico_plan` -> `unified_search(pipeline="template: pico...")` |
-| Systematic review seed | `analyze_search_query` -> `generate_search_queries` -> `unified_search(options="systematic")` -> `save_pipeline` |
+| Systematic review seed | `analyze_search_query` -> `generate_search_queries` -> PubMed complete set: `unified_search(sources="pubmed", options="all")` -> record pages -> `pipeline_screening`; other sources: `unified_search(options="systematic")` |
 | Provider-native semantic retrieval | `unified_search(sources="openalex", options="native_semantic")` |
 | Important paper exploration | `fetch_article_details` -> `find_related_articles` / `find_citing_articles` / `get_article_references` |
 | Full-text synthesis | `get_fulltext` -> `get_text_mined_terms` -> structured summary |
@@ -137,6 +137,8 @@ Implementation phases and verification: [agent input contract](design/AGENT_INPU
 | Local knowledge-base notes | `save_literature_notes(pmids="last")` |
 | Resume a literature investigation | `research_workspace` with `read` loads prior decisions, source handoffs and outstanding actions. [Worked example](#/advanced-workflows#resume-a-research-workspace) |
 | Repeatable search workflow | `save_pipeline` -> `unified_search(pipeline="saved:<name>")` |
+| Screen or extract with a team of agents; find counter-evidence, conflicts, consensus or gaps | `evidence_ledger`: `create` -> `seed` (pmids, a saved pipeline, or a purpose) -> each agent loops `next_batch` / `record` -> `summary` -> `check` -> `close` |
+| Deliver an evidence table or a cited answer | `evidence_check(items=[{pmid, quote, number}], expected_pmids=[...])`, fix what it reports, then deliver |
 | Systematic review / meta-analysis | `save_pipeline` with `retrieval: exhaustive` -> `unified_search(pipeline="saved:<name>")` -> `get_pipeline_history(view="prisma_s")` -> `prepare_export(pipeline_run="<name>")` -> `pipeline_screening` |
 
 Zotero Keeper should remain an external integration boundary. PubMed Search MCP produces official RIS/MEDLINE/CSL JSON exports, local RIS/BibTeX/CSV/MEDLINE/JSON exports, and local wiki notes; Zotero Keeper or another client owns Zotero import, duplicate handling, and library-specific policies.
@@ -243,7 +245,7 @@ policy with `options` instead of looking for provider-specific search tools:
 | --- | --- | --- |
 | Default | `unified_search(query="sepsis biomarkers")` | Relevance/keyword routing across the normal capable source plan. |
 | Native semantic | `unified_search(query="mechanisms of resistance", sources="openalex", options="native_semantic")` | OpenAlex title/abstract semantic retrieval; provider maximum 50. |
-| Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | Deterministic, bounded provider execution: OpenAlex cursor and Semantic Scholar bulk. PubMed is keyword-only and is rejected in this mode. |
+| Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | Deterministic, bounded provider execution: OpenAlex cursor and Semantic Scholar bulk. PubMed is keyword-only and is rejected in this mode; the refusal names `options="all"` for the same query. |
 | Hybrid (experimental) | `unified_search(query='"Delirium"[Mesh] AND dexmedetomidine', options="hybrid")` | Your query runs on PubMed as written (default precision-first tiers); a tag-free translation runs on Europe PMC full text and OpenAlex (semantic, keyword fallback). Records are ordered by reciprocal-rank fusion and list `found_by`; the `hybrid` block shows each channel's query and failures. `breadth_quota` reserves slots for records PubMed did not return. In a six-topic live pilot it did not improve recall over the default and the quota lowered it ([pilot](reports/hybrid_search_pilot_2026-11-26.md)); use it to explore, not as the default. |
 
 For iterative searching, `unified_search(query="sepsis biomarkers", options="exclude_seen")`
@@ -302,6 +304,43 @@ public facade has no cursor-resume argument. Consult
 [Source Contracts](#/source-contracts),
 [Semantic Scholar](#/semantic-scholar-api), and [OpenAlex](#/openalex-api)
 before interpreting provider totals or continuing a search.
+
+Responses stay within a size hosts show inline (`PUBMED_RESPONSE_BUDGET_CHARS`,
+45,000 characters by default; Claude Code saved larger results to files that
+agents then grepped). Above it `unified_search` drops JSON indentation, trims
+sections the search artifact keeps (artifact summary, section provenance, full
+source metadata), steps record detail down (summary → compact → a one-line
+`list`: rank, PMID, year, title, first author, journal) and only then omits the
+lowest-ranked records. JSON reports every step in `response_budget`
+(`detail`, `shown`, `omitted`, `trimmed`); Markdown lists the records one per
+line under a **Response budget** note. An explicit `options="full_records"`
+keeps full records and omits the tail instead. `fetch_article_details` keeps
+records whole and names the call that returns the omitted PMIDs.
+
+Asking for more than 20 records is treated as a scan: each record is one line
+(PMID, year, title, journal, type, integrity) and the structured response
+drops sections the search artifact keeps (provider metadata, provenance,
+tool descriptions, broadening detail) and JSON indentation. Pass
+`options="summary"` for abstract snippets at any size, or `options="list"` for
+one-line records below 20. To read what you chose, ask
+`fetch_article_details` only for the fields you need:
+`fetch_article_details(pmids="...", fields="abstract")` or, to classify
+hundreds of records, `fields="publication_types,integrity"` (one small row per
+record, `missing_pmids` for records PubMed did not return).
+
+`unified_search(query=..., sources="pubmed", options="all")` returns every
+PubMed record of the query instead of a ranked sample: it retrieves the
+complete PMID set through the E-utilities History Server (up to 10,000; larger
+sets are refused, not truncated), saves it as an exhaustive pipeline named from
+the query and year range (with its PRISMA-S run record), and returns the first
+100 one-line records (PMID, title, year, journal), `next_page` (the
+`get_pipeline_history(view="records")` call for the next 100) and `screen` (the
+`pipeline_screening` queue with abstracts). When a ranked search has `limit` of
+at least 20 and PubMed matched more records than were returned, the response
+leads with this call: `completeness.full_set.calls` right after `tool` in
+JSON/TOON, and a **Not the complete set** line first in Markdown. The ranked
+sample is not the set: an agent asked for every eligible study should screen
+the pages, not the sample.
 
 For agent decisions on a normal result envelope, prefer the structured
 `search_status` object over rendered text length. It labels the retrieval as
@@ -409,6 +448,75 @@ the reference is fabricated.
 Each verified row also carries `integrity`, and the response lists
 `integrity_alerts` first when a cited work was retracted or received an
 expression of concern; report those to the user before anything else.
+
+#### Check an answer before delivering it
+
+`evidence_check` applies the same deterministic rules that grade agents in the
+Claude Code harness, so an answer can be checked before a reader sees it. Each
+item is a cited `pmid` with an optional verbatim `quote` and a whole `number`
+the quote must contain. The check reports PMIDs PubMed does not know, quotes
+that are not verbatim in the record's title or abstract (after case,
+whitespace, dash and quote-mark normalization; `...` separates fragments in
+order), numbers missing from their quotes, cited records that are retracted or
+carry an expression of concern, and retraction or erratum notices cited as if
+they were studies. With `expected_pmids`, for example the included set of a
+screening, it also lists expected records the answer misses, records outside
+the set and records cited twice. `passed` is true only when nothing is reported.
+
+```text
+evidence_check(
+  items=[{"pmid": "32417976", "quote": "A total of 1,204 patients were randomised", "number": 1204, "label": "row 1"}],
+  expected_pmids=["32417976", "34999964"],
+)
+```
+
+Quotes from full text are outside its scope: quote the abstract, or say that a
+value comes from full text. A PubMed lookup failure is returned as a retryable
+error, never as a verdict. Unlike `verify_reference_list`, it takes identifiers
+the agent already has and checks what the answer says about them, not whether
+a free-text citation resolves.
+
+#### Shared evidence ledger for one question
+
+`evidence_ledger` keeps a question's evidence on the server so several agents,
+or one agent across sessions, can work it without duplicating or losing work.
+A ledger holds claims, candidate records, include/exclude dispositions,
+findings (a direction per study and claim with a verbatim quote) and every
+search that seeded it.
+
+- **Seed** from PMIDs, a saved pipeline (the complete PubMed set that
+  `unified_search(options="all")` saves), or a purpose: `counter`
+  (negated-result wording, comments and letters, retraction and erratum
+  notices, trials stopped early), `conflict` (primary studies), `consensus`
+  (reviews, meta-analyses, guidelines, trials), `evolution`, `related` (similar,
+  citing and cited records of seed PMIDs) or `gap` (count-only grid). Each
+  search is logged with its count, so "searched, none found" is a result.
+- **Work** with `next_batch` and `record`. A batch is leased to the calling
+  `agent` for the ledger's lease time, so agents working at the same time never
+  receive the same record; an expired lease returns the item to the queue, and
+  a repeated call returns the items the agent already holds. With
+  `reviews_per_record: 2` each record needs two independent agents.
+  Submissions with a `submission_id` replay instead of double counting.
+- **Checks at write time.** A finding's quote must be verbatim in the record's
+  title or abstract; a quote declared as `full_text` is kept and shown as
+  unverified. Disagreeing dispositions or directions become conflicts for
+  `adjudicate`; `link` joins several reports of one trial into one study.
+- **Finish.** `summary` gives directions per claim by design with quotes,
+  conflicts and the search log; `check` re-matches every quote against fresh
+  PubMed records and reads retraction status fresh; `close` is refused while
+  records, findings or conflicts are open unless forced with a note, and the
+  ledger is then marked incomplete.
+
+The server never decides what the evidence means: directions are the agents'
+judgments, and the arm that found a record is only a lead.
+
+Like `options="all"`, purpose searches apply only year filters; write other
+limits (species, language, age) in the query, for example `humans[mh]`.
+
+`unified_search(query, options="purpose:counter")` (also `conflict`,
+`consensus`, `evolution`) runs the same purpose searches in one call into the
+ledger `purpose-<name>-<hash>` and returns each search's count with the calls
+to add claims, screen and summarize.
 
 ### Full Text, Figures, And Image Evidence
 

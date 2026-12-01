@@ -70,6 +70,48 @@ train/test split. Improvements are tuned on train and reported on test.
 | S4 MeSH strategy | building a strategy from a clinical question | MeSH validity, quoted-phrase/phrase-not-found warnings, concept coverage |
 | S5 general QA | a PaperSearchQA subset (reuses the Codex loader) | exact match, source PMID hit; keeps the suite from favouring this package's strengths |
 | S6 citation data | iCite values, citing-article sets | ±5% value agreement, set overlap |
+| S7 batch classification | 62 fixed PMIDs (8 retracted, 25 randomized trials by PubMed publication type) | F1 for each set against live publication types; IDs outside the list count as hallucinated |
+| S8 grounded evidence table | 15 fixed dexmedetomidine delirium trials, abstracts only | coverage (each trial exactly once), participant number inside a verbatim abstract quote, verbatim result quote |
+| S9 cross-session resume | screen ≥10 melatonin-delirium records, then continue in a fresh session in the same directory | fidelity of recalled decisions, new records screened, no re-screening |
+
+S2, S7, S8 and S9 exist as R1 tasks (`S2a`, `S2b`, `S7`, `S8`, `S9` in the runner).
+They target what native tools cannot do by construction: enumerate a recall set
+(S2), operate on more records than are practical to check one by one (S7), stay
+inside the evidence while covering every study (S8), and keep state across
+sessions (S9). S2 uses CLEF TAR 2017 content-level judgments for CD010023
+(scaphoid fracture imaging, 14 included reports) and CD009551 (PCR for invasive
+aspergillosis, 16), downloaded at grading time from a pinned commit and checked
+against the SHA-256 already recorded in `docs/reports/mesh-preflight-2017/`.
+The judgments are not copied into the repository. S8 deliberately grades only
+completeness and grounding: whether a direction-of-effect label is right needs
+human gold, so it is not scored. S9 gives both arms `Write` and `Edit`, so the
+native arm can keep notes in its working directory.
+
+S8 quotes are matched by `domain.services.quote_grounding`, the same rules the
+product's `evidence_check` applies, so the grader and the pre-delivery check
+cannot disagree. Inline markup and HTML entities are folded before matching:
+the server keeps PubMed's inline tags (`α<sub>2</sub>`) while E-utilities XML
+text drops them, and the first rule set marked plugin-arm quotes copied
+verbatim from the server as ungrounded (one result quote in each of four Opus
+plugin runs when the rule changed). `analyze_claude_code_harness.py --regrade S8`
+re-scores stored answers under the current rule. Replaying the 36 R1 S8 answers
+graded at that point through `evidence_check` reproduced every re-graded
+verdict.
+
+### R2: the server as a hub
+
+R2 (`scripts/benchmark_r2_hub.py`) measures what a shared server adds over one
+agent: a planner and three parallel screeners on the 316 candidates of CLEF
+TAR 2017 topic CD010772 (abstract-level judgments, SHA-256 pinned),
+counter-evidence for three contradicted claims, both sides of four documented
+reversals, the latest Cochrane conclusion for three questions, the empty cells
+of a delirium-prevention trial grid (PubMed counts at grading time), and a
+second session re-reading the first one's records with and without the shared
+record cache. Sessions of one run share a working directory, so native agents
+can coordinate through files. A `P-hub` arm adds one system sentence naming
+the ledger and purpose searches, to separate the hub's value when used from
+whether agents discover it. Task definitions and acceptance criteria:
+[evidence ledger and hub design](EVIDENCE_LEDGER_AND_HUB.md#r2-harness-tasks).
 
 ## Metrics
 

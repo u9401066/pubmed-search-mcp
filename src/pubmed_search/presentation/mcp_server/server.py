@@ -296,6 +296,11 @@ def create_server(
     )
 
     searcher = cast("LiteratureSearcher", container.searcher())
+    from pubmed_search.infrastructure.cache.record_cache import build_record_cache
+
+    attach_record_cache = getattr(searcher, "use_record_cache", None)
+    if callable(attach_record_cache):  # injected test searchers have no NCBI client to cache
+        attach_record_cache(build_record_cache(settings, data_dir or DEFAULT_DATA_DIR))
     strategy_generator = container.strategy_generator()
     mesh_correction = container.mesh_correction()
     session_manager = cast("SessionManager", container.session_manager())

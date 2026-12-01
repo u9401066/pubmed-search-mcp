@@ -94,7 +94,7 @@ For a local connector or protocol smoke test:
 pubmed-search-mcp-http --mode local --transport streamable-http \
   --host 127.0.0.1 --port 8765
 
-# Via run_copilot.py (canonical 44-tool Copilot Studio smoke)
+# Via run_copilot.py (canonical 46-tool Copilot Studio smoke)
 uv run python run_copilot.py --port 8765
 ```
 
@@ -326,7 +326,10 @@ warnings. This bounded mode is not an exhaustive systematic-review claim.
 | `CLINICALKEY_AI_CLIENT_SECRET` | ClinicalKey adapter | OAuth client secret; never logged or persisted | — |
 | `CROSSREF_EMAIL` | No | Optional CrossRef polite-pool email override. Defaults to the runtime server contact email. | `NCBI_EMAIL`, CLI `--email`, or detected git email |
 | `UNPAYWALL_EMAIL` | No | Optional Unpaywall email override. Defaults to the runtime server contact email. | `NCBI_EMAIL`, CLI `--email`, or detected git email |
-| `PUBMED_TOOL_PROFILE` | No | `full` publishes all 44 tools; `core` publishes 10 research tools (`unified_search`, `generate_search_queries`, `analyze_search_query`, `fetch_article_details`, `find_related_articles`, `find_citing_articles`, `get_article_references`, `get_citation_metrics`, `get_fulltext`, `verify_reference_list`) with 1.4K-character instructions instead of 21K: 63 KB of tool definitions instead of 238 KB (measured on v0.13.0); next-tool suggestions never name an unpublished tool. Opt-in until the harness evaluation compares both | `full` |
+| `PUBMED_RESPONSE_BUDGET_CHARS` | No | Largest `unified_search` / `fetch_article_details` response, in characters, so hosts show it inline instead of saving it to a file. Above it the response drops JSON indentation, trims sections the search artifact keeps, steps record detail down (summary → compact → one-line list; an explicit `full_records` stays full) and only then omits the lowest-ranked records, all disclosed in `response_budget`. `0` disables | `45000` |
+| `PUBMED_RECORD_CACHE` | No | Shared cache of public PubMed records read by `fetch_details` (titles, abstracts, publication types) under `<PUBMED_DATA_DIR>/public/records.sqlite`, for every tenant and agent of the server, with `fetched_at` per record. Concurrent requests for one PMID share one upstream call. Only PMIDs and public record payloads are stored, never queries or tenants. `evidence_check` always reads fresh records. `off` reads PubMed every time | `on` |
+| `PUBMED_RECORD_CACHE_TTL_HOURS` | No | Age after which a cached record is read from PubMed again (`0` keeps only request coalescing) | `24` |
+| `PUBMED_TOOL_PROFILE` | No | `full` publishes all 46 tools; `core` publishes 11 research tools (`unified_search`, `generate_search_queries`, `analyze_search_query`, `fetch_article_details`, `find_related_articles`, `find_citing_articles`, `get_article_references`, `get_citation_metrics`, `get_fulltext`, `verify_reference_list`, `evidence_check`) with 1.7K-character instructions instead of 21K: 70 KB of tool definitions instead of 245 KB (measured on v0.13.0); next-tool suggestions never name an unpublished tool. Opt-in until the harness evaluation compares both | `full` |
 | `PUBMED_SEARCH_DISABLED_SOURCES` | No | Comma-separated source keys to globally disable in unified_search and cross-search | — |
 | `PUBMED_SERVER_MODE` | HTTP only | `local` for loopback development or `service` for fail-closed remote/team use | `local` |
 | `PUBMED_LOCAL_ALLOW_CONTAINER_BIND` | No | Explicit local-container exception permitting an internal `0.0.0.0` bind; the host port must still publish only to loopback | `false` |
@@ -896,7 +899,7 @@ Before PyPI upload, the tag workflow checks plugin drift and runs
 `mcp-publisher validate server.json` with a pinned, SHA-256-verified publisher.
 Release smoke verifies that registry/plugin metadata names the exact wheel,
 its METADATA contains the ownership marker, and its installed console script
-serves all 44 tools with only registry-declared application environment variables.
+serves all 46 tools with only registry-declared application environment variables.
 These are release checks, not proof that a release has already been published.
 
 ---
@@ -916,7 +919,7 @@ Copilot Studio ──HTTPS──▶ ngrok ──HTTP──▶ MCP Server (localh
 **Step 1**: Start the MCP server with HTTP transport
 
 ```bash
-# Option A: Full 44-tool primary MCP surface with an assigned ngrok dev/custom domain
+# Option A: Full 46-tool primary MCP surface with an assigned ngrok dev/custom domain
 export PUBMED_AUTH_TOKENS="copilot:$(openssl rand -hex 32)"
 export NGROK_DOMAIN="your-domain.ngrok.dev"
 ./scripts/start-copilot-studio.sh --with-ngrok
@@ -926,7 +929,7 @@ export PUBMED_AUTH_TOKENS="copilot:$(openssl rand -hex 32)"
 export NGROK_DOMAIN="your-domain.ngrok.dev"
 ./scripts/start-copilot-ngrok.sh
 
-# Option C: canonical 44-tool local schema smoke (never tunnel this mode)
+# Option C: canonical 46-tool local schema smoke (never tunnel this mode)
 uv run python run_copilot.py --port 8765
 
 # Option D: manual service when the public URL is already known
@@ -1002,7 +1005,7 @@ uv run python -m pubmed_search.presentation.mcp_server
 
 After configuring any client, verify the server is working:
 
-1. **Local stdio**: ask the AI to list PubMed tools; the v0.13.0 package and a server built from this checkout should enumerate 44 tools in the primary MCP surface.
+1. **Local stdio**: ask the AI to list PubMed tools; the v0.13.0 package and a server built from this checkout should enumerate 46 tools in the primary MCP surface.
 2. **HTTP probes**: confirm `/health`, `/ready`, and `/info`; a service-mode health probe must use an allowed `Host`.
 3. **Modern MCP call**: send authenticated `tools/list` directly, without `initialize` or `Mcp-Session-Id`.
 4. **Simple search**: ask for "CRISPR gene therapy" and confirm `unified_search` reports source counts or explicit source warnings.

@@ -87,12 +87,17 @@ def _html_response(text: str = PMC_ARTICLE_PAGE, status: int = 200) -> httpx.Res
 )
 def test_crafted_pages_parse_or_fail_typed_in_well_under_a_second(body: str) -> None:
     html = f'<html><head><link rel="canonical" href="{PAGE_URL}"></head><body><article>{body}</article></body></html>'
-    started = time.perf_counter()
+    # CPU time, not wall time: the bound is on the parser's work, and wall time
+    # also counts every other process on a loaded machine. node-flood takes
+    # about 0.5 s of CPU on an idle 4-core machine and exceeded 1 s under the
+    # pre-push gate's parallel workers plus two benchmark runs; a quadratic
+    # parse of these pages takes minutes, so 2 s still catches it.
+    started = time.process_time()
     try:
         parse_pmc_article_html(html, pmcid=FIXTURE_PMCID)
     except ProviderSchemaError:
         pass
-    assert time.perf_counter() - started < 1.0
+    assert time.process_time() - started < 2.0
 
 
 # ----------------------------------------------------------------------------

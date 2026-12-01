@@ -12,7 +12,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.13.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.13.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **44 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.13.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.13.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -30,7 +30,7 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 - **更快的搜尋**：冷啟動的實網搜尋從 9.6 秒降到 2.6 秒，來源限流冷卻期間的搜尋從 27.6 秒降到 1.6 秒。原查詢不再等待實體解析，PubTator3 解析恢復正常，冷卻中的來源直接回報 `retry_after`。[量測報告](docs/reports/performance_round_2026-12-01.md)
 - **Session 成本不再隨歷史成長**：同一 session 第 40 次搜尋的 CPU 與第 1 次相同。
 - **撤稿與勘誤通知**：每筆紀錄都帶 PubMed、OpenAlex 與 Crossref 的撤稿、關切聲明與勘誤資訊，不需額外請求；`verify_reference_list` 會把已撤稿或有關切聲明的引用列在最前面。[說明](docs/guides/TOOLS_USAGE_GUIDE.zh-TW.md#撤稿關切聲明與勘誤)
-- **供評估使用**：選用的 `core` 工具組（`PUBMED_TOOL_PROFILE=core`，工具定義由 238 KB 降至 63 KB），以及實驗性的 `options="hybrid"`，把 PubMed 與 Europe PMC 全文、OpenAlex 融合排序。Hybrid 在[試驗](docs/reports/hybrid_search_pilot_2026-11-26.md)中沒有勝過預設搜尋，因此兩者預設都關閉。
+- **供評估使用**：選用的 `core` 工具組（`PUBMED_TOOL_PROFILE=core`，工具定義由 245 KB 降至 70 KB），以及實驗性的 `options="hybrid"`，把 PubMed 與 Europe PMC 全文、OpenAlex 融合排序。Hybrid 在[試驗](docs/reports/hybrid_search_pilot_2026-11-26.md)中沒有勝過預設搜尋，因此兩者預設都關閉。
 
 v0.12.0 新增 PMC XML 以外的全文、`fulltext_plan`、`register_fulltext` 與精簡的 JSON 搜尋紀錄（整批匯入 `articles` 時請加 `options="full_records"`）。
 
@@ -38,7 +38,7 @@ v0.12.0 新增 PMC XML 以外的全文、`fulltext_plan`、`register_fulltext` �
 
 ## 從研究問題開始
 
-可請 agent「追查早期人工耳蝸的技術分歧，並留下一篇讓同事接手閱讀的文章」。要理解這 44 個工具，可以先選研究任務。
+可請 agent「追查早期人工耳蝸的技術分歧，並留下一篇讓同事接手閱讀的文章」。要理解這 46 個工具，可以先選研究任務。
 
 | 研究任務 | 可以取得的結果 |
 | --- | --- |
@@ -69,7 +69,7 @@ v0.12.0 新增 PMC XML 以外的全文、`fulltext_plan`、`register_fulltext` �
 
 ## Skills 與開發
 
-**使用 Skills (12)** 隨正式版 plugin 提供。**開發 Skills (15)** 留在倉庫供貢獻者使用。[Plugin skills](plugins/pubmed-search/skills/) · [架構](ARCHITECTURE.md) · [測試政策](docs/development/TESTING.md) · [貢獻指南](CONTRIBUTING.md)
+**使用 Skills (13)** 隨正式版 plugin 提供。**開發 Skills (15)** 留在倉庫供貢獻者使用。[Plugin skills](plugins/pubmed-search/skills/) · [架構](ARCHITECTURE.md) · [測試政策](docs/development/TESTING.md) · [貢獻指南](CONTRIBUTING.md)
 
 ## 引用與授權
 

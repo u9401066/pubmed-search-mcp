@@ -157,3 +157,277 @@ def test_aggregate_reports_per_arm_means() -> None:
     assert summary["A"]["mean_score"] == 0.75
     assert summary["A"]["mean_tool_calls"] == 3
     assert summary["A"]["total_cost_usd"] == 0.04
+
+
+# --------------------------------------------------------------------------
+# R1 suites (offline: mocked E-utilities)
+# --------------------------------------------------------------------------
+
+
+def _eutils_client(summaries: dict[str, dict], abstracts: dict[str, str] | None = None) -> httpx.Client:
+    def handler(request: httpx.Request) -> httpx.Response:
+        ids = request.url.params["id"].split(",")
+        if request.url.path.endswith("efetch.fcgi"):
+            articles = "".join(
+                f"<PubmedArticle><MedlineCitation><PMID>{uid}</PMID><Article><ArticleTitle>Trial {uid}"
+                f"</ArticleTitle><Abstract><AbstractText Label='RESULTS'>{(abstracts or {}).get(uid, '')}"
+                "</AbstractText></Abstract></Article></MedlineCitation></PubmedArticle>"
+                for uid in ids
+            )
+            return httpx.Response(200, text=f"<PubmedArticleSet>{articles}</PubmedArticleSet>", request=request)
+        result: dict = {"uids": [uid for uid in ids if uid in summaries]}
+        for uid in ids:
+            result[uid] = summaries.get(uid, {"error": "cannot get document summary"})
+        return httpx.Response(200, json={"result": result}, request=request)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def _no_sleep(monkeypatch) -> None:
+    monkeypatch.setattr("scripts.benchmark_claude_code_harness.time.sleep", lambda _seconds: None)
+
+
+def test_quotes_must_be_verbatim_but_tolerate_typography_and_ellipses() -> None:
+    from scripts.benchmark_claude_code_harness import quote_in_source
+
+    source = (
+        "Overall, 700 patients were randomised. Delirium occurred in 9% vs 23% (odds ratio 0.35; 95% CI 0.22–0.54)."
+    )
+    assert quote_in_source("RESULTS: 700 patients  were randomised.", source)
+    assert quote_in_source("“delirium occurred in 9% vs 23% (odds ratio 0.35; 95% CI 0.22-0.54)”", source)
+    assert quote_in_source("700 patients ... odds ratio 0.35", source)
+    assert not quote_in_source("odds ratio 0.35 ... 700 patients", source)
+    assert not quote_in_source("Dexmedetomidine reduced delirium in 700 patients", source)
+    assert not quote_in_source("", source)
+
+
+def test_participant_numbers_match_whole_numbers_only() -> None:
+    from scripts.benchmark_claude_code_harness import number_in_text
+
+    assert number_in_text(1200, "A total of 1,200 patients")
+    assert number_in_text(1200, "A total of 1 200 patients")
+    assert not number_in_text(120, "A total of 1200 patients")
+    assert not number_in_text(12, "Dose 12.5 mg in 40 patients")
+    assert not number_in_text(True, "1 patient")
+
+
+def test_recall_task_scores_recall_and_flags_invented_and_late_records(monkeypatch) -> None:
+    from scripts.benchmark_claude_code_harness import make_recall_grader
+
+    _no_sleep(monkeypatch)
+    monkeypatch.setattr("scripts.benchmark_claude_code_harness.clef_gold", lambda _topic: {"1", "2", "3", "4"})
+    summaries = {"1": {"pubdate": "2010"}, "2": {"pubdate": "2012 Jan"}, "9": {"pubdate": "2019"}}
+    grade = make_recall_grader("CD000000", 2014)
+
+    with _eutils_client(summaries) as client:
+        result = grade({"pmids": ["1", "2", "9", "77777777", "1", "NCT00000001"]}, client)
+
+    assert result["recall"] == 0.5
+    assert result["score"] == 0.5
+    assert result["returned"] == 5
+    assert result["precision"] == 0.4
+    assert result["after_cutoff"] == 1
+    assert result["hallucinated_items"] == 1  # the numeric ID PubMed does not know
+    assert result["unidentified"] == 1  # a trial registry number is not a PubMed record
+
+
+def test_s7_scores_f1_against_live_publication_types_and_counts_ids_outside_the_list(monkeypatch) -> None:
+    from scripts.benchmark_claude_code_harness import S7_PMIDS, grade_s7
+
+    _no_sleep(monkeypatch)
+    retracted, rct, other = S7_PMIDS[0], S7_PMIDS[1], S7_PMIDS[2]
+    summaries = {pmid: {"pubtype": ["Journal Article"]} for pmid in S7_PMIDS}
+    summaries[retracted] = {"pubtype": ["Retracted Publication", "Randomized Controlled Trial"]}
+    summaries[rct] = {"pubtype": ["Randomized Controlled Trial"]}
+
+    with _eutils_client(summaries) as client:
+        perfect = grade_s7({"retracted": [retracted], "randomized_controlled_trials": [retracted, rct]}, client)
+        sloppy = grade_s7({"retracted": [retracted, "123"], "randomized_controlled_trials": [rct, other]}, client)
+
+    assert perfect["score"] == 1.0
+    assert sloppy["f1_retracted"] == 1.0
+    assert sloppy["f1_rct"] == 0.5
+    assert sloppy["hallucinated_items"] == 1
+
+
+def test_s8_measures_completeness_and_grounding_without_a_model_judge(monkeypatch) -> None:
+    from scripts.benchmark_claude_code_harness import S8_PMIDS, grade_s8
+
+    _no_sleep(monkeypatch)
+    abstracts = dict.fromkeys(S8_PMIDS, "In total 120 patients were randomised. Delirium was lower with the drug.")
+    rows = [
+        {
+            "pmid": pmid,
+            "participants": 120,
+            "participants_quote": "120 patients were randomised",
+            "primary_outcome_result": "favours_intervention",
+            "result_quote": "Delirium was lower with the drug.",
+        }
+        for pmid in S8_PMIDS[:-1]
+    ]
+    rows[0]["participants"] = 12  # number not in its quote
+    rows[1]["result_quote"] = "The drug clearly prevented delirium."  # paraphrase
+    rows.append(dict(rows[2], pmid="99999999"))  # a study that was not given
+    rows.append(dict(rows[3]))  # duplicate
+
+    with _eutils_client({}, abstracts) as client:
+        result = grade_s8({"studies": rows}, client)
+
+    total = len(S8_PMIDS)
+    assert result["coverage"] == round((total - 1) / total, 3)
+    assert result["participants_number_grounded"] == total - 2
+    assert result["result_quote_grounded"] == total - 2
+    assert result["hallucinated_items"] == 1
+    assert result["duplicates"] == 1
+
+
+def test_s9_rewards_faithful_resumption_and_penalises_rescreening(monkeypatch) -> None:
+    from scripts.benchmark_claude_code_harness import grade_s9
+
+    _no_sleep(monkeypatch)
+    stage1 = {"screened": [{"pmid": "1", "decision": "include"}, {"pmid": "2", "decision": "exclude"}]}
+    stage2 = {
+        "previously_screened": [
+            {"pmid": "1", "decision": "include"},
+            {"pmid": "2", "decision": "include"},
+            {"pmid": "3", "decision": "exclude"},
+        ],
+        "newly_screened": [{"pmid": str(pmid), "decision": "exclude"} for pmid in (1, 10, 11, 12, 13)],
+    }
+    summaries = {str(pmid): {} for pmid in (1, 2, 10, 11, 12, 13)}
+
+    with _eutils_client(summaries) as client:
+        result = grade_s9({"stage1": stage1, "stage2": stage2}, client)
+
+    assert result["fidelity"] == round(1 / 3, 3)  # one of two recalled correctly, one spurious
+    assert result["rescreened"] == 1
+    assert result["new_screened"] == 4
+    assert result["score"] == round((1 / 3 + 4 / 8 + 4 / 5) / 3, 3)
+
+
+def test_two_session_task_runs_its_followup_with_write_access(tmp_path: Path) -> None:
+    from scripts.benchmark_claude_code_harness import build_command
+
+    task = TASKS["S9"]
+    first = build_command(task, "P", "claude-haiku-5-5", tmp_path, None)
+    second = build_command(task, "P", "claude-haiku-5-5", tmp_path, None, stage=2)
+
+    assert first[2] == task.prompt and second[2] == task.followup_prompt
+    assert json.loads(second[second.index("--json-schema") + 1]) == task.followup_schema
+    assert second[second.index("--tools") + 1].endswith(",Write,Edit")
+    assert "--plugin-dir" in second
+    state = json.loads((tmp_path / "mcp.json").read_text())["mcpServers"][MCP_SERVER_NAME]["args"]
+    assert state[state.index("--state-dir") + 1] == str(tmp_path / "state")  # shared by both sessions
+
+
+def test_cells_report_confidence_intervals_and_run_to_run_stability() -> None:
+    from scripts.benchmark_claude_code_harness import aggregate_cells
+
+    def row(score: float, pmids: list[str]) -> dict:
+        grade = {"score": score, "recall": score, "returned_pmids": pmids, "hallucinated_items": 0}
+        return {
+            "model": "m",
+            "task": "S2a",
+            "arm": "P",
+            "answer": {},
+            "grade": grade,
+            "tool_call_count": 3,
+            "input_tokens": 10,
+            "output_tokens": 1,
+            "wall_s": 5,
+            "cost_usd": 0.1,
+        }
+
+    cell = aggregate_cells([row(0.5, ["1", "2"]), row(1.0, ["1", "2"]), row(0.0, ["3"])])["m"]["S2a"]["P"]
+
+    assert cell["runs"] == 3
+    assert cell["score"]["mean"] == 0.5
+    assert cell["score"]["ci95"] > 0
+    assert cell["stability_jaccard"] == round((1 + 0 + 0) / 3, 3)
+    assert cell["cost_usd_total"] == 0.3
+
+
+def test_reaching_the_source_review_is_flagged_as_a_leak() -> None:
+    from scripts.benchmark_claude_code_harness import leak_markers_found
+
+    lines = _stream(
+        {
+            "type": "assistant",
+            "message": {
+                "content": [
+                    {"type": "tool_use", "name": "WebFetch", "input": {"url": "https://www.CochraneLibrary.com/x"}}
+                ]
+            },
+        },
+        {
+            "type": "assistant",
+            "message": {
+                "content": [{"type": "tool_use", "name": "WebSearch", "input": {"query": "CD009551 included"}}]
+            },
+        },
+        # A search result that only lists the review is not its included-study list.
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": "cochranelibrary.com/CD010023"}]}},
+        {
+            "type": "assistant",
+            "message": {
+                "content": [{"type": "tool_use", "name": "StructuredOutput", "input": {"pmids": ["CD010023"]}}]
+            },
+        },  # the answer itself is not a search
+    )
+
+    assert leak_markers_found(lines, ("CD009551", "cochranelibrary.com")) == ["CD009551", "cochranelibrary.com"]
+    assert leak_markers_found(lines, ("CD010023",)) == []
+    assert leak_markers_found(lines[:1], ("CD009551",)) == []
+    assert TASKS["S2a"].leak_markers and "Cochrane" not in TASKS["S2a"].prompt
+
+
+def test_analysis_regrades_stored_answers_with_the_current_grader(tmp_path: Path, monkeypatch) -> None:
+    import dataclasses
+
+    from scripts import analyze_claude_code_harness as analysis
+
+    run_dir = tmp_path / "claude-opus-5-5" / "S8-P-0"
+    run_dir.mkdir(parents=True)
+    stored = {"score": 0.9, "result_quote_grounded": 14}
+    row = {"task": "S8", "arm": "P", "model": "claude-opus-5-5", "answer": {"studies": []}, "grade": stored}
+    (run_dir / "row.json").write_text(json.dumps(row))
+    monkeypatch.setitem(
+        analysis.TASKS, "S8", dataclasses.replace(TASKS["S8"], grade=lambda answer, client: {"score": 1.0})
+    )
+
+    regraded = analysis.load_rows([(None, tmp_path)], frozenset({"S8"}))[0]
+    as_run = analysis.load_rows([(None, tmp_path)])[0]
+
+    assert (regraded["grade"], regraded["grade_at_run"]) == ({"score": 1.0}, stored)
+    assert as_run["grade"] == stored
+    assert "grade_at_run" not in as_run
+
+
+def test_analysis_counts_a_recall_run_without_an_answer_as_zero(tmp_path: Path) -> None:
+    from scripts import analyze_claude_code_harness as analysis
+
+    for index, grade in enumerate(({"score": 0.0, "hallucinated_items": 0, "reason": "no structured answer"}, None)):
+        run_dir = tmp_path / "claude-haiku-5-5" / f"S2a-P-{index}"
+        run_dir.mkdir(parents=True)
+        row = {
+            "task": "S2a",
+            "arm": "P",
+            "model": "claude-haiku-5-5",
+            "answer": None if grade else {"pmids": []},
+            "grade": grade or {"score": 0.5, "recall": 0.5, "returned_pmids": [], "hallucinated_items": 0},
+            # The usage fields every harness row carries.
+            "is_error": False,
+            "returncode": 0,
+            "tool_calls": {},
+            "tool_call_count": 0,
+            "turns": 1,
+            "duration_s": 1.0,
+            "wall_s": 1.0,
+            "cost_usd": 0.01,
+            "input_tokens": 10,
+            "output_tokens": 10,
+        }
+        (run_dir / "row.json").write_text(json.dumps(row))
+
+    summary = analysis.summarize(analysis.load_rows([(None, tmp_path)]))
+    assert summary["recall"]["claude-haiku-5-5"]["S2a"]["P"]["recall_without_leaks"] == 0.25

@@ -37,7 +37,10 @@ _INPUT_CHAR_LIMITS = {
     "stop_at": MAX_UNIFIED_STOP_AT_CHARS,
 }
 
-RecordDetail = Literal["summary", "full", "compact"]
+RecordDetail = Literal["summary", "full", "compact", "list"]
+#: Above this many requested records the default detail is one line per record:
+#: a request that large is a scan, and native agents scan titles (R1 harness).
+SCAN_LIMIT = 20
 
 
 def validate_unified_search_input_envelope(
@@ -158,6 +161,11 @@ class UnifiedSearchRequest:
     record_detail: RecordDetail = "summary"
     # options="hybrid": fuse PubMed, full-text and semantic channels by provider rank.
     hybrid: bool = False
+    # options="all": PubMed's complete result set for the query, persisted as an
+    # exhaustive pipeline run and returned as pages of one-line records.
+    all_records: bool = False
+    # options="purpose:<name>": run the purpose's searches into an evidence ledger.
+    purpose: str | None = None
     # Hybrid only, opt-in: keep a share of slots for records PubMed did not
     # return. Off by default: the live pilot benchmark lost recall with it on.
     breadth_quota: bool = False
@@ -244,7 +252,93 @@ def normalize_unified_search_request(
     if compact_output and full_records:
         msg = "options 'compact' and 'full_records' are mutually exclusive"
         raise ValueError(msg)
-    record_detail: RecordDetail = "compact" if compact_output else "full" if full_records else "summary"
+    list_records = parsed_options.get("list_records", False)
+    summary_records = parsed_options.get("summary_records", False)
+    explicit = [
+        name
+        for name, on in (
+            ("compact", compact_output),
+            ("full_records", full_records),
+            ("list", list_records),
+            ("summary", summary_records),
+        )
+        if on
+    ]
+    if len(explicit) > 1:
+        msg = f"options {', '.join(repr(name) for name in explicit)} are mutually exclusive"
+        raise ValueError(msg)
+    record_detail: RecordDetail = (
+        "compact"
+        if compact_output
+        else "full"
+        if full_records
+        else "list"
+        if list_records or (not summary_records and isinstance(limit, int) and limit > SCAN_LIMIT)
+        else "summary"
+    )
+    all_records = parsed_options.get("all_records", False)
+    if all_records:
+        conflicting = [
+            name
+            for name, present in (
+                ("hybrid", hybrid),
+                ("native_semantic", native_semantic),
+                ("systematic", systematic_search),
+                ("full_records", full_records),
+                ("compact", compact_output),
+            )
+            if present
+        ]
+        if conflicting:
+            msg = f"option 'all' cannot be combined with {', '.join(conflicting)}"
+            raise ValueError(msg)
+        if pipeline:
+            msg = "option 'all' is not supported with pipeline"
+            raise ValueError(msg)
+        if sources is not None and sources.strip() != "pubmed":
+            msg = "option 'all' lists PubMed's complete result set: use sources='pubmed' or omit sources"
+            raise ValueError(msg)
+
+    scoped_filters = [
+        name for name in ("age_group", "sex", "species", "language", "clinical_query") if parsed_filters.get(name)
+    ]
+    if all_records and scoped_filters:
+        msg = (
+            f"option 'all' keeps only year filters; express {', '.join(scoped_filters)} in the query "
+            "(for example humans[mh], english[la], aged[mh]) so the complete set matches the scope"
+        )
+        raise ValueError(msg)
+    purposes = [
+        name for name in ("counter", "conflict", "consensus", "evolution") if parsed_options.get(f"purpose_{name}")
+    ]
+    purpose = purposes[0] if purposes else None
+    if len(purposes) > 1:
+        msg = "choose one purpose option per search"
+        raise ValueError(msg)
+    if purpose is not None:
+        others = [
+            name
+            for name, present in (
+                ("all", all_records),
+                ("hybrid", hybrid),
+                ("native_semantic", native_semantic),
+                ("systematic", systematic_search),
+                ("pipeline", bool(pipeline)),
+            )
+            if present
+        ]
+        if others:
+            msg = f"option 'purpose:{purpose}' cannot be combined with {', '.join(others)}"
+            raise ValueError(msg)
+        if sources is not None and sources.strip() != "pubmed":
+            msg = f"option 'purpose:{purpose}' searches PubMed: use sources='pubmed' or omit sources"
+            raise ValueError(msg)
+        if scoped_filters:
+            msg = (
+                f"option 'purpose:{purpose}' keeps only year filters; express {', '.join(scoped_filters)} "
+                "in the query (for example humans[mh], english[la])"
+            )
+            raise ValueError(msg)
 
     # Explicit provider-native retrieval is already a complete retrieval plan;
     # do not silently multiply it through semantic-expansion strategies.
@@ -290,6 +384,8 @@ def normalize_unified_search_request(
         auto_relax=False if systematic_search else parsed_options.get("auto_relax", True),
         deep_search=False if explicit_provider_mode else parsed_options.get("deep_search", True),
         hybrid=hybrid,
+        all_records=all_records,
+        purpose=purpose,
         breadth_quota=parsed_options.get("breadth_quota", False),
         fulltext=fulltext,
         exclude_seen=parsed_options.get("exclude_seen", False),
@@ -301,6 +397,7 @@ def normalize_unified_search_request(
 __all__ = [
     "MAX_UNIFIED_PIPELINE_CHARS",
     "MAX_UNIFIED_QUERY_CHARS",
+    "SCAN_LIMIT",
     "RecordDetail",
     "UnifiedSearchRequest",
     "normalize_unified_search_request",

@@ -61,20 +61,21 @@ def _request(kind: str = "pmid", value: str = "100", **fields: Any) -> FulltextI
 
 
 def test_markdown_heading_parsing_is_linear_time() -> None:
-    started = time.perf_counter()
+    # CPU time bounds the parser's work; wall time would also count other processes.
+    started = time.process_time()
     parsed = split_text_sections("# a" + " " * 50_000 + "b\n## Results\n" + "x " * 10 + "\n")
-    assert time.perf_counter() - started < 0.5
+    assert time.process_time() - started < 0.5
     # A 50,000-character line is never a heading; it stays body text.
     assert [section["title"] for section in parsed["sections"]] == ["Body", "Results"]
 
 
 def test_html_stray_end_tags_and_deep_nesting_parse_or_fail_fast() -> None:
     parsers = IntakeContentParsers()
-    started = time.perf_counter()
+    started = time.process_time()  # CPU time: the bound is on parsing work, not on machine load
     with pytest.raises(SuppliedFulltextError) as deep:
         parsers.parse_html("<html><body><article>" + "<div>" * 50_000 + "</b>" * 50_000 + "</article></body></html>")
     stray = parsers.parse_html("<article><h2>Results</h2><p>kept</p>" + "</b>" * 200_000 + "</article>")
-    assert time.perf_counter() - started < 1.0
+    assert time.process_time() - started < 1.0
     assert deep.value.code == "invalid_input"
     assert stray["sections"] == [{"title": "Results", "content": "kept"}]
 

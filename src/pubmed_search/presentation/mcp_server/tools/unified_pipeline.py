@@ -55,6 +55,8 @@ class PipelineModeOutcome:
     # True when the run collected a complete PubMed record set (retrieval:
     # exhaustive); the response itself stays a bounded preview.
     exhaustive: bool = False
+    # The run record this execution saved, when it reached storage.
+    run_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -343,6 +345,7 @@ async def _execute_pipeline_mode_outcome(
         exhaustive=bool(
             exhaustive_run and recorded_run is not None and recorded_run.retrieval.get("exhaustive") is True
         ),
+        run_id=recorded_run.run_id if recorded_run is not None else None,
     )
 
 

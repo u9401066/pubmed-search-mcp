@@ -47,6 +47,7 @@ _WRITE_TOOLS = {
     "build_research_chronicle",
     "configure_institutional_access",
     "delete_pipeline",
+    "evidence_ledger",
     "get_fulltext",
     "pipeline_screening",
     "prepare_export",

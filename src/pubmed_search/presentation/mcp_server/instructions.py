@@ -455,6 +455,8 @@ search_clinvar("BRCA1", limit=10)
 
 ### 引用驗證
 - verify_reference_list: Verify a plain-text reference list against PubMed evidence.
+- evidence_check: Check an answer's cited records, quotes and numbers before delivering it.
+- evidence_ledger: Shared evidence state for one research question, worked by one or several agents.
 
 ### 圖表擷取
 - get_article_figures: Get structured figure metadata (label, caption, image URL) and PDF links from a PMC Open Access arti
@@ -518,6 +520,9 @@ When to prefer these tools over web search:
   get_article_references; get_citation_metrics for iCite counts and RCR.
 - Checking citations: verify_reference_list confirms each reference exists,
   proposes field corrections and raises integrity_alerts.
+- Before delivering an evidence table or cited list: evidence_check confirms
+  each PMID exists, each quote is verbatim in its abstract, each number is in
+  its quote, and (with expected_pmids) that the set is covered exactly once.
 
 Integrity: records carry an integrity block when PubMed, OpenAlex or Crossref
 recorded a retraction, expression of concern, erratum or update. Tell the user

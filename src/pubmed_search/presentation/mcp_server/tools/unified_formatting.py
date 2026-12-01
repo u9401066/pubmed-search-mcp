@@ -204,8 +204,13 @@ def _build_next_actions(
     *,
     source_errors: Sequence[Mapping[str, Any]] | None = None,
     retry_arguments: Mapping[str, Any] | None = None,
+    full_set: Mapping[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """Infer pragmatic next-tool suggestions from current result shape.
+
+    ``full_set`` (see ``application.pipeline.full_set``) means PubMed holds
+    more matches than were returned and the caller asked for many: persisting
+    the complete set comes first, instead of a larger ranked sample.
 
     A transient (retryable) source failure that left the result under-filled
     is not evidence of a narrow query: the first suggestion is then the same
@@ -243,12 +248,26 @@ def _build_next_actions(
             retry_command,
         )
 
+    handoff: Mapping[str, Any] = full_set or {}
+    full_set_calls = handoff.get("full_set", {}).get("calls")
+    if full_set_calls:
+        add_action(
+            "unified_search",
+            (
+                f"PubMed matched {handoff['total']} records and only {handoff['returned']} are here. This call "
+                "retrieves every record and returns them in pages with a screening queue."
+            ),
+            str(full_set_calls[0]),
+        )
+
     if source_rows:
         high_yield = next(
             (
                 row
                 for row in source_rows
-                if row["total_available"] is not None and row["total_available"] > row["returned"]
+                if row["total_available"] is not None
+                and row["total_available"] > row["returned"]
+                and not (full_set_calls and row["source"] == "pubmed")
             ),
             None,
         )
@@ -444,6 +463,17 @@ def _build_unified_section_provenance(
             upstream_sources=upstream_sources,
         )
     return provenance
+
+
+def _format_full_set_notice(full_set: Mapping[str, Any]) -> str:
+    """Leading Markdown block: the shown records are not the complete PubMed set."""
+    calls = list(full_set.get("full_set", {}).get("calls") or [])
+    lines = [
+        f"> **Not the complete set.** PubMed matched {full_set['total']} records; {full_set['returned']} are shown. "
+        "For every record, in pages with a screening queue:",
+    ]
+    lines += [f"> `{call}`" for call in calls]
+    return "\n".join(lines) + "\n"
 
 
 def _format_counts_first_section(
@@ -669,6 +699,9 @@ async def _format_unified_results(
     broadening: Mapping[str, Any] | None = None,
     mesh_correction: Mapping[str, Any] | None = None,
     hybrid: Mapping[str, Any] | None = None,
+    full_set: Mapping[str, Any] | None = None,
+    response_budget_chars: int | None = None,
+    record_detail: str = "summary",
 ) -> str:
     """Format unified search results for MCP response.
 
@@ -678,6 +711,9 @@ async def _format_unified_results(
             - total_available: how many total matches the API reports (None if unknown)
     """
     output_parts: list[str] = []
+    if full_set:
+        # First, so it survives hosts that save long results to a file.
+        output_parts.append(_format_full_set_notice(full_set))
     if exclude_seen_message is not None:
         output_parts.append(exclude_seen_message + "\n")
     mutable_source_errors = source_errors if source_errors is not None else []
@@ -688,7 +724,7 @@ async def _format_unified_results(
         source_errors=mutable_source_errors,
     )
     source_rows = _serialize_source_counts(source_api_counts, stats)
-    next_actions = _build_next_actions(articles, analysis, source_rows)
+    next_actions = _build_next_actions(articles, analysis, source_rows, full_set=full_set)
 
     prefetch = (enrichment_metadata or {}).get("fulltext_prefetch")
     if isinstance(prefetch, dict):
@@ -878,6 +914,7 @@ async def _format_unified_results(
 
     output_parts.append("---\n")
 
+    article_start = len(output_parts)
     broadened_divider_shown = False
     for i, article in enumerate(articles, 1):
         retrieval_badge = _retrieval_badge(article)
@@ -1026,6 +1063,7 @@ async def _format_unified_results(
         sources = [_escape_markdown_text(s.source) for s in article.sources]
         output_parts.append(f"\n*Sources: {', '.join(sources)}*")
         output_parts.append("")
+    article_end = len(output_parts)
 
     # === Source Disagreement Analysis Section ===
     if source_disagreement and len(source_disagreement.per_source_unique) > 1:
@@ -1079,7 +1117,20 @@ async def _format_unified_results(
     if clinical_trials_section:
         output_parts.append(clinical_trials_section)
 
-    return "\n".join(output_parts)
+    if record_detail == "list" and articles:
+        # A scan: one line per record, like a PubMed summary page.
+        note = (
+            f"> {len(articles)} records, one per line (more than 20 requested, or options='list'). "
+            '`fetch_article_details(pmids="...", fields="abstract")` reads the ones you choose.'
+        )
+        output_parts[article_start:article_end] = [note, "", *_markdown_list_lines(articles), ""]
+        article_end = article_start + len(_markdown_list_lines(articles)) + 3
+    return _fit_markdown_to_budget(
+        output_parts,
+        article_span=(article_start, article_end),
+        articles=articles,
+        budget_chars=response_budget_chars,
+    )
 
 
 def _compact_article_payload(article: UnifiedArticle, *, include_rank_scores: bool = True) -> dict[str, Any]:
@@ -1110,6 +1161,229 @@ def _compact_article_payload(article: UnifiedArticle, *, include_rank_scores: bo
         payload["retrieval"] = retrieval
     _add_integrity_flag(payload, article)
     return payload
+
+
+def _list_article_payload(article: UnifiedArticle, *, rank: int) -> dict[str, Any]:
+    """One-line record for screening: identity, year, title, type and integrity only."""
+    authors = list(getattr(article, "authors", None) or [])
+    first = authors[0] if authors else None
+    first_author = (getattr(first, "display_name", None) or None) if first is not None else None
+    article_type = article.article_type.value
+    payload: dict[str, Any] = {
+        "rank": rank,
+        "pmid": article.pmid,
+        # A PMID identifies a PubMed record; DOI only for records without one.
+        "doi": None if article.pmid else article.doi,
+        "year": article.year,
+        "title": (article.title or "")[:200],
+        "first_author": first_author,
+        "journal": article.journal,
+        "article_type": None if article_type in {"journal-article", "unknown", "other"} else article_type,
+    }
+    retrieval = article.retrieval_payload()
+    if retrieval is not None and retrieval.get("broadened"):
+        payload["broadened"] = True
+    if article.integrity.flagged:
+        payload["integrity"] = article.integrity.to_dict().get("status")
+    return {key: value for key, value in payload.items() if value not in (None, "")}
+
+
+# Detail levels a budgeted response steps through, most detailed first.
+_BUDGET_DETAIL_LADDER: tuple[str, ...] = ("full", "summary", "compact", "list")
+
+
+def _trim_overhead_for_budget(result: dict[str, Any]) -> list[str]:
+    """Shrink sections the artifact also keeps, before touching records; return what was trimmed."""
+    trimmed: list[str] = []
+    artifact = result.get("artifact")
+    if isinstance(artifact, dict):
+        locator = {
+            key: artifact.get(key)
+            for key in ("artifact_id", "artifact_uri", "primary_file", "read_via")
+            if artifact.get(key) not in (None, "", [])
+        }
+        if locator != artifact:
+            result["artifact"] = locator
+            trimmed.append("artifact")
+    for key in ("artifact_summary", "section_provenance"):
+        if result.pop(key, None) is not None:
+            trimmed.append(key)
+    if isinstance(result.get("broadening"), dict):
+        result["broadening"] = compact_broadening(result["broadening"])
+        trimmed.append("broadening")
+    if isinstance(result.get("mesh_correction"), dict):
+        result["mesh_correction"] = compact_mesh_correction(result["mesh_correction"])
+        trimmed.append("mesh_correction")
+    metadata = result.get("source_metadata")
+    if isinstance(metadata, dict) and metadata:
+        result["source_metadata"] = {
+            source: {"warnings": values.get("warnings")}
+            for source, values in metadata.items()
+            if isinstance(values, dict) and values.get("warnings")
+        }
+        trimmed.append("source_metadata")
+    return trimmed
+
+
+def _budget_article_payloads(
+    articles: list[UnifiedArticle], *, level: str, include_rank_scores: bool
+) -> list[dict[str, Any]]:
+    if level == "list":
+        return [_list_article_payload(article, rank=index) for index, article in enumerate(articles, start=1)]
+    return [
+        _article_payload(
+            article,
+            compact_output=False,
+            include_rank_scores=include_rank_scores,
+            record_detail=cast("RecordDetail", level),
+            rank=index,
+        )
+        for index, article in enumerate(articles, start=1)
+    ]
+
+
+def _lean_scan_response(result: dict[str, Any]) -> None:
+    """A scan of many records carries the records and what decides the next step, compactly.
+
+    In the R1 harness a strong model paid more with the plugin than natively
+    because every response stayed in its context: about 13,000 characters of
+    provider metadata, provenance and broadening detail per call, plus a fifth
+    for JSON indentation. The search artifact keeps every trimmed section.
+    """
+    trimmed = _trim_overhead_for_budget(result)
+    # next_tools stay: after a source failure they lead with the retry.
+    for key in ("deep_search", "reproducibility", "statistics"):
+        if result.pop(key, None) is not None:
+            trimmed.append(key)
+    if result.get("source_metadata") == {}:
+        result.pop("source_metadata")
+    note = result.get("record_detail")
+    if isinstance(note, dict):
+        note["compact_json"] = True
+        if trimmed:
+            note["trimmed"] = trimmed
+            note["full_sections"] = "the search artifact keeps every trimmed section"
+
+
+def _fit_structured_to_budget(
+    result: dict[str, Any],
+    *,
+    articles: list[UnifiedArticle],
+    record_detail: str,
+    include_rank_scores: bool,
+    output_format: OutputFormat,
+    budget_chars: int | None,
+) -> dict[str, Any]:
+    """Step record detail down, then omit the lowest-ranked records, until the response fits.
+
+    A host that cannot show a result inline saves it to a file the agent may
+    never read (R1 harness, 2026-12-01: 147-490 KB responses), so a smaller
+    response that is read beats a complete one that is not. Every step is
+    disclosed in ``response_budget``; the first step, dropping JSON
+    indentation (about a fifth of the size), loses nothing.
+    """
+    if not budget_chars or len(serialize_structured_payload(result, output_format)) <= budget_chars:
+        return result
+    compact_json = preferred_structured_output_format(output_format) == "json"
+
+    def size() -> int:
+        return len(serialize_structured_payload(result, output_format, compact=compact_json))
+
+    start = _BUDGET_DETAIL_LADDER.index(record_detail) if record_detail in _BUDGET_DETAIL_LADDER else 0
+    budget: dict[str, Any] = {
+        "budget_chars": budget_chars,
+        "requested_detail": record_detail,
+        "detail": record_detail,
+        "shown": len(articles),
+        "omitted": 0,
+        "more_detail": 'fetch_article_details(pmids="<pmids>") returns the records you need in full',
+    }
+    if compact_json:
+        budget["compact_json"] = True
+    result["response_budget"] = budget
+    if compact_json and size() <= budget_chars:
+        return result
+    trimmed = _trim_overhead_for_budget(result)
+    if trimmed:
+        budget["trimmed"] = trimmed
+        budget["full_sections"] = "the search artifact keeps every trimmed section"
+        if size() <= budget_chars:
+            return result
+    # An explicit options="full_records" keeps full records: only the tail is omitted.
+    ladder = () if record_detail == "full" else _BUDGET_DETAIL_LADDER[start + 1 :]
+    for level in ladder:
+        result["articles"] = _budget_article_payloads(articles, level=level, include_rank_scores=include_rank_scores)
+        budget["detail"] = level
+        if isinstance(result.get("record_detail"), dict):
+            result["record_detail"]["level"] = level
+        if size() <= budget_chars:
+            return result
+    rows = list(result["articles"])
+    low, high = 0, len(rows)
+    while low < high:  # the largest prefix that fits
+        middle = (low + high + 1) // 2
+        result["articles"] = rows[:middle]
+        budget["shown"], budget["omitted"] = middle, len(rows) - middle
+        if size() <= budget_chars:
+            low = middle
+        else:
+            high = middle - 1
+    result["articles"] = rows[:low]
+    budget["shown"], budget["omitted"] = low, len(rows) - low
+    return result
+
+
+def _markdown_list_lines(articles: list[UnifiedArticle]) -> list[str]:
+    """One Markdown line per record, used when full blocks would exceed the response budget."""
+    lines = []
+    for index, article in enumerate(articles, start=1):
+        row = _list_article_payload(article, rank=index)
+        parts = [f"{index}. {_escape_markdown_text(str(row.get('title') or '(no title)'))}"]
+        meta = ", ".join(str(row[key]) for key in ("first_author", "journal", "year") if row.get(key) not in (None, ""))
+        if meta:
+            parts.append(f"— {_escape_markdown_text(meta)}")
+        identifiers = [f"PMID {row['pmid']}" if row.get("pmid") else "", f"DOI {row['doi']}" if row.get("doi") else ""]
+        if any(identifiers):
+            parts.append("· " + " · ".join(item for item in identifiers if item))
+        if row.get("integrity"):
+            parts.append(f"· ⚠️ {row['integrity']}")
+        if row.get("broadened"):
+            parts.append("🔻")
+        lines.append(" ".join(parts))
+    return lines
+
+
+def _fit_markdown_to_budget(
+    output_parts: list[str],
+    *,
+    article_span: tuple[int, int],
+    articles: list[UnifiedArticle],
+    budget_chars: int | None,
+) -> str:
+    """Replace full article blocks with one line per record, then omit the tail, to fit the budget."""
+    text = "\n".join(output_parts)
+    if not budget_chars or len(text) <= budget_chars:
+        return text
+    start, end = article_span
+    head, tail = output_parts[:start], output_parts[end:]
+    lines = _markdown_list_lines(articles)
+
+    def compose(count: int) -> str:
+        omitted = len(lines) - count
+        note = (
+            f"> **Response budget:** {count} of {len(articles)} records listed one per line to stay within "
+            f"{budget_chars:,} characters"
+            + (f"; the {omitted} lowest-ranked records are omitted" if omitted else "")
+            + '. `fetch_article_details(pmids="...")` returns full records.'
+        )
+        return "\n".join([*head, note, "", *lines[:count], "", *tail])
+
+    shown = len(lines)
+    text = compose(shown)
+    while len(text) > budget_chars and shown > 1:
+        shown = max(1, shown - max(1, (len(text) - budget_chars) // 150))
+        text = compose(shown)
+    return text
 
 
 def _add_integrity_flag(payload: dict[str, Any], article: UnifiedArticle) -> None:
@@ -1202,6 +1476,8 @@ def _article_payload(
 ) -> dict[str, Any]:
     if compact_output or record_detail == "compact":
         return _compact_article_payload(article, include_rank_scores=include_rank_scores)
+    if record_detail == "list":
+        return _list_article_payload(article, rank=rank)
     if record_detail == "summary":
         return _summary_article_payload(article, rank=rank, include_rank_scores=include_rank_scores)
 
@@ -1362,7 +1638,10 @@ def _serialize_with_response_cap(
     max_response_chars: int | None,
     include_next_tools: bool,
 ) -> str:
-    serialized = serialize_structured_payload(payload, output_format)
+    budget = payload.get("response_budget")
+    detail = payload.get("record_detail")
+    compact = any(isinstance(section, dict) and bool(section.get("compact_json")) for section in (budget, detail))
+    serialized = serialize_structured_payload(payload, output_format, compact=compact)
     if max_response_chars is None or len(serialized) <= max_response_chars:
         return serialized
 
@@ -1512,6 +1791,8 @@ def _format_as_json(
     hybrid: Mapping[str, Any] | None = None,
     record_detail: RecordDetail = "full",
     retry_arguments: Mapping[str, Any] | None = None,
+    full_set: Mapping[str, Any] | None = None,
+    response_budget_chars: int | None = None,
 ) -> str:
     """Format results as JSON or TOON for programmatic access.
 
@@ -1547,6 +1828,7 @@ def _format_as_json(
     ):
         cap_context: dict[str, Any] = {
             "tool": "unified_search",
+            **({"completeness": dict(full_set)} if full_set else {}),
             "source_counts": source_rows,
             "search_status": search_status,
             "result_filter_counts": dict(result_filter_counts or {}),
@@ -1590,10 +1872,12 @@ def _format_as_json(
         structured_output_format,
         source_errors=source_errors,
         retry_arguments=retry_arguments,
+        full_set=full_set,
     )
     next_tools, next_commands = finalize_next_tools(next_actions)
     result = {
         "tool": "unified_search",
+        **({"completeness": dict(full_set)} if full_set else {}),
         "statistics": stats.to_dict(),
         "articles": [
             _article_payload(
@@ -1609,6 +1893,12 @@ def _format_as_json(
         "search_status": search_status,
         "result_filter_counts": dict(result_filter_counts or {}),
     }
+    if record_detail == "list":
+        result["record_detail"] = {
+            "level": "list",
+            "why": "one line per record: more than 20 records were requested, or options='list'",
+            "more": 'fetch_article_details(pmids="<chosen PMIDs>", fields="abstract") reads only what you choose',
+        }
     if record_detail == "summary":
         result["record_detail"] = {
             "level": "summary",
@@ -1752,6 +2042,16 @@ def _format_as_json(
             include_mesh_correction=bool(mesh_correction),
         )
 
+    if record_detail == "list" and not compact_output:
+        _lean_scan_response(result)
+    result = _fit_structured_to_budget(
+        result,
+        articles=articles,
+        record_detail="compact" if compact_output else record_detail,
+        include_rank_scores=include_rank_scores,
+        output_format=output_format,
+        budget_chars=response_budget_chars,
+    )
     return _serialize_with_response_cap(
         result,
         articles=articles,

@@ -4,7 +4,7 @@
 
 # PubMed Search MCP 工具使用指南
 
-這是一份能力導向指南，目標是讓 agent 和使用者不用死背 44 個 MCP tool，也能穩定選到正確流程。
+這是一份能力導向指南，目標是讓 agent 和使用者不用死背 46 個 MCP tool，也能穩定選到正確流程。
 
 **語言**: [English](#/tools-usage-guide) | **繁體中文**
 
@@ -17,7 +17,7 @@
 
 ## 輸入格式與防呆
 
-全部 44 個工具共用輸入契約（metadata `contractVersion: 4`）。系統會先自動校正
+全部 46 個工具共用輸入契約（metadata `contractVersion: 4`）。系統會先自動校正
 可確定原意的格式，再完整驗證參數，通過後才執行工具。建議優先傳原生 JSON；
 `tools/list.inputSchema` 也會列出可接受的替代表示法。
 
@@ -116,7 +116,7 @@ Agent 應一起修正已列出的欄位，
 | --- | --- |
 | 快速搜尋文獻 | `unified_search(query=..., limit=...)` |
 | 臨床 A vs B 比較 | Agent P/I/C/O -> `validate_pico_plan` -> `unified_search(pipeline="template: pico...")` |
-| 系統性回顧起手式 | `analyze_search_query` -> `generate_search_queries` -> `unified_search(options="systematic")` -> `save_pipeline` |
+| 系統性回顧起手式 | `analyze_search_query` -> `generate_search_queries` -> PubMed 完整集合：`unified_search(sources="pubmed", options="all")` -> 逐頁讀取 -> `pipeline_screening`；其他來源：`unified_search(options="systematic")` |
 | Provider-native 語意檢索 | `unified_search(sources="openalex", options="native_semantic")` |
 | 深挖重要論文 | `fetch_article_details` -> `find_related_articles` / `find_citing_articles` / `get_article_references` |
 | 全文 synthesis | `get_fulltext` -> `get_text_mined_terms` -> 結構化摘要 |
@@ -124,6 +124,8 @@ Agent 應一起修正已列出的欄位，
 | 本機知識庫筆記 | `save_literature_notes(pmids="last")` |
 | 接續一項文獻調查 | 用 `research_workspace` 的 `read` 讀回決策、可用的來源查詢與待辦。[接手案例](#/advanced-workflows-zh#%E6%8E%A5%E7%BA%8C%E7%A0%94%E7%A9%B6%E5%B7%A5%E4%BD%9C%E5%8D%80) |
 | 可重複搜尋流程 | `save_pipeline` -> `unified_search(pipeline="saved:<name>")` |
+| 多個 agent 分工篩選或擷取；找反證、衝突、共識或證據缺口 | `evidence_ledger`：`create` -> `seed`（PMID、已存 pipeline 或目的搜尋）-> 每個 agent 反覆 `next_batch` / `record` -> `summary` -> `check` -> `close` |
+| 交付證據表或附引用的答案 | `evidence_check(items=[{pmid, quote, number}], expected_pmids=[...])`，修正回報的問題後再交付 |
 
 Zotero Keeper 應維持在外部整合邊界。PubMed Search MCP 負責產生 official RIS/MEDLINE/CSL JSON、local RIS/BibTeX/CSV/MEDLINE/JSON 匯出與本機 wiki notes；Zotero 匯入、duplicate 處理、library-specific policy 交給 Zotero Keeper 或其他 client。
 
@@ -215,7 +217,7 @@ provider-specific search tool：
 | --- | --- | --- |
 | 預設 | `unified_search(query="sepsis biomarkers")` | 在一般有能力的 source plan 中做 relevance/keyword 路由。 |
 | Native semantic | `unified_search(query="mechanisms of resistance", sources="openalex", options="native_semantic")` | OpenAlex title/abstract 語意檢索；provider 最多 50 筆。 |
-| Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | 可稽核的有界 provider execution：OpenAlex cursor 與 Semantic Scholar bulk。PubMed 是 keyword-only，此 mode 會拒絕它。 |
+| Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | 可稽核的有界 provider execution：OpenAlex cursor 與 Semantic Scholar bulk。PubMed 是 keyword-only，此 mode 會拒絕它，錯誤訊息會附上同一查詢的 `options="all"` 呼叫。 |
 | Hybrid（實驗性） | `unified_search(query='"Delirium"[Mesh] AND dexmedetomidine', options="hybrid")` | 原查詢照原樣在 PubMed 執行（預設的精準優先分層）；去掉欄位標籤的翻譯版同時查 Europe PMC 全文與 OpenAlex（語意檢索，失敗時改用關鍵字）。結果以 reciprocal-rank fusion 排序並列出 `found_by`；`hybrid` 區塊揭露各通道的查詢與失敗。`breadth_quota` 為 PubMed 沒找到的紀錄保留名額。六個主題的實網試驗中，它沒有比預設搜尋找回更多研究，quota 反而降低召回（[試驗報告](reports/hybrid_search_pilot_2026-11-26.md)）；適合探索，不宜當預設。 |
 
 反覆搜尋時可用 `unified_search(query="sepsis biomarkers", options="exclude_seen")`，
@@ -263,6 +265,27 @@ Continuation data 目前只作為 provenance；公開 facade 尚無 cursor-resum
 解讀 provider total 或繼續擷取前，請先看
 [Source Contracts](#/source-contracts)、[Semantic Scholar](#/semantic-scholar-api) 與
 [OpenAlex](#/openalex-api)。
+
+回應大小控制在宿主能直接顯示的範圍內（`PUBMED_RESPONSE_BUDGET_CHARS`，預設 45,000 字元；
+Claude Code 會把更大的結果存成檔案，agent 只能再用 grep 讀）。超過時 `unified_search` 依序：
+拿掉 JSON 縮排、精簡 artifact 已保存的段落（artifact 摘要、section provenance、完整 source
+metadata）、降低紀錄詳細度（summary → compact → 一行的 `list`：排名、PMID、年份、標題、
+第一作者、期刊），最後才省略排名最後的紀錄。JSON 在 `response_budget`（`detail`、`shown`、
+`omitted`、`trimmed`）逐步揭露；Markdown 在 **Response budget** 說明下每筆一行列出。明確指定
+`options="full_records"` 時保留完整紀錄、改為省略尾端。`fetch_article_details` 保持紀錄完整，
+並寫出取得其餘 PMID 的呼叫。
+
+要求超過 20 筆紀錄視為瀏覽：每筆一行（PMID、年份、標題、期刊、類型、完整性），結構化回應省略搜尋 artifact 已保存的段落（來源中繼資料、來源說明、工具描述、放寬細節）與 JSON 縮排。任何筆數都要摘要片段請用 `options="summary"`；少於 20 筆也要一行一筆請用 `options="list"`。要閱讀選中的紀錄，請只向 `fetch_article_details` 要需要的欄位：`fetch_article_details(pmids="...", fields="abstract")`；要分類數百筆紀錄則用 `fields="publication_types,integrity"`（每筆一小列，PubMed 沒有回傳的紀錄列在 `missing_pmids`）。
+
+`unified_search(query=..., sources="pubmed", options="all")` 回傳查詢的每一筆 PubMed
+紀錄，而不是排序樣本：以 E-utilities History Server 取回完整 PMID 集合（上限 10,000 筆，
+超過時拒絕而非截斷），以查詢與年份範圍命名存成 exhaustive pipeline（含 PRISMA-S 紀錄），
+回傳第一頁 100 筆一行紀錄（PMID、標題、年份、期刊）、`next_page`（下一頁的
+`get_pipeline_history(view="records")` 呼叫）與 `screen`（附摘要的 `pipeline_screening`
+佇列）。排序搜尋的 `limit` 至少 20、且 PubMed 命中數多於回傳數時，回應會先給這個呼叫：
+JSON/TOON 緊接在 `tool` 之後的 `completeness.full_set.calls`，Markdown 第一行的
+**Not the complete set**。排序過的樣本不是全集：被要求找出所有符合條件研究的 agent，
+應逐頁篩選，而不是只看樣本。
 
 Agent 對一般 result envelope 做決策時，應以 structured `search_status` 為準，不要用
 rendered text 長度判斷。它會明確標示 bounded、non-exhaustive，區分
@@ -320,6 +343,34 @@ ECitMatch 找不到時，會以**不限定引用年份**的標題字詞搜尋，
 
 
 每個驗證列另有 `integrity`；若引用的研究已撤稿或有關切聲明，回應會先列出 `integrity_alerts`，請優先告知使用者。
+
+#### 交付前檢查答案
+
+`evidence_check` 套用 Claude Code harness 評分 agent 時使用的同一套確定性規則，讓答案在讀者看到之前先經過檢查。每個 item 是一筆引用的 `pmid`，可附逐字 `quote` 與該引文必須包含的整數 `number`。檢查會回報 PubMed 不認得的 PMID、不是逐字出自該紀錄標題或摘要的引文（比對前會統一大小寫、空白、破折號與引號；`...` 依序分隔片段）、不在引文中的數字、已撤稿或有 expression of concern 的引用紀錄，以及被當成研究引用的撤稿或勘誤公告。提供 `expected_pmids`（例如篩選後的納入集合）時，還會列出答案遺漏的預期紀錄、集合外的紀錄與重複引用。只有什麼都沒回報時 `passed` 才為 true。
+
+```text
+evidence_check(
+  items=[{"pmid": "32417976", "quote": "A total of 1,204 patients were randomised", "number": 1204, "label": "row 1"}],
+  expected_pmids=["32417976", "34999964"],
+)
+```
+
+全文引文不在檢查範圍內：請引用摘要，或註明數值來自全文。PubMed 查詢失敗會以可重試的錯誤回傳，不會當成檢查結論。它和 `verify_reference_list` 不同：輸入是 agent 已有的識別碼，檢查的是答案對它們的陳述，而不是自由文字引用能否對應到紀錄。
+
+#### 一個研究問題的共享證據帳本
+
+`evidence_ledger` 把一個問題的證據保存在伺服器上，讓多個 agent（或同一個 agent 跨 session）分工處理而不重複、不遺失。帳本包含主張、候選紀錄、納入/排除決定、發現（每篇研究對每個主張的方向與逐字引文），以及每一次加入紀錄的搜尋。
+
+- **加入紀錄**：來自 PMID、已存 pipeline（`unified_search(options="all")` 存下的 PubMed 完整集合），或一個目的：`counter`（否定結果用語、評論與讀者來信、撤稿與勘誤公告、提前終止的試驗）、`conflict`（原始研究）、`consensus`（系統性回顧、統合分析、指引、試驗）、`evolution`、`related`（種子 PMID 的相似、被引與引用紀錄）或 `gap`（只計數的格狀搜尋）。每次搜尋都記錄筆數，「搜過、沒有找到」也是結果。
+- **分工**：用 `next_batch` 與 `record`。批次會以呼叫的 `agent` 為名租出，租期內其他 agent 不會拿到同一筆；租約到期的項目回到佇列，重複呼叫會先拿回自己持有的項目。`reviews_per_record: 2` 代表每筆需要兩個獨立 agent。附 `submission_id` 的提交重送時只會重放，不會重複計數。
+- **寫入時檢查**：發現的引文必須逐字出自該紀錄的標題或摘要；宣告為 `full_text` 的引文會保留但標示未驗證。決定或方向不一致會成為衝突，用 `adjudicate` 裁決；`link` 把同一試驗的多篇報告合併為一個研究。
+- **完成**：`summary` 依主張與研究設計列出方向、引文、衝突與搜尋紀錄；`check` 以最新的 PubMed 紀錄重新比對每段引文並讀取撤稿狀態；仍有紀錄、發現或衝突未完成時 `close` 會拒絕，強制結案需附說明並標示為不完整。
+
+伺服器不判斷證據的意義：方向是 agent 的判斷，找到紀錄的搜尋分支只是線索。
+
+與 `options="all"` 相同，目的搜尋只套用年份篩選；物種、語言、年齡等限制請寫進查詢式，例如 `humans[mh]`。
+
+`unified_search(query, options="purpose:counter")`（也可用 `conflict`、`consensus`、`evolution`）在一次呼叫中把同樣的目的搜尋放進帳本 `purpose-<name>-<hash>`，回傳每次搜尋的筆數，以及加入主張、篩選與摘要的呼叫。
 
 ### 全文、圖表與圖片證據
 

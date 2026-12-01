@@ -13,6 +13,7 @@ import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from pubmed_search.application.pipeline.full_set import full_set_handoff
 from pubmed_search.application.search.query_analyzer import QueryAnalyzer
 from pubmed_search.application.session.artifact_envelope import build_unified_search_artifact_envelope
 from pubmed_search.application.unified.execution import execute_unified_search
@@ -29,6 +30,7 @@ from pubmed_search.infrastructure.sources.unified_broker import UnifiedSourceBro
 from pubmed_search.infrastructure.sources.unified_enrichment import UnifiedEnrichmentAdapter
 from pubmed_search.presentation.mcp_server.session_tools import notify_session_resources_updated
 from pubmed_search.shared.credential_sanitizer import redact_credential_assignments
+from pubmed_search.shared.settings import load_settings
 
 from .agent_output import is_structured_output_format, serialize_structured_payload
 from .artifact_memory import artifact_markdown_note, artifact_persistence_enabled, persist_tool_artifact
@@ -185,6 +187,41 @@ async def persist_unified_search_artifact(
         summary=envelope.summary,
         metadata=envelope.metadata,
     )
+
+
+def _full_set_for(plan: Any, execution: Any) -> dict[str, Any] | None:
+    """The exhaustive-retrieval handoff when PubMed holds more records than were returned."""
+    counts = (getattr(execution, "source_api_counts", None) or {}).get("pubmed")
+    if not counts or getattr(plan.request, "hybrid", False):
+        return None
+    returned, total = counts
+    if total is None:
+        # Deep search reports the merged PubMed count without a total; the
+        # exact tier's ESearch count is the size of the query's result set.
+        total = getattr(execution, "pubmed_total_count", None)
+    from pubmed_search.infrastructure.ncbi.search import scope_filter_clauses
+
+    request = plan.request
+    clauses = scope_filter_clauses(
+        age_group=request.age_group,
+        sex=request.sex,
+        species=request.species,
+        language=request.language,
+        clinical_query=request.clinical_query,
+    )
+    # options="all" keeps only year filters, so the complete-set call carries
+    # the other filters inside its query: the same scope as this search.
+    query = f"({plan.query}) AND " + " AND ".join(clauses) if clauses else plan.query
+    handoff = full_set_handoff(
+        query=query,
+        total=total,
+        returned=int(returned or 0),
+        requested_limit=plan.request.limit,
+        systematic_requested=plan.request.systematic_search,
+        min_year=plan.effective_min_year,
+        max_year=plan.effective_max_year,
+    )
+    return handoff.to_dict() if handoff is not None else None
 
 
 async def run_unified_search(
@@ -360,6 +397,22 @@ async def run_unified_search(
             )
             return _attach_search_run_to_error(response, output_format=output_format, run=failed_run)
 
+        if request.purpose:
+            from .unified_purpose import run_purpose_search
+
+            response = await run_purpose_search(request, searcher=searcher, output_format=output_format)
+            await notify_session_resources_updated(ctx)
+            return response
+
+        if request.all_records:
+            from .unified_full_set import run_full_set
+
+            response = await run_full_set(
+                request, searcher=searcher, pipeline_runtime=pipeline_runtime, output_format=output_format
+            )
+            await notify_session_resources_updated(ctx)
+            return response
+
         journal = await SearchRunJournal.start(
             query=request.query,
             request={
@@ -463,6 +516,8 @@ async def run_unified_search(
         provisional_handoff = compact_search_run_handoff(provisional_run)
 
         await _progress(9, 10, "Formatting output...")
+        full_set = _full_set_for(plan, execution)
+        response_budget_chars = load_settings().response_budget_chars or None
         if is_structured_output_format(request.output_format):
             primary_format = cast("Literal['json', 'toon']", request.output_format)
             artifact = await persist_unified_search_artifact(
@@ -508,6 +563,8 @@ async def run_unified_search(
                 mesh_correction=execution.mesh_correction,
                 hybrid=getattr(execution, "hybrid", None),
                 record_detail=request.record_detail,
+                full_set=full_set,
+                response_budget_chars=response_budget_chars,
                 retry_arguments={
                     "query": query,
                     "limit": limit,
@@ -547,6 +604,9 @@ async def run_unified_search(
             broadening=execution.broadening,
             mesh_correction=execution.mesh_correction,
             hybrid=getattr(execution, "hybrid", None),
+            full_set=full_set,
+            response_budget_chars=response_budget_chars,
+            record_detail=request.record_detail,
         )
         # Markdown rendering can add a typed adjunct-format failure. Refresh
         # the provisional terminal state before embedding it in the artifact.

@@ -12,6 +12,7 @@ path,owner,status,source
 .claude/skills/pipeline-persistence/references/pipeline-tutorial.md,claude-skills,generated,docs/guides/PIPELINE_MODE_TUTORIAL.en.md
 .claude/skills/pipeline-persistence/references/pipeline-tutorial.zh-TW.md,claude-skills,generated,docs/guides/PIPELINE_MODE_TUTORIAL.md
 .claude/skills/project-init/SKILL.md,claude-skills,shipped-client-assets,.claude/skills/project-init/SKILL.md
+.claude/skills/pubmed-evidence-ledger/SKILL.md,claude-skills,shipped-client-assets,.claude/skills/pubmed-evidence-ledger/SKILL.md
 .claude/skills/pubmed-export-citations/SKILL.md,claude-skills,shipped-client-assets,.claude/skills/pubmed-export-citations/SKILL.md
 .claude/skills/pubmed-fulltext-access/SKILL.md,claude-skills,shipped-client-assets,.claude/skills/pubmed-fulltext-access/SKILL.md
 .claude/skills/pubmed-gene-drug-research/SKILL.md,claude-skills,shipped-client-assets,.claude/skills/pubmed-gene-drug-research/SKILL.md
@@ -134,6 +135,7 @@ docs/archive/research/roadmap-through-v090.md,historical-records,historical,docs
 docs/arxiv-paper/README.md,legacy-navigation-pointers,compatibility-pointer,docs/publication/README.md
 docs/design/AGENT_HARNESS_EVAL.md,design-records,status-in-document,docs/design/AGENT_HARNESS_EVAL.md
 docs/design/AGENT_INPUT_CONTRACT.md,design-records,status-in-document,docs/design/AGENT_INPUT_CONTRACT.md
+docs/design/EVIDENCE_LEDGER_AND_HUB.md,design-records,status-in-document,docs/design/EVIDENCE_LEDGER_AND_HUB.md
 docs/design/FULLTEXT_PREFETCH.md,design-records,status-in-document,docs/design/FULLTEXT_PREFETCH.md
 docs/design/FULLTEXT_REGISTRY_REFACTOR.md,design-records,status-in-document,docs/design/FULLTEXT_REGISTRY_REFACTOR.md
 docs/design/PYTHON_SDK_AND_HTTP_CLI_DESIGN.md,design-records,status-in-document,docs/design/PYTHON_SDK_AND_HTTP_CLI_DESIGN.md
@@ -178,6 +180,7 @@ docs/reports/README.md,measurements-and-audits,dated-evidence,docs/reports/READM
 docs/reports/chronicle_evidence_review_2026-11-20.md,measurements-and-audits,dated-evidence,docs/reports/chronicle_evidence_review_2026-11-20.md
 docs/reports/chronicle_historical_method_2026-11-20.md,measurements-and-audits,dated-evidence,docs/reports/chronicle_historical_method_2026-11-20.md
 docs/reports/claude_code_harness_pilot_2026-11-25.md,measurements-and-audits,dated-evidence,docs/reports/claude_code_harness_pilot_2026-11-25.md
+docs/reports/claude_code_harness_r1_2026-12-01.md,measurements-and-audits,dated-evidence,docs/reports/claude_code_harness_r1_2026-12-01.md
 docs/reports/core_review_2026-09-15.md,measurements-and-audits,dated-evidence,docs/reports/core_review_2026-09-15.md
 docs/reports/hybrid_search_pilot_2026-11-26.md,measurements-and-audits,dated-evidence,docs/reports/hybrid_search_pilot_2026-11-26.md
 docs/reports/maintenance_audit_2026-09-15.md,measurements-and-audits,dated-evidence,docs/reports/maintenance_audit_2026-09-15.md
@@ -248,6 +251,7 @@ memory-bank/systemPatterns.md,maintenance-memory,current-and-history,memory-bank
 plugins/pubmed-search/skills/pipeline-persistence/SKILL.md,agent-plugin-package,generated,.claude/skills/pipeline-persistence/SKILL.md
 plugins/pubmed-search/skills/pipeline-persistence/references/pipeline-tutorial.md,agent-plugin-package,generated,docs/guides/PIPELINE_MODE_TUTORIAL.en.md
 plugins/pubmed-search/skills/pipeline-persistence/references/pipeline-tutorial.zh-TW.md,agent-plugin-package,generated,docs/guides/PIPELINE_MODE_TUTORIAL.md
+plugins/pubmed-search/skills/pubmed-evidence-ledger/SKILL.md,agent-plugin-package,generated,.claude/skills/pubmed-evidence-ledger/SKILL.md
 plugins/pubmed-search/skills/pubmed-export-citations/SKILL.md,agent-plugin-package,generated,.claude/skills/pubmed-export-citations/SKILL.md
 plugins/pubmed-search/skills/pubmed-fulltext-access/SKILL.md,agent-plugin-package,generated,.claude/skills/pubmed-fulltext-access/SKILL.md
 plugins/pubmed-search/skills/pubmed-gene-drug-research/SKILL.md,agent-plugin-package,generated,.claude/skills/pubmed-gene-drug-research/SKILL.md

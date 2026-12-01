@@ -1,0 +1,46 @@
+---
+name: pubmed-evidence-ledger
+description: "Shared evidence ledger for one research question, worked by one or several agents. Use when screening a candidate set with a team of agents, building an evidence table that must cover every study, or looking for counter-evidence, conflicting results, consensus, evidence gaps or what changed. Triggers: 篩選, 分工, 多個 agent, team screening, evidence table, counter-evidence, 反證, 衝突, consensus, 共識, gap map, 證據缺口"
+---
+
+# Evidence ledger
+
+`evidence_ledger(request={"action": ...})` keeps one research question's evidence on the server: claims, candidate records, include/exclude decisions, findings (a direction per study and claim with a verbatim quote) and every search that found records. Agents judge; the server keeps the books, hands out work so agents working at the same time never duplicate it, checks quotes, and refuses to close while anything is open.
+
+## Lead agent
+
+1. Create the ledger with the question and the claims to judge:
+   `{"action":"create","ledger":"iqcode-dementia","question":"...","claims":["IQCODE detects dementia in secondary care"]}`.
+   Use `"reviews_per_record": 2` for independent dual screening.
+2. Seed it from one source per call:
+   - `"pmids": [...]` (a list you already have, up to 10,000);
+   - `"pipeline": "<name>"` (`unified_search(..., sources="pubmed", options="all")` saves the complete PubMed set as a pipeline);
+   - `"purpose": "counter" | "conflict" | "consensus" | "evolution"` with `"query"`; `"related"` with `"seed_pmids"`; `"gap"` with `"query"`, `"rows"` and `"columns"` (`{label: PubMed clause}`).
+   Every purpose search is logged with its count; "searched, none found" is a result to report.
+3. Tell the team the ledger name and to use their own `agent` label.
+
+## Every agent (screeners, extractors)
+
+Loop until `next_batch` returns no items:
+
+```text
+evidence_ledger(request={"action":"next_batch","ledger":"iqcode-dementia","agent":"screener-2","kind":"screen"})
+evidence_ledger(request={"action":"record","ledger":"iqcode-dementia","agent":"screener-2",
+  "dispositions":[{"pmid":"12345678","decision":"include","reason":"IQCODE vs clinical diagnosis, memory clinic"}]})
+```
+
+- A batch is leased to you (15 minutes by default). Submit what you were given; asking again returns your held items first.
+- Extraction items (`"kind":"extract"`) list the claims still needing a finding. Record one finding per claim:
+  `{"pmid":"<report quoted>","claim_id":"c1","direction":"supports|refutes|no_difference|mixed|not_addressed","effect":"...","quote":"<verbatim from the abstract>"}`.
+  The server rejects a quote that is not verbatim in the title or abstract; copy it exactly, or set `"quote_field":"full_text"` (kept as unverified).
+- Add a `submission_id` when you may retry; a retry is then a replay, never a double count.
+
+## Finish
+
+- Conflicts (agents disagree): `next_batch` with `"kind":"adjudicate"`, then `{"action":"adjudicate","resolutions":[{"conflict":"screen:<pmid>","resolution":"include"}]}`.
+- Several reports of one trial: `{"action":"link","study":"<primary pmid>","reports":["<pmid>", ...]}`.
+- `summary`: directions per claim, by study design, with quotes, conflicts and the search log.
+- `check`: re-matches every quote against fresh PubMed records and reads retraction status fresh. Run it before delivering.
+- `close`: refused while records, findings or conflicts are open; `"force": true` with a `note` records the ledger as incomplete.
+
+Report directions as the agents' judgments with their quotes, and say which searches found nothing. A ledger does not decide what the evidence means.

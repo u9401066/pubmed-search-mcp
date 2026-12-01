@@ -40,6 +40,7 @@ services:
       # Local MeSH vocabulary under PUBMED_DATA_DIR/mesh (public NLM files).
       PUBMED_MESH_RESOLVER: ${PUBMED_MESH_RESOLVER:-hybrid}
       PUBMED_MESH_AUTO_UPDATE: ${PUBMED_MESH_AUTO_UPDATE:-true}
+      PUBMED_RECORD_CACHE: ${PUBMED_RECORD_CACHE:-on}
       # Scheduling needs a separately elected leader before horizontal service
       # deployment; authenticated request workers keep it disabled.
       PUBMED_SCHEDULER_ENABLED: "false"
