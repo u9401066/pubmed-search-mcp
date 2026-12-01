@@ -244,6 +244,32 @@ def _apply_retrieval_capabilities(
     return selected
 
 
+def _restrict_auto_sources_to_query_dialect(
+    *,
+    request: UnifiedSearchRequest,
+    dispatch_sources: list[str],
+    registry: Any,
+) -> list[str]:
+    """Search only PubMed when automatic selection meets PubMed field syntax.
+
+    Field tags such as ``[tiab]`` or ``[MeSH Terms]`` exist only in PubMed, so
+    a caller who wrote them asked for PubMed.  An explicit source expression
+    that mixes providers still fails closed in :func:`_validate_query_dialect`.
+    """
+    if request.sources is not None or not pubmed_field_tags(request.query) or not registry.is_enabled("pubmed"):
+        return dispatch_sources
+    restricted = [
+        source
+        for source in dispatch_sources
+        if source == "pubmed" or (definition := registry.get(source)) is None or not definition.supports_primary_search
+    ]
+    if "pubmed" not in restricted:
+        restricted.insert(0, "pubmed")
+    if restricted != dispatch_sources:
+        logger.info("PubMed field tags: automatic source selection restricted to PubMed")
+    return restricted
+
+
 def _validate_query_dialect(
     *,
     request: UnifiedSearchRequest,
@@ -356,6 +382,11 @@ async def build_unified_search_plan(
                 dispatch_sources.append(key)
 
     dispatch_sources = _apply_retrieval_capabilities(
+        request=request,
+        dispatch_sources=dispatch_sources,
+        registry=registry,
+    )
+    dispatch_sources = _restrict_auto_sources_to_query_dialect(
         request=request,
         dispatch_sources=dispatch_sources,
         registry=registry,

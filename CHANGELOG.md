@@ -36,6 +36,9 @@ from 26.6 s to under 2 s. Details:
   or re-serialize it through a recursive copy; session files are compact JSON.
   The 40th search in a session now costs the same CPU as the first.
 - Keyless Semantic Scholar requests retry a 429 once instead of three times.
+- A `unified_search` query with PubMed field tags (`[tiab]`, `[Title]`, `[MeSH Terms]`) and no
+  `sources` now searches PubMed instead of failing; an explicit mixed source
+  expression is still rejected before any request.
 - Unpaywall search enrichment runs five lookups at a time at 20 requests/s.
 
 ### Added
