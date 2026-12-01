@@ -29,6 +29,28 @@ from pubmed_search.infrastructure.sources.base_client import BaseAPIClient, rais
 
 logger = logging.getLogger(__name__)
 
+# Autocomplete reports how a hit matched: "Matched on name <m>..</m>",
+# "Matched on synonyms <m>..</m>" or a fuzzy "Multiple matches".
+_NAME_MATCH_SCORE = 1.0
+_SYNONYM_MATCH_SCORE = 0.9
+_FUZZY_MATCH_SCORE = 0.5
+_MIN_RESOLVE_SCORE = _SYNONYM_MATCH_SCORE
+
+
+def _autocomplete_match_score(match: object) -> float:
+    text = match if isinstance(match, str) else ""
+    if text.startswith("Matched on name"):
+        return _NAME_MATCH_SCORE
+    if text.startswith("Matched on synonym"):
+        return _SYNONYM_MATCH_SCORE
+    return _FUZZY_MATCH_SCORE
+
+
+def _entity_display_name(entity_id: str) -> str:
+    """``@DISEASE_Postoperative_Nausea_and_Vomiting`` -> ``Postoperative Nausea and Vomiting``."""
+    _prefix, separator, name = entity_id.partition("_")
+    return name.replace("_", " ") if separator else entity_id
+
 
 class PubTator3Error(Exception):
     """Base exception for PubTator3 API errors."""
@@ -153,6 +175,19 @@ class PubTatorClient(BaseAPIClient):
             raise_provider_schema_error(self._service_name)
         return data
 
+    async def _request_items(self, endpoint: str, params: dict | None = None) -> list[dict[str, Any]] | None:
+        """Request an endpoint whose JSON body is a top-level array of objects.
+
+        ``entity/autocomplete/`` and ``relations`` return arrays, unlike the
+        ``{"results": [...]}`` envelope of ``search/``.
+        """
+        data = await self._make_request("/" + endpoint.lstrip("/"), params=params, expect_json=True)
+        if data is None:
+            return None
+        if not isinstance(data, list) or any(not isinstance(item, dict) for item in data):
+            raise_provider_schema_error(self._service_name)
+        return data
+
     # ==================== Entity APIs ====================
 
     async def find_entity(
@@ -183,21 +218,19 @@ class PubTatorClient(BaseAPIClient):
         if concept:
             params["concept"] = concept
 
-        data = await self._request("entity/autocomplete/", params)
-        if data is None:
+        items = await self._request_items("entity/autocomplete/", params)
+        if items is None:
             return []
-        if not isinstance(data.get("results"), list) or any(not isinstance(item, dict) for item in data["results"]):
-            raise_provider_schema_error(self._service_name)
 
         results = []
-        for item in data.get("results", [])[:limit]:
+        for item in items[:limit]:
             results.append(
                 EntityMatch(
-                    entity_id=item.get("_id", item.get("id", "")),
-                    name=item.get("name", item.get("text", "")),
-                    type=item.get("type", item.get("category", "unknown")),
-                    identifier=item.get("identifier", item.get("id")),
-                    score=item.get("score", 1.0),
+                    entity_id=str(item.get("_id") or ""),
+                    name=str(item.get("name") or ""),
+                    type=str(item.get("biotype") or "unknown"),
+                    identifier=str(item["db_id"]) if item.get("db_id") not in (None, "") else None,
+                    score=_autocomplete_match_score(item.get("match")),
                 )
             )
 
@@ -260,7 +293,10 @@ class PubTatorClient(BaseAPIClient):
             Resolved entity or None
         """
         matches = await self.find_entity(text, concept=preferred_type, limit=1)
-        if not matches:
+        # A fuzzy "Multiple matches" hit (e.g. "intensive care" ->
+        # "postintensive care syndrome") would inject a wrong MeSH concept
+        # into query expansion and ranking; resolve name/synonym hits only.
+        if not matches or matches[0].score < _MIN_RESOLVE_SCORE:
             return None
 
         match = matches[0]
@@ -308,23 +344,25 @@ class PubTatorClient(BaseAPIClient):
         if target_type:
             params["e2"] = target_type
 
-        data = await self._request("relations/", params)
-        if data is None:
+        items = await self._request_items("relations", params)
+        if items is None:
             return []
-        if not isinstance(data.get("results"), list) or any(not isinstance(item, dict) for item in data["results"]):
-            raise_provider_schema_error(self._service_name)
 
         results = []
-        for item in data.get("results", [])[:limit]:
+        for item in items[:limit]:
+            source = str(item.get("source") or entity_id)
+            target = str(item.get("target") or "")
+            publications = item.get("publications", 0)
             results.append(
                 RelationMatch(
-                    source_entity=item.get("e1", {}).get("id", entity_id),
-                    source_name=item.get("e1", {}).get("name", ""),
-                    relation_type=item.get("type", item.get("relation", "")),
-                    target_entity=item.get("e2", {}).get("id", ""),
-                    target_name=item.get("e2", {}).get("name", ""),
-                    evidence_count=item.get("count", 0),
-                    pmids=item.get("pmids", [])[:10],
+                    source_entity=source,
+                    source_name=_entity_display_name(source),
+                    relation_type=str(item.get("type") or ""),
+                    target_entity=target,
+                    target_name=_entity_display_name(target),
+                    evidence_count=publications if isinstance(publications, int) else 0,
+                    # The relations endpoint reports counts, not PMIDs.
+                    pmids=[],
                 )
             )
 
