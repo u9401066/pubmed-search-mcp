@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
+from pubmed_search.application.pipeline.full_set import exhaustive_pipeline_hint
 from pubmed_search.application.search.channel_fusion import HYBRID_CHANNELS
 from pubmed_search.application.search.query_analyzer import AnalyzedQuery, QueryAnalyzer
 from pubmed_search.application.search.query_dialect import neutralize_pubmed_query
@@ -229,7 +230,8 @@ def _apply_retrieval_capabilities(
             and retrieval_mode in definition.capabilities.search_modes
         ]
         raise _SourceSelectionError(
-            f"Retrieval mode '{retrieval_mode}' is not supported by: {', '.join(unsupported)}",
+            f"Retrieval mode '{retrieval_mode}' is not supported by: {', '.join(unsupported)}"
+            + _pubmed_complete_set_hint(request, retrieval_mode, unsupported),
             unavailable_sources=tuple(unsupported),
             available_sources=tuple(available),
         )
@@ -258,6 +260,13 @@ def _apply_retrieval_capabilities(
     return selected
 
 
+def _pubmed_complete_set_hint(request: UnifiedSearchRequest, retrieval_mode: str, refused: list[str]) -> str:
+    """Point a refused PubMed systematic search at the exhaustive pipeline that does it."""
+    if retrieval_mode != "systematic" or "pubmed" not in refused:
+        return ""
+    return " " + exhaustive_pipeline_hint(request.query, min_year=request.min_year, max_year=request.max_year)
+
+
 def _restrict_auto_sources_to_query_dialect(
     *,
     request: UnifiedSearchRequest,
@@ -279,7 +288,8 @@ def _restrict_auto_sources_to_query_dialect(
         # mode into a keyword search; the two requests contradict each other.
         raise _SourceSelectionError(
             f"PubMed field tags need PubMed, which does not support retrieval mode '{retrieval_mode}'. "
-            "Remove the field tags or drop the native_semantic/systematic option.",
+            "Remove the field tags or drop the native_semantic/systematic option."
+            + _pubmed_complete_set_hint(request, retrieval_mode, ["pubmed"]),
             unavailable_sources=("pubmed",),
             available_sources=tuple(
                 source

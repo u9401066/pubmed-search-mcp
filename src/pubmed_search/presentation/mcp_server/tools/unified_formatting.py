@@ -204,8 +204,13 @@ def _build_next_actions(
     *,
     source_errors: Sequence[Mapping[str, Any]] | None = None,
     retry_arguments: Mapping[str, Any] | None = None,
+    full_set: Mapping[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """Infer pragmatic next-tool suggestions from current result shape.
+
+    ``full_set`` (see ``application.pipeline.full_set``) means PubMed holds
+    more matches than were returned and the caller asked for many: persisting
+    the complete set comes first, instead of a larger ranked sample.
 
     A transient (retryable) source failure that left the result under-filled
     is not evidence of a narrow query: the first suggestion is then the same
@@ -243,12 +248,25 @@ def _build_next_actions(
             retry_command,
         )
 
+    full_set_calls = (full_set or {}).get("full_set", {}).get("calls") if full_set else None
+    if full_set_calls:
+        add_action(
+            "save_pipeline",
+            (
+                f"PubMed matched {full_set['total']} records and only {full_set['returned']} are here. To screen "
+                'every record, save this pipeline, run it, then page with get_pipeline_history(view="records").'
+            ),
+            str(full_set_calls[0]),
+        )
+
     if source_rows:
         high_yield = next(
             (
                 row
                 for row in source_rows
-                if row["total_available"] is not None and row["total_available"] > row["returned"]
+                if row["total_available"] is not None
+                and row["total_available"] > row["returned"]
+                and not (full_set_calls and row["source"] == "pubmed")
             ),
             None,
         )
@@ -444,6 +462,18 @@ def _build_unified_section_provenance(
             upstream_sources=upstream_sources,
         )
     return provenance
+
+
+def _format_full_set_notice(full_set: Mapping[str, Any]) -> str:
+    """Leading Markdown block: the shown records are not the complete PubMed set."""
+    calls = list(full_set.get("full_set", {}).get("calls") or [])
+    lines = [
+        f"> **Not the complete set.** PubMed matched {full_set['total']} records; {full_set['returned']} are shown. "
+        "To screen every record, persist the complete set once and page through it:",
+    ]
+    lines += [f"> {index}. `{call}`" for index, call in enumerate(calls, start=1)]
+    lines.append("> Repeat step 3 with `offset=next_offset` until `next_offset` is null.")
+    return "\n".join(lines) + "\n"
 
 
 def _format_counts_first_section(
@@ -669,6 +699,7 @@ async def _format_unified_results(
     broadening: Mapping[str, Any] | None = None,
     mesh_correction: Mapping[str, Any] | None = None,
     hybrid: Mapping[str, Any] | None = None,
+    full_set: Mapping[str, Any] | None = None,
 ) -> str:
     """Format unified search results for MCP response.
 
@@ -678,6 +709,9 @@ async def _format_unified_results(
             - total_available: how many total matches the API reports (None if unknown)
     """
     output_parts: list[str] = []
+    if full_set:
+        # First, so it survives hosts that save long results to a file.
+        output_parts.append(_format_full_set_notice(full_set))
     if exclude_seen_message is not None:
         output_parts.append(exclude_seen_message + "\n")
     mutable_source_errors = source_errors if source_errors is not None else []
@@ -688,7 +722,7 @@ async def _format_unified_results(
         source_errors=mutable_source_errors,
     )
     source_rows = _serialize_source_counts(source_api_counts, stats)
-    next_actions = _build_next_actions(articles, analysis, source_rows)
+    next_actions = _build_next_actions(articles, analysis, source_rows, full_set=full_set)
 
     prefetch = (enrichment_metadata or {}).get("fulltext_prefetch")
     if isinstance(prefetch, dict):
@@ -1512,6 +1546,7 @@ def _format_as_json(
     hybrid: Mapping[str, Any] | None = None,
     record_detail: RecordDetail = "full",
     retry_arguments: Mapping[str, Any] | None = None,
+    full_set: Mapping[str, Any] | None = None,
 ) -> str:
     """Format results as JSON or TOON for programmatic access.
 
@@ -1547,6 +1582,7 @@ def _format_as_json(
     ):
         cap_context: dict[str, Any] = {
             "tool": "unified_search",
+            **({"completeness": dict(full_set)} if full_set else {}),
             "source_counts": source_rows,
             "search_status": search_status,
             "result_filter_counts": dict(result_filter_counts or {}),
@@ -1590,10 +1626,12 @@ def _format_as_json(
         structured_output_format,
         source_errors=source_errors,
         retry_arguments=retry_arguments,
+        full_set=full_set,
     )
     next_tools, next_commands = finalize_next_tools(next_actions)
     result = {
         "tool": "unified_search",
+        **({"completeness": dict(full_set)} if full_set else {}),
         "statistics": stats.to_dict(),
         "articles": [
             _article_payload(

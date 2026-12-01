@@ -13,6 +13,7 @@ import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from pubmed_search.application.pipeline.full_set import full_set_handoff
 from pubmed_search.application.search.query_analyzer import QueryAnalyzer
 from pubmed_search.application.session.artifact_envelope import build_unified_search_artifact_envelope
 from pubmed_search.application.unified.execution import execute_unified_search
@@ -185,6 +186,28 @@ async def persist_unified_search_artifact(
         summary=envelope.summary,
         metadata=envelope.metadata,
     )
+
+
+def _full_set_for(plan: Any, execution: Any) -> dict[str, Any] | None:
+    """The exhaustive-retrieval handoff when PubMed holds more records than were returned."""
+    counts = (getattr(execution, "source_api_counts", None) or {}).get("pubmed")
+    if not counts or getattr(plan.request, "hybrid", False):
+        return None
+    returned, total = counts
+    if total is None:
+        # Deep search reports the merged PubMed count without a total; the
+        # exact tier's ESearch count is the size of the query's result set.
+        total = getattr(execution, "pubmed_total_count", None)
+    handoff = full_set_handoff(
+        query=plan.query,
+        total=total,
+        returned=int(returned or 0),
+        requested_limit=plan.request.limit,
+        systematic_requested=plan.request.systematic_search,
+        min_year=plan.effective_min_year,
+        max_year=plan.effective_max_year,
+    )
+    return handoff.to_dict() if handoff is not None else None
 
 
 async def run_unified_search(
@@ -463,6 +486,7 @@ async def run_unified_search(
         provisional_handoff = compact_search_run_handoff(provisional_run)
 
         await _progress(9, 10, "Formatting output...")
+        full_set = _full_set_for(plan, execution)
         if is_structured_output_format(request.output_format):
             primary_format = cast("Literal['json', 'toon']", request.output_format)
             artifact = await persist_unified_search_artifact(
@@ -508,6 +532,7 @@ async def run_unified_search(
                 mesh_correction=execution.mesh_correction,
                 hybrid=getattr(execution, "hybrid", None),
                 record_detail=request.record_detail,
+                full_set=full_set,
                 retry_arguments={
                     "query": query,
                     "limit": limit,
@@ -547,6 +572,7 @@ async def run_unified_search(
             broadening=execution.broadening,
             mesh_correction=execution.mesh_correction,
             hybrid=getattr(execution, "hybrid", None),
+            full_set=full_set,
         )
         # Markdown rendering can add a typed adjunct-format failure. Refresh
         # the provisional terminal state before embedding it in the artifact.
