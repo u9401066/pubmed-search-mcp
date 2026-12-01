@@ -176,6 +176,24 @@ def get_container(server: MCPServer[Any]) -> ApplicationContainer:
     return container
 
 
+def _start_mesh_maintenance() -> Any:
+    """Install/update the local MeSH vocabulary in the background when enabled.
+
+    Runs only with ``PUBMED_SCHEDULER_ENABLED`` and ``PUBMED_MESH_AUTO_UPDATE``
+    and a ``local`` or ``hybrid`` resolver. Returns the maintenance to stop.
+    """
+    settings = load_settings()
+    if not settings.scheduler_enabled:
+        return None
+    from pubmed_search.infrastructure.mesh.runtime import get_mesh_runtime
+
+    runtime = get_mesh_runtime(settings)
+    if not runtime.start_maintenance():
+        return None
+    logger.info("Local MeSH maintenance started (resolver=%s)", runtime.mode)
+    return runtime.maintenance
+
+
 def _make_lifespan(
     container: ApplicationContainer,
     pipeline_runtime: PipelineToolRuntime,
@@ -189,12 +207,15 @@ def _make_lifespan(
         scheduler = pipeline_runtime.scheduler
         if scheduler is not None:
             scheduler.start()
+        mesh_maintenance = _start_mesh_maintenance()
         logger.info("Lifecycle: startup - resources ready")
         try:
             yield container
         finally:
             if scheduler is not None:
                 scheduler.shutdown()
+            if mesh_maintenance is not None:
+                await mesh_maintenance.stop()
             runtime_getter = getattr(server, "get_tool_session_runtime", None)
             if callable(runtime_getter):
                 from .tools.tool_session import ToolSessionRuntime

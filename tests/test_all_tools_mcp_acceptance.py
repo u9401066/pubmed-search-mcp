@@ -146,6 +146,9 @@ def _acceptance_env(root: Path) -> dict[str, str]:
             "PUBMED_NOTES_DIR": str(root / "notes"),
             "PUBMED_SCHEDULER_ENABLED": "true",
             "PUBMED_SCHEDULER_TIMEZONE": "UTC",
+            # The offline server must not start the background NLM MeSH download.
+            "PUBMED_MESH_AUTO_UPDATE": "false",
+            "PUBMED_MESH_DIR": str(root / "mesh"),
             "PUBMED_AUTH_REQUIRED": "false",
             "PUBMED_AUTH_TOKENS": "",
             "PUBMED_SERVER_MODE": "local",
