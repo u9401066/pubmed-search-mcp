@@ -278,6 +278,39 @@ def test_failed_run_mutation_rolls_back_in_memory_state(tmp_path: Path):
     assert manager.list_search_runs(limit=10) == []
 
 
+def test_failed_terminal_update_restores_the_run_and_session_rows(tmp_path: Path):
+    """A failed save must undo in-place run edits, appended rows and event-log trimming."""
+    manager = SessionManager(data_dir=str(tmp_path))
+    run = manager.start_search_run("in place", request={"query": "in place"})
+    run_id = str(run["run_id"])
+    manager.plan_search_run(run_id, plan={"logical_query": "in place"}, sources=["pubmed"])
+    manager.record_search_source_attempt(run_id, "pubmed", "running", logical_query="in place")
+    before_run = manager.get_search_run(run_id)
+    before_session = manager.get_current_session()
+    assert before_run is not None
+    assert before_session is not None
+
+    with (
+        patch("pubmed_search.application.session.manager.MAX_SESSION_EVENT_LOG", 1),
+        patch(
+            "pubmed_search.application.session.manager.atomic_write_json",
+            side_effect=OSError("disk unavailable"),
+        ),
+        pytest.raises(OSError, match="disk unavailable"),
+    ):
+        manager.complete_search_run(run_id, pmids=["11", "12"])
+
+    after_session = manager.get_current_session()
+    assert manager.get_search_run(run_id) == before_run
+    assert after_session is not None
+    assert after_session.to_dict() == before_session.to_dict()
+
+    reloaded = SessionManager(data_dir=str(tmp_path)).get_search_run(run_id)
+    assert reloaded is not None
+    assert reloaded["status"] == "interrupted"  # restart recovery, not the failed completion
+    assert reloaded["result"].get("pmids") != ["11", "12"]
+
+
 def test_search_runs_remain_tenant_isolated_across_restart(tmp_path: Path):
     registry = SessionManagerRegistry(str(tmp_path))
     tenant_a = TenantIdentity.for_principal("team-a", source="auth")

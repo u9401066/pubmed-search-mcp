@@ -16,7 +16,7 @@ import logging
 import re
 import threading
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -442,8 +442,60 @@ class ResearchSession:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize the current session schema without article cache payloads."""
-        return asdict(self)
+        """Return a read-only field view for JSON serialization.
+
+        The values are the live containers, not copies: the session is only
+        serialized under the manager lock and every field is already
+        JSON-safe, so a recursive ``asdict`` copy would only add per-search
+        cost proportional to the whole session history.
+        """
+        return {name: getattr(self, name) for name in _RESEARCH_SESSION_FIELD_ORDER}
+
+
+_RESEARCH_SESSION_FIELD_ORDER = tuple(item.name for item in fields(ResearchSession))
+if frozenset(_RESEARCH_SESSION_FIELD_ORDER) != _RESEARCH_SESSION_FIELDS:  # pragma: no cover - import-time invariant
+    raise RuntimeError("ResearchSession fields and its persisted schema differ")
+
+
+@dataclass(slots=True)
+class _SessionRollback:
+    """Restore a session after a failed durable save without a full deep copy.
+
+    Session mutations append to the top-level lists, trim the event log from
+    the front, update scalar fields, and change at most one existing search
+    run in place.  Shallow container copies plus a deep copy of that one run
+    therefore restore the exact pre-mutation state at a cost proportional to
+    the number of rows, not the bytes of the whole history.
+    """
+
+    session: ResearchSession
+    containers: dict[str, Any]
+    run: dict[str, Any] | None = None
+    run_copy: dict[str, Any] | None = None
+
+    @classmethod
+    def capture(cls, session: ResearchSession) -> _SessionRollback:
+        containers: dict[str, Any] = {}
+        for name in _RESEARCH_SESSION_FIELD_ORDER:
+            value = getattr(session, name)
+            containers[name] = value.copy() if isinstance(value, (list, dict)) else value
+        return cls(session=session, containers=containers)
+
+    def protect(self, run: dict[str, Any]) -> dict[str, Any]:
+        """Deep-copy the one existing run this mutation will change in place."""
+        self.run = run
+        self.run_copy = copy.deepcopy(run)
+        return run
+
+    def restore(self) -> None:
+        for name, value in self.containers.items():
+            setattr(self.session, name, value)
+        if self.run is not None and self.run_copy is not None:
+            runs = self.session.search_runs
+            for index, candidate in enumerate(runs):
+                if candidate is self.run:
+                    runs[index] = self.run_copy
+                    break
 
 
 class ArticleCache:
@@ -675,7 +727,7 @@ class SessionManager:
             # Do not rewrite the sessions index inside the load loop: doing so
             # could temporarily publish a partial index before all sessions are
             # loaded.  The caller repairs the index after the loop.
-            atomic_write_json(session_file, session.to_dict())
+            atomic_write_json(session_file, session.to_dict(), indent=None)
         return changed
 
     def _save_session(self, session: ResearchSession) -> None:
@@ -684,7 +736,7 @@ class SessionManager:
 
         session_file = self._get_session_file(session.session_id)
         try:
-            atomic_write_json(session_file, session.to_dict())
+            atomic_write_json(session_file, session.to_dict(), indent=None)
         except Exception as exc:
             logger.warning("Failed to save session (%s)", type(exc).__name__)
             raise
@@ -1078,7 +1130,7 @@ class SessionManager:
             "retryable": bool(retryable),
         }
 
-    def _persist_run_change(self, session: ResearchSession, before: ResearchSession) -> None:
+    def _persist_run_change(self, session: ResearchSession, rollback: _SessionRollback) -> None:
         session.touch()
         try:
             self._save_session(session)
@@ -1086,7 +1138,7 @@ class SessionManager:
             # A failed durability boundary must not make an in-memory caller
             # believe state was committed.  If the session file was replaced
             # just before an index failure, restart recovery still sees it.
-            self._sessions[session.session_id] = before
+            rollback.restore()
             raise
 
     @synchronized
@@ -1100,7 +1152,7 @@ class SessionManager:
     ) -> dict[str, Any]:
         """Create and durably publish a search-run envelope before planning."""
         session = self._get_or_create_session()
-        before = copy.deepcopy(session)
+        rollback = _SessionRollback.capture(session)
         resolved_run_id = run_id or uuid.uuid4().hex
         if not _SAFE_SESSION_ID_RE.fullmatch(resolved_run_id):
             msg = f"Unsafe search run id: {resolved_run_id}"
@@ -1125,7 +1177,7 @@ class SessionManager:
             message="Search run started",
             details={"run_id": resolved_run_id, "replay_of": replay_of},
         )
-        self._persist_run_change(session, before)
+        self._persist_run_change(session, rollback)
         return copy.deepcopy(run)
 
     @synchronized
@@ -1138,10 +1190,11 @@ class SessionManager:
     ) -> dict[str, Any]:
         """Persist the normalized execution plan before provider I/O begins."""
         session = self._get_or_create_session()
-        before = copy.deepcopy(session)
+        rollback = _SessionRollback.capture(session)
         run = self._find_search_run(session, run_id)
         if run is None:
             raise KeyError(f"Search run not found: {run_id}")
+        rollback.protect(run)
         if run.get("status") in SEARCH_RUN_TERMINAL_STATUSES:
             raise ValueError(f"Cannot plan terminal search run: {run_id}")
         normalized_plan = _sanitize_persisted_value(plan)
@@ -1158,7 +1211,7 @@ class SessionManager:
             message="Search run plan persisted",
             details={"run_id": run_id, "sources": normalized_plan.get("sources", [])},
         )
-        self._persist_run_change(session, before)
+        self._persist_run_change(session, rollback)
         return copy.deepcopy(run)
 
     @synchronized
@@ -1180,10 +1233,11 @@ class SessionManager:
         if normalized_status not in SOURCE_ATTEMPT_STATUSES:
             raise ValueError(f"Unsupported source attempt status: {status}")
         session = self._get_or_create_session()
-        before = copy.deepcopy(session)
+        rollback = _SessionRollback.capture(session)
         run = self._find_search_run(session, run_id)
         if run is None:
             raise KeyError(f"Search run not found: {run_id}")
+        rollback.protect(run)
         if run.get("status") in SEARCH_RUN_TERMINAL_STATUSES:
             raise ValueError(f"Cannot update terminal search run: {run_id}")
 
@@ -1242,17 +1296,18 @@ class SessionManager:
             message="Search source attempt updated",
             details={"run_id": run_id, "source": source, "status": normalized_status},
         )
-        self._persist_run_change(session, before)
+        self._persist_run_change(session, rollback)
         return copy.deepcopy(run)
 
     @synchronized
     def attach_search_run_artifact(self, run_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
         """Attach a verified artifact locator without reopening the run status."""
         session = self._get_or_create_session()
-        before = copy.deepcopy(session)
+        rollback = _SessionRollback.capture(session)
         run = self._find_search_run(session, run_id)
         if run is None:
             raise KeyError(f"Search run not found: {run_id}")
+        rollback.protect(run)
         run["artifact"] = _artifact_locator(manifest)
         run["updated_at"] = _utcnow_iso()
         self._append_session_event(
@@ -1261,7 +1316,7 @@ class SessionManager:
             message="Search artifact linked to search run",
             details={"run_id": run_id, "artifact_id": manifest.get("artifact_id")},
         )
-        self._persist_run_change(session, before)
+        self._persist_run_change(session, rollback)
         return copy.deepcopy(run)
 
     @synchronized
@@ -1283,10 +1338,11 @@ class SessionManager:
         if normalized_status not in {"completed", "partial", "failed", "cancelled"}:
             raise ValueError(f"Unsupported completion status: {status}")
         session = self._get_or_create_session()
-        before = copy.deepcopy(session)
+        rollback = _SessionRollback.capture(session)
         run = self._find_search_run(session, run_id)
         if run is None:
             raise KeyError(f"Search run not found: {run_id}")
+        rollback.protect(run)
         if run.get("status") in SEARCH_RUN_TERMINAL_STATUSES:
             raise ValueError(f"Search run is already terminal: {run_id}")
 
@@ -1362,7 +1418,7 @@ class SessionManager:
             message="Search run reached a terminal result state",
             details={"run_id": run_id, "status": normalized_status, "result_count": run["result"]["count"]},
         )
-        self._persist_run_change(session, before)
+        self._persist_run_change(session, rollback)
         return copy.deepcopy(run)
 
     @synchronized
@@ -1376,10 +1432,11 @@ class SessionManager:
     ) -> dict[str, Any]:
         """Commit a sanitized terminal failure while retaining replay inputs."""
         session = self._get_or_create_session()
-        before = copy.deepcopy(session)
+        rollback = _SessionRollback.capture(session)
         run = self._find_search_run(session, run_id)
         if run is None:
             raise KeyError(f"Search run not found: {run_id}")
+        rollback.protect(run)
         if run.get("status") in SEARCH_RUN_TERMINAL_STATUSES:
             raise ValueError(f"Search run is already terminal: {run_id}")
         failure = self._failure_payload(error, stage=stage, retryable=retryable)
@@ -1394,7 +1451,7 @@ class SessionManager:
             message="Search run failed",
             details={"run_id": run_id, "stage": failure["stage"], "retryable": bool(retryable)},
         )
-        self._persist_run_change(session, before)
+        self._persist_run_change(session, rollback)
         return copy.deepcopy(run)
 
     @synchronized
@@ -1484,7 +1541,7 @@ class SessionManager:
     @synchronized
     def add_search_record(self, query: str, pmids: list[str], filters: dict[str, Any] | None = None) -> None:
         session = self._get_or_create_session()
-        before = copy.deepcopy(session)
+        rollback = _SessionRollback.capture(session)
         recorded_pmids = list(pmids)
         recorded_filters = copy.deepcopy(filters) if filters else {}
         run_id = uuid.uuid4().hex
@@ -1526,7 +1583,7 @@ class SessionManager:
         try:
             self._save_session(session)
         except BaseException:
-            self._sessions[session.session_id] = before
+            rollback.restore()
             raise
 
     @synchronized
