@@ -4,7 +4,7 @@
 
 # PubMed Search MCP Tools Usage Guide
 
-Capability-first guide for using the 45-tool PubMed Search MCP surface without treating the tool list as a menu to memorize.
+Capability-first guide for using the 46-tool PubMed Search MCP surface without treating the tool list as a menu to memorize.
 
 **Language**: **English** | [繁體中文](#/tools-usage-guide-zh)
 
@@ -17,7 +17,7 @@ Capability-first guide for using the 45-tool PubMed Search MCP surface without t
 
 ## Input formats and validation
 
-All 45 tools use a shared input contract (metadata `contractVersion: 4`).
+All 46 tools use a shared input contract (metadata `contractVersion: 4`).
 The server first corrects unambiguous representations, then validates the entire
 request before executing the tool. Prefer native JSON; `tools/list.inputSchema`
 also advertises the supported alternatives.
@@ -137,6 +137,7 @@ Implementation phases and verification: [agent input contract](design/AGENT_INPU
 | Local knowledge-base notes | `save_literature_notes(pmids="last")` |
 | Resume a literature investigation | `research_workspace` with `read` loads prior decisions, source handoffs and outstanding actions. [Worked example](#/advanced-workflows#resume-a-research-workspace) |
 | Repeatable search workflow | `save_pipeline` -> `unified_search(pipeline="saved:<name>")` |
+| Screen or extract with a team of agents; find counter-evidence, conflicts, consensus or gaps | `evidence_ledger`: `create` -> `seed` (pmids, a saved pipeline, or a purpose) -> each agent loops `next_batch` / `record` -> `summary` -> `check` -> `close` |
 | Deliver an evidence table or a cited answer | `evidence_check(items=[{pmid, quote, number}], expected_pmids=[...])`, fix what it reports, then deliver |
 | Systematic review / meta-analysis | `save_pipeline` with `retrieval: exhaustive` -> `unified_search(pipeline="saved:<name>")` -> `get_pipeline_history(view="prisma_s")` -> `prepare_export(pipeline_run="<name>")` -> `pipeline_screening` |
 
@@ -463,6 +464,45 @@ value comes from full text. A PubMed lookup failure is returned as a retryable
 error, never as a verdict. Unlike `verify_reference_list`, it takes identifiers
 the agent already has and checks what the answer says about them, not whether
 a free-text citation resolves.
+
+#### Shared evidence ledger for one question
+
+`evidence_ledger` keeps a question's evidence on the server so several agents,
+or one agent across sessions, can work it without duplicating or losing work.
+A ledger holds claims, candidate records, include/exclude dispositions,
+findings (a direction per study and claim with a verbatim quote) and every
+search that seeded it.
+
+- **Seed** from PMIDs, a saved pipeline (the complete PubMed set that
+  `unified_search(options="all")` saves), or a purpose: `counter`
+  (negated-result wording, comments and letters, retraction and erratum
+  notices, trials stopped early), `conflict` (primary studies), `consensus`
+  (reviews, meta-analyses, guidelines, trials), `evolution`, `related` (similar,
+  citing and cited records of seed PMIDs) or `gap` (count-only grid). Each
+  search is logged with its count, so "searched, none found" is a result.
+- **Work** with `next_batch` and `record`. A batch is leased to the calling
+  `agent` for the ledger's lease time, so agents working at the same time never
+  receive the same record; an expired lease returns the item to the queue, and
+  a repeated call returns the items the agent already holds. With
+  `reviews_per_record: 2` each record needs two independent agents.
+  Submissions with a `submission_id` replay instead of double counting.
+- **Checks at write time.** A finding's quote must be verbatim in the record's
+  title or abstract; a quote declared as `full_text` is kept and shown as
+  unverified. Disagreeing dispositions or directions become conflicts for
+  `adjudicate`; `link` joins several reports of one trial into one study.
+- **Finish.** `summary` gives directions per claim by design with quotes,
+  conflicts and the search log; `check` re-matches every quote against fresh
+  PubMed records and reads retraction status fresh; `close` is refused while
+  records, findings or conflicts are open unless forced with a note, and the
+  ledger is then marked incomplete.
+
+The server never decides what the evidence means: directions are the agents'
+judgments, and the arm that found a record is only a lead.
+
+`unified_search(query, options="purpose:counter")` (also `conflict`,
+`consensus`, `evolution`) runs the same purpose searches in one call into the
+ledger `purpose-<name>-<hash>` and returns each search's count with the calls
+to add claims, screen and summarize.
 
 ### Full Text, Figures, And Image Evidence
 

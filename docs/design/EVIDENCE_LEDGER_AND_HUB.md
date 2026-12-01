@@ -1,7 +1,7 @@
 # Evidence ledger, purpose modules and the shared hub
 
-Status: design, 2026-12-01; phases 1 and 2 shipped, phases 3 to 5 follow the
-order in [Phasing](#phasing-and-acceptance). Evidence for the decisions below
+Status: 2026-12-01. All five phases are implemented; phases 3 to 5 await their
+R2 acceptance runs ([Phasing](#phasing-and-acceptance)). Evidence for the decisions below
 comes from the [R1 harness report](../reports/claude_code_harness_r1_2026-12-01.md).
 
 ## Why: five levels from first principles
@@ -46,7 +46,7 @@ sessions, checks, and the searches agents skip.
 |---|---|---|
 | Ranked | `unified_search(query)` | the best records, within the host's inline budget |
 | Complete | `unified_search(query, sources="pubmed", options="all")` | every PubMed record in pages, persisted as an exhaustive pipeline with a screening queue |
-| Purpose | `unified_search(query, options="purpose:<name>")` | a ledger seeded by the purpose's searches, with its search log and the first work batch |
+| Purpose | `unified_search(query, options="purpose:<name>")` | a ledger seeded by the purpose's searches, with its search log and the calls that work it |
 | Check | `evidence_check(items, expected_pmids)` | verdicts on an answer's PMIDs, quotes, numbers and coverage |
 
 ### Evidence ledger
@@ -146,8 +146,8 @@ structure the agent's judgment fills and checks what the agent writes.
 
 - `unified_search` options: `all` (shipped) and `purpose:<name>` for
   `counter`, `conflict`, `consensus`, `evolution`. A purpose search creates or
-  reuses the ledger `purpose-<name>-<hash of query>`, seeds it and returns the
-  search log with the first screen batch.
+  reuses the ledger `purpose-<name>-<hash of query and years>`, seeds it and
+  returns the search log with the calls to add claims, screen and summarize.
 - `evidence_ledger(request={"action": ...})`, in the style of
   `pipeline_screening` and `research_workspace`:
 
@@ -195,10 +195,11 @@ grading time; no model judges.
 2. **Service desk** (shipped): `evidence_check`. Accept: reproduces every R1
    grader verdict on the R1 answers — met for all 36 graded S8 answers once
    the grader folded inline markup.
-3. **Ledger and queue**. Accept: `R2-screen` runs end to end with a closure
+3. **Ledger and queue** (implemented: `evidence_ledger`). Accept: `R2-screen` runs end to end with a closure
    guarantee and no item decided twice by one agent.
-4. **Shared cache and coalescing**. Accept: `R2-repeat` shows fewer upstream
+4. **Shared cache and coalescing** (implemented: `PUBMED_RECORD_CACHE`). Accept: `R2-repeat` shows fewer upstream
    requests with identical answers and recorded `fetched_at`.
-5. **Purpose modules**: counter-evidence and conflict first, then consensus,
-   gap, related and evolution. Accept: each purpose's R2 task beats the native
+5. **Purpose modules** (implemented as ledger seeds and `unified_search`
+   options): counter-evidence and conflict first, then consensus, gap, related
+   and evolution. Accept: each purpose's R2 task beats the native
    arm for Sonnet without a cost increase.

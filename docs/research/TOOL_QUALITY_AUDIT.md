@@ -3,12 +3,12 @@
 This is the canonical English audit of the public MCP tool surface. The runtime
 registry in `tool_registry.py` is the source of truth; the companion test reads
 that registry and fails if this inventory drifts. At this revision the server
-publishes **45 tools in 16 categories**. Removed aliases are intentionally not
+publishes **46 tools in 16 categories**. Removed aliases are intentionally not
 part of the contract.
 
 | Audit fact | Canonical value |
 | --- | --- |
-| Public tools | 45 |
+| Public tools | 46 |
 | Registry categories | 16 |
 | MCP contract metadata | `contractVersion: 4` |
 | Maximum textual response | 500,000 Unicode characters across all text blocks |
@@ -109,7 +109,7 @@ fail-closed baseline:
 - The server does not advertise a misleading structured output schema while
   tools return Markdown, JSON/TOON encoded text, or multimodal content.
 
-The final runtime-derived schema audit found 45 unique tool owners with no
+The final runtime-derived schema audit found 46 unique tool owners with no
 registry missing/extra entries. All 74 object schemas are recursively closed;
 all 215 string, array, integer, and number nodes have explicit bounds; all 10
 tagged unions have an exact discriminator mapping, required tag, and constant
@@ -211,7 +211,7 @@ capacity, rather than maintaining another detached-task lifecycle.
 
 The registry has no environment-dependent hidden tools. The former profiling
 monkeypatch and `get_performance_metrics` tool were removed, so an old profiling
-environment variable cannot change the 45-tool contract. The unused standalone
+environment variable cannot change the 46-tool contract. The unused standalone
 FastAPI presentation tree and stdio background-HTTP launcher were also deleted;
 supported HTTP transport is built from the canonical MCP server, with explicit
 tenant-guarded companion cache/session routes.
@@ -304,6 +304,7 @@ above.
 | --- | --- | --- | --- |
 | `verify_reference_list` | Parse and verify a bounded reference list against PubMed evidence. | Reference verification service, PubMed search and confidence scoring; returns per-reference evidence, not invented citations. | none; strict bounded references; read-only, idempotent, open-world. |
 | `evidence_check` | Check an answer's cited PMIDs, verbatim quotes and reported numbers before delivery, and its coverage of an expected set. | Evidence check service with the domain quote-grounding rules shared by the agent harness graders; PubMed records and integrity status. | none; strict bounded items (200); read-only, idempotent, open-world; deterministic, no model judge. |
+| `evidence_ledger` | Shared evidence state for one question: claims, records, leased screening and extraction work for several agents, findings with verified quotes, conflicts, purpose searches and closure. | Evidence ledger service and SQLite store (one transaction per command), purpose recipes over PubMed, evidence_check for re-verification. | write; tenant-owned ledger, strict action union, conflicting submission IDs rejected, closure refused while work is open; idempotent, open-world. |
 
 ### 5. `fulltext` — full text and text mining
 

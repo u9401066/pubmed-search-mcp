@@ -175,7 +175,7 @@ def test_release_and_tool_metadata_stay_synchronized() -> None:
     assert stale_tool_counts == []
 
     skill_count = len(tuple((REPO_ROOT / ".claude/skills").glob("*/SKILL.md")))
-    assert skill_count == 27
+    assert skill_count == 28
     shipped_skills = len(tuple((REPO_ROOT / "plugins/pubmed-search/skills").glob("*/SKILL.md")))
     for path, usage, development in (
         ("README.md", "Usage Skills", "Development Skills"),
@@ -373,7 +373,7 @@ def test_public_copilot_docs_require_service_auth_and_one_canonical_registry() -
     assert "same strict registry" in integrations
     assert "temporary ngrok URL" not in integrations
     assert "禁止放到 ngrok" in copilot
-    assert "同一套 45-tool strict registry" in copilot
+    assert "同一套 46-tool strict registry" in copilot
     assert "`validate_pico_plan`" in copilot
     assert "`read_session(request={...})`" in copilot
     assert "12 個 Copilot-friendly 工具" not in copilot

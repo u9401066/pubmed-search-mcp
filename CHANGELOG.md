@@ -41,6 +41,23 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
   rules live in `domain.services.quote_grounding`, shared with the harness, so
   the product check and the evaluation cannot drift. It is part of the `core`
   profile.
+- **`evidence_ledger`: shared, checked evidence state for one question** (46th
+  tool). Claims, candidate records, include/exclude dispositions and findings
+  (a direction per study and claim with a verbatim quote) live in a tenant's
+  SQLite file, one transaction per command, so several agents and processes
+  can work one question. `next_batch` leases work to an agent so agents
+  working at the same time never get the same record; expired leases return to
+  the queue; submissions are idempotent; dual review, conflicts, adjudication
+  and report-to-study links are supported. Quotes are checked at write time,
+  `check` re-verifies them and reads retraction status fresh, and `close` is
+  refused while work is open unless forced with a note. Purpose searches seed a
+  ledger and are logged with their counts: `counter` (negated results,
+  comments, retraction notices, stopped trials), `conflict`, `consensus`,
+  `evolution`, `related` and `gap` (count grid); `unified_search` takes
+  `options="purpose:counter|conflict|consensus|evolution"` to run them in one
+  call. Design:
+  [evidence ledger and hub](docs/design/EVIDENCE_LEDGER_AND_HUB.md); a new
+  `pubmed-evidence-ledger` skill describes the team workflow.
 - **Shared record cache with request coalescing** (`PUBMED_RECORD_CACHE`,
   `PUBMED_RECORD_CACHE_TTL_HOURS`). PubMed records read by `fetch_details` are
   public, so one cache under `<data dir>/public/records.sqlite` serves every

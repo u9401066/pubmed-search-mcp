@@ -1,6 +1,6 @@
 # PubMed Search MCP 工具使用指南
 
-這是一份能力導向指南，目標是讓 agent 和使用者不用死背 45 個 MCP tool，也能穩定選到正確流程。
+這是一份能力導向指南，目標是讓 agent 和使用者不用死背 46 個 MCP tool，也能穩定選到正確流程。
 
 **語言**: [English](TOOLS_USAGE_GUIDE.md) | **繁體中文**
 
@@ -13,7 +13,7 @@
 
 ## 輸入格式與防呆
 
-全部 45 個工具共用輸入契約（metadata `contractVersion: 4`）。系統會先自動校正
+全部 46 個工具共用輸入契約（metadata `contractVersion: 4`）。系統會先自動校正
 可確定原意的格式，再完整驗證參數，通過後才執行工具。建議優先傳原生 JSON；
 `tools/list.inputSchema` 也會列出可接受的替代表示法。
 
@@ -120,6 +120,7 @@ Agent 應一起修正已列出的欄位，
 | 本機知識庫筆記 | `save_literature_notes(pmids="last")` |
 | 接續一項文獻調查 | 用 `research_workspace` 的 `read` 讀回決策、可用的來源查詢與待辦。[接手案例](ADVANCED_RESEARCH_WORKFLOWS.zh-TW.md#接續研究工作區) |
 | 可重複搜尋流程 | `save_pipeline` -> `unified_search(pipeline="saved:<name>")` |
+| 多個 agent 分工篩選或擷取；找反證、衝突、共識或證據缺口 | `evidence_ledger`：`create` -> `seed`（PMID、已存 pipeline 或目的搜尋）-> 每個 agent 反覆 `next_batch` / `record` -> `summary` -> `check` -> `close` |
 | 交付證據表或附引用的答案 | `evidence_check(items=[{pmid, quote, number}], expected_pmids=[...])`，修正回報的問題後再交付 |
 
 Zotero Keeper 應維持在外部整合邊界。PubMed Search MCP 負責產生 official RIS/MEDLINE/CSL JSON、local RIS/BibTeX/CSV/MEDLINE/JSON 匯出與本機 wiki notes；Zotero 匯入、duplicate 處理、library-specific policy 交給 Zotero Keeper 或其他 client。
@@ -349,6 +350,19 @@ evidence_check(
 ```
 
 全文引文不在檢查範圍內：請引用摘要，或註明數值來自全文。PubMed 查詢失敗會以可重試的錯誤回傳，不會當成檢查結論。它和 `verify_reference_list` 不同：輸入是 agent 已有的識別碼，檢查的是答案對它們的陳述，而不是自由文字引用能否對應到紀錄。
+
+#### 一個研究問題的共享證據帳本
+
+`evidence_ledger` 把一個問題的證據保存在伺服器上，讓多個 agent（或同一個 agent 跨 session）分工處理而不重複、不遺失。帳本包含主張、候選紀錄、納入/排除決定、發現（每篇研究對每個主張的方向與逐字引文），以及每一次加入紀錄的搜尋。
+
+- **加入紀錄**：來自 PMID、已存 pipeline（`unified_search(options="all")` 存下的 PubMed 完整集合），或一個目的：`counter`（否定結果用語、評論與讀者來信、撤稿與勘誤公告、提前終止的試驗）、`conflict`（原始研究）、`consensus`（系統性回顧、統合分析、指引、試驗）、`evolution`、`related`（種子 PMID 的相似、被引與引用紀錄）或 `gap`（只計數的格狀搜尋）。每次搜尋都記錄筆數，「搜過、沒有找到」也是結果。
+- **分工**：用 `next_batch` 與 `record`。批次會以呼叫的 `agent` 為名租出，租期內其他 agent 不會拿到同一筆；租約到期的項目回到佇列，重複呼叫會先拿回自己持有的項目。`reviews_per_record: 2` 代表每筆需要兩個獨立 agent。附 `submission_id` 的提交重送時只會重放，不會重複計數。
+- **寫入時檢查**：發現的引文必須逐字出自該紀錄的標題或摘要；宣告為 `full_text` 的引文會保留但標示未驗證。決定或方向不一致會成為衝突，用 `adjudicate` 裁決；`link` 把同一試驗的多篇報告合併為一個研究。
+- **完成**：`summary` 依主張與研究設計列出方向、引文、衝突與搜尋紀錄；`check` 以最新的 PubMed 紀錄重新比對每段引文並讀取撤稿狀態；仍有紀錄、發現或衝突未完成時 `close` 會拒絕，強制結案需附說明並標示為不完整。
+
+伺服器不判斷證據的意義：方向是 agent 的判斷，找到紀錄的搜尋分支只是線索。
+
+`unified_search(query, options="purpose:counter")`（也可用 `conflict`、`consensus`、`evolution`）在一次呼叫中把同樣的目的搜尋放進帳本 `purpose-<name>-<hash>`，回傳每次搜尋的筆數，以及加入主張、篩選與摘要的呼叫。
 
 ### 全文、圖表與圖片證據
 
