@@ -1,0 +1,1157 @@
+"""Evidence ledger: claims, records, decisions and findings that several agents share.
+
+Design:
+    One ledger per research question (``docs/design/EVIDENCE_LEDGER_AND_HUB.md``).
+    The agent judges meaning; this service keeps the books and checks:
+
+    * **Screening.** A record needs ``reviews_per_record`` include/exclude
+      dispositions from distinct agents. The latest disposition per agent
+      counts; agreeing reviews make the record's effective decision,
+      disagreeing ones a conflict until adjudicated.
+    * **Extraction.** Every included study (a record, or several report PMIDs
+      an agent linked into one study) needs a finding for every claim: a
+      direction and, unless the claim is not addressed, a verbatim quote. A
+      quote from the title or abstract is checked at write time; a full-text
+      quote is accepted as unverified. Findings with different directions on
+      one study and claim are a conflict.
+    * **Work queue.** ``next_batch`` leases items to an agent for the ledger's
+      lease time inside one write transaction, so concurrent agents never get
+      the same item; an expired lease returns the item to the queue.
+      Submissions carry an idempotency key; a retry is a replay.
+    * **Closure.** A ledger closes only when every record has its decision,
+      every included study has a finding per claim and no conflict is open,
+      unless the closing agent forces it with a note; the status then says
+      ``incomplete``.
+
+Maintenance:
+    Storage is ``infrastructure.evidence_ledger`` (one transaction per
+    command). Record text comes from the searcher's ``fetch_details`` (through
+    the shared record cache); integrity-sensitive checks read fresh records.
+    Purpose recipes that seed a ledger live in ``purposes``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+import uuid
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any, Protocol
+
+from pubmed_search.application.evidence_check import EvidenceCheckService, EvidenceItem
+from pubmed_search.domain.services.publication_integrity import assess_integrity
+from pubmed_search.domain.services.quote_grounding import quote_in_source
+from pubmed_search.domain.services.study_design import classify_study_design
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+    from contextlib import AbstractContextManager
+
+DECISIONS = ("include", "exclude")
+DIRECTIONS = ("supports", "refutes", "no_difference", "mixed", "not_addressed")
+QUOTE_FIELDS = ("title", "abstract", "full_text")
+KINDS = ("screen", "extract", "adjudicate")
+DEFAULT_BATCH = 15
+MAX_BATCH = 50
+MAX_SEED_PMIDS = 10_000
+MAX_CLAIMS = 20
+MAX_ITEMS_PER_RECORD_CALL = 200
+DEFAULT_LEASE_SECONDS = 900
+_FETCH_BATCH = 200
+_LEDGER_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+_AGENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$")
+_CLAIM_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$")
+_SUBMISSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$")
+_PMID = re.compile(r"^[1-9][0-9]{0,9}$")
+
+
+class EvidenceLedgerError(ValueError):
+    """A ledger request that cannot be applied; the message says what to change."""
+
+
+class LedgerUnit(Protocol):
+    """One command's snapshot of a ledger and its writes, inside one transaction."""
+
+    ledger_id: str | None
+
+    def ledger(self) -> dict[str, Any] | None: ...
+    def list_ledgers(self, *, offset: int, limit: int) -> list[dict[str, Any]]: ...
+    def claims(self) -> list[dict[str, Any]]: ...
+    def records(self) -> list[dict[str, Any]]: ...
+    def searches(self) -> list[dict[str, Any]]: ...
+    def dispositions(self) -> list[dict[str, Any]]: ...
+    def findings(self) -> list[dict[str, Any]]: ...
+    def links(self) -> list[dict[str, Any]]: ...
+    def adjudications(self) -> list[dict[str, Any]]: ...
+    def active_leases(self, now_ts: float) -> list[dict[str, Any]]: ...
+    def submission(self, table: str, submission_id: str) -> dict[str, Any] | None: ...
+    def insert_ledger(self, row: dict[str, Any]) -> None: ...
+    def insert_claim(self, row: dict[str, Any]) -> None: ...
+    def upsert_record(self, pmid: str, found_by: list[Any], at: str) -> bool: ...
+    def set_metadata(self, pmid: str, metadata: dict[str, Any]) -> None: ...
+    def insert_search(self, row: dict[str, Any]) -> None: ...
+    def insert_disposition(self, row: dict[str, Any]) -> None: ...
+    def insert_finding(self, row: dict[str, Any]) -> None: ...
+    def insert_link(self, row: dict[str, Any]) -> None: ...
+    def insert_adjudication(self, row: dict[str, Any]) -> None: ...
+    def lease(self, kind: str, item: str, agent: str, leased_at: str, expires_ts: float) -> None: ...
+    def release(self, kind: str, item: str, agent: str) -> None: ...
+    def close(self, closed_at: str, status: str, note: str | None) -> None: ...
+
+
+class LedgerStore(Protocol):
+    def unit(self, ledger_id: str | None, *, write: bool) -> AbstractContextManager[LedgerUnit]: ...
+
+
+class RecordSource(Protocol):
+    async def fetch_details(
+        self, id_list: list[str], *, max_age_seconds: float | None = None
+    ) -> list[dict[str, Any]]: ...
+
+
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat(timespec="seconds")
+
+
+def _text(value: Any, name: str, maximum: int, *, required: bool = False) -> str | None:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if required:
+            raise EvidenceLedgerError(f"{name} is required")
+        return None
+    if not isinstance(value, str):
+        raise EvidenceLedgerError(f"{name} must be text")
+    text: str = value.strip()
+    if len(text) > maximum:
+        raise EvidenceLedgerError(f"{name} is longer than {maximum} characters")
+    return text
+
+
+def _checked(pattern: re.Pattern[str], value: Any, name: str, hint: str) -> str:
+    if not isinstance(value, str) or not pattern.fullmatch(value.strip()):
+        raise EvidenceLedgerError(f"{name} must be {hint}")
+    return value.strip()
+
+
+def ledger_id_of(value: Any) -> str:
+    return _checked(_LEDGER_ID, value, "ledger", "1-64 lowercase letters, digits, '.', '_' or '-'")
+
+
+def agent_of(value: Any) -> str:
+    return _checked(_AGENT, value, "agent", "a 1-64 character label (letters, digits, _ . @ -)")
+
+
+def _pmid(value: Any) -> str:
+    return _checked(_PMID, str(value) if isinstance(value, int) else value, "pmid", "a PubMed ID")
+
+
+def record_metadata(row: dict[str, Any], read_at: str) -> dict[str, Any]:
+    """Signals the ledger keeps per record: bibliographic line, design family and integrity status."""
+    design = classify_study_design(
+        row.get("publication_types"), row.get("mesh_terms"), title=row.get("title"), abstract=row.get("abstract")
+    )
+    return {
+        "title": row.get("title") or "",
+        "year": str(row.get("year") or ""),
+        "journal": row.get("journal") or "",
+        "design": design.family,
+        "design_basis": design.basis,
+        "integrity": assess_integrity([("pubmed", row)]).status,
+        "read_at": read_at,
+    }
+
+
+# --------------------------------------------------------------------------
+# Snapshot rules
+# --------------------------------------------------------------------------
+
+
+@dataclass
+class _Position:
+    effective: str | None = None
+    conflict: bool = False
+    by_agent: dict[str, dict[str, Any]] = field(default_factory=dict)
+    adjudicated: bool = False
+
+
+@dataclass
+class LedgerState:
+    """Everything one command needs to know about a ledger, derived from one snapshot."""
+
+    ledger: dict[str, Any]
+    claims: list[dict[str, Any]]
+    records: list[dict[str, Any]]
+    dispositions: list[dict[str, Any]]
+    findings: list[dict[str, Any]]
+    links: list[dict[str, Any]]
+    adjudications: list[dict[str, Any]]
+    leases: list[dict[str, Any]]
+    searches: list[dict[str, Any]]
+
+    @classmethod
+    def load(cls, unit: LedgerUnit, now_ts: float) -> LedgerState:
+        ledger = unit.ledger()
+        if ledger is None:
+            raise EvidenceLedgerError(f"No ledger named {unit.ledger_id!r}; create it first")
+        return cls(
+            ledger,
+            unit.claims(),
+            unit.records(),
+            unit.dispositions(),
+            unit.findings(),
+            unit.links(),
+            unit.adjudications(),
+            unit.active_leases(now_ts),
+            unit.searches(),
+        )
+
+    def __post_init__(self) -> None:
+        self.record_by_pmid = {row["pmid"]: row for row in self.records}
+        self.claim_ids = [row["claim_id"] for row in self.claims]
+        parent: dict[str, str] = {}
+        for link in self.links:  # latest link per report wins
+            parent[link["report_pmid"]] = link["study_pmid"]
+        self._parent = parent
+        self.resolutions: dict[str, dict[str, Any]] = {}
+        for row in self.adjudications:
+            self.resolutions[row["conflict"]] = row
+        self.screen = self._screen_positions()
+        self.included_studies = self._included_studies()
+        self.extraction = self._finding_positions()
+
+    def study_of(self, pmid: str) -> str:
+        seen = {pmid}
+        while pmid in self._parent and self._parent[pmid] not in seen:
+            pmid = self._parent[pmid]
+            seen.add(pmid)
+        return pmid
+
+    def reports_of(self, study: str) -> list[str]:
+        return [row["pmid"] for row in self.records if self.study_of(row["pmid"]) == study]
+
+    def _screen_positions(self) -> dict[str, _Position]:
+        needed = int(self.ledger["reviews_per_record"])
+        positions = {row["pmid"]: _Position() for row in self.records}
+        for row in self.dispositions:
+            if row["pmid"] in positions:
+                positions[row["pmid"]].by_agent[row["agent"]] = row
+        for pmid, position in positions.items():
+            resolution = self.resolutions.get(f"screen:{pmid}")
+            decisions = {row["decision"] for row in position.by_agent.values()}
+            if resolution is not None:
+                position.effective, position.adjudicated = resolution["resolution"], True
+            elif len(position.by_agent) >= needed and len(decisions) == 1:
+                position.effective = decisions.pop()
+            elif len(decisions) > 1:
+                position.conflict = True
+        return positions
+
+    def _included_studies(self) -> list[str]:
+        studies: dict[str, None] = {}
+        for row in self.records:
+            if self.screen[row["pmid"]].effective == "include":
+                studies.setdefault(self.study_of(row["pmid"]), None)
+        return list(studies)
+
+    def _finding_positions(self) -> dict[tuple[str, str], _Position]:
+        positions = {(study, claim): _Position() for study in self.included_studies for claim in self.claim_ids}
+        for row in self.findings:
+            key = (self.study_of(row["pmid"]), row["claim_id"])
+            if key in positions:
+                positions[key].by_agent[row["agent"]] = row
+        for (study, claim), position in positions.items():
+            resolution = self.resolutions.get(f"finding:{study}:{claim}")
+            directions = {row["direction"] for row in position.by_agent.values()}
+            if resolution is not None:
+                position.effective, position.adjudicated = resolution["resolution"], True
+            elif len(directions) == 1:
+                position.effective = directions.pop()
+            elif len(directions) > 1:
+                position.conflict = True
+        return positions
+
+    # -- work ----------------------------------------------------------------
+
+    def leased_by_others(self, kind: str, item: str, agent: str) -> list[dict[str, Any]]:
+        return [
+            lease
+            for lease in self.leases
+            if lease["kind"] == kind and lease["item"] == item and lease["agent"] != agent
+        ]
+
+    def held_by(self, kind: str, agent: str) -> list[str]:
+        return [lease["item"] for lease in self.leases if lease["kind"] == kind and lease["agent"] == agent]
+
+    def conflicts(self) -> list[str]:
+        keys = [f"screen:{pmid}" for pmid, position in self.screen.items() if position.conflict]
+        keys += [
+            f"finding:{study}:{claim}" for (study, claim), position in self.extraction.items() if position.conflict
+        ]
+        return keys
+
+    def open_items(self, kind: str, agent: str) -> list[str]:
+        if kind == "screen":
+            needed = int(self.ledger["reviews_per_record"])
+            items = []
+            for pmid, position in self.screen.items():
+                if position.effective is not None or position.conflict or agent in position.by_agent:
+                    continue
+                if len(position.by_agent) + len(self.leased_by_others("screen", pmid, agent)) < needed:
+                    items.append(pmid)
+            return items
+        if kind == "extract":
+            return [
+                study
+                for study in self.included_studies
+                if any(
+                    not self.extraction[(study, claim)].by_agent and not self.extraction[(study, claim)].adjudicated
+                    for claim in self.claim_ids
+                )
+                and not self.leased_by_others("extract", study, agent)
+            ]
+        return [key for key in self.conflicts() if not self.leased_by_others("adjudicate", key, agent)]
+
+    def progress(self) -> dict[str, Any]:
+        decided = Counter(position.effective for position in self.screen.values() if position.effective)
+        missing_findings = sum(
+            1 for position in self.extraction.values() if position.effective is None and not position.conflict
+        )
+        return {
+            "records": len(self.records),
+            "decided": sum(decided.values()),
+            "included": decided.get("include", 0),
+            "excluded": decided.get("exclude", 0),
+            "awaiting_screening": sum(
+                1 for position in self.screen.values() if position.effective is None and not position.conflict
+            ),
+            "studies": len(self.included_studies),
+            "claims": len(self.claims),
+            "findings_needed": missing_findings,
+            "open_conflicts": len(self.conflicts()),
+            "active_leases": len(self.leases),
+        }
+
+    def blockers(self) -> dict[str, list[str]]:
+        return {
+            "undecided_records": [
+                pmid for pmid, position in self.screen.items() if position.effective is None and not position.conflict
+            ],
+            "open_conflicts": self.conflicts(),
+            "studies_missing_findings": sorted(
+                {
+                    study
+                    for (study, _claim), position in self.extraction.items()
+                    if position.effective is None and not position.conflict
+                }
+            ),
+        }
+
+
+# --------------------------------------------------------------------------
+# Service
+# --------------------------------------------------------------------------
+
+
+class EvidenceLedgerService:
+    """Shared, checked evidence state for one tenant's research questions."""
+
+    def __init__(
+        self,
+        store: LedgerStore,
+        records: RecordSource | None,
+        *,
+        clock: Callable[[], float] = time.time,
+        pipeline_pmids: Callable[[str], list[str]] | None = None,
+    ) -> None:
+        self._store = store
+        self._records = records
+        self._clock = clock
+        self._pipeline_pmids = pipeline_pmids
+
+    # -- helpers ---------------------------------------------------------------
+
+    def _write(self, ledger_id: str) -> AbstractContextManager[LedgerUnit]:
+        return self._store.unit(ledger_id, write=True)
+
+    def _snapshot(self, ledger_id: str) -> LedgerState:
+        with self._store.unit(ledger_id, write=False) as unit:
+            return LedgerState.load(unit, self._clock())
+
+    def _open_state(self, unit: LedgerUnit, now: float) -> LedgerState:
+        state = LedgerState.load(unit, now)
+        if state.ledger["closed_at"]:
+            raise EvidenceLedgerError(
+                f"Ledger {state.ledger['ledger_id']!r} was closed ({state.ledger['close_status']}); it is read-only"
+            )
+        return state
+
+    async def _fetch(self, pmids: Sequence[str], *, fresh: bool = False) -> dict[str, dict[str, Any]]:
+        if self._records is None or not pmids:
+            return {}
+        found: dict[str, dict[str, Any]] = {}
+        unique = list(dict.fromkeys(pmids))
+        for offset in range(0, len(unique), _FETCH_BATCH):
+            rows = await self._records.fetch_details(
+                unique[offset : offset + _FETCH_BATCH], max_age_seconds=0 if fresh else None
+            )
+            for row in rows or []:
+                if isinstance(row, dict) and row.get("pmid"):
+                    found[str(row["pmid"])] = row
+        return found
+
+    def _store_metadata(self, ledger_id: str, rows: dict[str, dict[str, Any]]) -> None:
+        if not rows:
+            return
+        read_at = _iso(self._clock())
+        with self._write(ledger_id) as unit:
+            for pmid, row in rows.items():
+                unit.set_metadata(pmid, record_metadata(row, read_at))
+
+    # -- create / read -----------------------------------------------------------
+
+    def create(
+        self,
+        ledger_id: str,
+        question: str,
+        claims: Sequence[dict[str, Any] | str] = (),
+        *,
+        reviews_per_record: int = 1,
+        lease_seconds: int = DEFAULT_LEASE_SECONDS,
+    ) -> dict[str, Any]:
+        ledger_id = ledger_id_of(ledger_id)
+        question = _text(question, "question", 2_000, required=True) or ""
+        if reviews_per_record not in (1, 2):
+            raise EvidenceLedgerError("reviews_per_record must be 1 or 2")
+        if not 60 <= lease_seconds <= 7_200:
+            raise EvidenceLedgerError("lease_seconds must be between 60 and 7200")
+        if len(claims) > MAX_CLAIMS:
+            raise EvidenceLedgerError(f"At most {MAX_CLAIMS} claims per ledger")
+        now = _iso(self._clock())
+        with self._write(ledger_id) as unit:
+            existing = unit.ledger()
+            created = existing is None
+            if existing is None:
+                unit.insert_ledger(
+                    {
+                        "ledger_id": ledger_id,
+                        "question": question,
+                        "reviews_per_record": reviews_per_record,
+                        "lease_seconds": lease_seconds,
+                        "created_at": now,
+                    }
+                )
+            elif existing["question"] != question:
+                raise EvidenceLedgerError(f"Ledger {ledger_id!r} exists with another question; use another ledger name")
+            known = {row["claim_id"]: row for row in unit.claims()}
+            added: list[str] = []
+            for raw in claims:
+                claim = self._claim(raw, default_id="")
+                if not claim["claim_id"]:
+                    # A claim sent again without an id is the claim with the same text.
+                    same = next((cid for cid, row in known.items() if row["text"] == claim["text"]), None)
+                    claim["claim_id"] = same or next(f"c{n}" for n in range(1, MAX_CLAIMS + 2) if f"c{n}" not in known)
+                if claim["claim_id"] in known:
+                    if known[claim["claim_id"]]["text"] != claim["text"]:
+                        raise EvidenceLedgerError(f"Claim {claim['claim_id']!r} exists with another text")
+                    continue
+                if len(known) >= MAX_CLAIMS:
+                    raise EvidenceLedgerError(f"At most {MAX_CLAIMS} claims per ledger")
+                position = len(known) + 1
+                unit.insert_claim({**claim, "ledger_id": ledger_id, "position": position, "created_at": now})
+                added.append(claim["claim_id"])
+                known[claim["claim_id"]] = claim
+        return {"ledger": ledger_id, "created": created, "claims_added": added, "claims": list(known)}
+
+    @staticmethod
+    def _claim(raw: Any, *, default_id: str) -> dict[str, Any]:
+        if isinstance(raw, str):
+            raw = {"text": raw}
+        if not isinstance(raw, dict):
+            raise EvidenceLedgerError("Each claim is text or an object with text")
+        claim_id = raw.get("claim_id") or default_id
+        return {
+            "claim_id": _checked(_CLAIM_ID, claim_id, "claim_id", "1-32 letters, digits, '.', '_' or '-'")
+            if claim_id
+            else "",
+            "text": _text(raw.get("text"), "claim text", 1_000, required=True),
+            **{key: _text(raw.get(key), key, 300) for key in ("population", "intervention", "comparator", "outcome")},
+        }
+
+    def list_ledgers(self, *, offset: int = 0, limit: int = 20) -> dict[str, Any]:
+        with self._store.unit(None, write=False) as unit:
+            rows = unit.list_ledgers(offset=offset, limit=limit + 1)
+        page = [
+            {
+                "ledger": row["ledger_id"],
+                "question": row["question"],
+                "records": row["records"],
+                "status": row["close_status"] or "open",
+                "created_at": row["created_at"],
+            }
+            for row in rows[:limit]
+        ]
+        return {"ledgers": page, "next_offset": offset + limit if len(rows) > limit else None}
+
+    def read(self, ledger_id: str) -> dict[str, Any]:
+        ledger_id = ledger_id_of(ledger_id)
+        with self._store.unit(ledger_id, write=False) as unit:
+            state = LedgerState.load(unit, self._clock())
+        ledger = state.ledger
+        return {
+            "ledger": ledger_id,
+            "question": ledger["question"],
+            "status": ledger["close_status"] or "open",
+            "reviews_per_record": ledger["reviews_per_record"],
+            "lease_seconds": ledger["lease_seconds"],
+            "claims": [
+                {
+                    key: row[key]
+                    for key in ("claim_id", "text", "population", "intervention", "comparator", "outcome")
+                    if row[key]
+                }
+                for row in state.claims
+            ],
+            "searches": [self._search_row(row) for row in state.searches],
+            "progress": state.progress(),
+        }
+
+    @staticmethod
+    def _search_row(row: dict[str, Any]) -> dict[str, Any]:
+        return {key: row[key] for key in ("purpose", "arm", "query", "total", "retrieved", "added", "searched_at")}
+
+    # -- seed --------------------------------------------------------------------
+
+    def add_records(
+        self,
+        ledger_id: str,
+        pmids: Sequence[Any],
+        *,
+        found_by: dict[str, Any],
+        search: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Add records (and optionally the search that found them) in one transaction."""
+        ledger_id = ledger_id_of(ledger_id)
+        clean = list(dict.fromkeys(_pmid(pmid) for pmid in pmids))
+        if len(clean) > MAX_SEED_PMIDS:
+            raise EvidenceLedgerError(f"At most {MAX_SEED_PMIDS} records per seed; narrow the search")
+        now = self._clock()
+        with self._write(ledger_id) as unit:
+            self._open_state(unit, now)
+            added = sum(unit.upsert_record(pmid, [found_by], _iso(now)) for pmid in clean)
+            if search is not None:
+                unit.insert_search(
+                    {
+                        **search,
+                        "ledger_id": ledger_id,
+                        "added": added,
+                        "retrieved": len(clean),
+                        "searched_at": _iso(now),
+                    }
+                )
+        return {"ledger": ledger_id, "added": added, "already_present": len(clean) - added}
+
+    def seed_pmids(self, ledger_id: str, pmids: Sequence[Any], *, agent: str) -> dict[str, Any]:
+        return self.add_records(ledger_id, pmids, found_by={"source": "pmids", "agent": agent_of(agent)})
+
+    def seed_pipeline(self, ledger_id: str, pipeline: str, *, agent: str) -> dict[str, Any]:
+        if self._pipeline_pmids is None:
+            raise EvidenceLedgerError("Pipeline persistence is not enabled on this server")
+        pmids = self._pipeline_pmids(pipeline)
+        if not pmids:
+            raise EvidenceLedgerError(f"Pipeline {pipeline!r} has no persisted records; run it first")
+        return self.add_records(ledger_id, pmids, found_by={"source": f"pipeline:{pipeline}", "agent": agent_of(agent)})
+
+    # -- work queue ----------------------------------------------------------------
+
+    async def next_batch(
+        self, ledger_id: str, *, agent: str, kind: str = "auto", limit: int = DEFAULT_BATCH
+    ) -> dict[str, Any]:
+        ledger_id, agent = ledger_id_of(ledger_id), agent_of(agent)
+        if kind not in (*KINDS, "auto"):
+            raise EvidenceLedgerError(f"kind must be one of {', '.join((*KINDS, 'auto'))}")
+        if not 1 <= limit <= MAX_BATCH:
+            raise EvidenceLedgerError(f"limit must be between 1 and {MAX_BATCH}")
+        now = self._clock()
+
+        def lease_items() -> tuple[LedgerState, str, list[str], float]:
+            with self._write(ledger_id) as unit:
+                state = self._open_state(unit, now)
+                chosen_kind, items = kind, []
+                for candidate in KINDS if kind == "auto" else (kind,):
+                    open_items = state.open_items(candidate, agent)
+                    # Items this agent already holds come first, so a repeated call returns the same batch.
+                    held = [item for item in state.held_by(candidate, agent) if item in open_items]
+                    items = (held + [item for item in open_items if item not in held])[:limit]
+                    if items:
+                        chosen_kind = candidate
+                        break
+                expires = now + int(state.ledger["lease_seconds"])
+                for item in items:
+                    unit.lease(chosen_kind, item, agent, _iso(now), expires)
+                return state, chosen_kind, items, expires
+
+        # SQLite may wait on another process's transaction: keep that off the event loop.
+        state, chosen_kind, items, expires = await asyncio.to_thread(lease_items)
+        progress = state.progress()
+        if not items:
+            return {
+                "ledger": ledger_id,
+                "agent": agent,
+                "kind": kind,
+                "items": [],
+                "progress": progress,
+                "done": progress["awaiting_screening"] == 0
+                and progress["findings_needed"] == 0
+                and progress["open_conflicts"] == 0,
+                "note": "No unleased work of this kind is left for this agent. Items leased to other agents return when their lease expires.",
+            }
+        pmids = self._batch_pmids(state, chosen_kind, items)
+        rows = await self._fetch(pmids)
+        unread = {pmid: row for pmid, row in rows.items() if not state.record_by_pmid[pmid]["metadata"]}
+        await asyncio.to_thread(self._store_metadata, ledger_id, unread)
+        return {
+            "ledger": ledger_id,
+            "agent": agent,
+            "kind": chosen_kind,
+            "lease_expires_at": _iso(expires),
+            "items": [self._item_payload(state, chosen_kind, item, rows) for item in items],
+            "progress": progress,
+            "submit": self._submit_hint(ledger_id, agent, chosen_kind),
+        }
+
+    @staticmethod
+    def _batch_pmids(state: LedgerState, kind: str, items: list[str]) -> list[str]:
+        if kind == "screen":
+            return items
+        if kind == "extract":
+            return [pmid for study in items for pmid in state.reports_of(study)]
+        pmids = []
+        for key in items:
+            parts = key.split(":")
+            pmids += [parts[1]] if parts[0] == "screen" else state.reports_of(parts[1])
+        return pmids
+
+    @staticmethod
+    def _record_text(pmid: str, rows: dict[str, dict[str, Any]], state: LedgerState) -> dict[str, Any]:
+        row = rows.get(pmid)
+        metadata = state.record_by_pmid.get(pmid, {}).get("metadata") or {}
+        if row is None:
+            return {
+                "pmid": pmid,
+                "title": metadata.get("title", ""),
+                "abstract": None,
+                "note": "PubMed returned no record",
+            }
+        return {
+            "pmid": pmid,
+            "title": row.get("title") or "",
+            "year": str(row.get("year") or ""),
+            "journal": row.get("journal") or "",
+            "publication_types": list(row.get("publication_types") or []),
+            "abstract": row.get("abstract") or "",
+        }
+
+    def _item_payload(
+        self, state: LedgerState, kind: str, item: str, rows: dict[str, dict[str, Any]]
+    ) -> dict[str, Any]:
+        if kind == "screen":
+            return self._record_text(item, rows, state)
+        if kind == "extract":
+            needed = [
+                {"claim_id": claim["claim_id"], "text": claim["text"]}
+                for claim in state.claims
+                if not state.extraction[(item, claim["claim_id"])].by_agent
+            ]
+            return {
+                "study": item,
+                "reports": [self._record_text(pmid, rows, state) for pmid in state.reports_of(item)],
+                "claims": needed,
+            }
+        parts = item.split(":")
+        if parts[0] == "screen":
+            position = state.screen[parts[1]]
+            return {
+                "conflict": item,
+                "record": self._record_text(parts[1], rows, state),
+                "positions": [
+                    {"agent": a, "decision": r["decision"], "reason": r["reason"]} for a, r in position.by_agent.items()
+                ],
+            }
+        study, claim = parts[1], parts[2]
+        position = state.extraction[(study, claim)]
+        return {
+            "conflict": item,
+            "claim": next(c["text"] for c in state.claims if c["claim_id"] == claim),
+            "reports": [self._record_text(pmid, rows, state) for pmid in state.reports_of(study)],
+            "positions": [
+                {"agent": a, "pmid": r["pmid"], "direction": r["direction"], "effect": r["effect"], "quote": r["quote"]}
+                for a, r in position.by_agent.items()
+            ],
+        }
+
+    @staticmethod
+    def _submit_hint(ledger_id: str, agent: str, kind: str) -> str:
+        if kind == "screen":
+            return (
+                f'evidence_ledger(request={{"action":"record","ledger":"{ledger_id}","agent":"{agent}",'
+                '"dispositions":[{"pmid":"...","decision":"include|exclude","reason":"..."}]})'
+            )
+        if kind == "extract":
+            return (
+                f'evidence_ledger(request={{"action":"record","ledger":"{ledger_id}","agent":"{agent}",'
+                '"findings":[{"pmid":"<report quoted>","claim_id":"...","direction":"supports|refutes|no_difference|mixed|not_addressed",'
+                '"effect":"...","quote":"<verbatim from the abstract>"}]})'
+            )
+        return (
+            f'evidence_ledger(request={{"action":"adjudicate","ledger":"{ledger_id}","agent":"{agent}",'
+            '"resolutions":[{"conflict":"...","resolution":"include|exclude|<direction>","note":"..."}]})'
+        )
+
+    # -- record --------------------------------------------------------------------
+
+    async def record(
+        self,
+        ledger_id: str,
+        *,
+        agent: str,
+        dispositions: Sequence[dict[str, Any]] = (),
+        findings: Sequence[dict[str, Any]] = (),
+    ) -> dict[str, Any]:
+        ledger_id, agent = ledger_id_of(ledger_id), agent_of(agent)
+        if not dispositions and not findings:
+            raise EvidenceLedgerError("Provide dispositions or findings")
+        if len(dispositions) + len(findings) > MAX_ITEMS_PER_RECORD_CALL:
+            raise EvidenceLedgerError(f"At most {MAX_ITEMS_PER_RECORD_CALL} items per call")
+        clean_dispositions = [self._disposition(raw) for raw in dispositions]
+        clean_findings = [self._finding(raw) for raw in findings]
+        sources = await self._fetch([f["pmid"] for f in clean_findings if f["quote_field"] in ("title", "abstract")])
+        now = self._clock()
+
+        def write() -> tuple[list[tuple[str, dict[str, Any]]], dict[str, Any]]:
+            with self._write(ledger_id) as unit:
+                state = self._open_state(unit, now)
+                outcomes = [self._apply_disposition(unit, state, agent, item, _iso(now)) for item in clean_dispositions]
+                outcomes += [
+                    self._apply_finding(unit, state, agent, item, sources, _iso(now)) for item in clean_findings
+                ]
+                after = LedgerState.load(unit, now)
+                for item in clean_dispositions:
+                    unit.release("screen", item["pmid"], agent)
+                for study in {after.study_of(item["pmid"]) for item in clean_findings}:
+                    positions = [after.extraction.get((study, claim)) for claim in after.claim_ids]
+                    if all(position is not None and position.by_agent for position in positions):
+                        unit.release("extract", study, agent)
+                return outcomes, LedgerState.load(unit, now).progress()
+
+        outcomes, progress = await asyncio.to_thread(write)
+        accepted = [payload for status, payload in outcomes if status == "accepted"]
+        replayed = [payload for status, payload in outcomes if status == "replayed"]
+        rejected = [payload for status, payload in outcomes if status not in {"accepted", "replayed"}]
+        return {
+            "ledger": ledger_id,
+            "agent": agent,
+            "accepted": len(accepted),
+            "replayed": len(replayed),
+            "rejected": rejected,
+            "progress": progress,
+            "next": "Call next_batch again for more work."
+            if not rejected
+            else "Fix the rejected items and resubmit them.",
+        }
+
+    @staticmethod
+    def _submission_id(raw: dict[str, Any]) -> str | None:
+        value = raw.get("submission_id")
+        if value is None:
+            return None
+        return _checked(_SUBMISSION_ID, value, "submission_id", "1-96 letters, digits, '.', '_', ':' or '-'")
+
+    def _disposition(self, raw: Any) -> dict[str, Any]:
+        if not isinstance(raw, dict):
+            raise EvidenceLedgerError("Each disposition is an object with pmid and decision")
+        decision = raw.get("decision")
+        if decision not in DECISIONS:
+            raise EvidenceLedgerError("decision must be include or exclude")
+        return {
+            "pmid": _pmid(raw.get("pmid")),
+            "decision": decision,
+            "reason": _text(raw.get("reason"), "reason", 500),
+            "submission_id": self._submission_id(raw),
+        }
+
+    def _finding(self, raw: Any) -> dict[str, Any]:
+        if not isinstance(raw, dict):
+            raise EvidenceLedgerError("Each finding is an object with pmid, claim_id and direction")
+        direction = raw.get("direction")
+        if direction not in DIRECTIONS:
+            raise EvidenceLedgerError(f"direction must be one of {', '.join(DIRECTIONS)}")
+        quote = _text(raw.get("quote"), "quote", 2_000)
+        quote_field = raw.get("quote_field") or "abstract"
+        if quote_field not in QUOTE_FIELDS:
+            raise EvidenceLedgerError(f"quote_field must be one of {', '.join(QUOTE_FIELDS)}")
+        if direction != "not_addressed" and not quote:
+            raise EvidenceLedgerError("A finding needs a verbatim quote unless the claim is not addressed")
+        return {
+            "pmid": _pmid(raw.get("pmid") or raw.get("study")),
+            "claim_id": _checked(_CLAIM_ID, raw.get("claim_id"), "claim_id", "an existing claim id"),
+            "direction": direction,
+            "effect": _text(raw.get("effect"), "effect", 500),
+            "quote": quote,
+            "quote_field": quote_field if quote else None,
+            "submission_id": self._submission_id(raw),
+        }
+
+    @staticmethod
+    def _lease_refusal(state: LedgerState, kind: str, item: str, agent: str) -> str | None:
+        """Why this agent may not submit an item another agent holds, or ``None``."""
+        if any(lease["kind"] == kind and lease["item"] == item and lease["agent"] == agent for lease in state.leases):
+            return None
+        others = state.leased_by_others(kind, item, agent)
+        if not others:
+            return None
+        # With dual review a second agent may screen a record while the first holds it.
+        needed = int(state.ledger["reviews_per_record"])
+        if kind == "screen" and len(state.screen[item].by_agent) + len(others) < needed:
+            return None
+        return f"leased to {others[0]['agent']} until its lease expires"
+
+    def _apply_disposition(
+        self, unit: LedgerUnit, state: LedgerState, agent: str, item: dict[str, Any], at: str
+    ) -> tuple[str, dict[str, Any]]:
+        pmid = item["pmid"]
+        content = {"pmid": pmid, "decision": item["decision"], "reason": item["reason"], "agent": agent}
+        if pmid not in state.record_by_pmid:
+            return "rejected", {**content, "error": "not a record of this ledger; seed it first"}
+        if item["submission_id"]:
+            existing = unit.submission("dispositions", item["submission_id"])
+            if existing is not None:
+                same = all(existing[key] == content[key] for key in content)
+                return (
+                    ("replayed", content)
+                    if same
+                    else ("rejected", {**content, "error": "submission_id reused with other content"})
+                )
+        else:
+            latest = state.screen[pmid].by_agent.get(agent)
+            if latest is not None and latest["decision"] == item["decision"] and latest["reason"] == item["reason"]:
+                return "replayed", content
+        refusal = self._lease_refusal(state, "screen", pmid, agent)
+        if refusal:
+            return "rejected", {**content, "error": refusal}
+        unit.insert_disposition(
+            {
+                **content,
+                "ledger_id": state.ledger["ledger_id"],
+                "submission_id": item["submission_id"] or uuid.uuid4().hex,
+                "at": at,
+            }
+        )
+        return "accepted", content
+
+    def _apply_finding(
+        self,
+        unit: LedgerUnit,
+        state: LedgerState,
+        agent: str,
+        item: dict[str, Any],
+        sources: dict[str, dict[str, Any]],
+        at: str,
+    ) -> tuple[str, dict[str, Any]]:
+        pmid, claim = item["pmid"], item["claim_id"]
+        content = {key: item[key] for key in ("pmid", "claim_id", "direction", "effect", "quote", "quote_field")}
+        content["agent"] = agent
+        if pmid not in state.record_by_pmid:
+            return "rejected", {**content, "error": "not a record of this ledger"}
+        if claim not in state.claim_ids:
+            return "rejected", {**content, "error": "unknown claim_id"}
+        study = state.study_of(pmid)
+        if study not in state.included_studies:
+            return "rejected", {**content, "error": "the study is not included; record an include disposition first"}
+        if item["submission_id"]:
+            existing = unit.submission("findings", item["submission_id"])
+            if existing is not None:
+                same = all(existing[key] == content[key] for key in content)
+                return (
+                    ("replayed", content)
+                    if same
+                    else ("rejected", {**content, "error": "submission_id reused with other content"})
+                )
+        else:
+            latest = state.extraction[(study, claim)].by_agent.get(agent)
+            if latest is not None and all(latest[key] == content[key] for key in content):
+                return "replayed", content
+        refusal = self._lease_refusal(state, "extract", study, agent)
+        if refusal:
+            return "rejected", {**content, "error": refusal}
+        verified = False
+        if item["quote"] and item["quote_field"] in ("title", "abstract"):
+            row = sources.get(pmid)
+            if row is None:
+                return "rejected", {**content, "error": "PubMed returned no record to check the quote against; retry"}
+            source = " ".join(str(row.get(key) or "") for key in ("title", "abstract"))
+            if not quote_in_source(item["quote"], source):
+                return "rejected", {
+                    **content,
+                    "error": "quote is not verbatim in the title or abstract; copy it exactly, or set quote_field to full_text",
+                }
+            verified = True
+        unit.insert_finding(
+            {
+                **content,
+                "ledger_id": state.ledger["ledger_id"],
+                "submission_id": item["submission_id"] or uuid.uuid4().hex,
+                "verified": verified,
+                "at": at,
+            }
+        )
+        return "accepted", {**content, "verified": verified}
+
+    # -- adjudicate and link ---------------------------------------------------------
+
+    def adjudicate(self, ledger_id: str, *, agent: str, resolutions: Sequence[dict[str, Any]]) -> dict[str, Any]:
+        ledger_id, agent = ledger_id_of(ledger_id), agent_of(agent)
+        if not resolutions:
+            raise EvidenceLedgerError("Provide resolutions")
+        now = self._clock()
+        done, rejected = [], []
+        with self._write(ledger_id) as unit:
+            state = self._open_state(unit, now)
+            for raw in resolutions:
+                if not isinstance(raw, dict):
+                    raise EvidenceLedgerError("Each resolution is an object with conflict and resolution")
+                key, resolution = str(raw.get("conflict") or ""), raw.get("resolution")
+                note = _text(raw.get("note"), "note", 500)
+                parts = key.split(":")
+                allowed = DECISIONS if parts[0] == "screen" else DIRECTIONS
+                known = (parts[0] == "screen" and len(parts) == 2 and parts[1] in state.screen) or (
+                    parts[0] == "finding" and len(parts) == 3 and (parts[1], parts[2]) in state.extraction
+                )
+                if not known:
+                    rejected.append({"conflict": key, "error": "no such screening record or study and claim"})
+                elif resolution not in allowed:
+                    rejected.append({"conflict": key, "error": f"resolution must be one of {', '.join(allowed)}"})
+                else:
+                    unit.insert_adjudication(
+                        {
+                            "ledger_id": ledger_id,
+                            "conflict": key,
+                            "resolution": resolution,
+                            "note": note,
+                            "agent": agent,
+                            "at": _iso(now),
+                        }
+                    )
+                    unit.release("adjudicate", key, agent)
+                    done.append(key)
+            progress = LedgerState.load(unit, now).progress()
+        return {"ledger": ledger_id, "resolved": done, "rejected": rejected, "progress": progress}
+
+    def link(self, ledger_id: str, *, agent: str, study: Any, reports: Sequence[Any]) -> dict[str, Any]:
+        ledger_id, agent = ledger_id_of(ledger_id), agent_of(agent)
+        study_pmid = _pmid(study)
+        report_pmids = [_pmid(pmid) for pmid in reports]
+        if not report_pmids:
+            raise EvidenceLedgerError("Provide the report PMIDs to link")
+        now = self._clock()
+        with self._write(ledger_id) as unit:
+            state = self._open_state(unit, now)
+            missing = [p for p in [study_pmid, *report_pmids] if p not in state.record_by_pmid]
+            if missing:
+                raise EvidenceLedgerError(f"Not records of this ledger: {', '.join(missing)}")
+            root = state.study_of(study_pmid)
+            for report in report_pmids:
+                unit.insert_link(
+                    {
+                        "ledger_id": ledger_id,
+                        "report_pmid": report,
+                        "study_pmid": root if report != root else report,
+                        "agent": agent,
+                        "at": _iso(now),
+                    }
+                )
+            after = LedgerState.load(unit, now)
+        return {"ledger": ledger_id, "study": root, "reports": after.reports_of(root), "progress": after.progress()}
+
+    # -- summary, check, close ----------------------------------------------------------
+
+    async def summary(self, ledger_id: str, *, per_direction: int = 10) -> dict[str, Any]:
+        ledger_id = ledger_id_of(ledger_id)
+        state = await asyncio.to_thread(self._snapshot, ledger_id)
+        missing = [
+            pmid
+            for study in state.included_studies
+            for pmid in state.reports_of(study)
+            if not state.record_by_pmid[pmid]["metadata"]
+        ]
+        if missing:
+            rows = await self._fetch(missing)
+            if not state.ledger["closed_at"]:
+                await asyncio.to_thread(self._store_metadata, ledger_id, rows)
+            read_at = _iso(self._clock())
+            for pmid, row in rows.items():
+                state.record_by_pmid[pmid]["metadata"] = record_metadata(row, read_at)
+        claims = []
+        for claim in state.claims:
+            by_direction: dict[str, list[dict[str, Any]]] = defaultdict(list)
+            by_design: dict[str, Counter[str]] = defaultdict(Counter)
+            conflicts = []
+            for study in state.included_studies:
+                position = state.extraction[(study, claim["claim_id"])]
+                metadata = state.record_by_pmid[study]["metadata"] or {}
+                design = metadata.get("design") or "unspecified"
+                if position.conflict:
+                    conflicts.append(
+                        {"study": study, "positions": {a: r["direction"] for a, r in position.by_agent.items()}}
+                    )
+                    continue
+                if position.effective is None:
+                    continue
+                by_design[position.effective][design] += 1
+                evidence = next(
+                    (r for r in position.by_agent.values() if r["direction"] == position.effective),
+                    next(iter(position.by_agent.values()), {}),
+                )
+                by_direction[position.effective].append(
+                    {
+                        "study": study,
+                        "year": metadata.get("year"),
+                        "design": design,
+                        "integrity": metadata.get("integrity"),
+                        "pmid": evidence.get("pmid"),
+                        "effect": evidence.get("effect"),
+                        "quote": (evidence.get("quote") or "")[:400] or None,
+                        "verified": bool(evidence.get("verified")),
+                        "adjudicated": position.adjudicated,
+                    }
+                )
+            claims.append(
+                {
+                    "claim_id": claim["claim_id"],
+                    "text": claim["text"],
+                    "counts": {direction: len(rows) for direction, rows in by_direction.items()},
+                    "by_design": {direction: dict(counter) for direction, counter in by_design.items()},
+                    "studies": {direction: rows[:per_direction] for direction, rows in by_direction.items()},
+                    "truncated": {
+                        d: len(rows) - per_direction for d, rows in by_direction.items() if len(rows) > per_direction
+                    },
+                    "conflicts": conflicts,
+                    "unverified_quotes": sum(
+                        1 for rows in by_direction.values() for row in rows if row["quote"] and not row["verified"]
+                    ),
+                }
+            )
+        flagged = [
+            {"study": study, "integrity": (state.record_by_pmid[study]["metadata"] or {}).get("integrity")}
+            for study in state.included_studies
+            if (state.record_by_pmid[study]["metadata"] or {}).get("integrity")
+            in {"retracted", "partially_retracted", "expression_of_concern"}
+        ]
+        return {
+            "ledger": ledger_id,
+            "question": state.ledger["question"],
+            "status": state.ledger["close_status"] or "open",
+            "progress": state.progress(),
+            "claims": claims,
+            "integrity_flags": flagged,
+            "searches": [self._search_row(row) for row in state.searches],
+            "agents": dict(Counter(row["agent"] for row in [*state.dispositions, *state.findings])),
+            "scope": "Directions are the agents' judgments; quotes marked verified were matched verbatim against PubMed titles and abstracts.",
+        }
+
+    async def check(self, ledger_id: str) -> dict[str, Any]:
+        ledger_id = ledger_id_of(ledger_id)
+        state = await asyncio.to_thread(self._snapshot, ledger_id)
+        effective = []
+        for (study, claim), position in state.extraction.items():
+            for row in position.by_agent.values():
+                if (
+                    row["quote"]
+                    and row["quote_field"] in ("title", "abstract")
+                    and row["direction"] == position.effective
+                ):
+                    effective.append((study, claim, row))
+        if self._records is None:
+            raise EvidenceLedgerError("No record source to check against")
+        checker = EvidenceCheckService(self._records)
+        problems: list[dict[str, Any]] = []
+        flags: dict[str, dict[str, str]] = {}
+        unknown: set[str] = set()
+        for offset in range(0, len(effective), 200):
+            chunk = effective[offset : offset + 200]
+            report = await checker.check(
+                [EvidenceItem(row["pmid"], row["quote"], label=f"{study}/{claim}") for study, claim, row in chunk]
+            )
+            for problem in report.item_problems:
+                study, claim, row = chunk[problem.index - 1]
+                problems.append(
+                    {
+                        "study": study,
+                        "claim_id": claim,
+                        "pmid": row["pmid"],
+                        "agent": row["agent"],
+                        "problems": list(problem.problems),
+                    }
+                )
+            for flag in report.flagged:
+                flags[flag["pmid"]] = flag
+            unknown |= set(report.unknown_pmids)
+        included_reports = [pmid for study in state.included_studies for pmid in state.reports_of(study)]
+        fresh = await self._fetch(included_reports, fresh=True)
+        for pmid, row in fresh.items():
+            status = assess_integrity([("pubmed", row)]).status
+            if status in {"retracted", "partially_retracted", "expression_of_concern"}:
+                flags[pmid] = {"pmid": pmid, "status": status}
+        blockers = state.blockers()
+        return {
+            "ledger": ledger_id,
+            "passed": not (problems or flags or unknown or any(blockers.values())),
+            "checked_findings": len(effective),
+            "quote_problems": problems,
+            "integrity_flags": sorted(flags.values(), key=lambda flag: flag["pmid"]),
+            "unknown_pmids": sorted(unknown),
+            "completeness": {key: {"count": len(values), "first": values[:20]} for key, values in blockers.items()},
+            "scope": "Quotes re-matched against fresh PubMed titles and abstracts; integrity read fresh for every included report.",
+        }
+
+    def close(self, ledger_id: str, *, agent: str, force: bool = False, note: str | None = None) -> dict[str, Any]:
+        ledger_id, agent = ledger_id_of(ledger_id), agent_of(agent)
+        note = _text(note, "note", 1_000)
+        now = self._clock()
+        with self._write(ledger_id) as unit:
+            state = self._open_state(unit, now)
+            blockers = state.blockers()
+            complete = not any(blockers.values())
+            if not complete and not force:
+                return {
+                    "ledger": ledger_id,
+                    "closed": False,
+                    "blockers": {key: {"count": len(values), "first": values[:20]} for key, values in blockers.items()},
+                    "note": "Finish these, or close with force and a note to record the ledger as incomplete.",
+                }
+            if not complete and not note:
+                raise EvidenceLedgerError("Closing an incomplete ledger needs a note saying why")
+            status = "complete" if complete else "incomplete"
+            unit.close(_iso(now), status, f"{agent}: {note}" if note else agent)
+            progress = state.progress()
+        return {"ledger": ledger_id, "closed": True, "status": status, "progress": progress}
+
+
+__all__ = [
+    "DECISIONS",
+    "DEFAULT_BATCH",
+    "DIRECTIONS",
+    "KINDS",
+    "MAX_BATCH",
+    "MAX_SEED_PMIDS",
+    "QUOTE_FIELDS",
+    "EvidenceLedgerError",
+    "EvidenceLedgerService",
+    "LedgerState",
+    "LedgerStore",
+    "LedgerUnit",
+    "agent_of",
+    "ledger_id_of",
+    "record_metadata",
+]

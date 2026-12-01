@@ -384,6 +384,13 @@ async def run_unified_search(
             )
             return _attach_search_run_to_error(response, output_format=output_format, run=failed_run)
 
+        if request.purpose:
+            from .unified_purpose import run_purpose_search
+
+            response = await run_purpose_search(request, searcher=searcher, output_format=output_format)
+            await notify_session_resources_updated(ctx)
+            return response
+
         if request.all_records:
             from .unified_full_set import run_full_set
 

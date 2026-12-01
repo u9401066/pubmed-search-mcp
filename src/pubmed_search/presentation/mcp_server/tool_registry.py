@@ -135,8 +135,8 @@ TOOL_CATEGORIES: dict[str, dict[str, Any]] = {
     },
     "reference_verification": {
         "name": "引用驗證",
-        "description": "Reference list verification and pre-delivery evidence checks against PubMed",
-        "tools": ["verify_reference_list", "evidence_check"],
+        "description": "Reference verification, pre-delivery evidence checks and the shared evidence ledger",
+        "tools": ["verify_reference_list", "evidence_check", "evidence_ledger"],
     },
     "fulltext": {
         "name": "全文工具",

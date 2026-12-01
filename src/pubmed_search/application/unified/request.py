@@ -161,6 +161,8 @@ class UnifiedSearchRequest:
     # options="all": PubMed's complete result set for the query, persisted as an
     # exhaustive pipeline run and returned as pages of one-line records.
     all_records: bool = False
+    # options="purpose:<name>": run the purpose's searches into an evidence ledger.
+    purpose: str | None = None
     # Hybrid only, opt-in: keep a share of slots for records PubMed did not
     # return. Off by default: the live pilot benchmark lost recall with it on.
     breadth_quota: bool = False
@@ -271,6 +273,32 @@ def normalize_unified_search_request(
             msg = "option 'all' lists PubMed's complete result set: use sources='pubmed' or omit sources"
             raise ValueError(msg)
 
+    purposes = [
+        name for name in ("counter", "conflict", "consensus", "evolution") if parsed_options.get(f"purpose_{name}")
+    ]
+    purpose = purposes[0] if purposes else None
+    if len(purposes) > 1:
+        msg = "choose one purpose option per search"
+        raise ValueError(msg)
+    if purpose is not None:
+        others = [
+            name
+            for name, present in (
+                ("all", all_records),
+                ("hybrid", hybrid),
+                ("native_semantic", native_semantic),
+                ("systematic", systematic_search),
+                ("pipeline", bool(pipeline)),
+            )
+            if present
+        ]
+        if others:
+            msg = f"option 'purpose:{purpose}' cannot be combined with {', '.join(others)}"
+            raise ValueError(msg)
+        if sources is not None and sources.strip() != "pubmed":
+            msg = f"option 'purpose:{purpose}' searches PubMed: use sources='pubmed' or omit sources"
+            raise ValueError(msg)
+
     # Explicit provider-native retrieval is already a complete retrieval plan;
     # do not silently multiply it through semantic-expansion strategies.
     explicit_provider_mode = native_semantic or systematic_search
@@ -316,6 +344,7 @@ def normalize_unified_search_request(
         deep_search=False if explicit_provider_mode else parsed_options.get("deep_search", True),
         hybrid=hybrid,
         all_records=all_records,
+        purpose=purpose,
         breadth_quota=parsed_options.get("breadth_quota", False),
         fulltext=fulltext,
         exclude_seen=parsed_options.get("exclude_seen", False),

@@ -390,6 +390,11 @@ _OPTION_FLAGS: dict[str, tuple[str, bool]] = {
     "breadth_quota": ("breadth_quota", True),
     # Every PubMed record of the query, persisted and paged (not a ranked sample).
     "all": ("all_records", True),
+    # Purpose searches seed a shared evidence ledger (application.evidence_ledger.purposes).
+    "purpose:counter": ("purpose_counter", True),
+    "purpose:conflict": ("purpose_conflict", True),
+    "purpose:consensus": ("purpose_consensus", True),
+    "purpose:evolution": ("purpose_evolution", True),
     # Turn OFF features (default ON)
     "no_oa": ("include_oa_links", False),
     "no_analysis": ("show_analysis", False),

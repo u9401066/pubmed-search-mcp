@@ -66,6 +66,7 @@ EXPECTED_TOOLS = frozenset(
         "get_citation_metrics",
         "verify_reference_list",
         "evidence_check",
+        "evidence_ledger",
         "get_fulltext",
         "register_fulltext",
         "get_text_mined_terms",
@@ -121,7 +122,7 @@ PNG_DATA_URI = (
     "data:image/png;base64,"
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
-EXPECTED_PROTOCOL_CALLS_PER_RUN = 70
+EXPECTED_PROTOCOL_CALLS_PER_RUN = 71
 RETIRED_TOOLS = frozenset(
     {
         "analyze_figure_for_search",
@@ -555,6 +556,18 @@ async def _exercise_all_tools(client: Client[Any], scratch: Path, *, stringify_c
                 "coverage.expected": 1,
             }
         ),
+    )
+    await driver.call(
+        "evidence_ledger",
+        {
+            "request": {
+                "action": "create",
+                "ledger": "acceptance",
+                "question": "Does the root paper support the claim?",
+                "claims": ["The root paper supports the claim"],
+            }
+        },
+        _expect_json({"tool": "evidence_ledger", "ledger": "acceptance", "created": True, "claims.0": "c1"}),
     )
 
     await driver.call(

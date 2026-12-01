@@ -456,6 +456,7 @@ search_clinvar("BRCA1", limit=10)
 ### 引用驗證
 - verify_reference_list: Verify a plain-text reference list against PubMed evidence.
 - evidence_check: Check an answer's cited records, quotes and numbers before delivering it.
+- evidence_ledger: Shared evidence state for one research question, worked by one or several agents.
 
 ### 圖表擷取
 - get_article_figures: Get structured figure metadata (label, caption, image URL) and PDF links from a PMC Open Access arti

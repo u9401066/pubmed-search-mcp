@@ -12,7 +12,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.13.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.13.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **45 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.13.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.13.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -38,7 +38,7 @@ v0.12.0 新增 PMC XML 以外的全文、`fulltext_plan`、`register_fulltext` �
 
 ## 從研究問題開始
 
-可請 agent「追查早期人工耳蝸的技術分歧，並留下一篇讓同事接手閱讀的文章」。要理解這 45 個工具，可以先選研究任務。
+可請 agent「追查早期人工耳蝸的技術分歧，並留下一篇讓同事接手閱讀的文章」。要理解這 46 個工具，可以先選研究任務。
 
 | 研究任務 | 可以取得的結果 |
 | --- | --- |
@@ -69,7 +69,7 @@ v0.12.0 新增 PMC XML 以外的全文、`fulltext_plan`、`register_fulltext` �
 
 ## Skills 與開發
 
-**使用 Skills (12)** 隨正式版 plugin 提供。**開發 Skills (15)** 留在倉庫供貢獻者使用。[Plugin skills](plugins/pubmed-search/skills/) · [架構](ARCHITECTURE.md) · [測試政策](docs/development/TESTING.md) · [貢獻指南](CONTRIBUTING.md)
+**使用 Skills (13)** 隨正式版 plugin 提供。**開發 Skills (15)** 留在倉庫供貢獻者使用。[Plugin skills](plugins/pubmed-search/skills/) · [架構](ARCHITECTURE.md) · [測試政策](docs/development/TESTING.md) · [貢獻指南](CONTRIBUTING.md)
 
 ## 引用與授權
 

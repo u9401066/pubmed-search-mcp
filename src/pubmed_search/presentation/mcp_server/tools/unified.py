@@ -158,6 +158,8 @@ def register_unified_search_tools(
             unified_search("<query>", sources="pubmed", options="all")
         Pages of 100 one-line records plus a screening queue. A ranked
         response whose PubMed set is larger names this call in `completeness`.
+        Evidence that contradicts a claim (agents rarely search for it):
+            unified_search("<claim query>", options="purpose:counter")
 
         Full control:
             unified_search("propofol vs remimazolam",
@@ -267,6 +269,16 @@ def register_unified_search_tools(
                                         queue. PubMed only; not with hybrid,
                                         native_semantic, systematic, full_records,
                                         compact or pipeline.
+                       purpose:counter / purpose:conflict /
+                       purpose:consensus / purpose:evolution
+                                      → run the purpose's PubMed searches (counter:
+                                        negated results, comments, retraction
+                                        notices, stopped trials; conflict: primary
+                                        studies; consensus: reviews, guidelines,
+                                        trials; evolution: all and syntheses) into
+                                        the evidence_ledger named in the response,
+                                        with each search's count. Records are leads
+                                        to screen there, not judgments.
                        breadth_quota  → with hybrid: keep about a quarter of slots
                                         for records PubMed did not return (lowers
                                         recall of PubMed-indexed trials)
