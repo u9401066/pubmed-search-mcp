@@ -13,6 +13,7 @@ policy is in [CONTRIBUTING](../CONTRIBUTING.md) and [AGENTS](../AGENTS.md).
 | Background fulltext cost | `perf/fulltext_prefetch.py --output build/fulltext-prefetch.json`; offline XML wait and unused-request comparison |
 | Structural inspection | `perf/complexity_scan.py`, `perf/import_surface_audit.py`; findings require human/agent review |
 | Offline execution latency | `perf/search_execution.py --output scripts/_tmp/latency.json`; compare with `--baseline <prior.json>` |
+| Offline unified_search latency, session growth and context size | `perf/unified_search_latency.py --output scripts/_tmp/unified-latency.json`; stand-in upstreams with `--latency` seconds, CPU per Nth search, `tools/list` bytes |
 | Retrieval quality and harness evaluation | `benchmark_retrieval.py`, `benchmark_product_harness.py`, `benchmark_agent_harness.py`; agent runs require an explicit execution budget |
 | Benchmark transport support | `benchmark_agent_server.py` is an evaluation launcher, not another product server |
 | Targeted checks | `check_async_tests.py`, `check_cline_skills.py`, `check_mermaid_rendering.mjs`, `hooks/` |

@@ -1,0 +1,496 @@
+{
+  "schema_version": 1,
+  "scope": "Offline stand-in upstreams; real server, MCP protocol, session and enrichment code",
+  "revision": "5842d229733d3f62ded49e033a97aacd8b006126",
+  "python": "3.13.18",
+  "query": "propofol versus dexmedetomidine sedation and delirium in mechanically ventilated ICU patients",
+  "parameters": {
+    "repeats": 3,
+    "rows": 50,
+    "limit": 50,
+    "growth": 40
+  },
+  "context": {
+    "tool_count": 44,
+    "tools_list_bytes": 236709,
+    "description_chars": 74171,
+    "input_schema_chars": 127548,
+    "instructions_chars": 21312,
+    "estimated_tokens_at_4_chars": 64505,
+    "largest_tools": [
+      {
+        "name": "unified_search",
+        "bytes": 17720,
+        "description_chars": 13836,
+        "input_schema_chars": 2339
+      },
+      {
+        "name": "read_session",
+        "bytes": 17372,
+        "description_chars": 822,
+        "input_schema_chars": 16011
+      },
+      {
+        "name": "read_research_chronicle",
+        "bytes": 15488,
+        "description_chars": 2039,
+        "input_schema_chars": 12789
+      },
+      {
+        "name": "pipeline_screening",
+        "bytes": 13385,
+        "description_chars": 1347,
+        "input_schema_chars": 11477
+      },
+      {
+        "name": "research_workspace",
+        "bytes": 12024,
+        "description_chars": 623,
+        "input_schema_chars": 10854
+      },
+      {
+        "name": "register_fulltext",
+        "bytes": 11196,
+        "description_chars": 2727,
+        "input_schema_chars": 7809
+      },
+      {
+        "name": "search_biomedical_images",
+        "bytes": 10854,
+        "description_chars": 4772,
+        "input_schema_chars": 4351
+      },
+      {
+        "name": "get_fulltext",
+        "bytes": 9704,
+        "description_chars": 3105,
+        "input_schema_chars": 5961
+      }
+    ]
+  },
+  "search": {
+    "0s": {
+      "upstream_latency_s": 0.0,
+      "cold_wall_s": 2.563,
+      "cold_cpu_s": 0.307,
+      "cold_upstream_calls": 18,
+      "cold_timeline": [
+        {
+          "kind": "http",
+          "target": "www.ncbi.nlm.nih.gov",
+          "start_s": 0.049,
+          "end_s": 0.05
+        },
+        {
+          "kind": "http",
+          "target": "www.ncbi.nlm.nih.gov",
+          "start_s": 0.384,
+          "end_s": 0.384
+        },
+        {
+          "kind": "http",
+          "target": "www.ncbi.nlm.nih.gov",
+          "start_s": 0.718,
+          "end_s": 0.718
+        },
+        {
+          "kind": "http",
+          "target": "www.ncbi.nlm.nih.gov",
+          "start_s": 1.053,
+          "end_s": 1.053
+        },
+        {
+          "kind": "http",
+          "target": "www.ncbi.nlm.nih.gov",
+          "start_s": 1.387,
+          "end_s": 1.387
+        },
+        {
+          "kind": "adapter",
+          "target": "pubmed",
+          "start_s": 1.401,
+          "end_s": 1.401
+        },
+        {
+          "kind": "adapter",
+          "target": "openalex",
+          "start_s": 1.401,
+          "end_s": 1.488
+        },
+        {
+          "kind": "adapter",
+          "target": "semantic_scholar",
+          "start_s": 1.401,
+          "end_s": 1.489
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 1.521,
+          "end_s": 1.521
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 1.622,
+          "end_s": 1.622
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 1.723,
+          "end_s": 1.723
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 1.824,
+          "end_s": 1.824
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 1.926,
+          "end_s": 1.926
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 2.027,
+          "end_s": 2.027
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 2.128,
+          "end_s": 2.129
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 2.23,
+          "end_s": 2.23
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 2.331,
+          "end_s": 2.331
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 2.432,
+          "end_s": 2.432
+        }
+      ],
+      "wall_p50_s": 1.08,
+      "cpu_p50_s": 0.158,
+      "wait_share_p50": 0.854,
+      "response_bytes_p50": 32502,
+      "upstream_calls": 13,
+      "peak_concurrent_upstream": 3,
+      "timeline_last_run": [
+        {
+          "kind": "adapter",
+          "target": "pubmed",
+          "start_s": 0.022,
+          "end_s": 0.022
+        },
+        {
+          "kind": "adapter",
+          "target": "openalex",
+          "start_s": 0.022,
+          "end_s": 0.023
+        },
+        {
+          "kind": "adapter",
+          "target": "semantic_scholar",
+          "start_s": 0.022,
+          "end_s": 0.023
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 0.042,
+          "end_s": 0.043
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 0.144,
+          "end_s": 0.144
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 0.245,
+          "end_s": 0.245
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 0.346,
+          "end_s": 0.346
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 0.447,
+          "end_s": 0.447
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 0.549,
+          "end_s": 0.549
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 0.65,
+          "end_s": 0.65
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 0.751,
+          "end_s": 0.751
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 0.852,
+          "end_s": 0.852
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 0.953,
+          "end_s": 0.953
+        }
+      ]
+    },
+    "0.5s": {
+      "upstream_latency_s": 0.5,
+      "cold_wall_s": 5.139,
+      "cold_cpu_s": 0.18,
+      "cold_upstream_calls": 18,
+      "cold_timeline": [
+        {
+          "kind": "http",
+          "target": "www.ncbi.nlm.nih.gov",
+          "start_s": 0.027,
+          "end_s": 0.528
+        },
+        {
+          "kind": "http",
+          "target": "www.ncbi.nlm.nih.gov",
+          "start_s": 0.362,
+          "end_s": 0.863
+        },
+        {
+          "kind": "http",
+          "target": "www.ncbi.nlm.nih.gov",
+          "start_s": 0.697,
+          "end_s": 1.198
+        },
+        {
+          "kind": "http",
+          "target": "www.ncbi.nlm.nih.gov",
+          "start_s": 1.031,
+          "end_s": 1.532
+        },
+        {
+          "kind": "http",
+          "target": "www.ncbi.nlm.nih.gov",
+          "start_s": 1.366,
+          "end_s": 1.867
+        },
+        {
+          "kind": "adapter",
+          "target": "pubmed",
+          "start_s": 1.876,
+          "end_s": 2.377
+        },
+        {
+          "kind": "adapter",
+          "target": "openalex",
+          "start_s": 1.876,
+          "end_s": 2.378
+        },
+        {
+          "kind": "adapter",
+          "target": "semantic_scholar",
+          "start_s": 1.877,
+          "end_s": 2.378
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 2.411,
+          "end_s": 2.912
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 2.512,
+          "end_s": 3.013
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 2.912,
+          "end_s": 3.413
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 3.013,
+          "end_s": 3.514
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 3.414,
+          "end_s": 3.914
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 3.515,
+          "end_s": 4.016
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 3.915,
+          "end_s": 4.416
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 4.016,
+          "end_s": 4.517
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 4.417,
+          "end_s": 4.918
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 4.518,
+          "end_s": 5.018
+        }
+      ],
+      "wall_p50_s": 3.283,
+      "cpu_p50_s": 0.164,
+      "wait_share_p50": 0.95,
+      "response_bytes_p50": 32502,
+      "upstream_calls": 13,
+      "peak_concurrent_upstream": 3,
+      "timeline_last_run": [
+        {
+          "kind": "adapter",
+          "target": "pubmed",
+          "start_s": 0.022,
+          "end_s": 0.523
+        },
+        {
+          "kind": "adapter",
+          "target": "openalex",
+          "start_s": 0.022,
+          "end_s": 0.523
+        },
+        {
+          "kind": "adapter",
+          "target": "semantic_scholar",
+          "start_s": 0.022,
+          "end_s": 0.524
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 0.552,
+          "end_s": 1.052
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 0.653,
+          "end_s": 1.154
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 1.053,
+          "end_s": 1.555
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 1.154,
+          "end_s": 1.655
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 1.556,
+          "end_s": 2.056
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 1.656,
+          "end_s": 2.157
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 2.057,
+          "end_s": 2.558
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 2.157,
+          "end_s": 2.658
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 2.559,
+          "end_s": 3.06
+        },
+        {
+          "kind": "http",
+          "target": "api.unpaywall.org",
+          "start_s": 2.659,
+          "end_s": 3.159
+        }
+      ]
+    }
+  },
+  "session_growth": {
+    "1": {
+      "cpu_s": 0.189,
+      "session_file_bytes": 52005
+    },
+    "10": {
+      "cpu_s": 0.218,
+      "session_file_bytes": 513563
+    },
+    "20": {
+      "cpu_s": 0.355,
+      "session_file_bytes": 1026278
+    },
+    "40": {
+      "cpu_s": 0.635,
+      "session_file_bytes": 2026107
+    }
+  },
+  "benchmark_seconds": 75.7
+}
