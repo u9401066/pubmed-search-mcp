@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import logging
+import re
 import secrets
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
@@ -54,14 +55,38 @@ class ResolvedEntity:
     entity_id: str
     mesh_id: str | None = None
     ncbi_id: str | None = None
+    # PubMed field of a vocabulary-resolved entity: "MeSH Terms" for a
+    # descriptor, "Supplementary Concept" for a supplementary concept record.
+    search_field: str | None = None
 
     def to_search_term(self) -> str:
         """Generate a PubMed search expression for this entity."""
         if self.mesh_id:
-            return f'"{self.resolved_name}"[MeSH Terms]'
+            return f'"{self.resolved_name}"[{self.search_field or "MeSH Terms"}]'
         if self.entity_type == "gene" and self.ncbi_id:
             return f"{self.resolved_name}[Gene Name]"
         return f'"{self.resolved_name}"'
+
+
+@dataclass(frozen=True, slots=True)
+class MappedConcepts:
+    """Vocabulary concepts found in a whole query by exact phrase mapping."""
+
+    entities: tuple[ResolvedEntity, ...] = ()
+    covered_words: frozenset[str] = frozenset()
+    source: str = "local_mesh"
+    note: str | None = None
+
+
+class ConceptMapperPort(Protocol):
+    """Map a whole query to vocabulary concepts without network access.
+
+    Returns ``None`` when the mapper cannot answer now (for example the local
+    vocabulary is not installed or is stale) so the enhancer falls back to its
+    entity resolver; returns ``MappedConcepts`` (possibly empty) otherwise.
+    """
+
+    def map_concepts(self, query: str) -> MappedConcepts | None: ...
 
 
 class EntityResolverPort(Protocol):
@@ -273,25 +298,41 @@ class SemanticEnhancer:
         "result",
         "results",
         "analysis",
+        # Comparison words carry no entity; resolving them spent a lookup slot.
+        "versus",
+        "vs",
+        "compared",
+        "comparison",
     }
+    # Entity lookups per query when a network resolver is used.
+    MAX_RESOLVER_CANDIDATES = 5
+    # Gene/protein symbols ("BRCA1", "TP53", "HER2") are rarely MeSH entry
+    # terms; after vocabulary mapping only these leftovers go to the resolver.
+    MAX_SYMBOL_CANDIDATES = 3
+    _SYMBOL = re.compile(r"^(?=(?:.*[A-Z]){2})(?=.*\d)[A-Z][A-Za-z0-9-]{1,11}$")
 
     def __init__(
         self,
-        entity_resolver: EntityResolverPort,
+        entity_resolver: EntityResolverPort | None,
         entity_cache: EntityCachePort | None = None,
         timeout: float = 5.0,
+        concept_mapper: ConceptMapperPort | None = None,
     ):
         """
         Initialize SemanticEnhancer.
 
         Args:
-            entity_resolver: Outer adapter for PubTator-style entity resolution
+            entity_resolver: Outer adapter for PubTator-style entity resolution,
+                or ``None`` when only the concept mapper may be used
             entity_cache: Optional tenant-safe entity cache adapter
             timeout: Maximum time for enhancement (seconds)
+            concept_mapper: Optional whole-query vocabulary mapper (local MeSH);
+                when it answers, the entity resolver is not called
         """
         self._resolver = entity_resolver
         self._cache = entity_cache
         self._timeout = timeout
+        self._concept_mapper = concept_mapper
 
     async def enhance(self, query: str) -> EnhancedQuery:
         """
@@ -311,7 +352,7 @@ class SemanticEnhancer:
         try:
             # Run the asynchronous enhancement phase with a bounded timeout.
             # Phase 1: Entity resolution + term extraction
-            entities, terms = await asyncio.wait_for(
+            entities, terms, concept_source = await asyncio.wait_for(
                 self._resolve_and_expand(query),
                 timeout=self._timeout,
             )
@@ -323,6 +364,7 @@ class SemanticEnhancer:
 
             # Add metadata
             enhanced.metadata["enhancement_version"] = "1.0"
+            enhanced.metadata["concept_source"] = concept_source
             enhanced.metadata["entity_count"] = len(entities)
             enhanced.metadata["term_count"] = len(terms)
             enhanced.metadata["strategy_count"] = len(enhanced.strategies)
@@ -344,9 +386,9 @@ class SemanticEnhancer:
     async def _resolve_and_expand(
         self,
         query: str,
-    ) -> tuple[list[ResolvedEntity], list[ExpandedTerm]]:
+    ) -> tuple[list[ResolvedEntity], list[ExpandedTerm], str]:
         """
-        Resolve entities and expand terms.
+        Resolve entities and expand terms; also name the concept source used.
 
         Uses PubTator3 for entity resolution with optional caching.
         """
@@ -378,6 +420,8 @@ class SemanticEnhancer:
                     return cached  # type: ignore[no-any-return]
 
             # Resolve via PubTator3
+            if self._resolver is None:  # pragma: no cover - guarded by the caller
+                return None
             entity = await self._resolver.resolve_entity(term)
 
             # Cache result
@@ -386,8 +430,33 @@ class SemanticEnhancer:
 
             return entity
 
+        mapped = self._concept_mapper.map_concepts(query) if self._concept_mapper is not None else None
+        concept_source = "pubtator"
+        if mapped is not None:
+            # Whole-query exact mapping answered: phrases such as "postoperative
+            # delirium" map as one concept without a network lookup. Only
+            # gene-symbol-like leftovers may still go to the entity resolver.
+            for entity in mapped.entities:
+                entities.append(entity)
+                expanded_terms.append(
+                    ExpandedTerm(
+                        term=entity.resolved_name, source=mapped.source, confidence=0.95, mesh_id=entity.mesh_id
+                    )
+                )
+            candidates = [
+                candidate
+                for candidate in candidates
+                if self._SYMBOL.match(candidate) and candidate.casefold() not in mapped.covered_words
+            ][: self.MAX_SYMBOL_CANDIDATES]
+            concept_source = mapped.source
+            if not candidates or self._resolver is None:
+                return entities, expanded_terms, concept_source
+            concept_source = f"{mapped.source}+pubtator"
+        elif self._resolver is None:
+            return entities, expanded_terms, "none"
+
         # Run resolutions in parallel (limited concurrency)
-        tasks = [resolve_one(term) for term in candidates[:5]]  # Top 5 terms
+        tasks = [resolve_one(term) for term in candidates[: self.MAX_RESOLVER_CANDIDATES]]
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
         for result in results:
@@ -404,7 +473,7 @@ class SemanticEnhancer:
                     )
                 )
 
-        return entities, expanded_terms
+        return entities, expanded_terms, concept_source
 
     def _extract_candidates(self, query: str) -> list[str]:
         """
@@ -429,8 +498,11 @@ class SemanticEnhancer:
         # Build candidate list: quoted phrases + long words + short words
         candidates = []
         candidates.extend(quoted)
-        candidates.extend([w for w in words if len(w) >= 5])
-        candidates.extend([w for w in words if len(w) < 5])
+        # Upper-case acronyms ("EEG", "COPD") are as specific as long words; a
+        # length-only order pushed them past the lookup limit.
+        specific = [w for w in words if len(w) >= 5 or (w.isupper() and len(w) >= 2)]
+        candidates.extend(specific)
+        candidates.extend([w for w in words if w not in specific])
 
         # Remove duplicates while preserving order
         seen = set()
@@ -621,6 +693,8 @@ class SemanticEnhancer:
 
 __all__ = [
     "STRATEGY_TIER_RANKS",
+    "ConceptMapperPort",
+    "MappedConcepts",
     "EnhancedQuery",
     "EntityCachePort",
     "EntityResolverPort",
