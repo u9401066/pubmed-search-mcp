@@ -34,6 +34,17 @@ class TestInit:
             c = UnpaywallClient()
             assert c._email == DEFAULT_EMAIL
 
+    async def test_search_enrichment_batch_is_paced_at_twenty_per_second(self):
+        """unified_search's 10 DOI lookups run five at a time and start within 0.5 s."""
+        c = UnpaywallClient(email="test@example.com")
+        try:
+            rate_limit = c._build_execution_policy().rate_limit
+            assert rate_limit is not None
+            assert rate_limit.rate / rate_limit.per == pytest.approx(20.0)
+            assert c._concurrency_limit == 5
+        finally:
+            await c.close()
+
     async def test_custom_email(self, client):
         assert client._email == "test@example.com"
 
