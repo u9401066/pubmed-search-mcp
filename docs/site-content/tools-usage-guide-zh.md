@@ -137,6 +137,16 @@ Zotero Keeper 應維持在外部整合邊界。PubMed Search MCP 負責產生 of
 
 這條路徑涵蓋 `unified_search`、`validate_pico_plan`、`generate_search_queries`、`analyze_search_query` 與 ICD-aware search preparation。重點邊界是：agent 負責語意上的 PICO 抽取，`validate_pico_plan` 驗證結構化 handoff 並回傳後端 `template: pico` pipeline。
 
+#### MeSH 答案從哪裡來
+
+MeSH 對應只在片語等於某筆紀錄的 preferred term 或 entry term 時才成立。自 v0.13.0 起，伺服器預設
+（`PUBMED_MESH_RESOLVER=hybrid`）用本地的 NLM MeSH 副本回答這些查詢，約 1 ms，主題文字不會送出；本地副本
+缺少或過期時改用 NCBI E-utilities。`generate_search_queries` 在 `coverage.mesh_vocabulary`（`mode`、`source`、
+`production_year`）註明由誰回答，並為每個詞加上 MeSH 唯一碼 `mesh_ui`（例如 `D003693`；`mesh_id` 保留回答來源
+的識別碼）。`unified_search` 的 JSON 另有 `source_metadata.pubmed.mesh_concept_agreement`：語意擴充對應到的概念，
+其中有幾個與 PubMed 自己的自動詞彙對應（ATM）對到同一個標目，以及對到不同標目或沒有對應的項目。ATM 比精確
+比對寬，差異代表值得檢查，不代表錯誤。[模式與更新](#/troubleshooting#local-mesh-vocabulary)
+
 #### PubMed 無法解析的 MeSH 標目
 
 PubMed 會在 ESearch 的 WarningList 與 ErrorList 回報無法解析的子句，例如

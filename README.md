@@ -14,7 +14,7 @@ The PubMed search code can be traced to November 25, 2025 in `med-paper-assistan
 
 | Choose a version | Start here |
 | --- | --- |
-| Published v0.12.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.12.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **44 MCP Tools**, including a persistent research workspace and `register_fulltext`. |
+| Published v0.13.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.13.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **44 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
 | Development checkout | Build the plugin from this checkout with the command below to test local changes. |
 
 ```sh
@@ -25,15 +25,14 @@ Select the generated directory in your agent's plugin installer. Keep the checko
 
 Four blinded review cases tested whether MeSH previews improve search decisions. [Methods, screening costs and results](docs/reports/mesh-preflight-2017/README.md)
 
-## What's new in v0.12.0
+## What's new in v0.13.0
 
-- **Fulltext beyond PMC XML**: for an explicit single-article request, `get_fulltext` reads the public PMC article page when the publisher only allows front matter in PMC XML (for example JAMA). It is budgeted, identified and never used by search or batch paths.
-- **A plan when no fulltext is available**: `fulltext_plan` lists the next legal steps (host fetch, verified open-access PDF, institutional access, Zotero attachment, asking the user) with ready-made calls.
-- **`register_fulltext`**: register text the agent or user obtained, with required provenance. `get_fulltext`, notes and Chronicles reuse it, always labelled as supplied, never as provider-verified.
-- **Agent-friendly search responses**: JSON results are compact summary records by default (about 1.1 KB per record); transient upstream failures are retried and reported as retryable with a "repeat this call" suggestion.
-- **PubMed records carry article type, PMCID and open-access status**, which were previously always unknown; quality ranking, filters and badges now use them.
+- **Local MeSH vocabulary**: MeSH lookups, MeSH correction and query-concept mapping use a local copy of NLM's MeSH by default, in about 1 ms instead of about 650 ms, without sending the topic anywhere. It installs and updates itself in the background with conditional requests; `PUBMED_MESH_RESOLVER` switches between `hybrid` (default), `local` and `network`. On 110 review topics it matched NCBI's MeSH mapping on 108; every difference is explained in the [evaluation](docs/reports/mesh-vocabulary-2026/README.md). [Modes, updates and the `pubmed-search-mcp-mesh` command](docs/guides/INTEGRATIONS.md#local-mesh-vocabulary)
+- **Concepts as phrases**: `unified_search` maps "postoperative delirium" to Emergence Delirium and "EEG" to Electroencephalography as whole concepts; abbreviations such as "ICU" or "ED" no longer resolve to unrelated genes or chemicals. Each search reports how these concepts compare with PubMed's own term mapping (`mesh_concept_agreement`).
+- **Faster searches**: a cold live search fell from 9.6 s to 2.6 s and a search during a source's rate-limit cooldown from 27.6 s to 1.6 s. The exact query no longer waits for entity resolution, PubTator3 resolution works again, and a cooling-down source fails fast with `retry_after`. [Measurements](docs/reports/performance_round_2026-12-01.md)
+- **Session cost no longer grows with history**: the 40th search in a session uses the same CPU as the first.
 
-**Upgrade note:** if you import `unified_search` JSON `articles` wholesale, add `options="full_records"`. v0.11.0 added saved-pipeline systematic-review records, precision-first search, MeSH correction and citation field corrections.
+v0.12.0 added fulltext beyond PMC XML, `fulltext_plan`, `register_fulltext` and compact JSON search records (import `articles` wholesale with `options="full_records"`).
 
 Details: [CHANGELOG](CHANGELOG.md).
 

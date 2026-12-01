@@ -151,6 +151,19 @@ Each feature family has a workflow diagram so users and developers can see where
 
 Use this path for `unified_search`, `validate_pico_plan`, `generate_search_queries`, `analyze_search_query`, and ICD-aware search preparation. The important boundary is that the agent performs semantic PICO extraction, while `validate_pico_plan` validates the structured handoff and returns a backend `template: pico` pipeline.
 
+#### Where MeSH answers come from
+
+MeSH mapping accepts a phrase only when it equals a record's preferred or entry term. Since v0.13.0
+the server answers these lookups from a local copy of NLM's MeSH by default (`PUBMED_MESH_RESOLVER=hybrid`),
+in about 1 ms and without sending the topic anywhere; it uses NCBI E-utilities while the local copy is
+missing or stale. `generate_search_queries` reports which one answered in `coverage.mesh_vocabulary`
+(`mode`, `source`, `production_year`) and adds each term's MeSH Unique ID as `mesh_ui` (for example
+`D003693`; `mesh_id` keeps the identifier of the answering source). `unified_search` JSON adds
+`source_metadata.pubmed.mesh_concept_agreement`: the concepts semantic enhancement mapped, how many
+PubMed's own automatic term mapping (ATM) mapped to the same heading, and the ones it mapped
+differently or not at all. ATM is broader than exact matching, so a difference is a prompt to look,
+not an error. [Modes and updates](#/troubleshooting#local-mesh-vocabulary)
+
 #### MeSH headings PubMed cannot resolve
 
 PubMed reports clauses it could not resolve in ESearch's WarningList and ErrorList, for example

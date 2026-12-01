@@ -1,5 +1,25 @@
 # Active Context
 
+## Release record — v0.13.0 local MeSH vocabulary and search latency (2026-12-01)
+
+MeSH lookups, MeSH correction and query-concept mapping now run against a local,
+versioned NLM MeSH store (`infrastructure/mesh`: XML parser, SQLite store with
+content-hash incremental updates, installation with atomic `current.json` and
+the previous version kept, conditional-request updater, background maintenance,
+`pubmed-search-mcp-mesh` CLI). `PUBMED_MESH_RESOLVER` = hybrid (default) / local /
+network. Acceptance is NCBI's: a record must hold one of the phrase's searched
+surface forms (the key index alone matched "multi-PLE" for "multiple"). Parity
+108/110 Cochrane topics, ATM agreement 87.4%, 1.2 ms vs 635 ms. Every
+`unified_search` reports `mesh_concept_agreement` against PubMed ATM.
+Same release: PubTator3 parser fixed (live API returns arrays; prefix hits such
+as ICU→AGO1 rejected), exact tier overlaps entity resolution, cooldown fail-fast,
+keyless S2 single retry, Unpaywall 20 rps × 5, session O(n²) copy removed.
+Cold live search 9.6 s → 2.6 s; cooldown case 27.6 s → 1.6 s.
+Deferred: httpx E-utilities transport with keep-alive; embedding entity linker
+for abbreviations (ICU, bispectral index); harder harness suites before any
+tool-surface reduction (description ablation on easy tasks: equal scores,
+shorter descriptions fewer tokens but less consistent tool choice).
+
 ## Release record — v0.12.0 fulltext acquisition and agent-facing fixes (2026-11-25)
 
 Three branches merged into `release/v0.12.0`: fulltext acquisition (`pmc_html`
