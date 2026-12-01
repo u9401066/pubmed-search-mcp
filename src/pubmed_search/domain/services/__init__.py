@@ -8,3 +8,5 @@ Maintenance:
         Keep adapter selection, network calls, persistence, and implementation
         wiring in infrastructure and composition roots.
 """
+
+from __future__ import annotations
