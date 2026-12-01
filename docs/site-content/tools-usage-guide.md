@@ -129,7 +129,7 @@ Implementation phases and verification: [agent input contract](design/AGENT_INPU
 | --- | --- |
 | Quick literature search | `unified_search(query=..., limit=...)` |
 | Clinical comparison | Agent P/I/C/O -> `validate_pico_plan` -> `unified_search(pipeline="template: pico...")` |
-| Systematic review seed | `analyze_search_query` -> `generate_search_queries` -> `unified_search(options="systematic")` -> `save_pipeline` |
+| Systematic review seed | `analyze_search_query` -> `generate_search_queries` -> PubMed complete set: the `completeness` calls (`save_pipeline` with `retrieval: exhaustive` -> `unified_search(pipeline="saved:<name>")` -> `get_pipeline_history(view="records")` pages); other sources: `unified_search(options="systematic")` |
 | Provider-native semantic retrieval | `unified_search(sources="openalex", options="native_semantic")` |
 | Important paper exploration | `fetch_article_details` -> `find_related_articles` / `find_citing_articles` / `get_article_references` |
 | Full-text synthesis | `get_fulltext` -> `get_text_mined_terms` -> structured summary |
@@ -243,7 +243,7 @@ policy with `options` instead of looking for provider-specific search tools:
 | --- | --- | --- |
 | Default | `unified_search(query="sepsis biomarkers")` | Relevance/keyword routing across the normal capable source plan. |
 | Native semantic | `unified_search(query="mechanisms of resistance", sources="openalex", options="native_semantic")` | OpenAlex title/abstract semantic retrieval; provider maximum 50. |
-| Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | Deterministic, bounded provider execution: OpenAlex cursor and Semantic Scholar bulk. PubMed is keyword-only and is rejected in this mode. |
+| Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | Deterministic, bounded provider execution: OpenAlex cursor and Semantic Scholar bulk. PubMed is keyword-only and is rejected in this mode; the refusal names the exhaustive pipeline for the same query. |
 | Hybrid (experimental) | `unified_search(query='"Delirium"[Mesh] AND dexmedetomidine', options="hybrid")` | Your query runs on PubMed as written (default precision-first tiers); a tag-free translation runs on Europe PMC full text and OpenAlex (semantic, keyword fallback). Records are ordered by reciprocal-rank fusion and list `found_by`; the `hybrid` block shows each channel's query and failures. `breadth_quota` reserves slots for records PubMed did not return. In a six-topic live pilot it did not improve recall over the default and the quota lowered it ([pilot](reports/hybrid_search_pilot_2026-11-26.md)); use it to explore, not as the default. |
 
 For iterative searching, `unified_search(query="sepsis biomarkers", options="exclude_seen")`
@@ -302,6 +302,16 @@ public facade has no cursor-resume argument. Consult
 [Source Contracts](#/source-contracts),
 [Semantic Scholar](#/semantic-scholar-api), and [OpenAlex](#/openalex-api)
 before interpreting provider totals or continuing a search.
+
+When `limit` is at least 50 and PubMed matched more records than were returned
+(up to the 10,000-record exhaustive cap), the response leads with the way to the
+complete set: a `completeness` object right after `tool` in JSON/TOON
+(`total`, `returned`, `full_set.pipeline_name`, `full_set.config` and the three
+`full_set.calls`), and a **Not the complete set** block as the first Markdown
+line. The calls save an exhaustive pipeline for the same query and year range,
+run it, and page its records 100 at a time with
+`get_pipeline_history(view="records")`. The ranked sample is not the set: an
+agent asked for every eligible study should screen the pages, not the sample.
 
 For agent decisions on a normal result envelope, prefer the structured
 `search_status` object over rendered text length. It labels the retrieval as

@@ -112,7 +112,7 @@ Agent 應一起修正已列出的欄位，
 | --- | --- |
 | 快速搜尋文獻 | `unified_search(query=..., limit=...)` |
 | 臨床 A vs B 比較 | Agent P/I/C/O -> `validate_pico_plan` -> `unified_search(pipeline="template: pico...")` |
-| 系統性回顧起手式 | `analyze_search_query` -> `generate_search_queries` -> `unified_search(options="systematic")` -> `save_pipeline` |
+| 系統性回顧起手式 | `analyze_search_query` -> `generate_search_queries` -> PubMed 完整集合：照 `completeness` 給的呼叫（`save_pipeline` 用 `retrieval: exhaustive` -> `unified_search(pipeline="saved:<name>")` -> `get_pipeline_history(view="records")` 逐頁）；其他來源：`unified_search(options="systematic")` |
 | Provider-native 語意檢索 | `unified_search(sources="openalex", options="native_semantic")` |
 | 深挖重要論文 | `fetch_article_details` -> `find_related_articles` / `find_citing_articles` / `get_article_references` |
 | 全文 synthesis | `get_fulltext` -> `get_text_mined_terms` -> 結構化摘要 |
@@ -211,7 +211,7 @@ provider-specific search tool：
 | --- | --- | --- |
 | 預設 | `unified_search(query="sepsis biomarkers")` | 在一般有能力的 source plan 中做 relevance/keyword 路由。 |
 | Native semantic | `unified_search(query="mechanisms of resistance", sources="openalex", options="native_semantic")` | OpenAlex title/abstract 語意檢索；provider 最多 50 筆。 |
-| Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | 可稽核的有界 provider execution：OpenAlex cursor 與 Semantic Scholar bulk。PubMed 是 keyword-only，此 mode 會拒絕它。 |
+| Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | 可稽核的有界 provider execution：OpenAlex cursor 與 Semantic Scholar bulk。PubMed 是 keyword-only，此 mode 會拒絕它，錯誤訊息會附上同一查詢的 exhaustive pipeline 呼叫。 |
 | Hybrid（實驗性） | `unified_search(query='"Delirium"[Mesh] AND dexmedetomidine', options="hybrid")` | 原查詢照原樣在 PubMed 執行（預設的精準優先分層）；去掉欄位標籤的翻譯版同時查 Europe PMC 全文與 OpenAlex（語意檢索，失敗時改用關鍵字）。結果以 reciprocal-rank fusion 排序並列出 `found_by`；`hybrid` 區塊揭露各通道的查詢與失敗。`breadth_quota` 為 PubMed 沒找到的紀錄保留名額。六個主題的實網試驗中，它沒有比預設搜尋找回更多研究，quota 反而降低召回（[試驗報告](../reports/hybrid_search_pilot_2026-11-26.md)）；適合探索，不宜當預設。 |
 
 反覆搜尋時可用 `unified_search(query="sepsis biomarkers", options="exclude_seen")`，
@@ -259,6 +259,13 @@ Continuation data 目前只作為 provenance；公開 facade 尚無 cursor-resum
 解讀 provider total 或繼續擷取前，請先看
 [Source Contracts](../architecture/SOURCE_CONTRACTS.md)、[Semantic Scholar](../providers/SEMANTIC_SCHOLAR_API.md) 與
 [OpenAlex](../providers/OPENALEX_API.md)。
+
+`limit` 至少 50、而 PubMed 命中數多於回傳數（且不超過 exhaustive 上限 10,000 筆）時，
+回應會先給取得完整集合的方法：JSON/TOON 緊接在 `tool` 之後的 `completeness` 物件
+（`total`、`returned`、`full_set.pipeline_name`、`full_set.config` 與三個 `full_set.calls`），
+Markdown 第一行則是 **Not the complete set** 區塊。這三個呼叫會為同一查詢與年份範圍保存
+exhaustive pipeline、執行它，再用 `get_pipeline_history(view="records")` 每頁 100 筆讀取。
+排序過的樣本不是全集：被要求找出所有符合條件研究的 agent，應逐頁篩選，而不是只看樣本。
 
 Agent 對一般 result envelope 做決策時，應以 structured `search_status` 為準，不要用
 rendered text 長度判斷。它會明確標示 bounded、non-exhaustive，區分

@@ -31,6 +31,16 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
 
 ### Added
 
+- **Complete PubMed result sets from a search.** When `limit` is at least 50
+  and PubMed matched more records than were returned (up to 10,000),
+  `unified_search` leads with a `completeness` object (JSON) or a **Not the
+  complete set** block (Markdown) holding the three calls that save an
+  exhaustive pipeline for the same query, run it and page its records. The R1
+  harness smoke run found agents treating a 100-record ranked sample as the
+  whole set: every missed included study ranked below the first 100 of 455
+  matches. A refused `options="systematic"` PubMed search now names the same
+  pipeline, and the systematic-search skill no longer routes PubMed to
+  `options="systematic"`, which never included it.
 - **Publication integrity notices.** PubMed records now keep their
   `CommentsCorrections` retraction, partial-retraction, expression-of-concern,
   erratum and update links, OpenAlex works request `is_retracted`, and Crossref

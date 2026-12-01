@@ -6,7 +6,7 @@ description: "Bounded, reproducible review-seed search using generate_search_que
 # 系統性回顧種子搜尋
 
 ## 描述
-這個 workflow 用來建立可重現、可稽核的系統性回顧搜尋種子，而不是宣稱已找完所有文獻。核心做法是先用 `generate_search_queries` 取得 MeSH、同義詞與建議查詢，再由 Agent 或使用者組裝 provider-neutral Boolean 查詢，最後以唯一公開的文字文獻搜尋入口 `unified_search(options="systematic")` 執行有界檢索。
+這個 workflow 用來建立可重現、可稽核的系統性回顧搜尋種子，而不是宣稱已找完所有文獻。核心做法是先用 `generate_search_queries` 取得 MeSH、同義詞與建議查詢，再由 Agent 或使用者組裝 Boolean 查詢。要找出 PubMed 中**所有**符合查詢的紀錄時，用 `retrieval: exhaustive` 的 saved pipeline 取得完整集合（見下節）；`unified_search(options="systematic")` 只對 OpenAlex／Semantic Scholar 做有界檢索，不含 PubMed。
 
 > `systematic` 是 bounded retrieval primitive：公開介面每個來源最多取回 100 筆，適合 review seed 與可重現的 coverage expansion，不代表 exhaustive systematic-review coverage。正式回顧仍需保存完整策略、逐來源檢索日期、後續分頁/補充來源與篩選紀錄。
 
@@ -25,11 +25,26 @@ description: "Bounded, reproducible review-seed search using generate_search_que
 ```text
 generate_search_queries
 → 整理 MeSH / 同義詞 / suggested_queries
-→ 手動或由 Agent 組 provider-neutral Boolean 查詢
+→ 手動或由 Agent 組 Boolean 查詢
 → analyze_search_query
-→ unified_search(options="systematic")
-→ fetch_article_details / prepare_export / save_pipeline
+→ PubMed 完整集合：save_pipeline（retrieval: exhaustive）→ unified_search(pipeline="saved:…") → get_pipeline_history(view="records") 逐頁篩選
+→ 補充來源：unified_search(sources="openalex,semantic_scholar", options="systematic")
+→ prepare_export / pipeline_screening
 ```
+
+## 要找出所有符合條件的研究（PubMed 完整集合）
+
+`unified_search` 每次最多回傳 100 筆，且依相關度排序；PubMed 命中 455 筆時，排在第 100 名之後的納入研究（常見是較舊或非英文的報告）不會出現在回應裡。不要把這 100 筆當成全部。
+
+當 `limit` ≥ 50 而 PubMed 的命中數多於回傳數（且不超過 10,000 筆）時，回應會先給完整集合的做法：JSON 的第二個鍵是 `completeness`（`total`、`returned`、`full_set.calls`），Markdown 第一行是 **Not the complete set**。照抄三個呼叫即可：
+
+```python
+save_pipeline(name="full-<hash>", config="<回應提供的 YAML>")   # 同一查詢與年份範圍，名稱固定
+unified_search(pipeline="saved:full-<hash>")                     # 以 E-utilities History Server 取回全部 PMID
+get_pipeline_history(name="full-<hash>", view="records", offset=0, limit=100)  # 每頁 100 筆精簡紀錄
+```
+
+重複最後一步，`offset` 換成回應的 `next_offset`，直到它是 `null`；每一筆都要有篩選決定（可用 `pipeline_screening` 記錄），交付的清單才可能完整。命中數超過 10,000 筆時不會截斷，而是拒絕：先收窄查詢。
 
 > 目前沒有公開的獨立合併工具工作流。每一次 `unified_search` 本身就會做多來源整合與去重；如果你跑多輪策略，做法應該是比較各輪結果、調整查詢，或把流程保存成 pipeline，而不是依賴舊版 merge 思路。
 
@@ -122,7 +137,7 @@ unified_search(
 )
 ```
 
-`options="systematic"` 會關閉 deep expansion 與自動放寬，並在 I/O 前拒絕不支援此模式的 explicit source。現在的 bounded systematic sources 只有 OpenAlex 與 Semantic Scholar；PubMed、Europe PMC、CORE、Scopus、Web of Science 與 preprint adapters 目前是 keyword-only，若要納入需另跑並標記為 supplemental search。
+`options="systematic"` 會關閉 deep expansion 與自動放寬，並在 I/O 前拒絕不支援此模式的 explicit source。現在的 bounded systematic sources 只有 OpenAlex 與 Semantic Scholar；PubMed 的完整集合請用上節的 exhaustive pipeline（對 PubMed 下 `options="systematic"` 的錯誤訊息也會附上這三個呼叫）。Europe PMC、CORE、Scopus、Web of Science 與 preprint adapters 目前是 keyword-only，若要納入需另跑並標記為 supplemental search。
 
 ### 常用調整方式
 
