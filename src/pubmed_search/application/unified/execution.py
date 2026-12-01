@@ -39,7 +39,8 @@ from .clinical_trials import (
     validate_clinical_trials_rows,
 )
 from .helpers import DispatchStrategy, RelaxationResult, SearchDepthMetrics
-from .mesh_correction import MESH_CORRECTED_SUFFIX, PubMedMeshCorrector
+from .mesh_agreement import concept_agreement
+from .mesh_correction import MESH_CORRECTED_SUFFIX, PubMedMeshCorrector, diagnostics_from_metadata
 from .policies import enrich_with_rank_percentiles, exclude_seen_articles, is_preprint, is_seen_article
 from .tiering import (
     UNADMITTED_PHASES,
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
     from pubmed_search.application.search.mesh_correction import MeshCorrectionService
     from pubmed_search.application.search.ranking_algorithms import SourceDisagreement
     from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan
+    from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
 
     from .planning import ProgressReporter, UnifiedSearchPlan
     from .request import UnifiedSearchRequest
@@ -245,6 +247,19 @@ async def _correct_single_pass_pubmed(
     return search_results
 
 
+def _pubmed_exact_diagnostics(
+    deep_metrics: SearchDepthMetrics | None, pubmed_metadata: Mapping[str, Any] | None
+) -> PubMedQueryDiagnostics | None:
+    """PubMed's diagnostics for the executed exact-tier query, if reported."""
+    if deep_metrics is not None:
+        for row in deep_metrics.strategy_results:
+            if row.source == "pubmed" and row.phase == "exact" and row.query_executed:
+                diagnostics = diagnostics_from_metadata(row.metadata)
+                if diagnostics is not None:
+                    return diagnostics
+    return diagnostics_from_metadata(dict(pubmed_metadata) if pubmed_metadata is not None else None)
+
+
 def _deferred_fill(plan: UnifiedSearchPlan) -> Callable[[], Awaitable[tuple[EnhancedQuery, list[SearchPlan]] | None]]:
     """Expose deferred entity resolution to the broker as fill-tier strategies."""
 
@@ -288,6 +303,7 @@ async def execute_unified_search(
     source_statuses: dict[str, str] = {}
     source_metadata: dict[str, dict[str, Any]] = {}
 
+    pubmed_exact_metadata: Mapping[str, Any] | None = None
     clinical_trials_task: asyncio.Task[list[dict[str, Any]]] | None = None
     clinical_trials_query: str | None = None
     clinical_trials_coverage = ClinicalTrialsCoverage()
@@ -536,6 +552,7 @@ async def execute_unified_search(
                 source_statuses[result.source] = result.status
                 source_metadata[result.source] = attempt_metadata
                 if result.source == "pubmed":
+                    pubmed_exact_metadata = result.metadata
                     exact_pubmed_eligible = sum(
                         1 for article in articles if eligibility is None or eligibility(article)
                     )
@@ -568,6 +585,13 @@ async def execute_unified_search(
         # Ranking reads matched entities; deep search has usually resolved
         # them already, and the wait is bounded by the enhancement budget.
         await plan.resolve_enhancement()
+        agreement = concept_agreement(
+            plan.enhanced_query.entities if plan.enhanced_query is not None else (),
+            _pubmed_exact_diagnostics(deep_search_metrics, pubmed_exact_metadata),
+            concept_source=(plan.enhanced_query.metadata.get("concept_source") if plan.enhanced_query else None),
+        )
+        if agreement is not None:
+            source_metadata.setdefault("pubmed", {})["mesh_concept_agreement"] = agreement
         await progress(5, 10, "Aggregating results...")
         aggregator = ResultAggregator(plan.ranking_config)
         articles, stats = aggregator.aggregate(all_results)
