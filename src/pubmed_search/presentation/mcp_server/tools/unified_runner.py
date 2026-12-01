@@ -475,7 +475,7 @@ async def run_unified_search(
             )
             if artifact_persistence_enabled() and artifact is None:
                 journal.warnings.append("Search artifact persistence failed")
-            completed_run = await journal.complete(execution, artifact=artifact)
+            completed_run = await journal.complete(execution, artifact=artifact, plan=plan)
             await notify_session_resources_updated(ctx)
             search_run_handoff = compact_search_run_handoff(completed_run)
             return _format_as_json(
@@ -563,7 +563,7 @@ async def run_unified_search(
         )
         if artifact_persistence_enabled() and artifact is None:
             journal.warnings.append("Search artifact persistence failed")
-        completed_run = await journal.complete(execution, artifact=artifact)
+        completed_run = await journal.complete(execution, artifact=artifact, plan=plan)
         await notify_session_resources_updated(ctx)
         return markdown_response + artifact_markdown_note(artifact) + search_run_markdown_note(completed_run)
 

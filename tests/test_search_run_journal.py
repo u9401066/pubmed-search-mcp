@@ -265,3 +265,29 @@ async def test_start_write_failure_is_visible_in_final_handoff(tmp_path) -> None
     assert handoff is not None
     assert handoff["status"] == "history_unavailable"
     assert handoff["history_available"] is False
+
+
+@pytest.mark.asyncio
+async def test_completion_records_fill_tiers_that_resolved_during_execution(tmp_path) -> None:
+    """The saved plan is written before entity resolution finishes; completion brings it up to date."""
+    manager = SessionManager(data_dir=tmp_path)
+    journal = await SearchRunJournal.start(
+        query="propofol delirium", request={"query": "propofol delirium"}, manager=manager
+    )
+    exact = SimpleNamespace(name="original", source="pubmed", query="propofol delirium", priority=1)
+    fill = SimpleNamespace(name="entity_semantic", source="pubmed", query='"Propofol"[MeSH Terms]', priority=2)
+    plan = SimpleNamespace(query="propofol delirium", dispatch_sources=["pubmed"], deep_strategies=[exact])
+    await journal.plan(plan)
+    planned = manager.get_search_run(journal.run_id or "")
+    assert planned is not None
+    assert [row["name"] for row in planned["plan"]["strategies"]] == ["original"]
+
+    plan.deep_strategies = [exact, fill]
+    execution = SimpleNamespace(ranked=[], source_errors=[], source_statuses={"pubmed": "empty"})
+    await journal.complete(execution, artifact=None, plan=plan)
+
+    persisted = manager.get_search_run(journal.run_id or "")
+    assert persisted is not None
+    assert persisted["status"] == "completed"
+    assert [row["name"] for row in persisted["plan"]["strategies"]] == ["original", "entity_semantic"]
+    assert persisted["plan"]["sources"] == ["pubmed"]

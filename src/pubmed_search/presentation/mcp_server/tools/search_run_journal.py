@@ -82,6 +82,8 @@ class SearchRunJournal:
     run_id: str | None = None
     warnings: list[str] = field(default_factory=list)
     persistence_available: bool = True
+    # Strategy rows saved with the plan, to detect fill tiers added later.
+    planned_strategies: list[dict[str, Any]] | None = None
 
     def _history_unavailable(self, intended_status: str) -> dict[str, Any]:
         """Return a truthful transient handoff when the terminal write failed."""
@@ -191,13 +193,15 @@ class SearchRunJournal:
     async def plan(self, plan: Any) -> None:
         if self.manager is None or self.run_id is None or not self.persistence_available:
             return
+        snapshot = _plan_snapshot(plan)
         try:
             await asyncio.to_thread(
                 self.manager.plan_search_run,
                 self.run_id,
-                plan=_plan_snapshot(plan),
+                plan=snapshot,
                 sources=list(getattr(plan, "dispatch_sources", []) or []),
             )
+            self.planned_strategies = snapshot["strategies"]
         except Exception as exc:
             logger.warning("Search-run plan persistence failed (%s)", type(exc).__name__)
             self.warnings.append("Search plan could not be added to durable history")
@@ -335,7 +339,10 @@ class SearchRunJournal:
                 logger.warning("Search source-attempt persistence failed (%s)", type(exc).__name__)
                 self.warnings.append(f"Source history could not be persisted for {source}")
 
-    async def complete(self, execution: Any, *, artifact: dict[str, Any] | None) -> dict[str, Any] | None:
+    async def complete(
+        self, execution: Any, *, artifact: dict[str, Any] | None, plan: Any = None
+    ) -> dict[str, Any] | None:
+        """Commit the terminal state; ``plan`` updates strategies that resolved during execution."""
         if self.manager is None or self.run_id is None:
             return None
         if not self.persistence_available:
@@ -363,10 +370,19 @@ class SearchRunJournal:
             else None
         )
         retryable = any(bool(error.get("retryable")) for error in source_errors if isinstance(error, dict))
+        final_strategies = _plan_snapshot(plan)["strategies"] if plan is not None else None
+        late_strategies = (
+            {"plan_strategies": final_strategies}
+            if self.planned_strategies is not None
+            and final_strategies is not None
+            and final_strategies != self.planned_strategies
+            else {}
+        )
         try:
             return await asyncio.to_thread(
                 self.manager.complete_search_run,
                 self.run_id,
+                **late_strategies,
                 pmids=pmids,
                 result_count=len(ranked),
                 result_refs=[_article_reference(article) for article in ranked],

@@ -1332,8 +1332,13 @@ class SessionManager:
         status: str = "completed",
         failure: str | BaseException | dict[str, Any] | None = None,
         retryable: bool = True,
+        plan_strategies: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """Commit terminal result metadata and update the history summary."""
+        """Commit terminal result metadata and update the history summary.
+
+        ``plan_strategies`` replaces the planned strategy list when tiers were
+        added during execution (entity resolution that finished late).
+        """
         normalized_status = status.strip().lower()
         if normalized_status not in {"completed", "partial", "failed", "cancelled"}:
             raise ValueError(f"Unsupported completion status: {status}")
@@ -1354,6 +1359,10 @@ class SessionManager:
             "references": references if isinstance(references, list) else [],
         }
         run["warnings"] = [_sanitize_failure_message(str(item)) for item in list(warnings or [])]
+        if plan_strategies is not None and isinstance(run.get("plan"), dict):
+            strategies = _sanitize_persisted_value(plan_strategies)
+            if isinstance(strategies, list):
+                run["plan"]["strategies"] = strategies
         if artifact is not None:
             candidate_locator = _artifact_locator(artifact)
             existing_locator = run.get("artifact") if isinstance(run.get("artifact"), dict) else None
