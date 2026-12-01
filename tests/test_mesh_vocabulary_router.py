@@ -252,6 +252,50 @@ def test_state_file_is_plain_json(tmp_path: Path) -> None:
     assert json.loads(installation.state_file.read_text())["last_success"] == "2099-01-01T00:00:00Z"
 
 
+async def test_shared_maintenance_keeps_running_until_its_last_owner_releases_it(tmp_path: Path) -> None:
+    """Two servers on one installation: closing the first must not stop updates for the second."""
+    installation = _install(tmp_path / "mesh", checked="2999-01-01T00:00:00Z")
+    installation.write_state({"sources": {}, "last_check": "2999-01-01T00:00:00Z", "last_result": "up_to_date"})
+    maintenance = MeshMaintenance(FakeUpdater(installation, status="up_to_date"), interval_hours=24)  # type: ignore[arg-type]
+
+    maintenance.acquire()
+    maintenance.acquire()
+    await maintenance.release()
+    assert maintenance.running is True
+    await maintenance.release()
+    assert maintenance.running is False
+
+
+def test_a_task_left_on_another_event_loop_is_replaced_on_the_callers_loop(tmp_path: Path) -> None:
+    installation = _install(tmp_path / "mesh", checked="2999-01-01T00:00:00Z")
+    installation.write_state({"sources": {}, "last_check": "2999-01-01T00:00:00Z", "last_result": "up_to_date"})
+    maintenance = MeshMaintenance(FakeUpdater(installation, status="up_to_date"), interval_hours=24)  # type: ignore[arg-type]
+
+    async def acquire() -> None:
+        maintenance.acquire()
+
+    first = asyncio.new_event_loop()
+    try:
+        first.run_until_complete(acquire())  # the loop stops; its task stays pending there
+        stale = maintenance._task
+        assert stale is not None and not stale.done()
+
+        async def second_server() -> bool:
+            maintenance.acquire()
+            task = maintenance._task
+            on_this_loop = task is not None and task.get_loop() is asyncio.get_running_loop()
+            await maintenance.release()
+            await maintenance.release()
+            return on_this_loop
+
+        assert asyncio.run(second_server()) is True
+        first.run_until_complete(asyncio.sleep(0))  # deliver the cancellation sent to the first loop
+        first.run_until_complete(asyncio.sleep(0))
+        assert stale.cancelled()
+    finally:
+        first.close()
+
+
 @pytest.mark.parametrize(
     ("scheduler", "auto_update", "resolver", "started"),
     [

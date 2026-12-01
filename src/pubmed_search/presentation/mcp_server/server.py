@@ -182,16 +182,17 @@ def _start_mesh_maintenance() -> Any:
     Runs with ``PUBMED_MESH_AUTO_UPDATE`` and a ``local`` or ``hybrid``
     resolver. It is independent of ``PUBMED_SCHEDULER_ENABLED`` (the
     saved-pipeline scheduler, which service deployments turn off): it only
-    downloads public NLM files. Returns the maintenance to stop.
+    downloads public NLM files. Returns the maintenance to release on
+    shutdown; servers sharing it keep it running until the last one exits.
     """
     settings = load_settings()
     from pubmed_search.infrastructure.mesh.runtime import get_mesh_runtime
 
     runtime = get_mesh_runtime(settings)
-    if not runtime.start_maintenance():
-        return None
-    logger.info("Local MeSH maintenance started (resolver=%s)", runtime.mode)
-    return runtime.maintenance
+    maintenance = runtime.acquire_maintenance()
+    if maintenance is not None:
+        logger.info("Local MeSH maintenance started (resolver=%s)", runtime.mode)
+    return maintenance
 
 
 def _make_lifespan(
@@ -215,7 +216,7 @@ def _make_lifespan(
             if scheduler is not None:
                 scheduler.shutdown()
             if mesh_maintenance is not None:
-                await mesh_maintenance.stop()
+                await mesh_maintenance.release()
             runtime_getter = getattr(server, "get_tool_session_runtime", None)
             if callable(runtime_getter):
                 from .tools.tool_session import ToolSessionRuntime

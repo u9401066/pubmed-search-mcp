@@ -8,6 +8,12 @@ Design:
     and CPU-bound, so it runs in a worker thread and never blocks requests;
     readers switch to the new version when it is published.
 
+Ownership:
+    Servers in one process that share an installation and resolver share one
+    maintenance. Each lifespan ``acquire``s it and ``release``s it on exit; the
+    task stops only when the last owner releases it. A task left on an event
+    loop that is no longer the caller's is replaced on the caller's loop.
+
 Maintenance:
     Requests are debounced: a lookup that keeps finding a missing store
     cannot start more than one update at a time, and a failed attempt is not
@@ -19,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import threading
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
@@ -61,6 +68,8 @@ class MeshMaintenance:
         self._task: asyncio.Task[None] | None = None
         self._wake: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._owners = 0
+        self._owners_lock = threading.Lock()
         self.last_result: UpdateResult | None = None
 
     @property
@@ -81,12 +90,38 @@ class MeshMaintenance:
         return since_check is None or since_check >= self.interval_seconds
 
     def start(self) -> None:
-        """Start the background task on the running loop (idempotent)."""
-        if self.running:
+        """Start the background task on the running loop (idempotent per loop)."""
+        loop = asyncio.get_running_loop()
+        if self.running and self._loop is loop:
             return
-        self._loop = asyncio.get_running_loop()
+        # A task bound to another loop cannot be awaited or woken from this one;
+        # cancel it there (if that loop still exists) and run here instead.
+        self._cancel_elsewhere()
+        self._loop = loop
         self._wake = asyncio.Event()
-        self._task = asyncio.create_task(self._run(), name="mesh-maintenance")
+        self._task = loop.create_task(self._run(), name="mesh-maintenance")
+
+    def acquire(self) -> None:
+        """Register one owner (a server lifespan) and make sure the task runs."""
+        with self._owners_lock:
+            self._owners += 1
+        self.start()
+
+    async def release(self) -> None:
+        """Drop one owner; the last owner to leave stops the task."""
+        with self._owners_lock:
+            self._owners = max(0, self._owners - 1)
+            last = self._owners == 0
+        if last:
+            await self.stop()
+
+    def _cancel_elsewhere(self) -> None:
+        task, loop = self._task, self._loop
+        self._task = None
+        if task is None or task.done() or loop is None or loop.is_closed():
+            return
+        with contextlib.suppress(RuntimeError):  # loop closed in between
+            loop.call_soon_threadsafe(task.cancel)
 
     def request(self) -> None:
         """Ask for an early check; safe to call from any thread or without a running task."""
@@ -97,6 +132,9 @@ class MeshMaintenance:
             loop.call_soon_threadsafe(wake.set)
 
     async def stop(self) -> None:
+        if self._loop is not asyncio.get_running_loop():
+            self._cancel_elsewhere()
+            return
         task, self._task = self._task, None
         if task is not None:
             task.cancel()

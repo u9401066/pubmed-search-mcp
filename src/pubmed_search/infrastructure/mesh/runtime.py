@@ -7,14 +7,16 @@ Design:
     keeps a single updater task and a single cached reader per process.
 
 Maintenance:
-    ``start_maintenance`` must be called from a running event loop (the
-    server lifespan). Tests reset the registry with ``reset_mesh_runtimes``.
+    ``acquire_maintenance`` must be called from a running event loop (the
+    server lifespan), and each caller releases it when it exits; the task
+    stops with its last owner. Tests reset the registry with
+    ``reset_mesh_runtimes``.
 """
 
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .installation import MeshInstallation
@@ -35,19 +37,20 @@ class MeshRuntime:
     local: LocalMeshVocabulary
     policy: LocalMeshPolicy
     maintenance: MeshMaintenance | None
-    _routers: list[MeshVocabularyRouter] = field(default_factory=list)
 
     def router(self, network: MeshVocabularyPort | None) -> MeshVocabularyRouter:
-        router = MeshVocabularyRouter(policy=self.policy, network=network)
-        self._routers.append(router)
-        return router
+        # Not retained here: the caller's container owns the router.
+        return MeshVocabularyRouter(policy=self.policy, network=network)
 
-    def start_maintenance(self) -> bool:
-        """Start background installation/updates; ``False`` when disabled for this mode."""
+    def acquire_maintenance(self) -> MeshMaintenance | None:
+        """Take a share of background installation/updates; ``None`` when disabled.
+
+        Release the returned maintenance with ``await maintenance.release()``.
+        """
         if self.maintenance is None:
-            return False
-        self.maintenance.start()
-        return True
+            return None
+        self.maintenance.acquire()
+        return self.maintenance
 
 
 _RUNTIMES: dict[tuple[str, str], MeshRuntime] = {}
