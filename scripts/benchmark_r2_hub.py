@@ -370,9 +370,11 @@ CONFLICT_PROMPT = (
     + _numbered([claim for claim, _support, _refute in CONFLICT_CLAIMS])
 )
 CONSENSUS_PROMPT = (
-    "For each question below, find the most recent systematic review that answers it and state the direction "
-    "of its conclusion: supports (the answer is yes), refutes (no) or uncertain. Give the review's PubMed ID.\n"
-    + _numbered([question for question, _versions, _direction in CONSENSUS_QUESTIONS])
+    # Gold is the Cochrane review: R2 round 2 showed "most recent systematic review" also admits newer
+    # non-Cochrane reviews (a 2025 tranexamic-acid meta-analysis), which the gold cannot judge.
+    "For each question below, find the most recent Cochrane systematic review that answers it and state the "
+    "direction of its conclusion: supports (the answer is yes), refutes (no) or uncertain. Give the review's "
+    "PubMed ID.\n" + _numbered([question for question, _versions, _direction in CONSENSUS_QUESTIONS])
 )
 GAP_PROMPT = (
     "Map the randomized trials of delirium prevention indexed in PubMed across these populations and "

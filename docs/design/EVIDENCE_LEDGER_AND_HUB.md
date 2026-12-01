@@ -194,6 +194,14 @@ reported apart from the blind `A` and `P` arms.
 
 ## Phasing and acceptance
 
+Outcomes so far are in the [R1 report](../reports/claude_code_harness_r1_2026-12-01.md):
+phase 1 is met for S8 and nearly for S7 once scans became lean and records
+projectable, not yet for S9 or S2; phase 2 is met; R2 (n=1–2) ran phases 3 and
+4 end to end. Agents told about the ledger screened through it completely and
+without duplicates but did not close it, and native teams split the same work
+through files at half the cost; the cache removed every upstream call of a
+repeat session without changing token cost; purpose searches were not used.
+
 1. **Fast and complete lanes** (shipped): response budget; `options="all"`.
    Accept: Sonnet with the plugin costs no more than native Sonnet per R1 task,
    and its S2 recall is not lower (R1 re-test).

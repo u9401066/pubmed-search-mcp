@@ -1,5 +1,25 @@
 # Active Context
 
+## R1/R2 harness and the evidence hub (2026-12-01, same v0.13.0 release)
+
+R1 (560 Claude Code runs, Haiku/Sonnet/Opus, 5 tasks, arms A/P and three
+re-tested builds; report `docs/reports/claude_code_harness_r1_2026-12-01.md`):
+the plugin lifts Haiku to large-model quality (S8 0.47→1.00, S9 0.52→0.99) at
+lower cost; Sonnet/Opus score the same and paid 1.3–9× more because plugin
+responses stay in context while WebFetch returns summaries. Shipped from it:
+response budget (`PUBMED_RESPONSE_BUDGET_CHARS`), `options="all"` (Opus adopts
+it, Sonnet 1/20), lean scans for >20 records (`options="list"`/`"summary"`),
+`fetch_article_details(fields=...)` (Sonnet S7 $0.29→$0.05, S8 cheaper than
+native), `evidence_check` (45th tool; shared `domain.services.quote_grounding`
+with the graders, inline-markup bias fixed, `--regrade S8`), `evidence_ledger`
+(46th tool; leases, idempotent submissions, write-time quote checks,
+conflicts, closure, purpose recipes, `unified_search options="purpose:*"`),
+shared PubMed record cache with coalescing (`PUBMED_RECORD_CACHE`). R2
+(`scripts/benchmark_r2_hub.py`, n=1–2): native teams split screening through
+files as well as the ledger at half the cost; purpose searches unused; cache
+removes repeat upstream calls. Open: provenance/diagnostics opt-in for ≤20-record
+responses (S9 cost), complete-set strategy for Sonnet, larger multi-team R2.
+
 ## Release record — v0.13.0 local MeSH vocabulary and search latency (2026-12-01)
 
 MeSH lookups, MeSH correction and query-concept mapping now run against a local,
