@@ -244,6 +244,12 @@ def register_unified_search_tools(
                        no_oa          → skip Unpaywall OA link enrichment
                        no_analysis    → hide query analysis section in output
                        no_scores      → hide ranking scores and rank percentiles
+                       list           → one line per record (PMID, year, title,
+                                        journal, type, integrity) with lean,
+                                        compact output; the default when limit
+                                        > 20, because a large request is a scan
+                       summary        → agent-sized summary records (abstract
+                                        snippet); the default up to 20 records
                        full_records   → complete JSON/TOON article records instead
                                         of the default summary records
                        compact        → minimal JSON/TOON previews (no abstract),

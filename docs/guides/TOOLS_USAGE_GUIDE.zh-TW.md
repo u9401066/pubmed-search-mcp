@@ -271,6 +271,8 @@ metadata）、降低紀錄詳細度（summary → compact → 一行的 `list`�
 `options="full_records"` 時保留完整紀錄、改為省略尾端。`fetch_article_details` 保持紀錄完整，
 並寫出取得其餘 PMID 的呼叫。
 
+要求超過 20 筆紀錄視為瀏覽：每筆一行（PMID、年份、標題、期刊、類型、完整性），結構化回應省略搜尋 artifact 已保存的段落（來源中繼資料、來源說明、工具描述、放寬細節）與 JSON 縮排。任何筆數都要摘要片段請用 `options="summary"`；少於 20 筆也要一行一筆請用 `options="list"`。要閱讀選中的紀錄，請只向 `fetch_article_details` 要需要的欄位：`fetch_article_details(pmids="...", fields="abstract")`；要分類數百筆紀錄則用 `fields="publication_types,integrity"`（每筆一小列，PubMed 沒有回傳的紀錄列在 `missing_pmids`）。
+
 `unified_search(query=..., sources="pubmed", options="all")` 回傳查詢的每一筆 PubMed
 紀錄，而不是排序樣本：以 E-utilities History Server 取回完整 PMID 集合（上限 10,000 筆，
 超過時拒絕而非截斷），以查詢與年份範圍命名存成 exhaustive pipeline（含 PRISMA-S 紀錄），

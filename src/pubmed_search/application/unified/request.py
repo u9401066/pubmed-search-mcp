@@ -37,7 +37,10 @@ _INPUT_CHAR_LIMITS = {
     "stop_at": MAX_UNIFIED_STOP_AT_CHARS,
 }
 
-RecordDetail = Literal["summary", "full", "compact"]
+RecordDetail = Literal["summary", "full", "compact", "list"]
+#: Above this many requested records the default detail is one line per record:
+#: a request that large is a scan, and native agents scan titles (R1 harness).
+SCAN_LIMIT = 20
 
 
 def validate_unified_search_input_envelope(
@@ -249,7 +252,30 @@ def normalize_unified_search_request(
     if compact_output and full_records:
         msg = "options 'compact' and 'full_records' are mutually exclusive"
         raise ValueError(msg)
-    record_detail: RecordDetail = "compact" if compact_output else "full" if full_records else "summary"
+    list_records = parsed_options.get("list_records", False)
+    summary_records = parsed_options.get("summary_records", False)
+    explicit = [
+        name
+        for name, on in (
+            ("compact", compact_output),
+            ("full_records", full_records),
+            ("list", list_records),
+            ("summary", summary_records),
+        )
+        if on
+    ]
+    if len(explicit) > 1:
+        msg = f"options {', '.join(repr(name) for name in explicit)} are mutually exclusive"
+        raise ValueError(msg)
+    record_detail: RecordDetail = (
+        "compact"
+        if compact_output
+        else "full"
+        if full_records
+        else "list"
+        if list_records or (not summary_records and isinstance(limit, int) and limit > SCAN_LIMIT)
+        else "summary"
+    )
     all_records = parsed_options.get("all_records", False)
     if all_records:
         conflicting = [
@@ -356,6 +382,7 @@ def normalize_unified_search_request(
 __all__ = [
     "MAX_UNIFIED_PIPELINE_CHARS",
     "MAX_UNIFIED_QUERY_CHARS",
+    "SCAN_LIMIT",
     "RecordDetail",
     "UnifiedSearchRequest",
     "normalize_unified_search_request",

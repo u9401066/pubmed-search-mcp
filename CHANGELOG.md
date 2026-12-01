@@ -66,6 +66,15 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
   matters when several agents work one record set under NCBI's three requests
   per second. Entries older than 24 hours are read again; `evidence_check`
   always reads fresh records so a new retraction is never missed.
+- **Lean scans and field projection.** The R1 re-test showed the inline
+  budget alone did not make a strong model cheaper with the plugin than
+  natively: native agents read summarized pages, the plugin's records stayed in
+  context. `unified_search` with more than 20 records (or `options="list"`)
+  returns one line per record and drops sections the search artifact keeps,
+  with compact JSON (20 records: 23.8 to 9.6 K characters);
+  `options="summary"` keeps abstract snippets. `fetch_article_details(fields=...)`
+  returns only the requested fields (for example
+  `"publication_types,integrity"`), one small row per record.
 - **Responses that hosts show inline.** `unified_search` and
   `fetch_article_details` stay within `PUBMED_RESPONSE_BUDGET_CHARS` (45,000
   characters). Claude Code saved 147-490 KB search results to files in the R1

@@ -593,6 +593,7 @@ async def run_unified_search(
             hybrid=getattr(execution, "hybrid", None),
             full_set=full_set,
             response_budget_chars=response_budget_chars,
+            record_detail=request.record_detail,
         )
         # Markdown rendering can add a typed adjunct-format failure. Refresh
         # the provisional terminal state before embedding it in the artifact.

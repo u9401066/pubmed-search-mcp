@@ -116,10 +116,9 @@ async def test_incomplete_pubmed_result_leads_with_the_full_set_calls() -> None:
     assert calls == [
         f'unified_search(query={json.dumps(QUERY)}, sources="pubmed", filters="year:-2014", options="all")'
     ]
-    assert (
-        payload["next_tools"][0]["tool"] == "unified_search" and 'options="all"' in payload["next_tools"][0]["example"]
-    )
-    assert not any("limit=50" in tool.get("example", "") for tool in payload["next_tools"])
+    # A 100-record scan is one line per record; its next calls lead with the complete set.
+    assert 'options="all"' in payload["next_commands"][0]
+    assert not any("limit=50" in command for command in payload["next_commands"])
 
     markdown = await _search(limit=100, total=300, output_format="markdown")
     assert markdown.startswith("> **Not the complete set.** PubMed matched 300 records; 100 are shown.")

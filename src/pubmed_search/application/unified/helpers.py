@@ -380,6 +380,10 @@ _OPTION_FLAGS: dict[str, tuple[str, bool]] = {
     "exclude_seen": ("exclude_seen", True),
     # Structured (JSON/TOON) responses carry summary records by default.
     "full_records": ("full_records", True),
+    # One line per record (identity, year, title, journal, type, integrity).
+    "list": ("list_records", True),
+    # Agent-sized summaries even for scans of more than 20 records.
+    "summary": ("summary_records", True),
     # Provider-neutral retrieval policies.  These remain options on the one
     # unified_search facade; they never become provider-shaped MCP tools.
     "native_semantic": ("native_semantic", True),

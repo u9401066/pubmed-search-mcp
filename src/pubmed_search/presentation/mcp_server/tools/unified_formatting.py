@@ -701,6 +701,7 @@ async def _format_unified_results(
     hybrid: Mapping[str, Any] | None = None,
     full_set: Mapping[str, Any] | None = None,
     response_budget_chars: int | None = None,
+    record_detail: str = "summary",
 ) -> str:
     """Format unified search results for MCP response.
 
@@ -1116,6 +1117,14 @@ async def _format_unified_results(
     if clinical_trials_section:
         output_parts.append(clinical_trials_section)
 
+    if record_detail == "list" and articles:
+        # A scan: one line per record, like a PubMed summary page.
+        note = (
+            f"> {len(articles)} records, one per line (more than 20 requested, or options='list'). "
+            '`fetch_article_details(pmids="...", fields="abstract")` reads the ones you choose.'
+        )
+        output_parts[article_start:article_end] = [note, "", *_markdown_list_lines(articles), ""]
+        article_end = article_start + len(_markdown_list_lines(articles)) + 3
     return _fit_markdown_to_budget(
         output_parts,
         article_span=(article_start, article_end),
@@ -1231,6 +1240,29 @@ def _budget_article_payloads(
         )
         for index, article in enumerate(articles, start=1)
     ]
+
+
+def _lean_scan_response(result: dict[str, Any]) -> None:
+    """A scan of many records carries the records and what decides the next step, compactly.
+
+    In the R1 harness a strong model paid more with the plugin than natively
+    because every response stayed in its context: about 13,000 characters of
+    provider metadata, provenance, tool descriptions and broadening detail per
+    call, plus a fifth for JSON indentation. The search artifact keeps every
+    trimmed section; ``next_commands`` keeps the next calls.
+    """
+    trimmed = _trim_overhead_for_budget(result)
+    for key in ("next_tools", "deep_search", "reproducibility", "statistics"):
+        if result.pop(key, None) is not None:
+            trimmed.append(key)
+    if result.get("source_metadata") == {}:
+        result.pop("source_metadata")
+    note = result.get("record_detail")
+    if isinstance(note, dict):
+        note["compact_json"] = True
+        if trimmed:
+            note["trimmed"] = trimmed
+            note["full_sections"] = "the search artifact keeps every trimmed section"
 
 
 def _fit_structured_to_budget(
@@ -1444,6 +1476,8 @@ def _article_payload(
 ) -> dict[str, Any]:
     if compact_output or record_detail == "compact":
         return _compact_article_payload(article, include_rank_scores=include_rank_scores)
+    if record_detail == "list":
+        return _list_article_payload(article, rank=rank)
     if record_detail == "summary":
         return _summary_article_payload(article, rank=rank, include_rank_scores=include_rank_scores)
 
@@ -1605,7 +1639,8 @@ def _serialize_with_response_cap(
     include_next_tools: bool,
 ) -> str:
     budget = payload.get("response_budget")
-    compact = isinstance(budget, dict) and bool(budget.get("compact_json"))
+    detail = payload.get("record_detail")
+    compact = any(isinstance(section, dict) and bool(section.get("compact_json")) for section in (budget, detail))
     serialized = serialize_structured_payload(payload, output_format, compact=compact)
     if max_response_chars is None or len(serialized) <= max_response_chars:
         return serialized
@@ -1858,6 +1893,12 @@ def _format_as_json(
         "search_status": search_status,
         "result_filter_counts": dict(result_filter_counts or {}),
     }
+    if record_detail == "list":
+        result["record_detail"] = {
+            "level": "list",
+            "why": "one line per record: more than 20 records were requested, or options='list'",
+            "more": 'fetch_article_details(pmids="<chosen PMIDs>", fields="abstract") reads only what you choose',
+        }
     if record_detail == "summary":
         result["record_detail"] = {
             "level": "summary",
@@ -2001,6 +2042,8 @@ def _format_as_json(
             include_mesh_correction=bool(mesh_correction),
         )
 
+    if record_detail == "list" and not compact_output:
+        _lean_scan_response(result)
     result = _fit_structured_to_budget(
         result,
         articles=articles,

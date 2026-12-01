@@ -317,6 +317,17 @@ line under a **Response budget** note. An explicit `options="full_records"`
 keeps full records and omits the tail instead. `fetch_article_details` keeps
 records whole and names the call that returns the omitted PMIDs.
 
+Asking for more than 20 records is treated as a scan: each record is one line
+(PMID, year, title, journal, type, integrity) and the structured response
+drops sections the search artifact keeps (provider metadata, provenance,
+tool descriptions, broadening detail) and JSON indentation. Pass
+`options="summary"` for abstract snippets at any size, or `options="list"` for
+one-line records below 20. To read what you chose, ask
+`fetch_article_details` only for the fields you need:
+`fetch_article_details(pmids="...", fields="abstract")` or, to classify
+hundreds of records, `fields="publication_types,integrity"` (one small row per
+record, `missing_pmids` for records PubMed did not return).
+
 `unified_search(query=..., sources="pubmed", options="all")` returns every
 PubMed record of the query instead of a ranked sample: it retrieves the
 complete PMID set through the E-utilities History Server (up to 10,000; larger

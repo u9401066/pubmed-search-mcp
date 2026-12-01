@@ -10,17 +10,15 @@ from __future__ import annotations
 
 import json
 import re
-from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, patch
+
+import pytest
 
 from pubmed_search.application.search.semantic_enhancer import SemanticEnhancer
 from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.presentation.mcp_server.tools.unified_runner import run_unified_search
 
 from .test_unified_json_record_detail import QUERY, _ComparisonAnalyzer, _NullResolver, _pubmed_item
-
-if TYPE_CHECKING:
-    import pytest
 
 BUDGET = 45_000
 
@@ -51,24 +49,49 @@ async def _search(
         )
 
 
-async def test_default_response_steps_detail_down_and_keeps_every_record() -> None:
+async def test_a_scan_of_more_than_20_records_is_one_line_per_record_with_lean_overhead() -> None:
     raw = await _search(limit=100, title_chars=120)
     payload = json.loads(raw)
 
-    assert len(raw) <= BUDGET
+    assert len(raw) <= BUDGET and "\n" not in raw  # compact JSON
+    assert payload["record_detail"]["level"] == "list"
+    assert len(payload["articles"]) == 100 and set(payload["articles"][0]) <= {
+        "rank",
+        "pmid",
+        "doi",
+        "year",
+        "title",
+        "first_author",
+        "journal",
+        "article_type",
+        "broadened",
+        "integrity",
+    }
+    assert payload["completeness"]["total"] == 420  # what the agent needs most is kept
+    for heavy in ("section_provenance", "next_tools", "deep_search"):
+        assert heavy not in payload and heavy in payload["record_detail"]["trimmed"]
+    assert not payload.get("source_metadata")  # only provider warnings would remain
+    assert payload["next_commands"]
+
+
+async def test_summary_detail_steps_down_and_keeps_every_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", "20000")
+    raw = await _search(limit=20, title_chars=120)
+    payload = json.loads(raw)
+
+    assert len(raw) <= 20_000
     budget = payload["response_budget"]
     assert budget["requested_detail"] == "summary" and budget["detail"] in {"compact", "list"}
-    assert (budget["shown"], budget["omitted"]) == (100, 0)
+    assert (budget["shown"], budget["omitted"]) == (20, 0)
     assert budget["compact_json"] is True and "\n" not in raw  # indentation went first
-    assert len(payload["articles"]) == 100
-    assert payload["completeness"]["total"] == 420  # what the agent needs most survives every step
 
 
-async def test_records_are_omitted_only_after_the_lightest_detail_and_say_so() -> None:
-    raw = await _search(limit=100)  # 200-character titles: one-line records still exceed the budget
+async def test_records_are_omitted_only_after_the_lightest_detail_and_say_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", "30000")
+    raw = await _search(limit=100)  # 200-character titles: one-line records still exceed this budget
     budget = json.loads(raw)["response_budget"]
 
-    assert len(raw) <= BUDGET
+    assert len(raw) <= 30_000
     assert budget["detail"] == "list"
     assert budget["omitted"] > 0 and budget["shown"] + budget["omitted"] == 100
 
@@ -90,7 +113,7 @@ async def test_markdown_lists_every_record_on_one_line() -> None:
     text = await _search(limit=100, output_format="markdown", title_chars=120)
 
     assert len(text) <= BUDGET
-    assert "**Response budget:** 100 of 100 records listed one per line" in text
+    assert "> 100 records, one per line (more than 20 requested" in text
     assert len(re.findall(r"^\d+\. .*PMID 4192\d{4}", text, flags=re.MULTILINE)) == 100
 
 
@@ -104,10 +127,11 @@ async def test_responses_within_budget_are_unchanged() -> None:
 async def test_a_zero_budget_disables_the_step_down(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", "0")
 
-    raw = await _search(limit=100)
+    raw = await _search(limit=20)  # about 43,000 characters of summary records
 
-    assert len(raw) > BUDGET
-    assert "response_budget" not in json.loads(raw)
+    payload = json.loads(raw)
+    assert len(raw) > 20_000
+    assert "response_budget" not in payload and payload["record_detail"]["level"] == "summary"
 
 
 def _detail_rows(count: int) -> list[dict]:
@@ -158,3 +182,15 @@ def test_fetch_article_details_markdown_names_the_remaining_pmids(monkeypatch: p
     assert "**Response budget:**" in text
     rest = text.rsplit('fetch_article_details(pmids="', 1)[1].split('")', 1)[0].split(",")
     assert rest[-1] == rows[-1]["pmid"] and rows[0]["pmid"] not in rest
+
+
+def test_record_detail_follows_the_options_and_the_scan_size() -> None:
+    from pubmed_search.application.unified.request import normalize_unified_search_request
+
+    def detail(**kwargs: object) -> str:
+        return normalize_unified_search_request(query="delirium", **kwargs).record_detail  # type: ignore[arg-type]
+
+    assert (detail(limit=20), detail(limit=21), detail(limit=10, options="list")) == ("summary", "list", "list")
+    assert (detail(limit=50, options="summary"), detail(limit=50, options="compact")) == ("summary", "compact")
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        detail(limit=10, options="list,summary")

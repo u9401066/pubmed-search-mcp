@@ -128,8 +128,9 @@ def _record_size(record: dict[str, Any]) -> int:
     return len(json.dumps(record, ensure_ascii=False, indent=2))
 
 
-async def test_default_json_records_are_agent_sized_summaries() -> None:
-    raw = await _search()
+async def test_summary_json_records_are_agent_sized() -> None:
+    # Up to 20 records summary is the default; a 30-record scan asks for it explicitly.
+    raw = await _search(options="summary")
     payload = json.loads(raw)
     articles = payload["articles"]
 
@@ -197,8 +198,8 @@ async def test_compact_and_full_records_are_mutually_exclusive() -> None:
     assert "mutually exclusive" in payload["error"]
 
 
-async def test_default_toon_records_are_summaries_too() -> None:
-    payload = toons.loads(await _search(output_format="toon"))
+async def test_summary_toon_records_are_summaries_too() -> None:
+    payload = toons.loads(await _search(output_format="toon", options="summary"))
 
     assert payload["record_detail"]["level"] == "summary"
     assert "abstract_snippet" in payload["articles"][0]
