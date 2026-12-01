@@ -98,6 +98,19 @@ re-scores stored answers under the current rule. Replaying the 36 R1 S8 answers
 graded at that point through `evidence_check` reproduced every re-graded
 verdict.
 
+### R2: the server as a hub
+
+R2 (`scripts/benchmark_r2_hub.py`) measures what a shared server adds over one
+agent: a planner and three parallel screeners on the 316 candidates of CLEF
+TAR 2017 topic CD010772 (abstract-level judgments, SHA-256 pinned),
+counter-evidence for three contradicted claims, both sides of four documented
+reversals, the latest Cochrane conclusion for three questions, the empty cells
+of a delirium-prevention trial grid (PubMed counts at grading time), and a
+second session re-reading the first one's records with and without the shared
+record cache. Sessions of one run share a working directory, so native agents
+can coordinate through files. Task definitions and acceptance criteria:
+[evidence ledger and hub design](EVIDENCE_LEDGER_AND_HUB.md#r2-harness-tasks).
+
 ## Metrics
 
 Every run is measured on:
