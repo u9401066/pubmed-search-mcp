@@ -763,12 +763,14 @@ class TestSessionResourceNotifications:
             try:
                 await asyncio.Event().wait()
             except asyncio.CancelledError:
-                await asyncio.sleep(0.2)
+                await asyncio.sleep(1.0)
 
         ctx.session.send_resource_updated = AsyncMock(side_effect=_ignore_cancel)
 
+        # Waiting for the host would take the 0.1 s deadline plus its 1 s stall;
+        # the wide gap keeps the check meaningful on a loaded machine.
         started = time.monotonic()
-        await asyncio.wait_for(notify_session_resources_updated(ctx), timeout=0.5)
-        assert time.monotonic() - started < 0.2
+        await asyncio.wait_for(notify_session_resources_updated(ctx), timeout=2.0)
+        assert time.monotonic() - started < 0.6
         assert ctx.session.send_resource_updated.await_count == len(SESSION_RESOURCE_URIS)
-        await asyncio.sleep(0.25)
+        await asyncio.sleep(1.05)
