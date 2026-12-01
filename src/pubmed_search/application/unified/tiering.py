@@ -689,8 +689,10 @@ def compact_broadening(disclosure: dict[str, Any] | None) -> dict[str, Any] | No
             "broadened_records",
             "failed_attempts",
             "filled",
+            "blocked_reason",
             "summary",
         )
+        if disclosure.get(key) is not None or key != "blocked_reason"
     }
 
 

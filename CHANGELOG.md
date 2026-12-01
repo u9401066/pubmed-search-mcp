@@ -70,8 +70,8 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
   budget alone did not make a strong model cheaper with the plugin than
   natively: native agents read summarized pages, the plugin's records stayed in
   context. `unified_search` with more than 20 records (or `options="list"`)
-  returns one line per record and drops sections the search artifact keeps,
-  with compact JSON (20 records: 23.8 to 9.6 K characters);
+  returns one line per record and drops sections the search artifact keeps
+  (next-tool suggestions stay, retries first), with compact JSON (20 records: 23.8 to 9.6 K characters);
   `options="summary"` keeps abstract snippets. `fetch_article_details(fields=...)`
   returns only the requested fields (for example
   `"publication_types,integrity"`), one small row per record.

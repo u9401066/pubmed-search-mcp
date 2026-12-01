@@ -68,10 +68,10 @@ async def test_a_scan_of_more_than_20_records_is_one_line_per_record_with_lean_o
         "integrity",
     }
     assert payload["completeness"]["total"] == 420  # what the agent needs most is kept
-    for heavy in ("section_provenance", "next_tools", "deep_search"):
+    for heavy in ("section_provenance", "deep_search"):
         assert heavy not in payload and heavy in payload["record_detail"]["trimmed"]
     assert not payload.get("source_metadata")  # only provider warnings would remain
-    assert payload["next_commands"]
+    assert payload["next_commands"] and payload["next_tools"]  # retries lead next_tools after a failure
 
 
 async def test_summary_detail_steps_down_and_keeps_every_record(monkeypatch: pytest.MonkeyPatch) -> None:

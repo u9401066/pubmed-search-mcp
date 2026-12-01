@@ -1247,12 +1247,12 @@ def _lean_scan_response(result: dict[str, Any]) -> None:
 
     In the R1 harness a strong model paid more with the plugin than natively
     because every response stayed in its context: about 13,000 characters of
-    provider metadata, provenance, tool descriptions and broadening detail per
-    call, plus a fifth for JSON indentation. The search artifact keeps every
-    trimmed section; ``next_commands`` keeps the next calls.
+    provider metadata, provenance and broadening detail per call, plus a fifth
+    for JSON indentation. The search artifact keeps every trimmed section.
     """
     trimmed = _trim_overhead_for_budget(result)
-    for key in ("next_tools", "deep_search", "reproducibility", "statistics"):
+    # next_tools stay: after a source failure they lead with the retry.
+    for key in ("deep_search", "reproducibility", "statistics"):
         if result.pop(key, None) is not None:
             trimmed.append(key)
     if result.get("source_metadata") == {}:
