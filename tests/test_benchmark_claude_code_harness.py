@@ -359,10 +359,23 @@ def test_reaching_the_source_review_is_flagged_as_a_leak() -> None:
                 ]
             },
         },
-        {"type": "user", "message": {"content": [{"type": "tool_result", "content": "see review CD009551"}]}},
-        {"type": "result", "structured_output": {"pmids": ["CD009551"]}},  # the answer itself is not a tool call
+        {
+            "type": "assistant",
+            "message": {
+                "content": [{"type": "tool_use", "name": "WebSearch", "input": {"query": "CD009551 included"}}]
+            },
+        },
+        # A search result that only lists the review is not its included-study list.
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": "cochranelibrary.com/CD010023"}]}},
+        {
+            "type": "assistant",
+            "message": {
+                "content": [{"type": "tool_use", "name": "StructuredOutput", "input": {"pmids": ["CD010023"]}}]
+            },
+        },  # the answer itself is not a search
     )
 
     assert leak_markers_found(lines, ("CD009551", "cochranelibrary.com")) == ["CD009551", "cochranelibrary.com"]
+    assert leak_markers_found(lines, ("CD010023",)) == []
     assert leak_markers_found(lines[:1], ("CD009551",)) == []
     assert TASKS["S2a"].leak_markers and "Cochrane" not in TASKS["S2a"].prompt

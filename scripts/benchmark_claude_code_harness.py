@@ -365,7 +365,12 @@ def _recall_prompt(question: str) -> str:
 
 
 def leak_markers_found(lines: list[str], markers: tuple[str, ...]) -> list[str]:
-    """Markers present in any tool call or tool result of a transcript."""
+    """Markers in the agent's own tool calls (URLs fetched, queries searched).
+
+    Tool results are not scanned: a search result that merely lists the source
+    review is not the review's included-study list. Copying from a page fetched
+    under an unrelated URL is therefore not detected; the count is a floor.
+    """
     if not markers:
         return []
     seen: set[str] = set()
@@ -377,8 +382,8 @@ def leak_markers_found(lines: list[str], markers: tuple[str, ...]) -> list[str]:
         if event.get("type") not in {"assistant", "user"}:
             continue
         for block in event.get("message", {}).get("content", []):
-            if isinstance(block, dict) and block.get("type") in {"tool_use", "tool_result"}:
-                text = json.dumps(block.get("input") or block.get("content") or "", ensure_ascii=False).lower()
+            if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") != ANSWER_TOOL:
+                text = json.dumps(block.get("input") or "", ensure_ascii=False).lower()
                 seen.update(marker for marker in markers if marker.lower() in text)
     return sorted(seen)
 
