@@ -10,47 +10,91 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Search latency and session-cost fixes found by measuring `unified_search`
-offline (fixed-latency stand-in upstreams) and against live providers. A cold
-live search fell from 9.6 s to 3.0 s and a search inside a source cooldown
-from 26.6 s to under 2 s. Details:
-[performance round report](docs/reports/performance_round_2026-12-01.md).
+## [0.13.0] - 2026-12-01
 
-### Fixed
+A local, versioned MeSH vocabulary and a round of search latency fixes found by
+measuring `unified_search` offline (fixed-latency stand-in upstreams) and against
+live providers. A cold live search fell from 9.6 s to 2.6 s and a search during a
+source's rate-limit cooldown from 27.6 s to 1.6 s; MeSH lookups take about 1 ms
+instead of about 650 ms. Details: [performance round](docs/reports/performance_round_2026-12-01.md),
+[local MeSH evaluation](docs/reports/mesh-vocabulary-2026/README.md).
 
-- PubTator3 entity resolution never worked against the live API: autocomplete
-  and relations answer with a top-level JSON array, which the client rejected
-  as a schema error, so semantic enhancement resolved no entities while still
-  spending about 1.5 s per cold search. The relations path also requested a
-  404 URL. Only a hit whose matched name or synonym equals the whole term
-  resolves: autocomplete matches prefixes, so "ICU" returned gene AGO1 (synonym
-  "ICU9") and "ED" returned Edetic Acid.
-- A source in a long upstream rate-limit cooldown (30 s after exhausted 429
-  retries) now fails fast with `retry_after` instead of holding every search
-  until the 25 s deep-search strategy timeout.
-
-### Changed
-
-- Deep search starts the exact tier while PubTator3 resolves entities; the
-  broker waits for entities only before broadening and ranking reads them
-  after resolution, so strategies, fill decisions and ranking are unchanged.
-- Session updates no longer deep-copy the whole session as a rollback point
-  or re-serialize it through a recursive copy; session files are compact JSON.
-  The 40th search in a session now costs the same CPU as the first.
-- Keyless Semantic Scholar requests retry a 429 once instead of three times.
-- A `unified_search` query with PubMed field tags (`[tiab]`, `[Title]`, `[MeSH Terms]`) and no
-  `sources` now searches PubMed instead of failing; an explicit mixed source
-  expression is still rejected before any request.
-- Unpaywall search enrichment runs five lookups at a time at 20 requests/s.
+**Upgrade note:** on first start the server downloads NLM's MeSH (`desc{year}.gz`
+and `supp{year}.gz` from `nlmpubs.nlm.nih.gov`, about 65 MB) in the background and
+builds a store of about 190 MB under `PUBMED_DATA_DIR/mesh`; until it is ready MeSH
+lookups use NCBI as before. Set `PUBMED_MESH_RESOLVER=network` to keep every MeSH
+lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
+`pubmed-search-mcp-mesh update` yourself.
 
 ### Added
 
+- **Local MeSH vocabulary** (`infrastructure/mesh`): NLM descriptor and
+  supplementary-concept XML is stream-parsed into a SQLite store indexed by the
+  same term key exact matching uses. It answers `lookup_mesh_records` for
+  `generate_search_queries`, MeSH correction and the semantic enhancer with NCBI's
+  acceptance rules: a record must hold one of the phrase's searched surface forms
+  and equal it as a preferred or entry term. On 110 Cochrane review topics 108 map
+  exactly as through NCBI; the remaining differences are records NCBI's search
+  cannot reach or NCBI's broader `(-)-Ketamine` match.
+- `PUBMED_MESH_RESOLVER`: `hybrid` (default) uses the local store when installed
+  and checked within `PUBMED_MESH_MAX_AGE_DAYS` (default 45), otherwise NCBI and a
+  background update; `local` never contacts NCBI or PubTator3 for MeSH; `network`
+  keeps the previous behaviour. Also `PUBMED_MESH_DIR`, `PUBMED_MESH_AUTO_UPDATE`,
+  `PUBMED_MESH_UPDATE_INTERVAL_HOURS` and `PUBMED_MESH_YEAR` (pin a production year).
+- Background maintenance installs a missing store and rechecks NLM with conditional
+  requests (an unchanged vocabulary costs two `304` responses); a changed file is
+  rebuilt incrementally by record content hash, published atomically, and the
+  previous version kept. Updates are serialized by a lock file and back off for an
+  hour after a failure. The production year follows the UTC calendar year.
+- `pubmed-search-mcp-mesh` command: `status`, `update [--force] [--year]`, `verify`
+  and `lookup`.
+- `generate_search_queries` reports `coverage.mesh_vocabulary` (mode, source,
+  production year) and `mesh_ui` (MeSH Unique ID) per mapped MeSH term.
+- `unified_search` JSON reports `source_metadata.pubmed.mesh_concept_agreement`:
+  the concepts it mapped compared with PubMed's automatic term mapping of the same
+  ESearch, at no extra request.
+- `scripts/evaluate_mesh_vocabulary.py`: local vs NCBI parity, ATM agreement and
+  latency on a reproducible review-title corpus.
 - `scripts/perf/unified_search_latency.py`: offline latency, session-growth and
   `tools/list` size baseline with stand-in upstreams.
-- `scripts/benchmark_claude_code_harness.py` and
-  `scripts/benchmark_tool_profile.py`: Claude Code agent harness with live
-  deterministic grading and tool-description ablation arms (full, compact,
-  headline-only, compact plus skills).
+- `scripts/benchmark_claude_code_harness.py` and `scripts/benchmark_tool_profile.py`:
+  Claude Code agent harness with live deterministic grading and tool-description
+  ablation arms (full, compact, headline-only, compact plus skills).
+
+### Changed
+
+- Semantic enhancement maps the whole query with the local vocabulary's
+  longest-first exact phrase rules in about 1 ms: "postoperative delirium" becomes
+  Emergence Delirium and "EEG" Electroencephalography. Persons, publication types,
+  geographic names and the H-L branches never become entities. In `hybrid` only
+  gene-symbol-like leftovers (`BRCA1`, `TP53`) go to PubTator3. With PubTator3
+  alone, "versus"/"vs" no longer take a lookup slot and acronyms are no longer
+  dropped by length.
+- Supplementary-concept entities search `[Supplementary Concept]`.
+- Deep search starts the exact tier while entities resolve; the broker waits for
+  entities only before broadening and ranking reads them after resolution, so
+  strategies, fill decisions and ranking are unchanged.
+- Session updates no longer deep-copy the whole session as a rollback point or
+  re-serialize it through a recursive copy; session files are compact JSON. The
+  40th search in a session costs the same CPU as the first.
+- Keyless Semantic Scholar requests retry a 429 once instead of three times.
+- Unpaywall search enrichment runs five lookups at a time at 20 requests/s.
+- A `unified_search` query with PubMed field tags (`[tiab]`, `[Title]`,
+  `[MeSH Terms]`) and no `sources` now searches PubMed instead of failing; an
+  explicit mixed source expression is still rejected before any request.
+
+### Fixed
+
+- PubTator3 entity resolution never worked against the live API: autocomplete and
+  relations answer with a top-level JSON array, which the client rejected as a
+  schema error, so semantic enhancement resolved no entities while still spending
+  about 1.5 s per cold search. The relations path also requested a 404 URL. Only a
+  hit whose matched name or synonym equals the whole term now resolves:
+  autocomplete matches prefixes, so "ICU" returned gene AGO1 (synonym "ICU9") and
+  "ED" Edetic Acid.
+- A source in a long upstream rate-limit cooldown (30 s after exhausted 429
+  retries) fails fast with `retry_after` instead of holding every search until the
+  25 s deep-search strategy timeout.
 
 ## [0.12.0] - 2026-11-25
 
@@ -3318,7 +3362,10 @@ get_citation_metrics(pmids="last", min_rcr=1.5, min_percentile=75)
 - [PyPI Package](https://pypi.org/project/pubmed-search-mcp/)
 - [Smithery](https://smithery.ai/server/pubmed-search-mcp)
 
-[Unreleased]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.12.0...v0.13.0
+[0.12.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.11.0...v0.12.0
+[0.11.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.7.7...v0.8.0
