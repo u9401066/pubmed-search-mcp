@@ -259,7 +259,7 @@ def test_state_file_is_plain_json(tmp_path: Path) -> None:
         ("true", "true", "local", True),
         ("true", "true", "network", False),
         ("true", "false", "hybrid", False),
-        ("false", "true", "hybrid", False),
+        ("false", "true", "hybrid", True),  # the pipeline scheduler switch does not govern MeSH updates
     ],
 )
 def test_server_starts_mesh_maintenance_only_when_enabled(
@@ -280,3 +280,26 @@ def test_server_starts_mesh_maintenance_only_when_enabled(
         assert len(calls) == int(started)
     finally:
         reset_mesh_runtimes()
+
+
+async def test_key_collisions_without_the_searched_surface_form_are_rejected(tmp_path: Path) -> None:
+    """NLM's C088513 lists "multi-PLE"; its key equals "multiple", but NCBI never returns it for that word."""
+    supp = tmp_path / "supp.xml"
+    supp.write_text(
+        '<?xml version="1.0"?>\n<SupplementalRecordSet LanguageCode = "eng">\n'
+        '<SupplementalRecord SCRClass = "1"><SupplementalRecordUI>C088513</SupplementalRecordUI>'
+        "<SupplementalRecordName><String>poly(lactic acid-ethylene glycol)</String></SupplementalRecordName>"
+        '<ConceptList><Concept PreferredConceptYN="Y"><TermList>'
+        "<Term><String>poly(lactic acid-ethylene glycol)</String></Term><Term><String>multi-PLE</String></Term>"
+        "</TermList></Concept></ConceptList></SupplementalRecord>\n</SupplementalRecordSet>\n",
+        encoding="utf-8",
+    )
+    installation = MeshInstallation(tmp_path / "mesh")
+    target = installation.new_version_path(2026)
+    build_store(target, production_year=2026, sources={"supplementary": supp})
+    installation.publish(target)
+    vocabulary = LocalMeshVocabulary(installation)
+
+    assert (await vocabulary.lookup_mesh_records(["multiple"]))[term_key("multiple")] == ()
+    written = await vocabulary.lookup_mesh_records(["multi-PLE"])
+    assert [record.preferred for record in written[term_key("multi-PLE")]] == ["poly(lactic acid-ethylene glycol)"]

@@ -16,6 +16,7 @@ from typing import Any
 from pubmed_search.domain.services.mesh_phrase_matching import matches_for, term_key
 from pubmed_search.infrastructure.mesh.installation import MeshInstallation
 from pubmed_search.infrastructure.mesh.updater import MeshUpdater
+from pubmed_search.infrastructure.mesh.vocabulary import LocalMeshVocabulary
 from pubmed_search.shared.settings import load_settings
 
 # Records every complete production year contains; a store missing one is not usable.
@@ -72,11 +73,10 @@ def lookup(installation: MeshInstallation, phrases: list[str]) -> dict[str, Any]
     reader = installation.reader()
     if reader is None:
         return {"installed": False, "results": {}}
-    keys = {phrase: term_key(phrase) for phrase in phrases}
-    found = reader.records_for_keys(keys.values())
+    found = LocalMeshVocabulary(installation).lookup_sync(phrases)
     results: dict[str, Any] = {}
-    for phrase, key in keys.items():
-        records = [record.to_mesh_record() for record in found.get(key, [])]
+    for phrase in phrases:
+        records = found.get(term_key(phrase), ())
         results[phrase] = [
             {
                 "mesh_ui": match.record.mesh_ui,

@@ -26,7 +26,13 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from pubmed_search.domain.services.mesh_phrase_matching import MeshRecord, match_term, term_key
+from pubmed_search.domain.services.mesh_phrase_matching import (
+    MeshRecord,
+    exact_form,
+    lookup_variants,
+    match_term,
+    term_key,
+)
 from pubmed_search.infrastructure.ncbi.base import NCBIInfrastructureError
 
 if TYPE_CHECKING:
@@ -67,8 +73,14 @@ class LocalMeshVocabulary:
         buckets: dict[str, dict[str, MeshRecord]] = {}
         for phrase, key in keys.items():
             bucket = buckets.setdefault(key, {})
+            searched = {exact_form(variant) for variant in lookup_variants(phrase)}
             for stored in found.get(key, []):
                 record = stored.to_mesh_record()
+                # The NCBI adapter only finds records holding one of the phrase's
+                # searched surface forms; the key index alone would also match
+                # "multi-PLE" for "multiple". Require the same surface evidence.
+                if not any(exact_form(term) in searched for term in record.terms):
+                    continue
                 if match_term(phrase, record) is not None:
                     bucket.setdefault(record.uid, record)
         return {key: tuple(bucket.values()) for key, bucket in buckets.items()}

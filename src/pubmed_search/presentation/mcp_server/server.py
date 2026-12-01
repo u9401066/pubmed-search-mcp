@@ -179,12 +179,12 @@ def get_container(server: MCPServer[Any]) -> ApplicationContainer:
 def _start_mesh_maintenance() -> Any:
     """Install/update the local MeSH vocabulary in the background when enabled.
 
-    Runs only with ``PUBMED_SCHEDULER_ENABLED`` and ``PUBMED_MESH_AUTO_UPDATE``
-    and a ``local`` or ``hybrid`` resolver. Returns the maintenance to stop.
+    Runs with ``PUBMED_MESH_AUTO_UPDATE`` and a ``local`` or ``hybrid``
+    resolver. It is independent of ``PUBMED_SCHEDULER_ENABLED`` (the
+    saved-pipeline scheduler, which service deployments turn off): it only
+    downloads public NLM files. Returns the maintenance to stop.
     """
     settings = load_settings()
-    if not settings.scheduler_enabled:
-        return None
     from pubmed_search.infrastructure.mesh.runtime import get_mesh_runtime
 
     runtime = get_mesh_runtime(settings)

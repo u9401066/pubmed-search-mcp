@@ -62,6 +62,7 @@ def smoke_env(root: Path) -> dict[str, str]:
             "PUBMED_WORKSPACE_DIR": str(root / "workspace"),
             "PUBMED_NOTES_DIR": str(root / "notes"),
             "PUBMED_SCHEDULER_ENABLED": "false",
+            "PUBMED_MESH_AUTO_UPDATE": "false",
             "PUBMED_AUTH_REQUIRED": "false",
             "PUBMED_SERVER_MODE": "local",
             "INSTITUTIONAL_DIRECT_FETCH": "false",
