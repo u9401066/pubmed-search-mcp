@@ -155,7 +155,7 @@ def register_unified_search_tools(
                           sources="openalex,semantic_scholar",
                           options="systematic")
         Every PubMed record of a query: follow the `completeness` calls
-        (save_pipeline with retrieval: exhaustive), shown when limit >= 50
+        (save_pipeline with retrieval: exhaustive), shown when limit >= 20
         and PubMed matched more records than were returned.
 
         Full control:

@@ -260,7 +260,7 @@ Continuation data 目前只作為 provenance；公開 facade 尚無 cursor-resum
 [Source Contracts](../architecture/SOURCE_CONTRACTS.md)、[Semantic Scholar](../providers/SEMANTIC_SCHOLAR_API.md) 與
 [OpenAlex](../providers/OPENALEX_API.md)。
 
-`limit` 至少 50、而 PubMed 命中數多於回傳數（且不超過 exhaustive 上限 10,000 筆）時，
+`limit` 至少 20、而 PubMed 命中數多於回傳數（且不超過 exhaustive 上限 10,000 筆）時，
 回應會先給取得完整集合的方法：JSON/TOON 緊接在 `tool` 之後的 `completeness` 物件
 （`total`、`returned`、`full_set.pipeline_name`、`full_set.config` 與三個 `full_set.calls`），
 Markdown 第一行則是 **Not the complete set** 區塊。這三個呼叫會為同一查詢與年份範圍保存

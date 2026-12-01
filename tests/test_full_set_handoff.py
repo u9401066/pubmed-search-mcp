@@ -41,6 +41,7 @@ def test_handoff_config_is_a_valid_exhaustive_pipeline_for_the_same_query() -> N
         (None, 100, 100, False),  # size unknown
         (10_001, 100, 100, False),  # above the exhaustive cap: narrow the query instead
         (455, 10, 10, False),  # a sample was asked for
+        (455, 19, 19, False),
     ],
 )
 def test_no_handoff_when_the_set_is_complete_unknown_too_large_or_a_sample(

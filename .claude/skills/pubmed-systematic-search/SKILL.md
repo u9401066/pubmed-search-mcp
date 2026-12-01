@@ -36,7 +36,7 @@ generate_search_queries
 
 `unified_search` 每次最多回傳 100 筆，且依相關度排序；PubMed 命中 455 筆時，排在第 100 名之後的納入研究（常見是較舊或非英文的報告）不會出現在回應裡。不要把這 100 筆當成全部。
 
-當 `limit` ≥ 50 而 PubMed 的命中數多於回傳數（且不超過 10,000 筆）時，回應會先給完整集合的做法：JSON 的第二個鍵是 `completeness`（`total`、`returned`、`full_set.calls`），Markdown 第一行是 **Not the complete set**。照抄三個呼叫即可：
+當 `limit` ≥ 20 而 PubMed 的命中數多於回傳數（且不超過 10,000 筆）時，回應會先給完整集合的做法：JSON 的第二個鍵是 `completeness`（`total`、`returned`、`full_set.calls`），Markdown 第一行是 **Not the complete set**。照抄三個呼叫即可：
 
 ```python
 save_pipeline(name="full-<hash>", config="<回應提供的 YAML>")   # 同一查詢與年份範圍，名稱固定

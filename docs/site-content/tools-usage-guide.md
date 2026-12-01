@@ -303,7 +303,7 @@ public facade has no cursor-resume argument. Consult
 [Semantic Scholar](#/semantic-scholar-api), and [OpenAlex](#/openalex-api)
 before interpreting provider totals or continuing a search.
 
-When `limit` is at least 50 and PubMed matched more records than were returned
+When `limit` is at least 20 and PubMed matched more records than were returned
 (up to the 10,000-record exhaustive cap), the response leads with the way to the
 complete set: a `completeness` object right after `tool` in JSON/TOON
 (`total`, `returned`, `full_set.pipeline_name`, `full_set.config` and the three

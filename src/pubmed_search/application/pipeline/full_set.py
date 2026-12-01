@@ -27,7 +27,9 @@ import yaml
 from .budgets import PIPELINE_EXHAUSTIVE_RECORD_LIMIT
 
 # Below this many requested records the caller wanted a sample, not the set.
-FULL_SET_MIN_REQUESTED = 50
+# 20, not 50: agents whose large outputs were spilled to files by the host
+# re-ran several 30-40 record searches and never saw a notice at 50.
+FULL_SET_MIN_REQUESTED = 20
 FULL_SET_PAGE_SIZE = 100
 
 

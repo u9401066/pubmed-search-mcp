@@ -31,7 +31,7 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
 
 ### Added
 
-- **Complete PubMed result sets from a search.** When `limit` is at least 50
+- **Complete PubMed result sets from a search.** When `limit` is at least 20
   and PubMed matched more records than were returned (up to 10,000),
   `unified_search` leads with a `completeness` object (JSON) or a **Not the
   complete set** block (Markdown) holding the three calls that save an
