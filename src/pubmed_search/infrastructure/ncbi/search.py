@@ -30,6 +30,7 @@ from .diagnostics import parse_esearch_diagnostics
 
 if TYPE_CHECKING:
     from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
+    from pubmed_search.infrastructure.cache.record_cache import PublicRecordCache
 
 logger = logging.getLogger(__name__)
 
@@ -500,12 +501,23 @@ class SearchMixin:
             base_delay=float(RETRY_DELAY),
         )
 
-    async def fetch_details(self, id_list: list[str]) -> list[dict[str, Any]]:
+    #: Shared cache of public records (``infrastructure.cache.record_cache``),
+    #: attached by the composition root; ``None`` reads PubMed every time.
+    _record_cache: PublicRecordCache | None = None
+
+    def use_record_cache(self, cache: PublicRecordCache | None) -> None:
+        """Serve ``fetch_details`` through a shared, coalescing record cache."""
+        self._record_cache = cache
+
+    async def fetch_details(self, id_list: list[str], *, max_age_seconds: float | None = None) -> list[dict[str, Any]]:
         """
         Fetch complete details for a list of PMIDs.
 
         Args:
             id_list: List of PubMed IDs.
+            max_age_seconds: Oldest cached record to accept; ``0`` reads PubMed
+                (use it when retraction status matters). ``None`` uses the
+                cache's TTL. Ignored without a record cache.
 
         Returns:
             List of dictionaries containing article details including:
@@ -516,7 +528,13 @@ class SearchMixin:
         """
         if not id_list:
             return []
+        if self._record_cache is not None:
+            return await self._record_cache.get_many(
+                id_list, self._fetch_details_upstream, max_age_seconds=max_age_seconds
+            )
+        return await self._fetch_details_upstream(list(id_list))
 
+    async def _fetch_details_upstream(self, id_list: list[str]) -> list[dict[str, Any]]:
         try:
             papers = await self._fetch_articles(id_list)
             return self._parse_fetch_results(papers, expected_pmids=id_list)

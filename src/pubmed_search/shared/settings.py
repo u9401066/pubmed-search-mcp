@@ -165,6 +165,11 @@ class AppSettings(BaseSettings):
     # 2.5-3 characters per token: in the R1 harness a 41,000-character result
     # was shown and a 63,000-character one was saved to a file instead.
     response_budget_chars: int = Field(default=45_000, alias="PUBMED_RESPONSE_BUDGET_CHARS", ge=0, le=2_000_000)
+    # Shared cache of public PubMed records (fetch_details) under
+    # <data dir>/public/records.sqlite, with in-flight coalescing; "off" reads
+    # PubMed every time. Retraction-sensitive checks always read fresh records.
+    record_cache: bool = Field(default=True, alias="PUBMED_RECORD_CACHE")
+    record_cache_ttl_hours: float = Field(default=24.0, alias="PUBMED_RECORD_CACHE_TTL_HOURS", ge=0, le=8760)
 
     scheduler_enabled: bool = Field(default=True, alias="PUBMED_SCHEDULER_ENABLED")
     scheduler_timezone: str = Field(default="UTC", alias="PUBMED_SCHEDULER_TIMEZONE")

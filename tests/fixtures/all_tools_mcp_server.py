@@ -224,7 +224,7 @@ class DeterministicSearcher(ICiteMixin):
             },
         )
 
-    async def fetch_details(self, pmids: list[str]) -> list[dict[str, Any]]:
+    async def fetch_details(self, pmids: list[str], *, max_age_seconds: float | None = None) -> list[dict[str, Any]]:
         known_pmids = {
             PRIMARY_PMID,
             PIPELINE_PMID,

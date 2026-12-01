@@ -32,7 +32,8 @@ class FakeSearcher:
         self.rows = rows
         self.calls: list[list[str]] = []
 
-    async def fetch_details(self, pmids: list[str]) -> list[dict[str, Any]]:
+    async def fetch_details(self, pmids: list[str], *, max_age_seconds: float | None = None) -> list[dict[str, Any]]:
+        assert max_age_seconds == 0, "integrity checks must read fresh records"
         self.calls.append(list(pmids))
         return [self.rows[pmid] for pmid in pmids if pmid in self.rows]
 
@@ -167,7 +168,7 @@ class TestEvidenceCheckTool:
 
     async def test_upstream_failure_is_a_retryable_error_not_a_verdict(self) -> None:
         class Failing:
-            async def fetch_details(self, pmids: list[str]) -> list[dict[str, Any]]:
+            async def fetch_details(self, pmids: list[str], **_: Any) -> list[dict[str, Any]]:
                 raise TimeoutError
 
         tool = _capture_tool(Failing())

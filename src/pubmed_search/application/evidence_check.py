@@ -106,7 +106,9 @@ class EvidenceCheckService:
     async def _records(self, pmids: Sequence[str]) -> dict[str, dict[str, Any]]:
         found: dict[str, dict[str, Any]] = {}
         for offset in range(0, len(pmids), _FETCH_BATCH):
-            for row in await self._searcher.fetch_details(list(pmids[offset : offset + _FETCH_BATCH])) or []:
+            # Fresh records: a retraction can be newer than any cached copy.
+            batch = list(pmids[offset : offset + _FETCH_BATCH])
+            for row in await self._searcher.fetch_details(batch, max_age_seconds=0) or []:
                 if isinstance(row, dict) and row.get("pmid"):
                     found[str(row["pmid"])] = row
         return found

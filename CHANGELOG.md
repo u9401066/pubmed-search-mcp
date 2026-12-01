@@ -41,6 +41,14 @@ lookup on NCBI, or `PUBMED_MESH_AUTO_UPDATE=false` and run
   rules live in `domain.services.quote_grounding`, shared with the harness, so
   the product check and the evaluation cannot drift. It is part of the `core`
   profile.
+- **Shared record cache with request coalescing** (`PUBMED_RECORD_CACHE`,
+  `PUBMED_RECORD_CACHE_TTL_HOURS`). PubMed records read by `fetch_details` are
+  public, so one cache under `<data dir>/public/records.sqlite` serves every
+  tenant and agent of a server and survives restarts; each entry keeps
+  `fetched_at`. Concurrent requests for one PMID share one upstream call, which
+  matters when several agents work one record set under NCBI's three requests
+  per second. Entries older than 24 hours are read again; `evidence_check`
+  always reads fresh records so a new retraction is never missed.
 - **Responses that hosts show inline.** `unified_search` and
   `fetch_article_details` stay within `PUBMED_RESPONSE_BUDGET_CHARS` (45,000
   characters). Claude Code saved 147-490 KB search results to files in the R1
