@@ -25,7 +25,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import statistics
 import subprocess
 import sys
@@ -37,6 +36,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
+
+# One matching rule set for the product's evidence_check and these graders.
+from pubmed_search.domain.services.quote_grounding import number_in_text, quote_in_source
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -527,41 +529,6 @@ S8_SCHEMA = {
     },
     "required": ["studies"],
 }
-_DASHES = dict.fromkeys(map(ord, "‐‑‒–—−"), "-")
-_QUOTES = {ord("‘"): "'", ord("’"): "'", ord("“"): '"', ord("”"): '"'}
-_SECTION_LABEL = re.compile(r"^(?:[A-Z][A-Za-z /&]{2,40}):\s+")
-
-
-def _normalize_text(text: str) -> str:
-    import unicodedata
-
-    folded = unicodedata.normalize("NFKC", text).translate(_DASHES).translate(_QUOTES).lower()
-    return re.sub(r"\s+", " ", folded).strip()
-
-
-def quote_in_source(quote: str, source: str) -> bool:
-    """Whether every ellipsis-separated fragment of ``quote`` appears verbatim, in order, in ``source``."""
-    cleaned = _SECTION_LABEL.sub("", quote.strip())
-    # Normalize before stripping, so curly quotes around the quote are removed too.
-    parts = re.split(r"\[\.\.\.\]|\.\.\.|…", cleaned)
-    fragments = [_normalize_text(part).strip(" .;,\"'") for part in parts]
-    fragments = [fragment for fragment in fragments if fragment]
-    haystack, position = _normalize_text(source), 0
-    if not fragments:
-        return False
-    for fragment in fragments:
-        found = haystack.find(fragment, position)
-        if found < 0:
-            return False
-        position = found + len(fragment)
-    return True
-
-
-def number_in_text(number: Any, text: str) -> bool:
-    if not isinstance(number, int) or isinstance(number, bool) or number <= 0:
-        return False
-    joined = re.sub(r"(?<=\d)[ ,  ](?=\d{3}\b)", "", text)
-    return re.search(rf"(?<![\d.]){number}(?![\d.])", joined) is not None
 
 
 def _abstracts(client: httpx.Client, pmids: list[str]) -> dict[str, str]:

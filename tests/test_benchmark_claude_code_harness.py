@@ -379,3 +379,25 @@ def test_reaching_the_source_review_is_flagged_as_a_leak() -> None:
     assert leak_markers_found(lines, ("CD010023",)) == []
     assert leak_markers_found(lines[:1], ("CD009551",)) == []
     assert TASKS["S2a"].leak_markers and "Cochrane" not in TASKS["S2a"].prompt
+
+
+def test_analysis_regrades_stored_answers_with_the_current_grader(tmp_path: Path, monkeypatch) -> None:
+    import dataclasses
+
+    from scripts import analyze_claude_code_harness as analysis
+
+    run_dir = tmp_path / "claude-opus-5-5" / "S8-P-0"
+    run_dir.mkdir(parents=True)
+    stored = {"score": 0.9, "result_quote_grounded": 14}
+    row = {"task": "S8", "arm": "P", "model": "claude-opus-5-5", "answer": {"studies": []}, "grade": stored}
+    (run_dir / "row.json").write_text(json.dumps(row))
+    monkeypatch.setitem(
+        analysis.TASKS, "S8", dataclasses.replace(TASKS["S8"], grade=lambda answer, client: {"score": 1.0})
+    )
+
+    regraded = analysis.load_rows([(None, tmp_path)], frozenset({"S8"}))[0]
+    as_run = analysis.load_rows([(None, tmp_path)])[0]
+
+    assert (regraded["grade"], regraded["grade_at_run"]) == ({"score": 1.0}, stored)
+    assert as_run["grade"] == stored
+    assert "grade_at_run" not in as_run

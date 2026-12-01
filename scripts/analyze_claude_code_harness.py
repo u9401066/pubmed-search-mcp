@@ -14,6 +14,10 @@ Usage::
 
 A ``label=`` prefix renames the arms of that directory (``P`` -> ``P+label``),
 so runs of a changed plugin version stay separate from the baseline.
+
+``--regrade S8`` re-runs a task's grader on the stored answers (live E-utilities),
+so runs graded under an earlier rule are scored under the current one; the
+stored grade is kept as ``grade_at_run``.
 """
 
 from __future__ import annotations
@@ -25,6 +29,8 @@ import statistics
 import sys
 from pathlib import Path
 from typing import Any
+
+import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -71,8 +77,9 @@ def recall_trace(run_dir: Path, gold: set[str], answered: set[str]) -> dict[str,
     }
 
 
-def load_rows(runs: list[tuple[str | None, Path]]) -> list[dict[str, Any]]:
+def load_rows(runs: list[tuple[str | None, Path]], regrade: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     rows = []
+    client = httpx.Client(timeout=60) if regrade else None
     for label, root in runs:
         for row_path in sorted(root.glob("*/*/row.json")):
             row = json.loads(row_path.read_text())
@@ -88,6 +95,9 @@ def load_rows(runs: list[tuple[str | None, Path]]) -> list[dict[str, Any]]:
                 for line in (row_path.parent / name).read_text().splitlines()
             ]
             row["leak"] = leak_markers_found(lines, TASKS[task].leak_markers) if task in TASKS else []
+            if client is not None and task in regrade and isinstance(row["answer"], dict) and row.get("grade"):
+                row["grade_at_run"] = row["grade"]
+                row["grade"] = TASKS[task].grade(row["answer"], client)
             if task in RECALL_TOPICS:
                 answered = set(row["grade"].get("returned_pmids") or [])
                 row["trace"] = recall_trace(row_path.parent, clef_gold(RECALL_TOPICS[task]), answered)
@@ -149,12 +159,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--run", action="append", required=True, help="[label=]output directory; repeatable")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--regrade", default="", help="comma-separated tasks to re-grade with the current grader")
     args = parser.parse_args()
     runs: list[tuple[str | None, Path]] = []
     for value in args.run:
         label, _, path = value.rpartition("=")
         runs.append((label or None, Path(path)))
-    rows = load_rows(runs)
+    rows = load_rows(runs, frozenset(filter(None, args.regrade.split(","))))
     unknown = sorted({row["task"] for row in rows} - set(TASKS))
     if unknown:
         parser.error(f"unknown tasks: {unknown}")

@@ -87,6 +87,17 @@ completeness and grounding: whether a direction-of-effect label is right needs
 human gold, so it is not scored. S9 gives both arms `Write` and `Edit`, so the
 native arm can keep notes in its working directory.
 
+S8 quotes are matched by `domain.services.quote_grounding`, the same rules the
+product's `evidence_check` applies, so the grader and the pre-delivery check
+cannot disagree. Inline markup and HTML entities are folded before matching:
+the server keeps PubMed's inline tags (`α<sub>2</sub>`) while E-utilities XML
+text drops them, and the first rule set marked plugin-arm quotes copied
+verbatim from the server as ungrounded (one result quote in each of four Opus
+plugin runs when the rule changed). `analyze_claude_code_harness.py --regrade S8`
+re-scores stored answers under the current rule. Replaying the 36 R1 S8 answers
+graded at that point through `evidence_check` reproduced every re-graded
+verdict.
+
 ## Metrics
 
 Every run is measured on:
