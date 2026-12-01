@@ -90,6 +90,34 @@ LIVE_AUTOCOMPLETE_ICU = [
         "match": "Multiple matches",
     },
 ]
+# Autocomplete matches prefixes: these three hits must never resolve.
+LIVE_AUTOCOMPLETE_PREFIX_HITS = {
+    "ICU": {
+        "_id": "@GENE_AGO1",
+        "biotype": "gene",
+        "db_id": "841262",
+        "db": "ncbi_gene",
+        "name": "AGO1",
+        "description": "All Species",
+        "match": "Matched on synonyms <m>ICU9</m>",
+    },
+    "ED": {
+        "_id": "@CHEMICAL_Edetic_Acid",
+        "biotype": "chemical",
+        "db_id": "D004492",
+        "db": "ncbi_mesh",
+        "name": "Edetic Acid",
+        "match": "Matched on name <m>Edetic Acid</m>",
+    },
+    "OR": {
+        "_id": "@DISEASE_Organizing_Pneumonia",
+        "biotype": "disease",
+        "db_id": "D000092124",
+        "db": "ncbi_mesh",
+        "name": "Organizing Pneumonia",
+        "match": "Matched on name <m>Organizing Pneumonia</m>",
+    },
+}
 LIVE_RELATIONS_PROPOFOL_TREAT = [
     {"type": "treat", "source": "@CHEMICAL_Propofol", "target": "@DISEASE_Neoplasms", "publications": 360},
     {
@@ -332,16 +360,26 @@ class TestFindEntity:
         assert matches[0].mesh_id == "D015742"
 
     @pytest.mark.asyncio
-    async def test_scores_synonym_and_fuzzy_hits_below_name_hits(self, client):
+    async def test_only_a_whole_query_match_scores_as_a_name_or_synonym_hit(self, client):
         with patch.object(client, "_make_request", return_value=LIVE_AUTOCOMPLETE_DELIRIUM + LIVE_AUTOCOMPLETE_ICU):
             matches = await client.find_entity("delirium")
 
+        # "Neurocognitive Disorders" matched the longer synonym
+        # "Delirium, Dementia, Amnestic, Cognitive Disorders": a broader concept.
         assert [(match.name, match.score) for match in matches] == [
             ("Delirium", 1.0),
-            ("Neurocognitive Disorders", 0.9),
+            ("Neurocognitive Disorders", 0.5),
             ("postintensive care syndrome", 0.5),
             ("COVID-19 post-intensive care syndrome", 0.5),
         ]
+
+    @pytest.mark.asyncio
+    async def test_exact_synonym_hit_scores_as_a_synonym(self, client):
+        hit = {**LIVE_AUTOCOMPLETE_PREFIX_HITS["ICU"], "match": "Matched on synonyms <m>icu9</m>"}
+        with patch.object(client, "_make_request", return_value=[hit]):
+            matches = await client.find_entity("ICU9")
+
+        assert matches[0].score == 0.9
 
     @pytest.mark.asyncio
     async def test_gene_identifier_is_not_a_mesh_id(self, client):
@@ -433,6 +471,15 @@ class TestResolveEntity:
         """'intensive care' must not become the MeSH concept 'postintensive care syndrome'."""
         with patch.object(client, "_make_request", return_value=LIVE_AUTOCOMPLETE_ICU[:1]):
             entity = await client.resolve_entity("intensive care")
+        assert entity is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("abbreviation", sorted(LIVE_AUTOCOMPLETE_PREFIX_HITS))
+    async def test_prefix_hit_on_an_abbreviation_does_not_resolve(self, client, abbreviation):
+        """'ICU' must not become gene AGO1, nor 'ED' Edetic Acid, nor 'OR' Organizing Pneumonia."""
+        payload = [LIVE_AUTOCOMPLETE_PREFIX_HITS[abbreviation]]
+        with patch.object(client, "_make_request", return_value=payload):
+            entity = await client.resolve_entity(abbreviation)
         assert entity is None
 
     @pytest.mark.asyncio

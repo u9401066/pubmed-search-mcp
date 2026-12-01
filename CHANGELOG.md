@@ -22,7 +22,9 @@ from 26.6 s to under 2 s. Details:
   and relations answer with a top-level JSON array, which the client rejected
   as a schema error, so semantic enhancement resolved no entities while still
   spending about 1.5 s per cold search. The relations path also requested a
-  404 URL. Fuzzy "Multiple matches" hits no longer resolve to a MeSH concept.
+  404 URL. Only a hit whose matched name or synonym equals the whole term
+  resolves: autocomplete matches prefixes, so "ICU" returned gene AGO1 (synonym
+  "ICU9") and "ED" returned Edetic Acid.
 - A source in a long upstream rate-limit cooldown (30 s after exhausted 429
   retries) now fails fast with `retry_after` instead of holding every search
   until the 25 s deep-search strategy timeout.

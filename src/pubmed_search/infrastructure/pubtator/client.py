@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from typing import Any, Literal
 
 import httpx
@@ -29,16 +30,27 @@ from pubmed_search.infrastructure.sources.base_client import BaseAPIClient, rais
 
 logger = logging.getLogger(__name__)
 
-# Autocomplete reports how a hit matched: "Matched on name <m>..</m>",
-# "Matched on synonyms <m>..</m>" or a fuzzy "Multiple matches".
+# Autocomplete reports which name or synonym it matched, e.g.
+# "Matched on name <m>Propofol</m>" or "Matched on synonyms <m>ICU9</m>".
+# The match is a prefix match: "ICU" hits gene AGO1 through synonym "ICU9"
+# and "ED" hits "Edetic Acid", so only a match equal to the whole query
+# counts; anything else, including "Multiple matches", is fuzzy.
 _NAME_MATCH_SCORE = 1.0
 _SYNONYM_MATCH_SCORE = 0.9
 _FUZZY_MATCH_SCORE = 0.5
 _MIN_RESOLVE_SCORE = _SYNONYM_MATCH_SCORE
+_MATCHED_TEXT = re.compile(r"<m>(.*?)</m>", re.DOTALL)
 
 
-def _autocomplete_match_score(match: object) -> float:
+def _normalized_text(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def _autocomplete_match_score(match: object, query: str) -> float:
     text = match if isinstance(match, str) else ""
+    marked = _MATCHED_TEXT.search(text)
+    if marked is None or _normalized_text(marked.group(1)) != _normalized_text(query):
+        return _FUZZY_MATCH_SCORE
     if text.startswith("Matched on name"):
         return _NAME_MATCH_SCORE
     if text.startswith("Matched on synonym"):
@@ -230,7 +242,7 @@ class PubTatorClient(BaseAPIClient):
                     name=str(item.get("name") or ""),
                     type=str(item.get("biotype") or "unknown"),
                     identifier=str(item["db_id"]) if item.get("db_id") not in (None, "") else None,
-                    score=_autocomplete_match_score(item.get("match")),
+                    score=_autocomplete_match_score(item.get("match"), query),
                 )
             )
 
@@ -293,9 +305,9 @@ class PubTatorClient(BaseAPIClient):
             Resolved entity or None
         """
         matches = await self.find_entity(text, concept=preferred_type, limit=1)
-        # A fuzzy "Multiple matches" hit (e.g. "intensive care" ->
-        # "postintensive care syndrome") would inject a wrong MeSH concept
-        # into query expansion and ranking; resolve name/synonym hits only.
+        # A prefix or fuzzy hit ("ICU" -> gene AGO1, "intensive care" ->
+        # "postintensive care syndrome") would inject a wrong concept into
+        # query expansion and ranking; resolve exact name/synonym hits only.
         if not matches or matches[0].score < _MIN_RESOLVE_SCORE:
             return None
 
