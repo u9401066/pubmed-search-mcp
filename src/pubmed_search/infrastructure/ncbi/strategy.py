@@ -78,6 +78,22 @@ def _lookup_clauses(phrase: str) -> tuple[str, ...]:
     return tuple(clauses)
 
 
+def _mesh_ui_from_entrez_uid(uid: str, record_type: RecordType) -> str | None:
+    """MeSH Unique ID for the E-utilities UIDs that encode it, else ``None``.
+
+    ``68`` + six digits is descriptor ``D`` + six digits and ``67`` + six
+    digits is supplementary concept ``C`` + six digits. Records created with
+    nine-digit MeSH UIs (``D000071257``) have unrelated E-utilities UIDs.
+    """
+    if len(uid) != 8:
+        return None
+    if uid.startswith("68") and record_type != "supplementary_concept":
+        return f"D{uid[2:]}"
+    if uid.startswith("67") and record_type == "supplementary_concept":
+        return f"C{uid[2:]}"
+    return None
+
+
 def _mesh_record_from_summary(summary: Any) -> MeshRecord | None:
     """Reduce one db=mesh ESummary document to a matchable record.
 
@@ -109,6 +125,7 @@ def _mesh_record_from_summary(summary: Any) -> MeshRecord | None:
         tree_numbers=tuple(tree for tree in trees if not tree.startswith("@")),
         record_type=record_type,
         allowed_qualifiers=tuple(dict.fromkeys(qualifiers)) if record_type == "descriptor" else (),
+        mesh_ui=_mesh_ui_from_entrez_uid(uid, record_type),
     )
 
 

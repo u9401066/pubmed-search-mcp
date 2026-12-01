@@ -170,6 +170,11 @@ class MeshRecord:
     ``allowed_qualifiers`` are the subheadings MeSH allows with the heading
     (ESummary ``DS_Subheading``, written with ``and`` for ``&``); empty means
     unknown, not "none allowed".
+
+    ``uid`` identifies the record within the vocabulary source that produced
+    it (an E-utilities UID or a MeSH Unique ID). ``mesh_ui`` is the stable
+    MeSH Unique ID (``D003693``, ``C000657744``) when known; compare records
+    from different sources by it.
     """
 
     uid: str
@@ -178,6 +183,7 @@ class MeshRecord:
     tree_numbers: tuple[str, ...] = ()
     record_type: RecordType = "descriptor"
     allowed_qualifiers: tuple[str, ...] = ()
+    mesh_ui: str | None = None
 
     @property
     def terms(self) -> tuple[str, ...]:
