@@ -20,9 +20,13 @@ from __future__ import annotations
 
 import ast
 import io
-import subprocess
 import sys
 from pathlib import Path
+
+try:  # pre-commit runs hooks as scripts; tests import them as scripts.hooks.<name>
+    from hook_scope import candidate_file_listing
+except ModuleNotFoundError:
+    from scripts.hooks.hook_scope import candidate_file_listing
 
 if sys.stdout.encoding and sys.stdout.encoding.lower().startswith("cp"):
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
@@ -42,11 +46,7 @@ ALLOWED_FILES: set[str] = set()
 
 
 def get_staged_files() -> list[str]:
-    result = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACRM"],
-        capture_output=True,
-        text=True,
-    )
+    result = candidate_file_listing()
     files = []
     for f in result.stdout.strip().split("\n"):
         if not f.strip() or not f.endswith(".py"):

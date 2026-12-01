@@ -42,7 +42,8 @@ def test_scripts_tmp_still_allowed() -> None:
 
 def test_files_already_at_head_are_not_re_judged(monkeypatch) -> None:
     """An accepted file must stay committable, or auto-fixing hooks deadlock it."""
-    legacy = ".ngrok.env"
+    monkeypatch.delenv("PUBMED_HOOK_SCOPE", raising=False)  # commit-time scope
+    legacy = "legacy-notes.md"
     assert check_file(legacy) is not None, "precondition: this path is not whitelisted"
 
     monkeypatch.setattr(hygiene, "get_staged_files", lambda: [legacy])

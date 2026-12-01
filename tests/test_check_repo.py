@@ -103,18 +103,18 @@ def test_gate_stops_at_first_failed_child_or_only_previews_commands(
         assert evidence["steps"][0]["returncode"] == 17
 
 
-def test_an_inherited_skip_cannot_weaken_the_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``SKIP=bandit git push`` must still run bandit; only commit-time guards are skipped."""
-    child = tmp_path / "record_skip.py"
-    child.write_text("import os\nfrom pathlib import Path\nPath('skip.txt').write_text(os.environ['SKIP'])\n")
-    main = runpy.run_path(str(GATE))["main"]
-    monkeypatch.setitem(main.__globals__, "ROOT", tmp_path)
-    monkeypatch.setitem(main.__globals__, "commands", lambda _: [("python", str(child))])
-    monkeypatch.setattr(sys, "argv", [str(GATE), "full"])
-    monkeypatch.setenv("SKIP", "bandit,ruff")
+def test_hook_settings_reach_only_the_pre_commit_step() -> None:
+    """``SKIP=bandit git push`` must still run bandit; the whole-tree scope must not reach pytest."""
+    step_env = runpy.run_path(str(GATE))["step_env"]
+    inherited = {"SKIP": "bandit,ruff", "PUBMED_HOOK_SCOPE": "all", "PATH": "/bin"}
 
-    assert main() == 0
-    assert (tmp_path / "skip.txt").read_text() == "no-commit-to-branch,commit-size-guard"
+    hooks = step_env(("pre_commit", "run", "--all-files"), inherited)
+    tests = step_env(("pytest", "-q", "tests/"), inherited)
+
+    assert hooks["SKIP"] == "no-commit-to-branch,commit-size-guard"
+    assert hooks["PUBMED_HOOK_SCOPE"] == "all"
+    assert "PUBMED_HOOK_SCOPE" not in tests
+    assert tests["PATH"] == "/bin"
 
 
 def test_gate_reruns_after_success_and_replaces_stale_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

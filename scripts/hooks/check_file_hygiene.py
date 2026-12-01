@@ -21,6 +21,11 @@ import subprocess
 import sys
 from pathlib import PurePosixPath
 
+try:  # pre-commit runs hooks as scripts; tests import them as scripts.hooks.<name>
+    from hook_scope import candidate_file_listing, whole_tree
+except ModuleNotFoundError:
+    from scripts.hooks.hook_scope import candidate_file_listing, whole_tree
+
 # Force UTF-8 output on Windows (cp950 can't encode emoji)
 if sys.stdout.encoding and sys.stdout.encoding.lower().startswith("cp"):
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
@@ -36,6 +41,10 @@ ALLOWED_ROOT_FILES: set[str] = {
     "Dockerfile",
     "docker-compose.yml",
     "docker-compose.https.yml",
+    "docker-compose.service.yml",
+    ".env.service.example",
+    ".bandit",
+    ".ngrok.env",  # scripts/setup-ngrok.sh reads the reserved domain here
     ".gitignore",
     ".gitattributes",
     ".pre-commit-config.yaml",
@@ -97,11 +106,7 @@ TEMP_EXTENSIONS: set[str] = {".txt", ".log", ".tmp", ".bak", ".out"}
 
 def get_staged_files() -> list[str]:
     """Get files staged for commit (Added, Copied, Renamed, Modified)."""
-    result = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACRM"],
-        capture_output=True,
-        text=True,
-    )
+    result = candidate_file_listing()
     return [f for f in result.stdout.strip().split("\n") if f.strip()]
 
 
@@ -155,7 +160,9 @@ def main() -> int:
     if not staged:
         return 0
 
-    already_committed = get_committed_files()
+    # The commit-time exemption avoids an auto-fix deadlock on staged legacy
+    # files; the push gate stages nothing, so it judges every tracked file.
+    already_committed = set() if whole_tree() else get_committed_files()
     violations: list[str] = []
     for f in staged:
         if f in already_committed:

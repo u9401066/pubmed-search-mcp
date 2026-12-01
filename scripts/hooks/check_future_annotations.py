@@ -20,9 +20,13 @@ from __future__ import annotations
 
 import ast
 import io
-import subprocess
 import sys
 from pathlib import Path
+
+try:  # pre-commit runs hooks as scripts; tests import them as scripts.hooks.<name>
+    from hook_scope import candidate_file_listing
+except ModuleNotFoundError:
+    from scripts.hooks.hook_scope import candidate_file_listing
 
 # Force UTF-8 output on Windows (cp950 can't encode emoji)
 if sys.stdout.encoding and sys.stdout.encoding.lower().startswith("cp"):
@@ -44,11 +48,7 @@ SCOPE_DIRS = ("src/", "tests/")
 
 def get_staged_files() -> list[str]:
     """Get Python files staged for commit."""
-    result = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACRM"],
-        capture_output=True,
-        text=True,
-    )
+    result = candidate_file_listing()
     return [
         f
         for f in result.stdout.strip().split("\n")

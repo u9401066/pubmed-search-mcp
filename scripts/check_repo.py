@@ -69,6 +69,18 @@ def commands(profile: str) -> list[tuple[str, ...]]:
     ]
 
 
+def step_env(command: tuple[str, ...], base: dict[str, str]) -> dict[str, str]:
+    """Environment for one gate step; hook settings never leak into other steps."""
+    env = {key: value for key, value in base.items() if key != "PUBMED_HOOK_SCOPE"}
+    if command[0] == "pre_commit":
+        # Replace, never extend, an inherited SKIP: the gate must not be weakened by it.
+        env["SKIP"] = ",".join(COMMIT_ONLY_HOOKS)
+        # Hooks that read the staged diff themselves judge every tracked file
+        # here, so a violation committed without installed hooks is still found.
+        env["PUBMED_HOOK_SCOPE"] = "all"
+    return env
+
+
 def _git_output(*args: str, env: dict[str, str]) -> str:
     result = subprocess.run(["git", *args], cwd=ROOT, env=env, capture_output=True, text=True, check=False)
     return result.stdout.strip() if result.returncode == 0 else "unknown"
@@ -96,8 +108,6 @@ def main() -> int:
         pytest_args += ("--container-image", args.container_image)
     report_path = args.report or ROOT / "build" / "validation" / f"{args.profile}.json"
     child_env = {key: value for key, value in os.environ.items() if key not in GIT_REPOSITORY_ENV}
-    # Replace, never extend, an inherited SKIP: the gate must not be weakened by it.
-    child_env["SKIP"] = ",".join(COMMIT_ONLY_HOOKS)
     report: dict[str, Any] = {
         "schema_version": 1,
         "profile": args.profile,
@@ -124,7 +134,7 @@ def main() -> int:
             continue
         started = time.monotonic()
         try:
-            result = subprocess.run(invocation, cwd=ROOT, env=child_env, check=False)
+            result = subprocess.run(invocation, cwd=ROOT, env=step_env(planned, child_env), check=False)
             returncode = result.returncode
         except (OSError, KeyboardInterrupt) as exc:
             returncode = 130 if isinstance(exc, KeyboardInterrupt) else 1
