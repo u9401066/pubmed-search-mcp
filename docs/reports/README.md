@@ -5,6 +5,7 @@ test suite is not a measured improvement on a public retrieval benchmark.
 
 | Evidence | Start here |
 | --- | --- |
+| Chronicle knowledge-flow spike (2026-12-03) | [Full-population citation structure for two topics: main path, roots the query missed, citation communities, debate edges (繁中)](chronicle_knowledge_flow_spike_2026-12-03.md), [design proposal](../design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md) |
 | Local MeSH vocabulary (2026-12-01) | [Parity with NCBI on 110 review topics, ATM agreement and latency (繁中)](mesh-vocabulary-2026/README.md), [corpus](mesh-vocabulary-2026/corpus.json), [evaluation](mesh-vocabulary-2026/evaluation.json) |
 | Search latency, session cost and description ablation (2026-12-01) | [Performance round: cold live search 9.6 s to 2.6 s, PubTator3 and cooldown fixes, harness runner (繁中)](performance_round_2026-12-01.md), [offline before](unified_search_latency_2026-12-01_before.json), [after](unified_search_latency_2026-12-01_after.json) |
 | Claude Code harness R1 (Haiku/Sonnet/Opus 5.5, native vs plugin) | [2026-12-01 R1: recall, batch, grounded evidence table and resume suites (in progress)](claude_code_harness_r1_2026-12-01.md) |

@@ -139,6 +139,7 @@ docs/design/EVIDENCE_LEDGER_AND_HUB.md,design-records,status-in-document,docs/de
 docs/design/FULLTEXT_PREFETCH.md,design-records,status-in-document,docs/design/FULLTEXT_PREFETCH.md
 docs/design/FULLTEXT_REGISTRY_REFACTOR.md,design-records,status-in-document,docs/design/FULLTEXT_REGISTRY_REFACTOR.md
 docs/design/PYTHON_SDK_AND_HTTP_CLI_DESIGN.md,design-records,status-in-document,docs/design/PYTHON_SDK_AND_HTTP_CLI_DESIGN.md
+docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md,design-records,status-in-document,docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md
 docs/design/RESEARCH_CHRONICLE_REFACTOR_SPEC.md,design-records,status-in-document,docs/design/RESEARCH_CHRONICLE_REFACTOR_SPEC.md
 docs/development/COPILOT_HOOKS_PIPELINE_ENFORCEMENT.md,contributor-guides,current,docs/development/COPILOT_HOOKS_PIPELINE_ENFORCEMENT.md
 docs/development/DEVELOPER_GUIDE.md,contributor-guides,current,docs/development/DEVELOPER_GUIDE.md
@@ -179,6 +180,7 @@ docs/reference-repositories/reports/10-local-citation-network.md,external-reposi
 docs/reports/README.md,measurements-and-audits,dated-evidence,docs/reports/README.md
 docs/reports/chronicle_evidence_review_2026-11-20.md,measurements-and-audits,dated-evidence,docs/reports/chronicle_evidence_review_2026-11-20.md
 docs/reports/chronicle_historical_method_2026-11-20.md,measurements-and-audits,dated-evidence,docs/reports/chronicle_historical_method_2026-11-20.md
+docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md,measurements-and-audits,dated-evidence,docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md
 docs/reports/claude_code_harness_pilot_2026-11-25.md,measurements-and-audits,dated-evidence,docs/reports/claude_code_harness_pilot_2026-11-25.md
 docs/reports/claude_code_harness_r1_2026-12-01.md,measurements-and-audits,dated-evidence,docs/reports/claude_code_harness_r1_2026-12-01.md
 docs/reports/core_review_2026-09-15.md,measurements-and-audits,dated-evidence,docs/reports/core_review_2026-09-15.md
