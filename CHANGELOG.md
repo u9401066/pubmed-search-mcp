@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- Research Chronicle first-principles design proposal (繁中) and a knowledge-flow spike on two full PubMed topic sets: the citation main path reconstructs each topic's development, the current 90-record candidate pool holds 3 of 26 and 5 of 33 main-path papers, and out-of-set references recover the founding trials a query missed. No behavior change. [Design](docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md) · [spike](docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md)
+
 ## [0.13.0] - 2026-12-01
 
 A local, versioned MeSH vocabulary and a round of search latency fixes found by

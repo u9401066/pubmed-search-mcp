@@ -79,7 +79,7 @@ Chronicle 也可以讓研究者直接對著史料修訂判讀。先從同一份 
 | Question | Evidence needed |
 | --- | --- |
 | Do search previews recover eligible studies at an acceptable screening cost? | Freeze eligible reference studies before tuning terms. Compare recovered studies, screening burden and provider calls on multiple review topics. |
-| Can Chronicle identify an important historical fork? | Have independent readers mark forks, earlier alternatives and milestones. Evaluate recovered historical links separately from newly published studies. |
+| Can Chronicle identify an important historical fork? | Have independent readers mark forks, earlier alternatives and milestones. Evaluate recovered historical links separately from newly published studies. A proposal to derive the spine and lines from the full population's citation graph, with R3 tasks that grade roots, as-of views and debates, is in the [first-principles design](docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md) and its [spike](docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md). |
 | Can another agent resume a review? | Measure time to recover the chosen search, excluded alternatives, source access and next unfinished reading across two plugin hosts. |
 | Can one organizational deployment serve its intended users? | Exercise concurrent tenants, provider outages, restart and backup restoration under a measured workload. Record latency and isolation failures. |
 
