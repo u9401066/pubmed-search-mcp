@@ -40,6 +40,12 @@ SnapshotFactory = Callable[[int, ChronicleSnapshot | None], ChronicleSnapshot]
 logger = logging.getLogger(__name__)
 
 
+def _as_of_year(snapshot: ChronicleSnapshot) -> int | None:
+    """Return the snapshot's valid-time cut, or ``None`` for a live chronicle."""
+    value = snapshot.input_scope.filters.get("as_of_year")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def _thread_lock_for(path: Path) -> threading.Lock:
     """Return the process-local lock paired with one chronicle lock file."""
     with _THREAD_LOCKS_GUARD:
@@ -210,12 +216,14 @@ class ChronicleStore:
         records.sort(key=lambda item: str(item.get("updated_at") or ""), reverse=True)
         return records[: max(limit, 0)]
 
-    def find_chronicle_ids_by_topic(self, topic: str) -> list[str]:
+    def find_chronicle_ids_by_topic(self, topic: str, *, as_of_year: int | None = None) -> list[str]:
         """Return IDs whose normalized stored topic exactly matches *topic*.
 
         Normalization uses Unicode NFC, collapses whitespace, and case-folds.
         A list deliberately represents zero, one, or multiple matches so callers
         can surface ambiguity instead of silently choosing one chronicle.
+        Only chronicles with the same valid-time cut match: the live history
+        (``as_of_year=None``) and each historical reconstruction are separate.
         """
         topic_key = canonical_topic_key(topic)
         if not topic_key:
@@ -224,7 +232,9 @@ class ChronicleStore:
         matching_ids = {
             str(record["chronicle_id"])
             for record in self._index_records()
-            if record.get("chronicle_id") and canonical_topic_key(str(record.get("topic", ""))) == topic_key
+            if record.get("chronicle_id")
+            and canonical_topic_key(str(record.get("topic", ""))) == topic_key
+            and record.get("as_of_year") == as_of_year
         }
         return sorted(matching_ids)
 
@@ -360,7 +370,7 @@ class ChronicleStore:
     @staticmethod
     def _index_record(snapshot: ChronicleSnapshot) -> dict[str, Any]:
         """Build the compact index representation for *snapshot*."""
-        return {
+        record: dict[str, Any] = {
             "chronicle_id": snapshot.chronicle_id,
             "topic": snapshot.topic,
             "latest_revision": snapshot.revision,
@@ -371,6 +381,12 @@ class ChronicleStore:
             "audit_status": snapshot.audit.status,
             "mode": snapshot.input_scope.mode,
         }
+        as_of_year = _as_of_year(snapshot)
+        if as_of_year is not None:
+            # Historical reconstructions are listed with their valid-time cut;
+            # live chronicles keep the original record shape.
+            record["as_of_year"] = as_of_year
+        return record
 
     @classmethod
     def _write_index_atomic(cls, chronicle_dir: Path, snapshot: ChronicleSnapshot) -> None:

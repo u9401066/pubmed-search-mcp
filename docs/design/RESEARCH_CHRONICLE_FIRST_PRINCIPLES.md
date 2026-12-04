@@ -1,6 +1,6 @@
 # Research Chronicle 第一性原理：從檢索分組到知識流編年史
 
-> 狀態：2026-12-03 設計提案，尚未實作。現行行為以 [Chronicle 規格](RESEARCH_CHRONICLE_REFACTOR_SPEC.md) 為準。
+> 狀態：2026-12-03 設計提案。A 階段（知識流核心）與 D 階段（時間誠實）已在 0.14.0 實作，實作取捨、雙時間模型與空間索引的決定見 [時間與空間](RESEARCH_CHRONICLE_TIME_AND_SPACE.md)；B、C、E 階段仍是提案。現行行為以 [Chronicle 規格](RESEARCH_CHRONICLE_REFACTOR_SPEC.md) 為準。
 > 量測依據：[知識流試驗報告](../reports/chronicle_knowledge_flow_spike_2026-12-03.md)。兩個主題各取完整 PubMed 母體並套用 iCite 引用資料，全程沒有 agent 判讀。
 
 ## 結論先講

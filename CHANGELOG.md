@@ -10,9 +10,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-04
+
+Research Chronicle now reads a topic's whole literature, not just the ranked
+candidates, and keeps time honest on two axes. Each build computes the topic's
+citation structure on its complete PubMed set from iCite reference lists. In the
+measured spike, today's 90-record candidate pool held 3 of the 26 papers on
+remimazolam's citation main path. A historical cut (`as_of_year`) and a
+transaction-time read (`recorded_on`) separate "what was published by then"
+from "what this server had recorded by then". Design:
+[first principles](docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md),
+[time and space (繁中)](docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md),
+[spike](docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md).
+
+**Upgrade note:** a topic build now also sends one ESearch for the topic's PMID
+set (up to 10,000), three ESearch publication-type queries and about 50 iCite
+requests. A failure there is recorded as an unavailable structure with an audit
+warning and never fails the build. Revisions recorded before 0.14.0 load as
+before; `output="structure"` reports `status="not_computed"` for them until the
+chronicle is rebuilt.
+
+### Added
+
+- **`output="structure"`: the knowledge-flow structure of the whole
+  population** (`knowledge_flow.json` in the artifact bundle). It includes:
+  - the exact search-path-count main path of all literature and of primary
+    studies, with key routes; PubMed publication types decide which papers are
+    secondary, and iCite's flag is a labelled fallback;
+  - roots outside the query, ranked by the share of papers citing them (the
+    ketamine set recovers Zarate 2006 and Berman 2000, which its query missed);
+  - the research front, attached to path anchors by shared references, and the
+    translational trajectory in iCite's triangle of biomedicine;
+  - an integrity check that gives each retracted paper's path membership and
+    `flow_share`;
+  - `provisional_tail` for path papers still inside the open citation window;
+  - entry links (`entry_id`, `entry_coverage`).
+
+  Errata, retraction notices and expressions of concern are excluded from the
+  graph. The output is deterministic: the same records always give
+  byte-identical JSON.
+- **`as_of_year` on `build_research_chronicle`**: a historical reconstruction
+  that cuts the population and entries at that year. It is a separate chronicle
+  with its own ID. Its entries are retrieved, capped and selected by PubMed
+  relevance, never by landmark scores or citations accrued later
+  (`selection_basis="relevance"` in `TimelineBuilder`). `time_model.stance`
+  labels every field as contemporaneous, indexing-time or hindsight.
+- **`recorded_on` on `read_research_chronicle(action="load")`**: loads the
+  revision that was current at a date or timestamp (transaction time).
+- `diff` reports which papers joined or left each main path. `compare` sets main
+  paths side by side, for example a live chronicle against its `as_of_year` cut,
+  with the spine they share.
+- The audit adds a `knowledge_flow` check. It warns when the structure is
+  unavailable, the population was truncated, publication types could not be
+  read, or a retracted paper lies on a main path.
+- A publication-type lookup whose ESearch diagnostics show that PubMed did not
+  run a type term as written is rejected and handled as a failed lookup, so an
+  ignored filter can never flag a whole topic. The obsolete
+  `"retraction of publication"[pt]` term was dropped (NLM now uses Retraction
+  Notice), and explicit-PMID lookups use `[pmid]`, which the query validator
+  accepts.
+
 ### Documentation
 
-- Research Chronicle first-principles design proposal (繁中) and a knowledge-flow spike on two full PubMed topic sets: the citation main path reconstructs each topic's development, the current 90-record candidate pool holds 3 of 26 and 5 of 33 main-path papers, and out-of-set references recover the founding trials a query missed. No behavior change. [Design](docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md) · [spike](docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md)
+- Research Chronicle first-principles design (繁中), a knowledge-flow spike on
+  two full PubMed topic sets, and the time-and-space design. The latter records
+  the bitemporal model, why a spatial index is deferred and when to add one, and
+  the fixes made after a self-review of the first implementation.
+- The Chronicle spec, tool guides, user guide, architecture, skill, Copilot and
+  Cline rules describe the structure, `as_of_year` and `recorded_on`.
 
 ## [0.13.0] - 2026-12-01
 
@@ -3488,7 +3553,8 @@ get_citation_metrics(pmids="last", min_rcr=1.5, min_percentile=75)
 - [PyPI Package](https://pypi.org/project/pubmed-search-mcp/)
 - [Smithery](https://smithery.ai/server/pubmed-search-mcp)
 
-[Unreleased]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.10.0...v0.11.0

@@ -470,7 +470,7 @@ PMC 網站系統性或大量下載；大量再利用請改用 PMC Open Access su
 
 使用者問「哪些重要」、「領域何時改變」、「不同主題如何分歧」時，使用 `get_citation_metrics`、`build_research_chronicle` 與 `read_research_chronicle`。
 
-`build_research_chronicle` 是唯一的研究演化 builder。它接受 `topic=...`、明確的 comma-separated `pmids=...` 或既有的 `chronicle_id=...`，會偵測 milestone-like papers，並可回傳 `summary`、`chronicle_map`、`timeline`、`tree`、`graph`、`evidence`、`milestones`、`mermaid`、`narrative` 或 `json`。`mermaid` 是標準、經 audit 的圖：橫向年份主軸加 lineage 分支；`chronicle_map` 是同一座標契約的 JSON。已保存資料的 diagnostics 與比較一律使用 typed `read_research_chronicle(request={...})` actions。
+`build_research_chronicle` 是唯一的研究演化 builder。它接受 `topic=...`、明確的 comma-separated `pmids=...` 或既有的 `chronicle_id=...`，會偵測 milestone-like papers，並可回傳 `summary`、`chronicle_map`、`timeline`、`tree`、`structure`、`graph`、`evidence`、`milestones`、`mermaid`、`narrative` 或 `json`。`mermaid` 是標準、經 audit 的圖：橫向年份主軸加 lineage 分支；`chronicle_map` 是同一座標契約的 JSON。已保存資料的 diagnostics 與比較一律使用 typed `read_research_chronicle(request={...})` actions。
 
 用詞請保持精準：
 
@@ -491,6 +491,7 @@ PMC 網站系統性或大量下載；大量再利用請改用 PMC Open Access su
 | --- | --- |
 | 當時有分歧嗎？ | `chronicle_map` 的圖上起點來自本線或子線最早有日期的篇目。`divergence_review.candidates` 提供同時涉及兩線的一篇、後來各線一篇，以及兩線可能早已存在的反例。`sources_for_review` 列出可查證當時論點的比較研究與共識文件。 |
 | 哪條支線較活躍？ | `direct_activity` 逐年列出直接歸入該線與整版當年的篇數。若要說明特定群體如何採用某做法，需另查當時的紀錄。 |
+| 這個領域建立在什麼上？ | 讀取 `output="structure"`。`main_path.all_literature` 與 `main_path.primary_studies` 是完整母體的引用主路徑；`roots` 是母體大量引用、卻不在 query 內的文獻；`integrity.retracted` 列出位於路徑上的撤稿論文及其 `flow_share`。 |
 | 能查證內文嗎？ | 讀取 `output="evidence"`，將有值的 `fulltext_lookup_source` 交給 `get_fulltext`。`fulltext_coverage` 統計已存的全文連結。取得失敗時，可記錄存取缺口，或用 PMID／DOI 比對有權使用的本機文庫。 |
 
 分支描述選定 query / PMID / source / year 範圍裡觀察到的模式，不是因果演化。`earliest_observed_in_scope` 只標示 retrieved candidates 中最早的有日期文章，不證明它是整個領域的 first report。只有在日期 precision 所代表的區間互不重疊時，graph 才會宣稱 `precedes` 或 `supersedes`。
@@ -512,6 +513,21 @@ PMID input 只接受 ASCII digits、可選的 `PMID:` prefix 與明確分隔符�
 - `read_research_chronicle(request={"action":"compare","selection":{"kind":"topics","values":["a","b"]}})`：使用正規化後的完整 stored-topic 名稱。同名對應多個 Chronicle 時會回報 ambiguity，應改選不同 Chronicle IDs；重複目標無效。
 
 Public schema 與 runtime validation 都限制 Chronicle request：`max_events` 1–200、明確 set 最多 500 個 unique PMIDs、topic 最多 500 字元、list limit 1–100、compare 需 2–5 個不同 Chronicles。JSON projections 與 structured read actions 的 validation / not-found 錯誤也維持結構化。
+
+#### 知識流結構與時間
+
+每次 build 也會在**完整母體**上計算知識流結構，而不是只看排序後的候選：topic 模式以 ESearch 讀取該主題全部 PMID（上限 10,000），PMID 模式使用指定集合，再用 iCite 參考文獻建立時間有序的引用圖（被引 → 引用；逆時邊刪除，同年互引依 PubMed 紀錄順序斷環）。以 `output="structure"` 讀取；artifact bundle 中為 `knowledge_flow.json`。
+
+- `main_path.all_literature` 是 SPC 主路徑。`main_path.primary_studies` 排除 PubMed 次級文獻（回顧、統合分析、信件、評論、社論、指引、protocol）後重算；`primary_basis` 標明依據，PubMed 出版類型讀不到時退回 iCite 研究旗標並寫入 `limits`。勘誤、撤稿聲明與 expression of concern 不進圖，數量見 `population.notices_excluded`。
+- `main_path.provisional_tail` 是落在引用窗口（最近兩年）內的尾端論文：代表目前流向，不是定論。
+- `roots` 是母體外的參考文獻，依「有參考資料的論文中引用它的比例」排序；`front` 依共同參考文獻把近期論文歸到路徑錨點；`translation` 是 iCite 生醫三角的逐年座標。
+- `integrity.retracted` 逐篇列出撤稿論文是否在任一路徑上，以及 `flow_share`（經過它的來源到匯點路徑占比）。撤稿論文在路徑上，或出版類型讀不到（`integrity.checked=false`）時，audit 的 `knowledge_flow` 會警告。query 自己取回的論文不會被列為根源。
+- `papers[pmid].entry_id` 把路徑上的論文連回 chronicle entry，`entry_coverage` 統計路徑上有多少論文已是 entry。
+- 引用邊只表示一篇建立在另一篇之上，不代表認同或因果。
+
+`as_of_year=T` 建立歷史重建：母體與 entries 截在 T 年，entries 依 PubMed 相關度取回與挑選，不依 landmark 分數或後來的引用數，結果是另一部有獨立 ID 的 chronicle（`as_of_year` 不能接續 live chronicle，也不能截斷明確 PMID 集合）。`time_model` 帶有有效時間截點、來源斷言時間（iCite `last_modified`）、revision 的交易時間，以及每個欄位的 `stance`：引用邊與路徑是當時的事實，出版類型與轉譯座標反映今天的索引，撤稿是後見之明。entries 上的引用數仍是建置時的觀測值。
+
+`read_research_chronicle(request={"action":"load",...,"recorded_on":"2026-06-30"})` 讀取該時刻當下的 revision（只給日期表示該日 UTC 結束；不能與 `revision` 同時使用）。`diff` 新增 `structure` 區段，列出各主路徑加入與離開的論文；至少兩部 chronicle 有結構時，`compare` 會帶 `main_paths`：用 Chronicle ID 比較 live 與其 `as_of_year` 版本，`shared` 是穩定的脊椎，其餘是截點後才變重要的論文。設計與時間模型見 [Chronicle 的時間與空間](../design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)。
 
 Artifact preflight 會檢查實際 artifact payload builder 產出的檔名（再加上 store 產生的 manifest），而不是信任另一份平行常數清單。這只驗證 payload preparation；是否真的持久化成功，仍由 artifact locator／status 另外回報。
 

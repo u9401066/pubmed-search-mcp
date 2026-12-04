@@ -1,4 +1,15 @@
-# Progress (Updated: 2026-12-01)
+# Progress (Updated: 2026-12-04)
+
+## 2026-12-04 — v0.14.0 Chronicle knowledge flow and bitemporal time
+
+- Done: whole-population citation structure (`output="structure"`), PubMed
+  publication types for primary/notice/retracted sets, roots, front,
+  translation, retracted flow share, provisional tail, entry links.
+- Done: `as_of_year` (valid time) and `recorded_on` (transaction time);
+  structure sections in `diff` and `compare`; `knowledge_flow` audit check.
+- Done: time-and-space design (繁中) with the self-review fixes and the
+  deferred spatial index; docs, skill, plugin and version 0.14.0.
+- Next: phase B citation-community lines, phase C debate edges, R3 tasks.
 
 ## 2026-12-01 — v0.13.0 local MeSH vocabulary and search latency
 

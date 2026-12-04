@@ -622,11 +622,64 @@ def _membership_diagnostics(snapshot: ChronicleSnapshot, membership: Any) -> dic
     }
 
 
+def project_structure(snapshot: ChronicleSnapshot) -> dict[str, Any]:
+    """Return the revision's knowledge-flow structure with both time axes.
+
+    Valid time is the population's cut (``time_model.valid_time.cut_year``,
+    ``None`` for the live topic); transaction time is when this revision was
+    recorded. Together they place the structure on the bitemporal plane:
+    "what this server recorded at ``recorded_at`` about the topic as published
+    by ``cut_year``".
+    """
+    stored = snapshot.metadata.get("knowledge_flow")
+    header: dict[str, Any] = {
+        "chronicle_id": snapshot.chronicle_id,
+        "revision": snapshot.revision,
+        "topic": snapshot.topic,
+    }
+    transaction_time = {"recorded_at": snapshot.updated_at, "revision": snapshot.revision}
+    if not isinstance(stored, dict):
+        return {
+            **header,
+            "status": "not_computed",
+            "reason": "This revision was recorded without a citation source, so it has no knowledge-flow structure.",
+            "time_model": {"transaction_time": transaction_time},
+            "next": "Rebuild the chronicle to record a structure for the current population.",
+        }
+    structure = dict(stored)
+    time_model = dict(structure.get("time_model") or {})
+    time_model["transaction_time"] = transaction_time
+    structure["time_model"] = time_model
+    entry_by_pmid: dict[str, str] = {}
+    for entry in sorted(snapshot.entries, key=chronology_key):
+        for article in entry.evidence.all_articles:
+            if article.pmid:
+                entry_by_pmid.setdefault(article.pmid, entry.entry_id)
+    raw_papers = structure.get("papers")
+    if isinstance(raw_papers, dict):
+        structure["papers"] = {
+            pmid: {**paper, "entry_id": entry_by_pmid[pmid]} if pmid in entry_by_pmid else paper
+            for pmid, paper in raw_papers.items()
+            if isinstance(paper, dict)
+        }
+        paths = value if isinstance(value := structure.get("main_path"), dict) else {}
+        structure["entry_coverage"] = {
+            name: {
+                "papers": len(path),
+                "chronicle_entries": sum(1 for pmid in path if pmid in entry_by_pmid),
+            }
+            for name in ("all_literature", "primary_studies")
+            if isinstance(path := paths.get(name), list)
+        }
+    return {**header, **structure}
+
+
 __all__ = [
     "project_chronicle_map",
     "project_evidence",
     "project_graph",
     "project_lineage_tree",
+    "project_structure",
     "project_timeline",
     "render_chronicle_mermaid",
     "render_chronicle_mermaid_result",

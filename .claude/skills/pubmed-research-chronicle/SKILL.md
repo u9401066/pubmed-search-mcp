@@ -23,7 +23,10 @@ description: "Persistent, versioned research evolution with build_research_chron
 使用者問研究演化？
 ├── 「這個領域怎麼走到今天」 → build_research_chronicle(topic="...")
 ├── 「把我剛剛找的整理成脈絡」 → build_research_chronicle(pmids="last", topic="...")
+├── 「主幹怎麼走、建立在哪些奠基論文上」 → read_research_chronicle(request={"action":"load","chronicle_id":"...","output":"structure"})
+├── 「2019 年時這個領域長什麼樣」 → build_research_chronicle(topic="...", as_of_year=2019)
 ├── 「上次之後有什麼新的」 → read_research_chronicle(request={"action":"diff","chronicle_id":"...","from_revision":N})
+├── 「我們 6 月時記錄了什麼」 → read_research_chronicle(request={"action":"load","chronicle_id":"...","recorded_on":"2026-06-30"})
 ├── 「哪些是里程碑 / 領域分佈」 → read_research_chronicle(request={"action":"milestones","chronicle_id":"..."})
 ├── 「畫出主軸如何分岔」 → read_research_chronicle(request={"action":"load","chronicle_id":"...","output":"mermaid"})
 ├── 「A 和 B 兩個主題比較」 → read_research_chronicle(request={"action":"compare","selection":{"kind":"topics","values":["A","B"]}})
@@ -64,6 +67,7 @@ Chronicle ID 會出現在 summary 裡，後續 `read_research_chronicle` 都要�
 | `chronicle_map` | 分支與年表座標、分流候選及反例、逐年直接歸類篇數 |
 | `timeline` | 時序投影 JSON |
 | `tree` | 研究脈絡樹 JSON（分支式演化） |
+| `structure` | 完整母體的知識流結構 JSON：引用主路徑、根源、研究前沿、轉譯軌跡、撤稿稽核與雙時間座標 |
 | `graph` | 型別化 provenance graph（證據溯源） |
 | `evidence` | 去重後的證據表 |
 | `milestones` | 關鍵文章及其評選依據、各支線代表篇目與分佈統計 |
@@ -80,6 +84,25 @@ Chronicle ID 會出現在 summary 裡，後續 `read_research_chronicle` 都要�
 - renderer 依序嘗試 rich 圖、只含基本 node/edge 的 safe 圖，最後回傳一定可讀的 minimal notice；完整資料仍保存在 `chronicle_map.json`、`timeline.json` 與 `snapshot.json`。
 - 讀 `mermaid_validation.json` 可查看 `status`、`tier`、source digest、corrections、omitted counts 與 warnings。若有 fallback 或視覺項目被省略，回答時必須揭露；不可把摘要圖說成完整圖。
 - Runtime 使用 deterministic structural lint，不要求 Node。CI 另以固定版本 Mermaid 11.16.1 實際 parse 並 render SVG，涵蓋 rich / repaired / safe / minimal tiers。
+
+### 知識流結構（`output="structure"`）
+
+每次 build 都會在**完整母體**上計算知識流結構：topic 模式用 ESearch 取該主題全部 PMID（上限 10,000），PMID 模式用指定集合；再以 iCite 參考文獻建立「被引 → 引用」的時間有序 DAG。這和條目不同，條目只來自排序後的候選。
+
+- `main_path.all_literature` 是知識流量（SPC）最大的路徑；`primary_studies` 排除 PubMed 次級文獻（回顧、統合分析、信件、評論、社論、指引、protocol 等）後重算，`primary_basis` 說明依據。PubMed 出版類型讀不到時會退回 iCite 旗標並列在 `limits`。
+- `main_path.provisional_tail` 是落在最近 2 年引用窗口內的尾端論文：它們在尾端，部分原因是還沒人來得及引用，要寫成「目前流向」，不是定論。
+- `roots` 是母體外、被母體大量引用的論文，常是 query 漏掉的奠基研究；`predates_population=true` 表示它早於母體第一篇。
+- `front` 把最近兩年的論文依參考文獻相似度歸到主路徑錨點；`translation` 是 iCite 轉譯三角的逐年座標。
+- `integrity.retracted` 列出 PubMed 已撤稿論文是否在主路徑上，以及 `flow_share`（經過它的路徑占比）；在主路徑上時 audit 會警告。勘誤與撤稿聲明不進圖，數量見 `population.notices_excluded`。
+- `papers[pmid].entry_id` 連回編年史條目，`entry_coverage` 顯示主路徑有多少論文已是條目。主路徑上不是條目的論文，值得讀它的原文。
+- 引用邊代表「建立在其上」的書目事實，不代表認同或因果。回答時以 `cites` 描述，結論要回原文確認。
+
+### 時間：有效時間與交易時間
+
+- `as_of_year=T` 把母體與條目截在 T 年（含）以前，產生**另一部編年史**（獨立 ID），不能接在現行 chronicle 上，也不能用於 `pmids`。as-of 條目依 PubMed 相關度取回與挑選，不依 landmark 分數或後來的引用數。
+- `time_model.stance` 標出每個欄位的立場：引用邊、主路徑、根源是當時就存在的事實；出版類型與轉譯座標反映今天的索引；撤稿是後見之明。條目上的引用數仍是建置時的觀測值，摘要會說明。
+- `recorded_on`（ISO 日期或時間）讀取當時已記錄的最新 revision；只給日期表示該日 UTC 結束。不能和 `revision` 同時給。
+- `compare` 兩個以上有結構的 chronicle 時會帶 `main_paths`：拿 live 與 as-of 的 Chronicle ID 比，`shared` 是穩定的脊椎，只在後者出現的是截點之後才變重要的論文。`diff` 的 `structure` 則顯示同一部編年史兩版之間主路徑的增減。
 
 ### Lineage 的依據
 
@@ -113,6 +136,10 @@ read_research_chronicle(request={"action":"list"})
 read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-9f2b1c4d","output":"tree"})
 read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-9f2b1c4d","revision":2,"output":"timeline"})
 
+# 知識流結構；或讀某日當時已記錄的版本
+read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-9f2b1c4d","output":"structure"})
+read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-9f2b1c4d","recorded_on":"2026-06-30","output":"structure"})
+
 # 版本比對：新增/更新/本次未觀察到的 entries、證據與分支變化
 read_research_chronicle(request={"action":"diff","chronicle_id":"remimazolam-9f2b1c4d","from_revision":1})
 
@@ -141,7 +168,7 @@ read_research_chronicle(request={"action":"compare","selection":{"kind":"topics"
 3. 讀 `milestones` 的 `landmark_entries` 及 `branch_representatives`，讓小支線也有文章可讀。`score_components` 顯示保存的評分依據；`observed_max_citations` 未知時保留未知。區分提出方法的原始研究、同時代比較、反例與後來回顧，讓每篇文獻的歷史角色有出處。
 4. 說明「主流」涉及哪個年代、群體與指標。可用 `direct_activity.by_year` 寫「此版該年共 Y 筆，其中 X 筆直接歸在這條線」。若要寫「多數中心已採用」，再找有母數的當時調查或登錄。當兩種解釋都合理時，把支持各自解釋的來源並列。
 
-重建「當時看得到什麼」時，發表年截止只限制篇目。今天取得的主題標引與累積引用可能包含後來資訊。能取得當年的索引版本就註明日期；只能依現存材料回顧時，請直接說明。
+重建「當時看得到什麼」時，用 `as_of_year`，並依 `time_model.stance` 區分：截點前的引用關係是當時的事實，今天取得的主題標引、出版類型與累積引用可能包含後來資訊。能取得當年的索引版本就註明日期；只能依現存材料回顧時，請直接說明。
 
 ---
 
@@ -184,6 +211,7 @@ PubMed PublicationType 標引的研究設計優先於文字樣式推斷。標題
 - 時序缺口（無法定年的 entry）
 - 各來源回傳量
 - iCite coverage 與 requested/effective ranking 是否一致（topic 與 PMID 模式皆檢查）；outage、partial、empty 會警告，無有效 citation count 卻宣稱 iCite ranking 會失敗
+- 知識流結構（`knowledge_flow`）：無法計算、母體被截斷、出版類型讀不到（撤稿未查核）、或主路徑經過已撤稿論文時警告
 - 實際 artifact payload builder 產出的 required file names（加上 store 產生的 manifest）；這是 preparation preflight，不等於 persistence 成功
 
 audit 狀態為 `pass` / `warn` / `fail`。**回答使用者時要一併說明 caveats**，不要把 `warn` 當成完整答案。
@@ -214,6 +242,8 @@ read_research_chronicle(request={"action":"narrate","chronicle_id":"...","mode":
 | 把 `[heuristic]` 標籤當成 PubMed 標引 | 說明它來自標題或摘要文字，並對照原文確認設計 |
 | 把摘錄句改寫後仍當成引文 | 引用時保留原句與 PMID、章節、字元位置；自己的歸納另外標示 |
 | 每次都重新 build 來看里程碑 | 用 `request={"action":"milestones","chronicle_id":"..."}` 讀已存的 |
+| 把主路徑說成「領域公認的正確路線」 | 主路徑是引用流量最大的路徑；說明它是書目結構，撤稿與次級文獻另行標出 |
+| 對現行 chronicle 加 `as_of_year` 續建 | as-of 是另一部編年史：用 `topic` 加 `as_of_year` 建立，再以 `compare` 並排 |
 
 ---
 

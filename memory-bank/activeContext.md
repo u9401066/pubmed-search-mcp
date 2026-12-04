@@ -1,5 +1,24 @@
 # Active Context
 
+## Release record — v0.14.0 Chronicle knowledge flow and time (2026-12-04)
+
+Chronicle builds compute `metadata.knowledge_flow` on the topic's whole PubMed
+set (`application/chronicle/citation_source.py` → ESearch population and three
+`[pt]` flag queries, iCite references; `knowledge_flow.py` pure functions:
+DAG with backward edges dropped and same-year cycles broken by (year, PMID),
+exact SPC main paths for all literature and primary studies, key routes, roots,
+front by reference-set Jaccard, iCite triangle trajectory, retracted
+`flow_share`, provisional tail inside the last two years). `output="structure"`
+projects it with transaction time and entry links. `as_of_year` is valid time
+(separate chronicle id, `scope_key="as_of:T"`, entries not citation-ranked);
+`load` + `recorded_on` is transaction time; `diff.structure` and
+`compare.main_paths` compare paths. Spatial index deferred (SQLite RTREE and
+GEOPOLY available) until the triggers in
+`docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md` §4. Fixtures:
+`tests/fixtures/chronicle_knowledge_flow/*.json.gz`. Next: phase B lines
+(citation communities named by MeSH), phase C debate edges, R3 tasks.
+Release status: neither v0.13.0 nor v0.14.0 is tagged; PyPI has 0.12.0.
+
 ## R1/R2 harness and the evidence hub (2026-12-01, same v0.13.0 release)
 
 R1 (560 Claude Code runs, Haiku/Sonnet/Opus, 5 tasks, arms A/P and three

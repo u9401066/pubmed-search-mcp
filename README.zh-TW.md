@@ -12,7 +12,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.13.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.13.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.14.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.14.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -23,15 +23,12 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 
 四個回顧主題的盲測記錄了 agent 看過 MeSH 預查後的選擇、找回的已知納入篇目與新增待篩筆數。[方法與逐題結果](docs/reports/mesh-preflight-2017/README.md)
 
-## v0.13.0 新功能
+## v0.14.0 新功能
 
-- **本地 MeSH 詞庫**：MeSH 查詢、MeSH 更正與查詢概念對應預設使用本地的 NLM MeSH 副本，每次約 1 ms（原本經 NCBI 約 650 ms），主題文字不會送出。詞庫會在背景以條件式請求自動安裝與更新；`PUBMED_MESH_RESOLVER` 可切換 `hybrid`（預設）、`local`、`network`。在 110 個回顧題目中，108 個的 MeSH 對應與 NCBI 完全相同，每個差異都在[評估報告](docs/reports/mesh-vocabulary-2026/README.md)中說明。[模式、更新與 `pubmed-search-mcp-mesh` 指令](docs/guides/INTEGRATIONS.md#local-mesh-vocabulary)
-- **以詞組為單位的概念**：`unified_search` 會把「postoperative delirium」整體對到 Emergence Delirium、「EEG」對到 Electroencephalography；「ICU」、「ED」這類縮寫不再被對到無關的基因或化學物。每次搜尋都會比較這些概念與 PubMed 自己的詞彙對應（`mesh_concept_agreement`）。
-- **更快的搜尋**：冷啟動的實網搜尋從 9.6 秒降到 2.6 秒，來源限流冷卻期間的搜尋從 27.6 秒降到 1.6 秒。原查詢不再等待實體解析，PubTator3 解析恢復正常，冷卻中的來源直接回報 `retry_after`。[量測報告](docs/reports/performance_round_2026-12-01.md)
-- **Session 成本不再隨歷史成長**：同一 session 第 40 次搜尋的 CPU 與第 1 次相同。
-- **撤稿與勘誤通知**：每筆紀錄都帶 PubMed、OpenAlex 與 Crossref 的撤稿、關切聲明與勘誤資訊，不需額外請求；`verify_reference_list` 會把已撤稿或有關切聲明的引用列在最前面。[說明](docs/guides/TOOLS_USAGE_GUIDE.zh-TW.md#撤稿關切聲明與勘誤)
-- **供評估使用**：選用的 `core` 工具組（`PUBMED_TOOL_PROFILE=core`，工具定義由 245 KB 降至 70 KB），以及實驗性的 `options="hybrid"`，把 PubMed 與 Europe PMC 全文、OpenAlex 融合排序。Hybrid 在[試驗](docs/reports/hybrid_search_pilot_2026-11-26.md)中沒有勝過預設搜尋，因此兩者預設都關閉。
+- **研究編年史讀整個主題的文獻**：每次 build 都在該主題完整的 PubMed 集合（上限 10,000 篇）上計算引用結構，而不只看排序後的候選；在試驗中，候選只涵蓋引用主路徑 26 篇中的 3 篇。`output="structure"` 提供全部文獻與原始研究兩條主路徑、母體大量引用卻不在 query 內的根源（ketamine 治療憂鬱的例子找回了 query 漏掉的兩篇奠基試驗）、接在主路徑上的近期論文，以及位在路徑上的撤稿論文和經過它的引用路徑占比。[試驗報告](docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md)
+- **兩個時間軸**：`as_of_year` 重建某年年底時的領域樣貌，成為另一部編年史，條目依 PubMed 相關度挑選，不依後來的引用數；`recorded_on` 讀取某個過去時刻已記錄的內容。`compare` 可把現行主路徑與歷史截點並排。[時間與空間設計](docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)
 
+v0.13.0 新增本地 MeSH 詞庫（每次查詢約 1 ms）、以詞組為單位的概念對應、約快四倍的搜尋、每筆紀錄的撤稿與勘誤通知、`evidence_check`、`evidence_ledger`，以及選用的 `core` 工具組。[本地 MeSH](docs/guides/INTEGRATIONS.md#local-mesh-vocabulary) · [效能報告](docs/reports/performance_round_2026-12-01.md)
 v0.12.0 新增 PMC XML 以外的全文、`fulltext_plan`、`register_fulltext` 與精簡的 JSON 搜尋紀錄（整批匯入 `articles` 時請加 `options="full_records"`）。
 
 詳見 [CHANGELOG](CHANGELOG.md)。

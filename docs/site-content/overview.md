@@ -18,7 +18,7 @@ The PubMed search code can be traced to November 25, 2025 in `med-paper-assistan
 
 | Choose a version | Start here |
 | --- | --- |
-| Published v0.13.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.13.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
+| Published v0.14.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.14.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
 | Development checkout | Build the plugin from this checkout with the command below to test local changes. |
 
 ```sh
@@ -29,15 +29,12 @@ Select the generated directory in your agent's plugin installer. Keep the checko
 
 Four blinded review cases tested whether MeSH previews improve search decisions. [Methods, screening costs and results](#/mesh-preflight)
 
-## What's new in v0.13.0
+## What's new in v0.14.0
 
-- **Local MeSH vocabulary**: MeSH lookups, MeSH correction and query-concept mapping use a local copy of NLM's MeSH by default, in about 1 ms instead of about 650 ms, without sending the topic anywhere. It installs and updates itself in the background with conditional requests; `PUBMED_MESH_RESOLVER` switches between `hybrid` (default), `local` and `network`. On 110 review topics it matched NCBI's MeSH mapping on 108; every difference is explained in the [evaluation](reports/mesh-vocabulary-2026/README.md). [Modes, updates and the `pubmed-search-mcp-mesh` command](#/troubleshooting#local-mesh-vocabulary)
-- **Concepts as phrases**: `unified_search` maps "postoperative delirium" to Emergence Delirium and "EEG" to Electroencephalography as whole concepts; abbreviations such as "ICU" or "ED" no longer resolve to unrelated genes or chemicals. Each search reports how these concepts compare with PubMed's own term mapping (`mesh_concept_agreement`).
-- **Faster searches**: a cold live search fell from 9.6 s to 2.6 s and a search during a source's rate-limit cooldown from 27.6 s to 1.6 s. The exact query no longer waits for entity resolution, PubTator3 resolution works again, and a cooling-down source fails fast with `retry_after`. [Measurements](reports/performance_round_2026-12-01.md)
-- **Session cost no longer grows with history**: the 40th search in a session uses the same CPU as the first.
-- **Retraction and correction notices** on every record (PubMed, OpenAlex and Crossref, no extra request); `verify_reference_list` lists cited works that were retracted or received an expression of concern first. [Details](#/tools-usage-guide#retractions-expressions-of-concern-and-errata)
-- **For evaluation**: an opt-in `core` tool profile (`PUBMED_TOOL_PROFILE=core`; tool definitions shrink from 245 KB to 70 KB) and an experimental `options="hybrid"` that fuses PubMed with Europe PMC full text and OpenAlex. Hybrid did not beat the default in its [pilot](reports/hybrid_search_pilot_2026-11-26.md), so both stay off by default.
+- **Research Chronicle reads the whole literature of a topic**: each build computes the topic's citation structure on its complete PubMed set (up to 10,000 papers), not only the ranked candidates, which in the measured spike held 3 of the 26 papers on the citation main path. `output="structure"` gives the main path of all literature and of primary studies, roots outside the query that much of the set cites (for ketamine in depression, the two founding trials the query missed), recent papers attached to the path, and retracted papers that lie on a path with the share of citation paths through them. [Spike](reports/chronicle_knowledge_flow_spike_2026-12-03.md)
+- **Time on two axes**: `as_of_year` rebuilds the field as it stood at the end of a year, as a separate chronicle whose entries are selected by PubMed relevance rather than later citations, and `recorded_on` reads what had been recorded at a past moment. `compare` sets a live main path beside its historical cut. [Time and space design (繁中)](design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)
 
+v0.13.0 added a local MeSH vocabulary (about 1 ms per lookup), phrase-level concept mapping, searches about four times faster, retraction and correction notices on every record, `evidence_check`, `evidence_ledger`, and an opt-in `core` tool profile. [Local MeSH](#/troubleshooting#local-mesh-vocabulary) · [performance round](reports/performance_round_2026-12-01.md)
 v0.12.0 added fulltext beyond PMC XML, `fulltext_plan`, `register_fulltext` and compact JSON search records (import `articles` wholesale with `options="full_records"`).
 
 Details: [CHANGELOG](https://github.com/u9401066/pubmed-search-mcp/blob/master/CHANGELOG.md).

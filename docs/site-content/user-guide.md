@@ -198,7 +198,11 @@ build_research_chronicle(pmids="last", topic="Selected studies")
 # 3. Continue an existing chronicle (inherits stored topic and filters to produce Revision N+1)
 build_research_chronicle(chronicle_id="remimazolam-intraoperative-08c229f3")
 
-# 4. Milestone analysis or cross-topic comparison
+# 4. Citation main paths of the whole topic, and the field as of 2019
+read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-intraoperative-08c229f3","output":"structure"})
+build_research_chronicle(topic="remimazolam intraoperative", as_of_year=2019)
+
+# 5. Milestone analysis or cross-topic comparison
 read_research_chronicle(request={"action":"milestones","chronicle_id":"remimazolam-intraoperative-08c229f3"})
 read_research_chronicle(request={"action":"compare","selection":{"kind":"topics","values":["remimazolam intraoperative","propofol intraoperative"]}})
 ```
@@ -206,6 +210,8 @@ read_research_chronicle(request={"action":"compare","selection":{"kind":"topics"
 Build a Chronicle from a PubMed topic or an explicit PMID set. Read `output="chronicle_map"` to inspect an apparent fork. The diagram anchors each branch at its earliest dated entry or descendant. For each divergence candidate, open the shared paper, the later paper on each line, and any earlier papers already on separate lines. When indexing yields no candidate, `sources_for_review` identifies comparative studies and consensus documents worth reading. Date precision and retrieval limits constrain the order you can establish.
 
 Use `direct_activity` to compare papers assigned directly to a branch against all entries in that year of this revision. Use `action="milestones"` to see why a landmark was selected and to find a representative of a smaller branch. After a rebuild, `action="diff"` distinguishes a newly recognized relationship among previously observed papers from papers newly observed in the compared revision. The worked example uses three dated cochlear implant papers. [Advanced Research Workflows](#/advanced-workflows) · [Research Chronicle Rebuild Spec](#/research-chronicle-rebuild-spec)
+
+`output="structure"` is computed on the topic's whole PubMed set, not only the retrieved entries. It gives the citation main path of all literature and of primary studies, roots outside the query that much of the set cites, recent papers attached to the path, and retracted papers on a path. A path follows citations; it is not an endorsement. `as_of_year` builds a separate historical chronicle that stops at that year, and `load` with `recorded_on` reads what was recorded at a past moment. Compare a live chronicle with its `as_of_year` cut to see which papers stayed on the main path. [Chronicle time and space (繁中)](design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)
 
 Revisions are immutable and appended atomically. `action="compare"` resolves normalized exact stored-topic names; ambiguous same-name chronicles require explicit `chronicle_ids`, and duplicate targets are rejected. Build inputs are bounded (`max_events` 1–200, at most 500 unique explicit PMIDs, topic text up to 500 characters), and structured actions return structured errors. If enabled session artifact persistence fails after the Chronicle revision is saved, the response exposes the failure instead of returning a misleading locator.
 
