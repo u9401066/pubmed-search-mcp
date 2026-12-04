@@ -16,11 +16,21 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pubmed_search.domain.entities.chronicle import ChronicleInputScope, ChronicleSnapshot
+from pubmed_search.shared.exceptions import PubMedSearchError
 
 from .analytics import analyze_milestones, compare_chronicles
 from .assembler import assemble_chronicle, canonical_topic_key, derive_chronicle_id
 from .audit import audit_chronicle
+from .citation_source import Population
 from .differ import diff_chronicles
+from .knowledge_flow import (
+    DEFAULT_ROOT_LIMIT,
+    ROOT_LOOKAHEAD,
+    build_knowledge_flow_structure,
+    cut_population,
+    rank_roots,
+    unavailable_structure,
+)
 from .lineage import build_chronicle_lineage
 from .narrator import narrate_chronicle
 from .projectors import (
@@ -28,6 +38,7 @@ from .projectors import (
     project_evidence,
     project_graph,
     project_lineage_tree,
+    project_structure,
     project_timeline,
     render_chronicle_mermaid_result,
 )
@@ -37,6 +48,7 @@ if TYPE_CHECKING:
 
     from pubmed_search.domain.entities.timeline import ResearchTimeline
 
+    from .knowledge_flow import CitationRecord, PublicationFlags
     from .store import ChronicleStore
 
 logger = logging.getLogger(__name__)
@@ -121,18 +133,58 @@ class ChronicleEvidenceProvider(Protocol):
         ...
 
 
+class ChronicleCitationSource(Protocol):
+    """Population and citation port for the knowledge-flow structure."""
+
+    async def population(
+        self,
+        query: str,
+        *,
+        min_year: int | None = None,
+        max_year: int | None = None,
+    ) -> Population:
+        """Return the topic's whole PMID set with its provenance."""
+        ...
+
+    async def citation_records(self, pmids: Sequence[str]) -> dict[str, CitationRecord]:
+        """Return citation records (reference lists included) keyed by PMID."""
+        ...
+
+    async def publication_flags(
+        self,
+        query: str,
+        *,
+        min_year: int | None = None,
+        max_year: int | None = None,
+    ) -> PublicationFlags:
+        """Return the topic's retracted, notice and secondary PMIDs."""
+        ...
+
+    async def publication_flags_among(self, pmids: Sequence[str]) -> PublicationFlags:
+        """Return the retracted, notice and secondary PMIDs of an explicit set."""
+        ...
+
+
 class ChronicleService:
     """Build, persist, and read versioned research chronicles."""
 
-    def __init__(self, evidence_provider: ChronicleEvidenceProvider, store: ChronicleStore) -> None:
-        """Wire the service to its retrieval port and revision store.
+    def __init__(
+        self,
+        evidence_provider: ChronicleEvidenceProvider,
+        store: ChronicleStore,
+        citation_source: ChronicleCitationSource | None = None,
+    ) -> None:
+        """Wire the service to its retrieval ports and revision store.
 
         Args:
             evidence_provider: Supplies timelines for topics or PMID lists.
             store: Persists and reads chronicle revisions.
+            citation_source: Supplies the whole population and its citation
+                records. Without it, revisions carry no knowledge-flow structure.
         """
         self._evidence = evidence_provider
         self._store = store
+        self._citations = citation_source
 
     async def build(
         self,
@@ -145,6 +197,7 @@ class ChronicleService:
         chronicle_id: str | None = None,
         source_artifact_uris: list[str] | None = None,
         pipeline_run_ids: list[str] | None = None,
+        as_of_year: int | None = None,
     ) -> ChronicleSnapshot:
         """Build a new chronicle revision and persist it.
 
@@ -168,6 +221,11 @@ class ChronicleService:
             chronicle_id: Continue an existing chronicle instead of deriving one.
             source_artifact_uris: Upstream artifacts feeding this revision.
             pipeline_run_ids: Pipeline runs feeding this revision.
+            as_of_year: Valid-time cut (topic mode). The revision reconstructs
+                the topic as published by the end of that year: the search and
+                the population stop there, and the knowledge-flow structure is
+                computed on that cut. It is stored as its own chronicle so its
+                revisions never mix with the live history.
 
         Returns:
             The persisted :class:`ChronicleSnapshot`, audit included.
@@ -189,7 +247,7 @@ class ChronicleService:
         ):
             raise ValueError(f"max_events must be an integer between 1 and {_MAX_CHRONICLE_EVENTS}")
         latest_year = datetime.now(timezone.utc).year + 1
-        for label, year in (("min_year", min_year), ("max_year", max_year)):
+        for label, year in (("min_year", min_year), ("max_year", max_year), ("as_of_year", as_of_year)):
             if year is not None and (
                 isinstance(year, bool) or not isinstance(year, int) or not 1000 <= year <= latest_year
             ):
@@ -236,8 +294,15 @@ class ChronicleService:
         max_events = _inherit_filter(max_events, inherited.get("max_events"), 1, _MAX_CHRONICLE_EVENTS)
         min_year = _inherit_filter(min_year, inherited.get("min_year"), 1000, latest_year)
         max_year = _inherit_filter(max_year, inherited.get("max_year"), 1000, latest_year)
+        as_of_year = _inherit_filter(as_of_year, inherited.get("as_of_year"), 1000, latest_year)
         if max_events is None:
             max_events = DEFAULT_CHRONICLE_EVENTS
+        if as_of_year is not None:
+            if normalized_pmids:
+                raise ValueError("as_of_year applies to topic chronicles; it cannot cut an explicit PMID set")
+            if max_year is not None and max_year > as_of_year:
+                raise ValueError("max_year cannot be later than as_of_year")
+            max_year = as_of_year if max_year is None else max_year
         if min_year is not None and max_year is not None and min_year > max_year:
             raise ValueError("min_year cannot be later than max_year")
 
@@ -248,12 +313,15 @@ class ChronicleService:
             )
             mode = "pmids"
         else:
+            # A historical reconstruction must not pick its entries by citations
+            # accumulated after the cut; PubMed relevance does not reward later fame.
             timeline = await self._evidence.build_timeline(
                 topic=resolved_topic,
                 max_events=max_events,
                 include_all=True,
                 min_year=min_year,
                 max_year=max_year,
+                sort_by_citations=as_of_year is None,
             )
             mode = "topic"
 
@@ -271,7 +339,8 @@ class ChronicleService:
             pmids=normalized_pmids,
             source_artifact_uris=list(source_artifact_uris or []),
             pipeline_run_ids=list(pipeline_run_ids or []),
-            filters={"max_events": max_events, "min_year": min_year, "max_year": max_year},
+            filters={"max_events": max_events, "min_year": min_year, "max_year": max_year}
+            | ({"as_of_year": as_of_year} if as_of_year is not None else {}),
             source_counts=self._extract_source_counts(timeline),
         )
 
@@ -281,20 +350,38 @@ class ChronicleService:
             pmid_scope_key = f"pmids:{','.join(normalized_pmids)}"
             resolved_id = derive_chronicle_id(resolved_topic, scope_key=pmid_scope_key)
         else:
-            existing_ids = await asyncio.to_thread(self._store.find_chronicle_ids_by_topic, resolved_topic)
+            existing_ids = await asyncio.to_thread(
+                self._store.find_chronicle_ids_by_topic, resolved_topic, as_of_year=as_of_year
+            )
             if len(existing_ids) > 1:
                 msg = (
                     f"Multiple stored chronicles match topic {resolved_topic!r}: {', '.join(existing_ids)}. "
                     "Pass chronicle_id explicitly to choose which history to continue."
                 )
                 raise ValueError(msg)
-            resolved_id = existing_ids[0] if existing_ids else derive_chronicle_id(resolved_topic)
+            as_of_key = f"as_of:{as_of_year}" if as_of_year is not None else ""
+            resolved_id = existing_ids[0] if existing_ids else derive_chronicle_id(resolved_topic, scope_key=as_of_key)
+
+        knowledge_flow = await self._knowledge_flow(
+            query=resolved_topic,
+            pmids=normalized_pmids,
+            min_year=min_year,
+            max_year=max_year,
+            as_of_year=as_of_year,
+        )
 
         def _assemble_revision(revision: int, previous: ChronicleSnapshot | None) -> ChronicleSnapshot:
             if previous is not None and not self._topics_match(previous.topic, resolved_topic):
                 msg = (
                     f"Chronicle {resolved_id} belongs to topic {previous.topic!r}; "
                     f"it cannot be continued as {resolved_topic!r}."
+                )
+                raise ValueError(msg)
+            previous_as_of = previous.input_scope.filters.get("as_of_year") if previous is not None else None
+            if previous is not None and previous_as_of != as_of_year:
+                msg = (
+                    f"Chronicle {resolved_id} records valid-time cut {previous_as_of!r}; "
+                    f"a revision with as_of_year={as_of_year!r} belongs to a separate chronicle."
                 )
                 raise ValueError(msg)
 
@@ -323,6 +410,19 @@ class ChronicleService:
                 entry_id_overrides=historical_entry_ids,
             )
             snapshot.metadata["mermaid_validation"] = render_chronicle_mermaid_result(snapshot).to_dict()
+            if knowledge_flow is not None:
+                snapshot.metadata["knowledge_flow"] = knowledge_flow
+            if as_of_year is not None:
+                snapshot.metadata["valid_time"] = {
+                    "cut_year": as_of_year,
+                    "entry_selection": "pubmed_relevance",
+                    "observed_now_on_entries": ["citation_count", "rcr"],
+                    "note": (
+                        "Historical reconstruction: entries and population stop at the cut year and entries are "
+                        "not ranked by later citations, but citation counts shown on entries are observed at "
+                        "build time and PubMed indexing reflects today."
+                    ),
+                }
             # Audit the actual payload builder, not a self-declared constant.
             # The manifest is created by the session artifact store; every
             # other required name must be present in this concrete projection.
@@ -338,9 +438,92 @@ class ChronicleService:
         # durability calls. Keep that work off the MCP server's async event loop.
         return await asyncio.to_thread(self._store.append, resolved_id, _assemble_revision)
 
+    async def _knowledge_flow(
+        self,
+        *,
+        query: str,
+        pmids: list[str],
+        min_year: int | None,
+        max_year: int | None,
+        as_of_year: int | None,
+    ) -> dict[str, Any] | None:
+        """Compute the knowledge-flow structure of the revision's whole population.
+
+        Topic mode reads the topic's complete PMID set (not the ranked
+        candidates); PMID mode uses the explicit set. Provider failures are
+        recorded as an ``unavailable`` structure instead of failing the build.
+        Returns ``None`` when no citation source is configured.
+        """
+        source = self._citations
+        if source is None:
+            return None
+        try:
+            if pmids:
+                population = Population(
+                    pmids=list(pmids),
+                    provenance={"mode": "pmids", "available": len(pmids), "retrieved": len(pmids), "truncated": False},
+                )
+            else:
+                population = await source.population(query, min_year=min_year, max_year=max_year)
+            records = await source.citation_records(population.pmids)
+            cut, dropped = cut_population(records, as_of_year)
+            candidates = rank_roots(cut, limit=DEFAULT_ROOT_LIMIT + ROOT_LOOKAHEAD)
+            root_details = await source.citation_records([candidate.pmid for candidate in candidates])
+        except (PubMedSearchError, TimeoutError) as exc:
+            logger.warning("Chronicle knowledge-flow data unavailable (%s)", type(exc).__name__)
+            return unavailable_structure(
+                f"Citation data could not be retrieved ({type(exc).__name__}); retry the build later.",
+                as_of_year=as_of_year,
+            )
+
+        flags: PublicationFlags | None
+        try:
+            flags = (
+                await source.publication_flags_among(population.pmids)
+                if pmids
+                else await source.publication_flags(query, min_year=min_year, max_year=max_year)
+            )
+        except (PubMedSearchError, TimeoutError) as exc:
+            logger.warning("Chronicle publication-type lookup unavailable (%s)", type(exc).__name__)
+            flags = None
+
+        provenance = {**population.provenance, "with_citation_data": len(records)}
+        return await asyncio.to_thread(
+            build_knowledge_flow_structure,
+            cut,
+            population=provenance,
+            as_of_year=as_of_year,
+            flags=flags,
+            root_details=root_details,
+            cut_dropped=dropped,
+        )
+
     def load(self, chronicle_id: str, revision: int | None = None) -> ChronicleSnapshot | None:
         """Load one chronicle revision, defaulting to the latest."""
         return self._store.load(chronicle_id, revision)
+
+    def load_recorded_on(self, chronicle_id: str, moment: datetime) -> ChronicleSnapshot | None:
+        """Return the revision that was current at *moment* (transaction time).
+
+        This is the second time axis: ``as_of_year`` cuts what was published,
+        while this answers "what had this server recorded by then". Returns
+        ``None`` when no revision had been recorded yet.
+        """
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        for revision in sorted(self._store.list_revisions(chronicle_id), reverse=True):
+            snapshot = self._store.load(chronicle_id, revision)
+            if snapshot is None:
+                continue
+            try:
+                recorded = datetime.fromisoformat(snapshot.updated_at)
+            except ValueError:
+                continue
+            if recorded.tzinfo is None:
+                recorded = recorded.replace(tzinfo=timezone.utc)
+            if recorded <= moment:
+                return snapshot
+        return None
 
     def list_chronicles(self, *, topic: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
         """List stored chronicles, most recently updated first."""
@@ -456,6 +639,8 @@ class ChronicleService:
             "milestones.json": analyze_milestones(snapshot),
             "audit.json": snapshot.audit.to_dict(),
         }
+        if isinstance(snapshot.metadata.get("knowledge_flow"), dict):
+            files["knowledge_flow.json"] = project_structure(snapshot)
         if narrative:
             files["narrative.md"] = narrative
         return files
@@ -468,7 +653,7 @@ class ChronicleService:
             snapshot: The revision to render.
             output_format: One of ``json``, ``chronicle_map``, ``timeline``,
                 ``tree``, ``graph``, ``evidence``, ``mermaid``,
-                ``milestones``, or ``narrative``.
+                ``milestones``, ``narrative``, or ``structure``.
 
         Returns:
             A dict for JSON projections, or a string for text renderings.
@@ -486,6 +671,7 @@ class ChronicleService:
             "milestones": lambda: analyze_milestones(snapshot),
             "mermaid": lambda: render_chronicle_mermaid_result(snapshot).source,
             "narrative": lambda: narrate_chronicle(snapshot, mode="full"),
+            "structure": lambda: project_structure(snapshot),
         }
         renderer = renderers.get(output_format)
         if renderer is None:

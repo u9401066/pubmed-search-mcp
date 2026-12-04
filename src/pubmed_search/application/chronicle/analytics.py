@@ -352,7 +352,7 @@ def compare_chronicles(snapshots: Sequence[ChronicleSnapshot]) -> dict[str, Any]
     shared_evidence.sort(key=lambda item: (-len(item["shared_by"]), item["evidence_id"]))
 
     dated = [item for item in entries if item["year_range"]]
-    return {
+    comparison: dict[str, Any] = {
         "projection": "comparison",
         "chronicles": entries,
         "summary": {
@@ -363,6 +363,50 @@ def compare_chronicles(snapshots: Sequence[ChronicleSnapshot]) -> dict[str, Any]
             "shared_evidence_count": len(shared_evidence),
         },
         "shared_evidence": shared_evidence,
+    }
+    main_paths = _compare_main_paths(snapshots)
+    if main_paths is not None:
+        comparison["main_paths"] = main_paths
+    return comparison
+
+
+def _compare_main_paths(snapshots: Sequence[ChronicleSnapshot]) -> dict[str, Any] | None:
+    """Set the stored main paths side by side, e.g. a live topic against its as-of cut.
+
+    Comparing a topic's live chronicle with its ``as_of_year`` reconstruction
+    shows how the field has rewritten its own story since that year.
+    """
+    rows: list[dict[str, Any]] = []
+    for snapshot in snapshots:
+        structure = snapshot.metadata.get("knowledge_flow")
+        if not isinstance(structure, dict) or structure.get("status") != "ok":
+            continue
+        paths = value if isinstance(value := structure.get("main_path"), dict) else {}
+        time_model = value if isinstance(value := structure.get("time_model"), dict) else {}
+        valid_time = value if isinstance(value := time_model.get("valid_time"), dict) else {}
+        rows.append(
+            {
+                "chronicle_id": snapshot.chronicle_id,
+                "revision": snapshot.revision,
+                "cut_year": valid_time.get("cut_year"),
+                "recorded_at": snapshot.updated_at,
+                "all_literature": [str(pmid) for pmid in paths.get("all_literature") or []],
+                "primary_studies": [str(pmid) for pmid in paths.get("primary_studies") or []],
+            }
+        )
+    if len(rows) < 2:
+        return None
+    shared: dict[str, list[str]] = {}
+    for name in ("all_literature", "primary_studies"):
+        common = set(rows[0][name]).intersection(*(set(row[name]) for row in rows[1:]))
+        shared[name] = [pmid for pmid in rows[0][name] if pmid in common]
+    return {
+        "chronicles": rows,
+        "shared": shared,
+        "note": (
+            "Each main path is computed on its own population and cut. Papers on every path are the stable "
+            "spine; a paper that appears only on a later cut's path became central after the earlier cut."
+        ),
     }
 
 

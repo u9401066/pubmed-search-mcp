@@ -396,7 +396,46 @@ def diff_chronicles(before: ChronicleSnapshot, after: ChronicleSnapshot) -> dict
         },
         "audit": {"from": before.audit.status, "to": after.audit.status},
         "unresolved_warnings": after.audit.warnings,
-    }
+    } | _structure_section(before, after)
+
+
+def _main_paths(snapshot: ChronicleSnapshot) -> dict[str, list[str]] | None:
+    """Return the stored main paths when the revision has a computed structure."""
+    structure = snapshot.metadata.get("knowledge_flow")
+    if not isinstance(structure, dict) or structure.get("status") != "ok":
+        return None
+    paths = structure.get("main_path")
+    if not isinstance(paths, dict):
+        return None
+    return {name: [str(pmid) for pmid in paths.get(name) or []] for name in ("all_literature", "primary_studies")}
+
+
+def _structure_section(before: ChronicleSnapshot, after: ChronicleSnapshot) -> dict[str, Any]:
+    """Describe how the main paths were rewritten between two revisions."""
+    if not any(isinstance(item.metadata.get("knowledge_flow"), dict) for item in (before, after)):
+        return {}
+    before_paths, after_paths = _main_paths(before), _main_paths(after)
+    if before_paths is None or after_paths is None:
+        return {
+            "structure": {
+                "comparable": False,
+                "note": "Only revisions that both computed a knowledge-flow structure can be compared.",
+            }
+        }
+    changes: dict[str, Any] = {"comparable": True}
+    for name, after_path in after_paths.items():
+        before_set, after_set = set(before_paths[name]), set(after_path)
+        changes[name] = {
+            "joined": [pmid for pmid in after_path if pmid not in before_set],
+            "left": [pmid for pmid in before_paths[name] if pmid not in after_set],
+            "kept": len(before_set & after_set),
+        }
+    changes["note"] = (
+        "A main path is recomputed on each revision's whole population. Papers join or leave it when new papers "
+        "or newly linked references shift the flow of citations, or when the scope changed; leaving the path "
+        "does not mean a paper was refuted."
+    )
+    return {"structure": changes}
 
 
 __all__ = ["diff_chronicles"]

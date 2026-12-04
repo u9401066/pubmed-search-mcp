@@ -23,6 +23,7 @@ from .analytics import (
 )
 from .assembler import assemble_chronicle, derive_chronicle_id
 from .audit import REQUIRED_ARTIFACT_FILES, audit_chronicle
+from .citation_source import SearcherCitationSource
 from .differ import diff_chronicles
 from .graph import build_chronicle_graph
 from .lineage import build_chronicle_lineage
@@ -39,6 +40,7 @@ from .projectors import (
     project_evidence,
     project_graph,
     project_lineage_tree,
+    project_structure,
     project_timeline,
     render_chronicle_mermaid,
     render_chronicle_mermaid_result,
@@ -46,6 +48,7 @@ from .projectors import (
 from .service import (
     CHRONICLE_ARTIFACT_FILES,
     CHRONICLE_READ_ORDER,
+    ChronicleCitationSource,
     ChronicleEvidenceProvider,
     ChronicleService,
 )
@@ -55,6 +58,7 @@ __all__ = [
     "CHRONICLE_ARTIFACT_FILES",
     "CHRONICLE_READ_ORDER",
     "REQUIRED_ARTIFACT_FILES",
+    "ChronicleCitationSource",
     "ChronicleEvidenceProvider",
     "MermaidRenderResult",
     "ChronicleService",
@@ -79,9 +83,11 @@ __all__ = [
     "project_evidence",
     "project_graph",
     "project_lineage_tree",
+    "project_structure",
     "project_timeline",
     "render_chronicle_mermaid",
     "render_chronicle_mermaid_projection",
     "render_chronicle_mermaid_result",
+    "SearcherCitationSource",
     "validate_mermaid_source",
 ]

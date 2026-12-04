@@ -78,9 +78,60 @@ def audit_chronicle(snapshot: ChronicleSnapshot, *, artifact_files: list[str] | 
         _audit_source_coverage(snapshot),
         _audit_citation_metrics_coverage(snapshot),
     ]
+    if isinstance(snapshot.metadata.get("knowledge_flow"), dict):
+        findings.append(_audit_knowledge_flow(snapshot.metadata["knowledge_flow"]))
     if artifact_files is not None:
         findings.append(_audit_artifacts(artifact_files))
     return ChronicleAudit(findings=findings)
+
+
+def _mapping(value: object) -> dict[str, Any]:
+    """Return *value* when it is a dict, else an empty dict."""
+    return value if isinstance(value, dict) else {}
+
+
+def _audit_knowledge_flow(structure: dict[str, Any]) -> ChronicleAuditFinding:
+    """Report whether the population structure exists and what undermines it."""
+    status = structure.get("status")
+    if status == "unavailable":
+        return ChronicleAuditFinding(
+            check="knowledge_flow",
+            status="warn",
+            message=str(structure.get("reason") or "The knowledge-flow structure could not be computed."),
+            details={"status": status},
+        )
+    graph = _mapping(structure.get("graph"))
+    population = _mapping(structure.get("population"))
+    integrity = _mapping(structure.get("integrity"))
+    retracted = [item for item in integrity.get("retracted") or [] if isinstance(item, dict)]
+    on_path = [str(item.get("pmid")) for item in retracted if item.get("on_main_path") or item.get("on_primary_path")]
+    details = {
+        "status": status,
+        "population": population.get("papers"),
+        "truncated": bool(population.get("truncated")),
+        "linked_share": graph.get("linked_share"),
+        "retracted_on_main_path": on_path,
+    }
+    problems: list[str] = []
+    if status != "ok":
+        problems.append("no citation links inside the population")
+    if population.get("truncated"):
+        problems.append("the population was truncated")
+    if on_path:
+        problems.append(f"a main path runs through retracted PMID {', '.join(on_path)}")
+    if problems:
+        return ChronicleAuditFinding(
+            check="knowledge_flow",
+            status="warn",
+            message="Knowledge-flow structure: " + "; ".join(problems) + ".",
+            details=details,
+        )
+    return ChronicleAuditFinding(
+        check="knowledge_flow",
+        status="pass",
+        message="Knowledge-flow structure computed on the whole population.",
+        details=details,
+    )
 
 
 def _audit_inputs(snapshot: ChronicleSnapshot) -> ChronicleAuditFinding:

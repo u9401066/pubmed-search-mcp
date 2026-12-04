@@ -32,6 +32,7 @@ from pubmed_search.application.chronicle import (
     CHRONICLE_READ_ORDER,
     ChronicleService,
     ChronicleStore,
+    SearcherCitationSource,
     chronology_key,
     entry_max_citations,
     landmark_citation_policy,
@@ -73,6 +74,7 @@ BUILD_OUTPUTS = (
     "milestones",
     "mermaid",
     "narrative",
+    "structure",
 )
 
 #: Read actions accepted by ``read_research_chronicle``.
@@ -89,6 +91,7 @@ ChronicleOutput = Literal[
     "milestones",
     "mermaid",
     "narrative",
+    "structure",
 ]
 NarrativeMode = Literal["brief", "full"]
 
@@ -97,6 +100,15 @@ PublicationYear = Annotated[int, Field(ge=1000, le=2100, description="Four-digit
 PositiveRevision = Annotated[int, Field(ge=1, le=2_000_000_000, description="Positive Chronicle revision")]
 ListLimit = Annotated[int, Field(ge=1, le=100, description="Maximum Chronicle records")]
 TopicText = Annotated[str, Field(min_length=1, max_length=500, pattern=r".*\S.*")]
+RecordedOnText = Annotated[
+    str,
+    Field(
+        min_length=10,
+        max_length=40,
+        pattern=r"^\d{4}-\d{2}-\d{2}([T ][0-9:.+Z-]+)?$",
+        description="ISO date or timestamp; a date means the end of that day (UTC)",
+    ),
+]
 ChronicleIdText = Annotated[
     str,
     Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"),
@@ -113,6 +125,7 @@ class ChronicleLoadRequest(_StrictChronicleReadRequest):
     action: Literal["load"]
     chronicle_id: ChronicleIdText
     revision: PositiveRevision | None = None
+    recorded_on: RecordedOnText | None = None
     output: ChronicleOutput = "summary"
 
 
@@ -184,7 +197,9 @@ _SPINE_LIMIT = 12
 _MAX_PMIDS = 500
 
 #: Machine-readable Chronicle projections. Errors for these modes remain JSON.
-_STRUCTURED_OUTPUTS = frozenset({"json", "chronicle_map", "timeline", "tree", "graph", "evidence", "milestones"})
+_STRUCTURED_OUTPUTS = frozenset(
+    {"json", "chronicle_map", "timeline", "tree", "graph", "evidence", "milestones", "structure"}
+)
 
 #: Permit ahead-of-print records dated one year beyond the server clock.
 _MAX_PUBLICATION_YEAR = datetime.now(timezone.utc).year + 1
@@ -250,6 +265,34 @@ def _validate_year_range(min_year: int | None, max_year: int | None) -> str | No
             return f"{label} must be between 1000 and {_MAX_PUBLICATION_YEAR}"
     if min_year is not None and max_year is not None and min_year > max_year:
         return "min_year cannot be later than max_year"
+    return None
+
+
+def _parse_recorded_on(value: str) -> datetime | None:
+    """Parse a transaction-time bound; a bare date means the end of that day in UTC."""
+    text = value.strip()
+    try:
+        if len(text) == 10:
+            day = datetime.fromisoformat(text)
+            return day.replace(hour=23, minute=59, second=59, microsecond=999_999, tzinfo=timezone.utc)
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
+
+
+def _validate_as_of_year(as_of_year: int | None, *, max_year: int | None, has_pmids: bool) -> str | None:
+    """Validate the valid-time cut against the rest of the build scope."""
+    if as_of_year is None:
+        return None
+    if isinstance(as_of_year, bool) or not isinstance(as_of_year, int):
+        return "as_of_year must be an integer year"
+    if not 1000 <= as_of_year <= _MAX_PUBLICATION_YEAR:
+        return f"as_of_year must be between 1000 and {_MAX_PUBLICATION_YEAR}"
+    if has_pmids:
+        return "as_of_year applies to topic chronicles; it cannot cut an explicit PMID set"
+    if max_year is not None and max_year > as_of_year:
+        return "max_year cannot be later than as_of_year"
     return None
 
 
@@ -405,6 +448,37 @@ def _highlight_ranking_note(entry: ChronicleEntry, *, coverage_status: Any) -> s
     return "chronological tie-break (citation count zero or unknown)"
 
 
+def _knowledge_flow_line(snapshot: ChronicleSnapshot) -> str | None:
+    """Summarize the stored knowledge-flow structure in one line."""
+    structure = snapshot.metadata.get("knowledge_flow")
+    if not isinstance(structure, dict):
+        return None
+    cut = (structure.get("time_model") or {}).get("valid_time", {}).get("cut_year")
+    cut_note = f" as published by {cut}" if cut else ""
+    if structure.get("status") != "ok":
+        reason = structure.get("reason") or "no citation links inside the population"
+        return f"Knowledge flow{cut_note}: not available ({reason})"
+    population = structure.get("population") or {}
+    paths = structure.get("main_path") or {}
+    roots = structure.get("roots") or []
+    return (
+        f"Knowledge flow{cut_note}: {population.get('papers', 0)} papers in the population; main path "
+        f"{len(paths.get('all_literature') or [])} papers ({len(paths.get('primary_studies') or [])} on the "
+        f'primary-study path); {len(roots)} roots outside the query. Read it with output="structure"'
+    )
+
+
+def _valid_time_line(snapshot: ChronicleSnapshot) -> str | None:
+    """Flag a historical reconstruction and what in it is still observed today."""
+    valid_time = snapshot.metadata.get("valid_time")
+    if not isinstance(valid_time, dict) or valid_time.get("cut_year") is None:
+        return None
+    return (
+        f"As of {valid_time['cut_year']} (historical reconstruction): entries are ranked by PubMed relevance, not by "
+        "later citations; citation counts shown on entries are observed at build time"
+    )
+
+
 def _format_summary(
     snapshot: ChronicleSnapshot,
     *,
@@ -435,7 +509,12 @@ def _format_summary(
         f"- Graph: {len(snapshot.graph.nodes)} nodes, {len(snapshot.graph.edges)} edges",
         f"- Lineage basis: {escape_markdown_text(lineage_label)}",
     ]
-    for optional_line in (_study_design_line(snapshot), _citation_metrics_line(snapshot)):
+    for optional_line in (
+        _study_design_line(snapshot),
+        _citation_metrics_line(snapshot),
+        _knowledge_flow_line(snapshot),
+        _valid_time_line(snapshot),
+    ):
         if optional_line:
             lines.append(f"- {escape_markdown_text(optional_line)}")
     lines.extend([f"- Audit: **{escape_markdown_text(snapshot.audit.status)}**", ""])
@@ -543,7 +622,7 @@ def _with_artifact_note(
                 payload["artifact"] = _artifact_failure()
                 return json.dumps(payload, indent=2, ensure_ascii=False)
         return body + "\n\n> ⚠️ The Chronicle revision was saved, but its session artifact could not be persisted."
-    if output in {"json", "chronicle_map", "timeline", "tree", "graph", "evidence", "milestones"}:
+    if output in _STRUCTURED_OUTPUTS:
         payload = json.loads(body)
         if isinstance(payload, dict):
             payload["artifact"] = artifact
@@ -594,10 +673,11 @@ async def _persist_chronicle_artifact(
 def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> None:
     """Register the research chronicle tools (2 tools)."""
     builder = TimelineBuilder(searcher, MilestoneDetector(), LandmarkScorer())
+    citation_source = SearcherCitationSource.from_searcher(searcher)
 
     def service() -> ChronicleService:
         # Resolved per call: the store is tenant-scoped, so it cannot be captured.
-        return ChronicleService(builder, _chronicle_store())
+        return ChronicleService(builder, _chronicle_store(), citation_source)
 
     @mcp.tool()
     async def build_research_chronicle(
@@ -608,6 +688,7 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
         max_year: PublicationYear | None = None,
         chronicle_id: ChronicleIdText | None = None,
         output: ChronicleOutput = "summary",
+        as_of_year: PublicationYear | None = None,
         ctx: Context | None = None,
     ) -> str:
         """
@@ -645,6 +726,14 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
         quote integrity, graph integrity, and chronology gaps, so you always
         know how complete the picture is.
 
+        Each revision also records the knowledge-flow structure of the topic's
+        whole PubMed population (not only the ranked entries): the citation
+        main paths of all literature and of primary studies (without PubMed
+        secondary literature), key routes, roots outside the query (a check on
+        its boundary), the research front attached by shared references, the
+        translational trajectory, and retracted papers on a main path. Read it
+        with `output="structure"`.
+
         Args:
             topic: Research topic (drug, gene, disease, intervention).
                    Required unless `pmids` or a stored `chronicle_id` is supplied.
@@ -661,10 +750,16 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
             output: "summary" (default compact Markdown with the chronological
                     spine), "json", "chronicle_map", "timeline", "tree",
                     "graph", "evidence", "milestones", "mermaid" (horizontal
-                    time spine with lineage branches), or "narrative".
+                    time spine with lineage branches), "narrative", or
+                    "structure" (knowledge-flow structure of the population).
                     "json", "chronicle_map", "timeline", "tree", "graph",
-                    "evidence", and "milestones" return JSON; the rest return
-                    Markdown.
+                    "evidence", "milestones", and "structure" return JSON; the
+                    rest return Markdown.
+            as_of_year: Rebuild the topic as published by the end of this year
+                    (topic mode). Search, population and citation graph stop
+                    there; hindsight signals such as retractions stay labelled.
+                    Stored as a separate chronicle, so a live history and each
+                    historical cut keep their own revisions.
 
         Returns:
             The requested rendering plus an artifact locator when durable
@@ -677,6 +772,8 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
             build_research_chronicle(topic="remimazolam")
             build_research_chronicle(pmids="last", topic="My Reading List")
             build_research_chronicle(topic="CAR-T therapy", output="mermaid")
+            build_research_chronicle(topic="remimazolam", output="structure")
+            build_research_chronicle(topic="remimazolam", as_of_year=2019, output="structure")
             build_research_chronicle(chronicle_id="remimazolam-9f2b1c4d")
         """
         if not isinstance(output, str):
@@ -731,6 +828,14 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                 tool_name="build_research_chronicle",
                 output_format=response_format,
             )
+        as_of_error = _validate_as_of_year(as_of_year, max_year=max_year, has_pmids=bool(pmids))
+        if as_of_error:
+            return ResponseFormatter.error(
+                error=as_of_error,
+                suggestion='Use as_of_year with a topic, e.g. topic="remimazolam", as_of_year=2019',
+                tool_name="build_research_chronicle",
+                output_format=response_format,
+            )
 
         try:
             pmid_list = list(dict.fromkeys(_resolve_pmids(pmids)))
@@ -777,6 +882,7 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                 min_year=min_year,
                 max_year=max_year,
                 chronicle_id=chronicle_id,
+                as_of_year=as_of_year,
             )
             await safe_log(
                 ctx,
@@ -863,7 +969,10 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
         not re-run any search.
 
         Actions:
-        - "load": read one revision (defaults to latest) in any output format
+        - "load": read one revision (defaults to latest) in any output format.
+          `recorded_on` (ISO date or timestamp) instead loads the revision that
+          was current then: what this server had recorded by that time.
+          `output="structure"` returns the knowledge-flow structure.
         - "list": list stored chronicles, most recently updated first
         - "diff": compare two revisions — added, not observed/removed from the
           later view, and updated entries, evidence, branches and audit status.
@@ -874,7 +983,8 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
         - "milestones": inspect landmark ranking inputs and a reading sample
           from each branch with evidence, alongside activity and evidence quality
         - "compare": compare 2-5 chronicles side by side, including the evidence
-          articles they share
+          articles they share and, when they have structures, their main paths
+          (compare a live chronicle with its as_of_year cut by Chronicle ID)
 
         The required ``request`` discriminator makes invalid field combinations
         unrepresentable. ``compare`` takes one typed ``selection`` containing
@@ -886,6 +996,7 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
         Examples:
             read_research_chronicle(request={"action":"list"})
             read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-9f2b1c4d","output":"tree"})
+            read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-9f2b1c4d","recorded_on":"2026-06-30","output":"structure"})
             read_research_chronicle(request={"action":"diff","chronicle_id":"remimazolam-9f2b1c4d","from_revision":1})
             read_research_chronicle(request={"action":"narrate","chronicle_id":"remimazolam-9f2b1c4d","mode":"full"})
             read_research_chronicle(request={"action":"milestones","chronicle_id":"remimazolam-9f2b1c4d"})
@@ -966,7 +1077,31 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
 
             chronicle_id = request.chronicle_id
             revision = request.revision
-            snapshot = await asyncio.to_thread(chronicle_service.load, chronicle_id, revision)
+            recorded_on = request.recorded_on if isinstance(request, ChronicleLoadRequest) else None
+            if recorded_on is not None:
+                moment = _parse_recorded_on(recorded_on)
+                if revision is not None or moment is None:
+                    return ResponseFormatter.error(
+                        error=(
+                            "Pass either revision or recorded_on, not both"
+                            if revision is not None
+                            else f"recorded_on is not a valid ISO date or timestamp: {recorded_on}"
+                        ),
+                        suggestion='Example: {"action":"load","chronicle_id":"...","recorded_on":"2026-06-30"}',
+                        tool_name="read_research_chronicle",
+                        output_format=response_format,
+                    )
+                snapshot = await asyncio.to_thread(chronicle_service.load_recorded_on, chronicle_id, moment)
+                if snapshot is None:
+                    revisions = await asyncio.to_thread(chronicle_service.list_revisions, chronicle_id)
+                    return ResponseFormatter.error(
+                        error=f"No revision of {chronicle_id} had been recorded by {recorded_on}",
+                        suggestion=f"Stored revisions: {revisions}" if revisions else "Build the chronicle first",
+                        tool_name="read_research_chronicle",
+                        output_format=response_format,
+                    )
+            else:
+                snapshot = await asyncio.to_thread(chronicle_service.load, chronicle_id, revision)
             if snapshot is None:
                 revisions = await asyncio.to_thread(chronicle_service.list_revisions, chronicle_id)
                 return ResponseFormatter.error(
