@@ -203,8 +203,8 @@ read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-9f2
 output 可選: summary（預設）, json, chronicle_map, timeline, tree, structure,
 graph, evidence, milestones, mermaid, narrative。structure 在主題完整的 PubMed
 集合上計算引用主路徑（全部文獻與原始研究）、query 外的根源、研究前沿與路徑上的
-撤稿論文；主路徑是引用流向，不代表認同或因果。as_of_year 的條目不依後來的
-引用數排序，time_model.stance 標出哪些欄位是後見之明。啟用 durable
+撤稿論文；主路徑是引用流向，不代表認同或因果。as_of_year 的條目依 PubMed
+相關度挑選，不依後來的引用數，time_model.stance 標出哪些欄位是後見之明。啟用 durable
 artifact 且寫入成功時，會保存完整 snapshot、投影、證據表與 audit；artifact 失敗
 不會回滾已提交的 Chronicle revision，回應會明確警告。
 

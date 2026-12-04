@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pubmed_search.domain.entities.chronicle import ChronicleInputScope, ChronicleSnapshot
 from pubmed_search.shared.exceptions import PubMedSearchError
@@ -119,6 +119,7 @@ class ChronicleEvidenceProvider(Protocol):
         auto_periods: bool = True,
         highlight_landmarks: bool = True,
         source_counts: dict[str, int] | None = None,
+        selection_basis: Literal["landmark", "relevance"] = "landmark",
     ) -> ResearchTimeline:
         """Build a timeline by searching for *topic*."""
         ...
@@ -314,14 +315,18 @@ class ChronicleService:
             mode = "pmids"
         else:
             # A historical reconstruction must not pick its entries by citations
-            # accumulated after the cut; PubMed relevance does not reward later fame.
+            # accumulated after the cut: neither the retrieval order nor the
+            # candidate and output caps may use them. PubMed relevance does not
+            # reward later fame.
+            historical = as_of_year is not None
             timeline = await self._evidence.build_timeline(
                 topic=resolved_topic,
                 max_events=max_events,
                 include_all=True,
                 min_year=min_year,
                 max_year=max_year,
-                sort_by_citations=as_of_year is None,
+                sort_by_citations=not historical,
+                selection_basis="relevance" if historical else "landmark",
             )
             mode = "topic"
 
@@ -416,10 +421,11 @@ class ChronicleService:
                 snapshot.metadata["valid_time"] = {
                     "cut_year": as_of_year,
                     "entry_selection": "pubmed_relevance",
+                    "selection_basis": "relevance",
                     "observed_now_on_entries": ["citation_count", "rcr"],
                     "note": (
-                        "Historical reconstruction: entries and population stop at the cut year and entries are "
-                        "not ranked by later citations, but citation counts shown on entries are observed at "
+                        "Historical reconstruction: entries and population stop at the cut year and entries are selected and "
+                        "ordered by PubMed relevance, not later citations, but citation counts shown on entries are observed at "
                         "build time and PubMed indexing reflects today."
                     ),
                 }
@@ -467,7 +473,10 @@ class ChronicleService:
                 population = await source.population(query, min_year=min_year, max_year=max_year)
             records = await source.citation_records(population.pmids)
             cut, dropped = cut_population(records, as_of_year)
-            candidates = rank_roots(cut, limit=DEFAULT_ROOT_LIMIT + ROOT_LOOKAHEAD)
+            # Roots must lie outside the whole query, not merely outside the
+            # papers that have iCite rows or survived the valid-time cut.
+            within = frozenset(population.pmids) | frozenset(records)
+            candidates = rank_roots(cut, within=within, limit=DEFAULT_ROOT_LIMIT + ROOT_LOOKAHEAD)
             root_details = await source.citation_records([candidate.pmid for candidate in candidates])
         except (PubMedSearchError, TimeoutError) as exc:
             logger.warning("Chronicle knowledge-flow data unavailable (%s)", type(exc).__name__)
@@ -496,6 +505,7 @@ class ChronicleService:
             flags=flags,
             root_details=root_details,
             cut_dropped=dropped,
+            population_pmids=within,
         )
 
     def load(self, chronicle_id: str, revision: int | None = None) -> ChronicleSnapshot | None:

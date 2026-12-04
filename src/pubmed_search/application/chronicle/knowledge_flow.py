@@ -48,7 +48,8 @@ from typing import TYPE_CHECKING, Any
 from .ordering import definitely_precedes
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Collection, Iterable, Mapping, Sequence
+    from collections.abc import Set as AbstractSet
 
 #: Serialization contract for the stored structure.
 KNOWLEDGE_FLOW_SCHEMA = "chronicle-knowledge-flow/v1"
@@ -434,21 +435,27 @@ def key_route_paths(
 def rank_roots(
     records: Mapping[str, CitationRecord],
     *,
+    within: AbstractSet[str] | None = None,
     limit: int = DEFAULT_ROOT_LIMIT,
     min_citers: int = MIN_ROOT_CITERS,
 ) -> list[RootCandidate]:
     """Rank references outside the population by the share of papers citing them.
 
-    The share's denominator is the number of population papers that have any
-    reference data, so missing reference lists do not dilute it.
+    *within* is the authoritative population: every PMID the query returned,
+    including papers without iCite data, notices and papers outside a
+    valid-time cut. None of them is "outside the query", whatever the records
+    hold; it defaults to the records' PMIDs. The share's denominator is the
+    number of records that have any reference data, so missing reference lists
+    do not dilute it.
     """
+    inside = within if within is not None else records.keys()
     citers: Counter[str] = Counter()
     with_references = 0
     for record in records.values():
         if record.references:
             with_references += 1
         for reference in set(record.references):
-            if reference not in records:
+            if reference not in inside and reference not in records:
                 citers[reference] += 1
     ranked = sorted(
         ((pmid, count) for pmid, count in citers.items() if count >= min_citers),
@@ -611,6 +618,7 @@ def build_knowledge_flow_structure(
     flags: PublicationFlags | None = None,
     root_details: Mapping[str, CitationRecord] | None = None,
     cut_dropped: Mapping[str, int] | None = None,
+    population_pmids: Collection[str] | None = None,
     key_routes: int = DEFAULT_KEY_ROUTES,
     root_limit: int = DEFAULT_ROOT_LIMIT,
 ) -> dict[str, Any]:
@@ -625,13 +633,16 @@ def build_knowledge_flow_structure(
             primary studies fall back to iCite's research-article flag.
         root_details: Records for root candidates outside the population.
         cut_dropped: What :func:`cut_population` dropped (``undated``, ``later``).
+        population_pmids: Every PMID the population query returned, before the
+            cut and including papers iCite lacks. Roots must lie outside it.
         key_routes: Number of highest-SPC edges seeding key-route paths.
         root_limit: Number of root candidates to report.
 
     Returns:
         A dict following :data:`KNOWLEDGE_FLOW_SCHEMA`.
     """
-    population_pmids = frozenset(records)
+    record_pmids = frozenset(records)
+    inside = record_pmids | frozenset(population_pmids or ())
     notices = flags.notices if flags else frozenset()
     records = {pmid: record for pmid, record in records.items() if pmid not in notices}
     retracted_set = frozenset(pmid for pmid in (flags.retracted if flags else ()) if pmid in records)
@@ -658,7 +669,7 @@ def build_knowledge_flow_structure(
     root_details = root_details or {}
     roots: list[dict[str, Any]] = []
     later_roots = 0
-    for candidate in rank_roots(records, limit=root_limit + ROOT_LOOKAHEAD):
+    for candidate in rank_roots(records, within=inside, limit=root_limit + ROOT_LOOKAHEAD):
         detail = root_details.get(candidate.pmid)
         root_year = detail.year if detail else None
         if as_of_year is not None and root_year is not None and root_year > as_of_year:
@@ -765,7 +776,7 @@ def build_knowledge_flow_structure(
         "population": {
             **dict(population),
             "papers": len(records),
-            "notices_excluded": len(notices & population_pmids),
+            "notices_excluded": len(notices & record_pmids),
             "with_reference_data": with_references,
             "years": [first_year, last_year] if first_year is not None else None,
         },

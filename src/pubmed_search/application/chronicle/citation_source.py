@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from pubmed_search.shared.exceptions import DataError
+
 from .knowledge_flow import CitationRecord, PublicationFlags
 
 if TYPE_CHECKING:
@@ -34,20 +36,67 @@ ICITE_FIELDS = [
     "last_modified",
 ]
 
-#: PubMed publication-type filters, one ESearch each (see :class:`PublicationFlags`).
-_TYPE_FILTERS = {
-    "retracted": '"retracted publication"[pt]',
-    "notices": (
-        '"published erratum"[pt] OR "retraction notice"[pt] OR "retraction of publication"[pt] '
-        'OR "expression of concern"[pt]'
-    ),
+#: PubMed publication types per set (see :class:`PublicationFlags`), one ESearch
+#: per set. NLM renamed "Retraction of Publication" to "Retraction Notice"; a
+#: term PubMed no longer recognizes is rejected by :func:`_check_type_diagnostics`.
+_TYPE_TERMS: dict[str, tuple[str, ...]] = {
+    "retracted": ("retracted publication",),
+    "notices": ("published erratum", "retraction notice", "expression of concern"),
     "secondary": (
-        'review[pt] OR "systematic review"[pt] OR "meta-analysis"[pt] OR "network meta-analysis"[pt] '
-        'OR "scoping review"[pt] OR letter[pt] OR comment[pt] OR editorial[pt] OR news[pt] OR guideline[pt] '
-        'OR "practice guideline"[pt] OR "consensus statement"[pt] OR "clinical trial protocol"[pt] '
-        "OR bibliography[pt]"
+        "review",
+        "systematic review",
+        "meta-analysis",
+        "network meta-analysis",
+        "scoping review",
+        "letter",
+        "comment",
+        "editorial",
+        "news",
+        "guideline",
+        "practice guideline",
+        "consensus statement",
+        "clinical trial protocol",
+        "bibliography",
     ),
 }
+
+_TYPE_FILTERS = {name: " OR ".join(f'"{term}"[pt]' for term in terms) for name, terms in _TYPE_TERMS.items()}
+
+
+class PublicationTypeLookupError(DataError):
+    """PubMed did not run a publication-type filter as written."""
+
+
+def _phrase_key(text: str) -> str:
+    """Normalize a phrase PubMed reports (``'"letter"[pt]'`` -> ``letter``)."""
+    phrase = text.strip().lower()
+    if phrase.endswith("]") and "[" in phrase:
+        phrase = phrase[: phrase.rindex("[")]
+    return phrase.strip().strip('"').strip()
+
+
+def _check_type_diagnostics(name: str, snapshot: dict[str, Any]) -> None:
+    """Reject a type-filter response when PubMed dropped or ignored part of the filter.
+
+    ESearch reports unrecognized phrases as data, not errors, and an ignored
+    filter term can silently broaden ``(topic) AND (filter)`` or leave a type
+    unflagged. Diagnostics about the topic's own words are not checked here:
+    the population query carries the same ones, so they cannot skew the sets.
+    """
+    errors = snapshot.get("provider_errors") or {}
+    warnings = snapshot.get("provider_warnings") or {}
+    terms = set(_TYPE_TERMS[name])
+    reported = [
+        *(errors.get("phrases_not_found") or []),
+        *(warnings.get("phrases_ignored") or []),
+        *(warnings.get("quoted_phrases_not_found") or []),
+    ]
+    affected = [str(item) for item in reported if _phrase_key(str(item)) in terms]
+    affected += [f"field {item}" for item in errors.get("fields_not_found") or [] if _phrase_key(str(item)) == "pt"]
+    if affected:
+        msg = f"PubMed did not run the {name} publication-type filter as written: {', '.join(affected)}"
+        raise PublicationTypeLookupError(msg)
+
 
 #: PMIDs per ESearch when checking an explicit PMID set for retractions.
 _UID_CHUNK = 200
@@ -206,6 +255,7 @@ class SearcherCitationSource:
                 max_year=max_year,
                 use_history=False,
             )
+            _check_type_diagnostics(name, snapshot)
             found[name] = {pmid for item in snapshot.get("pmids") or [] if (pmid := _pmid(item))}
         return PublicationFlags(
             retracted=frozenset(found["retracted"]),
@@ -220,13 +270,14 @@ class SearcherCitationSource:
         for start in range(0, len(ordered), _UID_CHUNK):
             chunk = ordered[start : start + _UID_CHUNK]
             members = set(chunk)
-            uids = " OR ".join(f"{pmid}[uid]" for pmid in chunk)
+            uids = " OR ".join(f"{pmid}[pmid]" for pmid in chunk)
             for name, type_filter in _TYPE_FILTERS.items():
                 snapshot = await self._searcher.esearch_snapshot(
                     f"({uids}) AND ({type_filter})",
                     retmax=len(chunk),
                     use_history=False,
                 )
+                _check_type_diagnostics(name, snapshot)
                 found[name].update(
                     pmid for item in snapshot.get("pmids") or [] if (pmid := _pmid(item)) and pmid in members
                 )
@@ -242,6 +293,7 @@ __all__ = [
     "MAX_POPULATION",
     "CitationSearcher",
     "Population",
+    "PublicationTypeLookupError",
     "SearcherCitationSource",
     "citation_record_from_icite",
 ]

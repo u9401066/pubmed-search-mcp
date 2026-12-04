@@ -525,11 +525,11 @@ Public schema 與 runtime validation 都限制 Chronicle request：`max_events` 
 - `main_path.all_literature` 是 SPC 主路徑。`main_path.primary_studies` 排除 PubMed 次級文獻（回顧、統合分析、信件、評論、社論、指引、protocol）後重算；`primary_basis` 標明依據，PubMed 出版類型讀不到時退回 iCite 研究旗標並寫入 `limits`。勘誤、撤稿聲明與 expression of concern 不進圖，數量見 `population.notices_excluded`。
 - `main_path.provisional_tail` 是落在引用窗口（最近兩年）內的尾端論文：代表目前流向，不是定論。
 - `roots` 是母體外的參考文獻，依「有參考資料的論文中引用它的比例」排序；`front` 依共同參考文獻把近期論文歸到路徑錨點；`translation` 是 iCite 生醫三角的逐年座標。
-- `integrity.retracted` 逐篇列出撤稿論文是否在任一路徑上，以及 `flow_share`（經過它的來源到匯點路徑占比）。撤稿論文在路徑上時，audit 的 `knowledge_flow` 會警告。
+- `integrity.retracted` 逐篇列出撤稿論文是否在任一路徑上，以及 `flow_share`（經過它的來源到匯點路徑占比）。撤稿論文在路徑上，或出版類型讀不到（`integrity.checked=false`）時，audit 的 `knowledge_flow` 會警告。query 自己取回的論文不會被列為根源。
 - `papers[pmid].entry_id` 把路徑上的論文連回 chronicle entry，`entry_coverage` 統計路徑上有多少論文已是 entry。
 - 引用邊只表示一篇建立在另一篇之上，不代表認同或因果。
 
-`as_of_year=T` 建立歷史重建：母體與 entries 截在 T 年，entries 不依後來的引用數排序，結果是另一部有獨立 ID 的 chronicle（`as_of_year` 不能接續 live chronicle，也不能截斷明確 PMID 集合）。`time_model` 帶有有效時間截點、來源斷言時間（iCite `last_modified`）、revision 的交易時間，以及每個欄位的 `stance`：引用邊與路徑是當時的事實，出版類型與轉譯座標反映今天的索引，撤稿是後見之明。entries 上的引用數仍是建置時的觀測值。
+`as_of_year=T` 建立歷史重建：母體與 entries 截在 T 年，entries 依 PubMed 相關度取回與挑選，不依 landmark 分數或後來的引用數，結果是另一部有獨立 ID 的 chronicle（`as_of_year` 不能接續 live chronicle，也不能截斷明確 PMID 集合）。`time_model` 帶有有效時間截點、來源斷言時間（iCite `last_modified`）、revision 的交易時間，以及每個欄位的 `stance`：引用邊與路徑是當時的事實，出版類型與轉譯座標反映今天的索引，撤稿是後見之明。entries 上的引用數仍是建置時的觀測值。
 
 `read_research_chronicle(request={"action":"load",...,"recorded_on":"2026-06-30"})` 讀取該時刻當下的 revision（只給日期表示該日 UTC 結束；不能與 `revision` 同時使用）。`diff` 新增 `structure` 區段，列出各主路徑加入與離開的論文；至少兩部 chronicle 有結構時，`compare` 會帶 `main_paths`：用 Chronicle ID 比較 live 與其 `as_of_year` 版本，`shared` 是穩定的脊椎，其餘是截點後才變重要的論文。設計與時間模型見 [Chronicle 的時間與空間](design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)。
 

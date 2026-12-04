@@ -26,7 +26,7 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 ## v0.14.0 新功能
 
 - **研究編年史讀整個主題的文獻**：每次 build 都在該主題完整的 PubMed 集合（上限 10,000 篇）上計算引用結構，而不只看排序後的候選；在試驗中，候選只涵蓋引用主路徑 26 篇中的 3 篇。`output="structure"` 提供全部文獻與原始研究兩條主路徑、母體大量引用卻不在 query 內的根源（ketamine 治療憂鬱的例子找回了 query 漏掉的兩篇奠基試驗）、接在主路徑上的近期論文，以及位在路徑上的撤稿論文和經過它的引用路徑占比。[試驗報告](docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md)
-- **兩個時間軸**：`as_of_year` 重建某年年底時的領域樣貌，成為另一部編年史，條目不依後來的引用數排序；`recorded_on` 讀取某個過去時刻已記錄的內容。`compare` 可把現行主路徑與歷史截點並排。[時間與空間設計](docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)
+- **兩個時間軸**：`as_of_year` 重建某年年底時的領域樣貌，成為另一部編年史，條目依 PubMed 相關度挑選，不依後來的引用數；`recorded_on` 讀取某個過去時刻已記錄的內容。`compare` 可把現行主路徑與歷史截點並排。[時間與空間設計](docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)
 
 v0.13.0 新增本地 MeSH 詞庫（每次查詢約 1 ms）、以詞組為單位的概念對應、約快四倍的搜尋、每筆紀錄的撤稿與勘誤通知、`evidence_check`、`evidence_ledger`，以及選用的 `core` 工具組。[本地 MeSH](docs/guides/INTEGRATIONS.md#local-mesh-vocabulary) · [效能報告](docs/reports/performance_round_2026-12-01.md)
 v0.12.0 新增 PMC XML 以外的全文、`fulltext_plan`、`register_fulltext` 與精簡的 JSON 搜尋紀錄（整批匯入 `articles` 時請加 `options="full_records"`）。

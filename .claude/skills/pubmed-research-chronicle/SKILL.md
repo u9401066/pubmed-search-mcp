@@ -99,7 +99,7 @@ Chronicle ID 會出現在 summary 裡，後續 `read_research_chronicle` 都要�
 
 ### 時間：有效時間與交易時間
 
-- `as_of_year=T` 把母體與條目截在 T 年（含）以前，產生**另一部編年史**（獨立 ID），不能接在現行 chronicle 上，也不能用於 `pmids`。as-of 條目不依後來的引用數排序。
+- `as_of_year=T` 把母體與條目截在 T 年（含）以前，產生**另一部編年史**（獨立 ID），不能接在現行 chronicle 上，也不能用於 `pmids`。as-of 條目依 PubMed 相關度取回與挑選，不依 landmark 分數或後來的引用數。
 - `time_model.stance` 標出每個欄位的立場：引用邊、主路徑、根源是當時就存在的事實；出版類型與轉譯座標反映今天的索引；撤稿是後見之明。條目上的引用數仍是建置時的觀測值，摘要會說明。
 - `recorded_on`（ISO 日期或時間）讀取當時已記錄的最新 revision；只給日期表示該日 UTC 結束。不能和 `revision` 同時給。
 - `compare` 兩個以上有結構的 chronicle 時會帶 `main_paths`：拿 live 與 as-of 的 Chronicle ID 比，`shared` 是穩定的脊椎，只在後者出現的是截點之後才變重要的論文。`diff` 的 `structure` 則顯示同一部編年史兩版之間主路徑的增減。
@@ -211,7 +211,7 @@ PubMed PublicationType 標引的研究設計優先於文字樣式推斷。標題
 - 時序缺口（無法定年的 entry）
 - 各來源回傳量
 - iCite coverage 與 requested/effective ranking 是否一致（topic 與 PMID 模式皆檢查）；outage、partial、empty 會警告，無有效 citation count 卻宣稱 iCite ranking 會失敗
-- 知識流結構（`knowledge_flow`）：無法計算、母體被截斷、或主路徑經過已撤稿論文時警告
+- 知識流結構（`knowledge_flow`）：無法計算、母體被截斷、出版類型讀不到（撤稿未查核）、或主路徑經過已撤稿論文時警告
 - 實際 artifact payload builder 產出的 required file names（加上 store 產生的 manifest）；這是 preparation preflight，不等於 persistence 成功
 
 audit 狀態為 `pass` / `warn` / `fail`。**回答使用者時要一併說明 caveats**，不要把 `warn` 當成完整答案。

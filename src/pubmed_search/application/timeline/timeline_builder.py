@@ -40,6 +40,8 @@ from .landmark_scorer import LandmarkScorer, evidence_level_to_score
 from .milestone_detector import MilestoneDetector
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from pubmed_search.domain.entities.research_tree import ResearchTree
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
@@ -60,6 +62,9 @@ _ALGORITHM_VERSION = "chronicle-timeline/v3"
 
 _CitationMetricsStatus = Literal["not_requested", "complete", "partial", "empty", "error"]
 _EffectiveRanking = Literal["pubmed_relevance", "icite_citation_count_then_pubmed_relevance"]
+#: How a topic timeline's caps choose articles: by landmark score and
+#: citations, or by PubMed relevance alone (historical reconstructions).
+SelectionBasis = Literal["landmark", "relevance"]
 
 
 @dataclass(frozen=True)
@@ -197,6 +202,7 @@ class TimelineBuilder:
         auto_periods: bool = True,
         highlight_landmarks: bool = True,
         source_counts: dict[str, int] | None = None,
+        selection_basis: SelectionBasis = "landmark",
     ) -> ResearchTimeline:
         """
         Build a research timeline for a topic.
@@ -220,11 +226,23 @@ class TimelineBuilder:
             highlight_landmarks: Use multi-signal landmark scoring (default: True)
             source_counts: Optional dict mapping PMID → number of sources
                            that found this article (from unified search)
+            selection_basis: How the candidate and output caps choose
+                           articles. ``"landmark"`` ranks by landmark score
+                           and citations. ``"relevance"`` ranks only by PubMed
+                           relevance, so citations accrued later cannot decide
+                           which articles a historical reconstruction keeps;
+                           it also turns citation sorting off. Landmark scores
+                           are still attached for display.
 
         Returns:
             ResearchTimeline with detected milestones and landmark scores
         """
         logger.info("Building timeline (topic_length=%s)", len(topic))
+        if selection_basis not in ("landmark", "relevance"):
+            msg = f"Unknown selection_basis: {selection_basis!r}"
+            raise ValueError(msg)
+        by_relevance = selection_basis == "relevance"
+        sort_by_citations = sort_by_citations and not by_relevance
 
         # Step 1: Search for articles
         batch = await self._search_topic_batch(
@@ -254,6 +272,7 @@ class TimelineBuilder:
                         max_year=max_year,
                         sort_by_citations=sort_by_citations,
                         batch=batch,
+                        selection_basis=selection_basis,
                     ),
                 },
             )
@@ -265,17 +284,28 @@ class TimelineBuilder:
             articles = self._filter_by_year(articles, min_year, max_year)
         filtered_count = len(articles)
 
+        # PubMed relevance rank (retrieval order); citation sorting is off
+        # under the relevance basis, so this order carries no later citations.
+        relevance_rank: dict[str, int] = {}
+        for index, article in enumerate(articles):
+            relevance_rank.setdefault(str(article.get("pmid", "")), index)
+
         # Step 3: Compute landmark scores (if enabled)
         landmark_map: dict[str, LandmarkScore] = {}
         if highlight_landmarks and articles:
             earliest_article = self._earliest_dated_article(articles)
             latest_article = self._latest_dated_article(articles)
             landmark_map = self._compute_landmark_scores(articles, source_counts=source_counts)
-            # Sort by landmark score to prioritize important articles
-            ranked_articles = sorted(
-                articles,
-                key=lambda a: landmark_map.get(str(a.get("pmid", "")), LandmarkScore(overall=0.0)).overall,
-                reverse=True,
+            # Prioritize important articles: by landmark score, or by
+            # relevance alone when later citations must not decide.
+            ranked_articles = (
+                list(articles)
+                if by_relevance
+                else sorted(
+                    articles,
+                    key=lambda a: landmark_map.get(str(a.get("pmid", "")), LandmarkScore(overall=0.0)).overall,
+                    reverse=True,
+                )
             )
             # Keep top candidates for milestone detection while pinning both
             # observed chronological boundaries. Without the latest boundary,
@@ -315,7 +345,9 @@ class TimelineBuilder:
                 events.append(generic)
 
         detected_before_cap = len(events)
-        events = self._select_chronological_events(events, max_events=max_events)
+        events = self._select_chronological_events(
+            events, max_events=max_events, relevance_rank=relevance_rank if by_relevance else None
+        )
 
         logger.info(f"Detected {detected_before_cap} timeline events; emitted {len(events)}")
 
@@ -333,7 +365,11 @@ class TimelineBuilder:
         diagnostics["search"].update(
             {
                 "events_before_output_cap": detected_before_cap,
-                "event_selection": "chronological_boundaries_landmarks_and_temporal_spread",
+                "event_selection": (
+                    "chronological_boundaries_relevance_and_temporal_spread"
+                    if by_relevance
+                    else "chronological_boundaries_landmarks_and_temporal_spread"
+                ),
             }
         )
         timeline = ResearchTimeline(
@@ -359,6 +395,7 @@ class TimelineBuilder:
                     max_year=max_year,
                     sort_by_citations=sort_by_citations,
                     batch=batch,
+                    selection_basis=selection_basis,
                 ),
                 "diagnostics": diagnostics,
             },
@@ -755,6 +792,7 @@ class TimelineBuilder:
         max_year: int | None,
         sort_by_citations: bool,
         batch: _SearchBatch,
+        selection_basis: SelectionBasis = "landmark",
     ) -> dict[str, Any]:
         """Describe the bounded retrieval strategy used for reproducibility."""
         return {
@@ -770,6 +808,7 @@ class TimelineBuilder:
                 "icite_citation_count_then_pubmed_relevance" if sort_by_citations else "pubmed_relevance"
             ),
             "ranking": batch.effective_ranking,
+            "selection_basis": selection_basis,
             "citation_metrics": batch.citation_metrics.to_metadata(),
             "physical_query": batch.physical_query,
             "provider_mode": batch.provider_mode,
@@ -894,12 +933,18 @@ class TimelineBuilder:
         return max(dated, key=cls._article_sort_key, default=None)
 
     @staticmethod
-    def _select_chronological_events(events: list[TimelineEvent], *, max_events: int) -> list[TimelineEvent]:
+    def _select_chronological_events(
+        events: list[TimelineEvent],
+        *,
+        max_events: int,
+        relevance_rank: Mapping[str, int] | None = None,
+    ) -> list[TimelineEvent]:
         """Select a bounded set without truncating the recent end of history.
 
         The first and last observed events are pinned. Half of the remaining
-        capacity favors explicit landmark importance/citations; the rest fills
-        the largest chronological gaps. Detection confidence is deliberately
+        capacity favors explicit landmark importance/citations, or PubMed
+        relevance rank when *relevance_rank* is given; the rest fills the
+        largest chronological gaps. Detection confidence is deliberately
         excluded because it is not scientific importance.
         """
         if max_events <= 0:
@@ -915,6 +960,9 @@ class TimelineBuilder:
 
         def importance(index: int) -> tuple[float, int, tuple[int, int, str]]:
             event = ordered[index]
+            if relevance_rank is not None:
+                rank = relevance_rank.get(event.pmid, len(relevance_rank))
+                return (float(-rank), 0, (-event.year, -(event.month or 0), event.pmid))
             raw_score = event.landmark_score.overall if event.landmark_score is not None else -1.0
             score = float(raw_score) if isfinite(float(raw_score)) else -1.0
             citations = max(event.citation_count, 0)

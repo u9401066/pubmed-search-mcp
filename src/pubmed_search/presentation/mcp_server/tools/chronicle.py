@@ -474,7 +474,7 @@ def _valid_time_line(snapshot: ChronicleSnapshot) -> str | None:
     if not isinstance(valid_time, dict) or valid_time.get("cut_year") is None:
         return None
     return (
-        f"As of {valid_time['cut_year']} (historical reconstruction): entries are ranked by PubMed relevance, not by "
+        f"As of {valid_time['cut_year']} (historical reconstruction): entries are selected by PubMed relevance, not by "
         "later citations; citation counts shown on entries are observed at build time"
     )
 

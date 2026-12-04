@@ -22,7 +22,11 @@ from typing import Any
 import pytest
 
 from pubmed_search.application.chronicle import ChronicleService, ChronicleStore, SearcherCitationSource
-from pubmed_search.application.chronicle.citation_source import Population, citation_record_from_icite
+from pubmed_search.application.chronicle.citation_source import (
+    Population,
+    PublicationTypeLookupError,
+    citation_record_from_icite,
+)
 from pubmed_search.application.chronicle.knowledge_flow import (
     KNOWLEDGE_FLOW_SCHEMA,
     CitationRecord,
@@ -38,6 +42,8 @@ from pubmed_search.application.chronicle.knowledge_flow import (
     search_path_counts,
     translation_trajectory,
 )
+from pubmed_search.application.search.source_models import SourceSearchPage
+from pubmed_search.application.timeline.timeline_builder import SelectionBasis, TimelineBuilder
 from pubmed_search.domain.entities.timeline import ResearchTimeline
 from pubmed_search.shared.exceptions import ServiceUnavailableError
 from tests.test_chronicle import BASE_EVENTS, FakeEvidenceProvider, _chronicle_read_request
@@ -204,6 +210,30 @@ class TestPopulationSignals:
 
     def test_roots_need_at_least_two_citing_papers(self):
         assert rank_roots(population(record("1", 2010, "900"))) == []
+
+    def test_a_paper_the_query_returned_is_never_a_root_outside_it(self):
+        # 900 was retrieved by the query but has no iCite row.
+        records = population(record("1", 2010, "900", "901"), record("2", 2011, "900", "901"))
+
+        roots = rank_roots(records, within={"1", "2", "900"})
+
+        assert [root.pmid for root in roots] == ["901"]
+
+    def test_structure_roots_exclude_notices_and_papers_without_citation_data(self):
+        records = population(
+            record("1", 2010, "800", "900", "901"),
+            record("2", 2011, "800", "900", "901"),
+            record("800", 2009),  # an erratum inside the population
+        )
+
+        structure = build_knowledge_flow_structure(
+            records,
+            population={},
+            flags=PublicationFlags(notices=frozenset({"800"})),
+            population_pmids={"1", "2", "800", "900"},  # 900 has no iCite row
+        )
+
+        assert [root["pmid"] for root in structure["roots"]] == ["901"]
 
     def test_front_attaches_by_shared_references_and_a_citation_counts_as_shared(self):
         records = population(
@@ -392,21 +422,30 @@ class TestFrozenPopulations:
 
 
 class FakeSearcher:
-    def __init__(self, rows: dict[str, dict[str, Any]], pmids: list[str], *, count: int | None = None) -> None:
+    def __init__(
+        self,
+        rows: dict[str, dict[str, Any]],
+        pmids: list[str],
+        *,
+        count: int | None = None,
+        warnings: dict[str, list[str]] | None = None,
+    ) -> None:
         self.rows = rows
         self.pmids = pmids
         self.count = count
+        self.warnings = warnings or {}
         self.queries: list[tuple[str, dict[str, Any]]] = []
         self.metric_calls: list[tuple[list[str], list[str] | None]] = []
 
     async def esearch_snapshot(self, query: str, **kwargs: Any) -> dict[str, Any]:
         self.queries.append((query, kwargs))
-        if "retracted publication" in query:
-            return {"count": 1, "pmids": ["2"]}
-        if "erratum" in query:
-            return {"count": 1, "pmids": ["9"]}
-        if "review[pt]" in query:
-            return {"count": 2, "pmids": ["3", "x"]}
+        diagnostics = {"provider_warnings": dict(self.warnings)}
+        if '"retracted publication"[pt]' in query:
+            return {"count": 1, "pmids": ["2"], **diagnostics}
+        if '"published erratum"[pt]' in query:
+            return {"count": 1, "pmids": ["9"], **diagnostics}
+        if '"review"[pt]' in query:
+            return {"count": 2, "pmids": ["3", "x"], **diagnostics}
         return {"count": self.count if self.count is not None else len(self.pmids), "pmids": list(self.pmids)}
 
     async def get_citation_metrics(self, pmids: list[str], fields: list[str] | None = None) -> dict[str, Any]:
@@ -486,7 +525,20 @@ class TestCitationSource:
         flags = await source.publication_flags_among(["2", "3"])
 
         assert flags == PublicationFlags(retracted=frozenset({"2"}), secondary=frozenset({"3"}))
-        assert searcher.queries[0][0] == '(2[uid] OR 3[uid]) AND ("retracted publication"[pt])'
+        assert searcher.queries[0][0] == '(2[pmid] OR 3[pmid]) AND ("retracted publication"[pt])'
+
+    async def test_a_type_filter_pubmed_did_not_run_as_written_is_rejected(self):
+        # PubMed reports unrecognized phrases as data; an ignored filter term can
+        # broaden "(topic) AND (filter)" or leave a type unflagged.
+        stale = SearcherCitationSource(FakeSearcher({}, [], warnings={"quoted_phrases_not_found": ['"review"[pt]']}))
+        topic_typo = SearcherCitationSource(FakeSearcher({}, [], warnings={"phrases_ignored": ["remimazolamm"]}))
+
+        with pytest.raises(PublicationTypeLookupError, match="secondary"):
+            await stale.publication_flags("remimazolam")
+        with pytest.raises(PublicationTypeLookupError):
+            await stale.publication_flags_among(["2", "3"])
+        # The topic's own words carry the same diagnostics in the population query.
+        assert (await topic_typo.publication_flags("remimazolamm")).retracted == frozenset({"2"})
 
 
 # ── Service: bitemporal storage and failure handling ────────────────────────
@@ -643,6 +695,10 @@ class TestServiceKnowledgeFlow:
         assert structure["status"] == "ok"
         assert structure["integrity"]["checked"] is False
         assert structure["main_path"]["primary_basis"] == "icite_research_article_flag"
+        [finding] = [item for item in snapshot.audit.findings if item.check == "knowledge_flow"]
+        assert finding.status == "warn"
+        assert "retractions were not checked" in finding.message
+        assert finding.details["integrity_checked"] is False
 
     async def test_as_of_build_does_not_rank_entries_by_later_citations(self, tmp_path):
         provider = FakeEvidenceProvider(BASE_EVENTS)
@@ -735,6 +791,73 @@ class TestServiceKnowledgeFlow:
         await service.build(topic="drug X")
 
         assert "structure" not in service.diff(first.chronicle_id, 1, 2)
+
+
+# ── Historical selection must not depend on later citations ─────────────────
+
+
+class RelevanceOrderedSearcher:
+    """Twelve papers in PubMed relevance order; iCite favors the *cited* ones today."""
+
+    def __init__(self, cited: set[str]) -> None:
+        self.cited = cited
+
+    async def search_page(self, topic: str, **kwargs: Any) -> SourceSearchPage[dict[str, Any]]:
+        del kwargs
+        items = [{"pmid": str(index), "year": 2000 + index, "title": f"Study {index}"} for index in range(1, 13)]
+        return SourceSearchPage(source="pubmed", items=items, total=len(items), query=topic)
+
+    async def get_citation_metrics(self, pmids: list[str]) -> dict[str, Any]:
+        return {
+            pmid: {
+                "pmid": int(pmid),
+                "citation_count": 900 if pmid in self.cited else 1,
+                "relative_citation_ratio": 40.0 if pmid in self.cited else 0.1,
+                "nih_percentile": 99.0 if pmid in self.cited else 5.0,
+            }
+            for pmid in pmids
+        }
+
+
+class TestHistoricalSelection:
+    async def select(self, cited: set[str], basis: SelectionBasis) -> list[str]:
+        searcher: Any = RelevanceOrderedSearcher(cited)
+        timeline = await TimelineBuilder(searcher).build_timeline(
+            "topic", max_events=4, include_all=True, selection_basis=basis
+        )
+        return [event.pmid for event in timeline.events]
+
+    async def test_relevance_selection_ignores_citations_accrued_today(self):
+        favoring_late = await self.select({"9", "10", "11"}, "relevance")
+        favoring_early = await self.select({"4", "5", "6"}, "relevance")
+
+        assert favoring_late == favoring_early == ["1", "2", "3", "12"]
+
+    async def test_landmark_selection_is_the_citation_sensitive_default(self):
+        # The control: the same worlds select differently when citations may decide.
+        assert await self.select({"9", "10", "11"}, "landmark") != await self.select({"4", "5", "6"}, "landmark")
+
+    async def test_relevance_selection_is_recorded(self):
+        searcher: Any = RelevanceOrderedSearcher(set())
+
+        timeline = await TimelineBuilder(searcher).build_timeline(
+            "topic", max_events=4, include_all=True, selection_basis="relevance"
+        )
+
+        assert timeline.metadata["retrieval"]["selection_basis"] == "relevance"
+        assert timeline.metadata["retrieval"]["ranking_requested"] == "pubmed_relevance"
+        assert timeline.metadata["diagnostics"]["search"]["event_selection"] == (
+            "chronological_boundaries_relevance_and_temporal_spread"
+        )
+
+    async def test_as_of_build_asks_for_relevance_selection(self, tmp_path):
+        provider = FakeEvidenceProvider(BASE_EVENTS)
+        service = ChronicleService(provider, ChronicleStore(tmp_path), FakeCitationSource(citation_world()))
+
+        await service.build(topic="drug X")
+        await service.build(topic="drug X", as_of_year=2019)
+
+        assert [call["selection_basis"] for call in provider.topic_call_kwargs] == ["landmark", "relevance"]
 
 
 # ── MCP tool surface ────────────────────────────────────────────────────────

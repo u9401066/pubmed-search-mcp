@@ -504,16 +504,25 @@ whatever their order. A provider failure stores `status="unavailable"` and
 never fails the build; a failed type lookup keeps the structure with
 `integrity.checked=false` and a `limits` note. The audit adds a
 `knowledge_flow` check that warns when the structure is unavailable, the
-population was truncated, or a retracted paper lies on a main path.
+population was truncated, publication types could not be read
+(`integrity.checked=false`), or a retracted paper lies on a main path.
+
+A type lookup is rejected, and handled as failed, when ESearch reports that it
+did not run a publication-type term as written (a phrase not found or ignored,
+or the `pt` field unknown); diagnostics about the topic's own words are not
+checked because the population query carries the same ones. Roots must lie
+outside the whole population query: papers the query returned without an iCite
+row, notices and papers outside the valid-time cut are never roots.
 
 ### Time axes
 
 - **Valid time.** `as_of_year=T` cuts the population and entries at year T and
   derives a separate Chronicle ID (`scope_key="as_of:T"`). It cannot continue a
   chronicle recorded with another cut, cannot cut an explicit PMID set, and
-  `max_year` cannot exceed it. Entries are ranked by PubMed relevance rather than
-  later citations, and `metadata.valid_time` records which entry values are
-  still observed at build time.
+  `max_year` cannot exceed it. Entries are retrieved, capped and selected by
+  PubMed relevance (`TimelineBuilder` `selection_basis="relevance"`), never by
+  landmark scores or citations accrued later, and `metadata.valid_time` records
+  which entry values are still observed at build time.
 - **Transaction time.** A revision's `updated_at`. `load` with `recorded_on`
   returns the latest revision recorded by that moment; a bare date means the end
   of that UTC day, and `revision` and `recorded_on` are mutually exclusive.

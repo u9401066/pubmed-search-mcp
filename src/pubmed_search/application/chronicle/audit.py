@@ -111,12 +111,18 @@ def _audit_knowledge_flow(structure: dict[str, Any]) -> ChronicleAuditFinding:
         "truncated": bool(population.get("truncated")),
         "linked_share": graph.get("linked_share"),
         "retracted_on_main_path": on_path,
+        "integrity_checked": integrity.get("checked") is True,
     }
     problems: list[str] = []
     if status != "ok":
         problems.append("no citation links inside the population")
     if population.get("truncated"):
         problems.append("the population was truncated")
+    if integrity.get("checked") is not True:
+        problems.append(
+            "PubMed publication types could not be read, so retractions were not checked and notices or "
+            "secondary literature may remain on the paths"
+        )
     if on_path:
         problems.append(f"a main path runs through retracted PMID {', '.join(on_path)}")
     if problems:

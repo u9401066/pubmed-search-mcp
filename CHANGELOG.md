@@ -51,17 +51,24 @@ chronicle is rebuilt.
   byte-identical JSON.
 - **`as_of_year` on `build_research_chronicle`**: a historical reconstruction
   that cuts the population and entries at that year. It is a separate chronicle
-  with its own ID, and its entries are ranked by PubMed relevance rather than
-  later citations. `time_model.stance` labels every field as contemporaneous,
-  indexing-time or hindsight.
+  with its own ID. Its entries are retrieved, capped and selected by PubMed
+  relevance, never by landmark scores or citations accrued later
+  (`selection_basis="relevance"` in `TimelineBuilder`). `time_model.stance`
+  labels every field as contemporaneous, indexing-time or hindsight.
 - **`recorded_on` on `read_research_chronicle(action="load")`**: loads the
   revision that was current at a date or timestamp (transaction time).
 - `diff` reports which papers joined or left each main path. `compare` sets main
   paths side by side, for example a live chronicle against its `as_of_year` cut,
   with the spine they share.
 - The audit adds a `knowledge_flow` check. It warns when the structure is
-  unavailable, the population was truncated, or a retracted paper lies on a main
-  path.
+  unavailable, the population was truncated, publication types could not be
+  read, or a retracted paper lies on a main path.
+- A publication-type lookup whose ESearch diagnostics show that PubMed did not
+  run a type term as written is rejected and handled as a failed lookup, so an
+  ignored filter can never flag a whole topic. The obsolete
+  `"retraction of publication"[pt]` term was dropped (NLM now uses Retraction
+  Notice), and explicit-PMID lookups use `[pmid]`, which the query validator
+  accepts.
 
 ### Documentation
 
