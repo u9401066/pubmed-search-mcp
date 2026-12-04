@@ -149,7 +149,8 @@ build_research_chronicle(
 ```
 
 The accepted outputs are `summary`, `json`, `chronicle_map`, `timeline`,
-`tree`, `graph`, `evidence`, `milestones`, `mermaid`, and `narrative`.
+`tree`, `structure`, `graph`, `evidence`, `milestones`, `mermaid`, and
+`narrative`.
 `mermaid` is the sole Mermaid mode and always uses the chronology-plus-branches
 semantics described below.
 
@@ -305,6 +306,12 @@ The stored snapshot is authoritative. `timeline`, `tree`, `graph`,
 `chronicle_map`, `milestones`, `narrative`, and `mermaid` are projections; none
 may rebuild or reorder evidence independently.
 
+`structure` is the one output not projected from entries. Each build computes
+it once on the revision's whole population and stores it in
+`metadata.knowledge_flow` (schema `chronicle-knowledge-flow/v1`); the
+`structure` projection only adds the transaction time and links path papers to
+entries. See [Knowledge-flow structure and time](#knowledge-flow-structure-and-time).
+
 ```mermaid
 flowchart TB
   Snapshot[ChronicleSnapshot]
@@ -456,3 +463,60 @@ The release gate covers:
 
 This contract intentionally prefers an explicit failure or disclosed fallback
 over a diagram that looks plausible but cannot be traced to the stored evidence.
+
+## Knowledge-flow structure and time
+
+Implemented in 0.14.0. The first-principles reasoning, the bitemporal model and
+the decision to defer a spatial index are in
+[Chronicle time and space (繁中)](RESEARCH_CHRONICLE_TIME_AND_SPACE.md).
+
+### Population and graph
+
+- Topic mode reads the topic's complete PMID set with one ESearch (up to
+  10,000, `truncated` when PubMed reports more); PMID mode uses the explicit
+  set. Entries still come from the ranked candidates.
+- iCite rows (`references`, `year`, triangle scores, `last_modified`) are
+  validated in `citation_source.py`. Three ESearch `[pt]` queries return the
+  retracted, notice and secondary PMIDs as `PublicationFlags`.
+- Edges run cited → citing inside the population. An edge whose cited paper is
+  dated after the citing paper is dropped; same-year cycles are broken by
+  (year, PMID). Notices (errata, retraction notices, expressions of concern)
+  are excluded before the graph is built.
+
+### Contract
+
+| Key | Meaning |
+| --- | --- |
+| `main_path.all_literature` | Exact-integer search-path-count main path |
+| `main_path.primary_studies` | The same on the graph without PubMed secondary literature; `primary_basis` is `pubmed_publication_types` or, when the type lookup failed, `icite_research_article_flag` |
+| `main_path.provisional_tail` | Per path, the trailing papers published in the last two years (`from_year`) |
+| `main_path.edges` | Main-path edges with their `flow_share` |
+| `key_routes` | Distinct paths seeded by the ten highest-SPC edges |
+| `roots` | Out-of-population references cited by at least two papers, ranked by share of papers with reference data; later than the cut are dropped and counted |
+| `front` | Papers of the last two years attached to path anchors by reference-set Jaccard similarity |
+| `translation` | Yearly mean position in iCite's triangle of biomedicine |
+| `integrity` | `checked` and, per retracted paper, path membership, direct citers, `flow_share` and the main path after it |
+| `time_model` | `valid_time`, `source_assertion_time`, `stance`; the projection adds `transaction_time` |
+| `papers` | Compact records of every paper the structure names; the projection adds `entry_id` |
+
+The structure is deterministic: the same records give byte-identical JSON
+whatever their order. A provider failure stores `status="unavailable"` and
+never fails the build; a failed type lookup keeps the structure with
+`integrity.checked=false` and a `limits` note. The audit adds a
+`knowledge_flow` check that warns when the structure is unavailable, the
+population was truncated, or a retracted paper lies on a main path.
+
+### Time axes
+
+- **Valid time.** `as_of_year=T` cuts the population and entries at year T and
+  derives a separate Chronicle ID (`scope_key="as_of:T"`). It cannot continue a
+  chronicle recorded with another cut, cannot cut an explicit PMID set, and
+  `max_year` cannot exceed it. Entries are ranked by PubMed relevance rather than
+  later citations, and `metadata.valid_time` records which entry values are
+  still observed at build time.
+- **Transaction time.** A revision's `updated_at`. `load` with `recorded_on`
+  returns the latest revision recorded by that moment; a bare date means the end
+  of that UTC day, and `revision` and `recorded_on` are mutually exclusive.
+- **Comparisons.** `diff` adds `structure` (papers that joined or left each main
+  path). `compare` adds `main_paths` when at least two chronicles have an `ok`
+  structure, with the papers shared by every path.

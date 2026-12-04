@@ -420,6 +420,8 @@ read_research_chronicle(request={"action":"milestones", "chronicle_id":chronicle
 
 Check the earlier papers and the contemporary comparison or consensus sources before describing a historical split. Use `output="mermaid"` for the diagram.
 
+For what the whole topic population builds on, read `output="structure"`: citation main paths (all literature and primary studies), roots outside the query, and retracted papers on a path. A path is citation flow, not endorsement. `as_of_year` builds a separate historical reconstruction; `load` with `recorded_on` reads what was recorded at a past moment.
+
 ### Systematic Search
 **Trigger**: "comprehensive search", "systematic review", "find all papers"
 ```python

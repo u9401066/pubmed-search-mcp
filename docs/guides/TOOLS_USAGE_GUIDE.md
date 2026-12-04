@@ -636,7 +636,7 @@ Use this path for `search_gene`, `get_gene_details`, `get_gene_literature`, `sea
 
 Use this path for `get_citation_metrics`, `build_research_chronicle`, and `read_research_chronicle` when the user asks what mattered, when the field changed, or how topics diverged.
 
-`build_research_chronicle` is the single research-evolution builder. It accepts `topic=...`, explicit comma-separated `pmids=...`, or an existing `chronicle_id=...`, detects milestone-like papers, and can return `summary`, `chronicle_map`, `timeline`, `tree`, `graph`, `evidence`, `milestones`, `mermaid`, `narrative`, or `json`. `mermaid` is the canonical audited diagram: a horizontal year spine with lineage branches; `chronicle_map` is its JSON coordinate contract. Use typed `read_research_chronicle(request={...})` actions for stored diagnostics and comparisons.
+`build_research_chronicle` is the single research-evolution builder. It accepts `topic=...`, explicit comma-separated `pmids=...`, or an existing `chronicle_id=...`, detects milestone-like papers, and can return `summary`, `chronicle_map`, `timeline`, `tree`, `structure`, `graph`, `evidence`, `milestones`, `mermaid`, `narrative`, or `json`. `mermaid` is the canonical audited diagram: a horizontal year spine with lineage branches; `chronicle_map` is its JSON coordinate contract. Use typed `read_research_chronicle(request={...})` actions for stored diagnostics and comparisons.
 
 Use precise terms:
 
@@ -657,6 +657,7 @@ A rebuild's default summary compares the preceding revision and lists up to five
 | --- | --- |
 | Was there a fork? | In `chronicle_map`, the layout anchor is the earliest dated entry in a branch or its descendants. Review `divergence_review.candidates` for a shared paper, two later papers and any earlier evidence of separate lines. Read contemporary comparative or consensus sources listed in `sources_for_review`. |
 | Which lines were most visible? | For each branch, `direct_activity` gives its directly assigned entries and the total across the revision in each observed year. Adoption by a community requires separate evidence. |
+| What does the field build on? | Load `output="structure"`. `main_path.all_literature` and `main_path.primary_studies` are the citation main paths of the whole population; `roots` are references outside the query that much of it cites; `integrity.retracted` reports retracted papers on a path with their `flow_share`. |
 | Can I check a passage? | Load `output="evidence"`. Pass a row's populated `fulltext_lookup_source` to `get_fulltext`. `fulltext_coverage` counts stored links. If access fails, record the gap or match the exact PMID/DOI in an authorized local library. |
 
 Chronology is the primary axis and research branches are a secondary projection of the same stored entries. Branches describe patterns observed in the selected query/PMID/source/year scope, not causal descent. `earliest_observed_in_scope` identifies the earliest dated retrieved candidate only; it does not establish the field's true first report. Date-precision intervals must be disjoint before the graph can assert `precedes` or `supersedes`.
@@ -678,6 +679,21 @@ A paper matching several selected semantic signals has one primary branch and ex
 - `read_research_chronicle(request={"action":"compare","selection":{"kind":"topics","values":["a","b"]}})` uses normalized exact stored-topic names. Multiple chronicles with the same topic are reported as ambiguous; select distinct Chronicle IDs instead. Duplicate targets are invalid.
 
 The public schema and runtime checks bound Chronicle requests: `max_events` is 1–200, an explicit set has at most 500 unique PMIDs, topic text has at most 500 characters, list limits are 1–100, and comparisons contain 2–5 distinct chronicles. JSON projections and structured read actions keep validation/not-found errors structured.
+
+#### Knowledge-flow structure and time
+
+Each build also computes a knowledge-flow structure on the **whole population**, not the ranked candidates: topic mode reads the topic's complete PMID set through ESearch (up to 10,000), PMID mode uses the explicit set, and iCite reference lists give a time-ordered citation graph (cited → citing; backward-in-time edges are dropped and same-year cycles are broken by PubMed record order). Read it with `output="structure"`; the artifact bundle stores it as `knowledge_flow.json`.
+
+- `main_path.all_literature` is the search-path-count main path. `main_path.primary_studies` recomputes it without PubMed secondary literature (reviews, meta-analyses, letters, comments, editorials, guidelines, protocols); `primary_basis` names the source, and falls back to iCite's research-article flag with a `limits` note when PubMed publication types cannot be read. Errata, retraction notices and expressions of concern are excluded from the graph and counted in `population.notices_excluded`.
+- `main_path.provisional_tail` lists the trailing papers inside the open citation window (the last two years): they show where the flow points now, not settled history.
+- `roots` are out-of-population references ranked by the share of papers with reference data that cite them; `front` attaches recent papers to path anchors by shared references; `translation` is the yearly position in iCite's triangle of biomedicine.
+- `integrity.retracted` gives, per retracted paper, whether it lies on either path and its `flow_share` (the share of source-to-sink citation paths through it). A retracted paper on a path is an audit warning (`knowledge_flow`).
+- `papers[pmid].entry_id` links a path paper to its chronicle entry, and `entry_coverage` counts how many path papers are entries.
+- A citation edge records that one paper builds on another; it does not establish endorsement or causation.
+
+`as_of_year=T` builds a historical reconstruction: the population and entries stop at year T, entries are not ranked by later citations, and the result is a separate chronicle with its own ID (`as_of_year` cannot continue a live chronicle or cut an explicit PMID set). `time_model` carries the valid-time cut, the source assertion time (iCite `last_modified`), the revision's transaction time and a `stance` per field: citation edges and paths are contemporaneous, publication types and translation reflect today's indexing, and retraction is hindsight. Citation counts on entries are still observed at build time.
+
+`read_research_chronicle(request={"action":"load",...,"recorded_on":"2026-06-30"})` reads the revision that was current at that moment (a bare date means the end of that UTC day; it cannot be combined with `revision`). `diff` adds a `structure` section showing which papers joined or left each main path, and `compare` adds `main_paths` when at least two chronicles have structures: compare a live chronicle with its `as_of_year` cut by Chronicle ID to see the stable spine (`shared`) and what became central later. The design and its time model are in [Chronicle time and space (繁中)](../design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md).
 
 Artifact preflight audits the names produced by the actual artifact payload builder (plus the store-generated manifest), rather than trusting a parallel declared list. It validates preparation only; persistence success is reported separately by the artifact locator/status.
 

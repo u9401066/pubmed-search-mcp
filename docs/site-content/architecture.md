@@ -287,7 +287,7 @@ Presentation
   └─ mcp_server/resources.py
 
 Application
-  ├─ chronicle/   immutable revision 組裝、lineage、projection、audit、diff、narration 與 Mermaid 修復
+  ├─ chronicle/   immutable revision 組裝、lineage、projection、audit、diff、narration、Mermaid 修復與母體知識流結構
   ├─ search/      查詢分析、語意增強、多源整合、重現性/排序
   ├─ timeline/    timeline 建構、policy-driven milestone 分析、landmark scoring、diagnostics 聚合
   ├─ pipeline/    executor、schema、validator、runner、store、report、templates
@@ -331,6 +331,13 @@ Chronicle 子系統在 timeline evidence provider 之上建立不可變 revision
 並保留能幫助審讀的比較研究或共識文件。`direct_activity` 逐年記錄分支直接成員及
 同年整版收錄數。里程碑分析提供評分依據與各線代表文獻。這些投影可以直接讀取
 既有 revision。跨版本的證據比對在 `differ` 進行，保留舊文獻後來才被辨認的關聯。
+
+知識流結構（`knowledge_flow.py`）不從條目投影，而是在每次 build 時於主題的完整
+PubMed 母體上計算：`citation_source.py` 經 ESearch 取全部 PMID 與出版類型，再取
+iCite 參考文獻；純函式建立時間有序的引用 DAG，算出 SPC 主路徑、根源、研究前沿與
+撤稿流量占比，結果存入 snapshot metadata。`as_of_year` 以有效時間截斷母體並成為
+獨立 chronicle，revision 的 `updated_at` 是交易時間；設計見
+[時間與空間](design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)。
 
 Mermaid 輸出會先做 deterministic label／結構正規化，再依 `rich → safe → minimal`
 降級；完整座標與省略診斷仍保留在 `chronicle_map.json` 與
