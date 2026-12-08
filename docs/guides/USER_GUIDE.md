@@ -200,6 +200,7 @@ build_research_chronicle(topic="remimazolam intraoperative", as_of_year=2019)
 
 # 5. Milestone analysis or cross-topic comparison
 read_research_chronicle(request={"action":"milestones","chronicle_id":"remimazolam-intraoperative-08c229f3"})
+read_research_chronicle(request={"action":"check","chronicle_id":"remimazolam-intraoperative-08c229f3","claims":[{"kind":"precedes","pmid":"17585216","other":"22190555"}]})
 read_research_chronicle(request={"action":"compare","selection":{"kind":"topics","values":["remimazolam intraoperative","propofol intraoperative"]}})
 ```
 
@@ -208,6 +209,8 @@ Build a Chronicle from a PubMed topic or an explicit PMID set. Read `output="chr
 Use `direct_activity` to compare papers assigned directly to a branch against all entries in that year of this revision. Use `action="milestones"` to see why a landmark was selected and to find a representative of a smaller branch. After a rebuild, `action="diff"` distinguishes a newly recognized relationship among previously observed papers from papers newly observed in the compared revision. The worked example uses three dated cochlear implant papers. [Advanced Research Workflows](ADVANCED_RESEARCH_WORKFLOWS.md) · [Research Chronicle Rebuild Spec](../design/RESEARCH_CHRONICLE_REFACTOR_SPEC.md)
 
 `output="structure"` is computed on the topic's whole PubMed set, not only the retrieved entries. It gives the citation main path of all literature and of primary studies, roots outside the query that much of the set cites, recent papers attached to the path, and retracted papers on a path. A path follows citations; it is not an endorsement. `as_of_year` builds a separate historical chronicle that stops at that year, and `load` with `recorded_on` reads what was recorded at a past moment. Compare a live chronicle with its `as_of_year` cut to see which papers stayed on the main path. [Chronicle time and space (繁中)](../design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)
+
+The structure also lists citation `branches`: groups of papers that cite each other more than the rest of the topic, each with its hub papers, how cohesive it is, and the main-path paper it builds on. Name each line from its hub papers' titles. Before you present a history, pass its claims (which paper came first, which built on which, what lies on the main path) to `action="check"`; rewrite or drop any claim that is not `supported`. When a later chronicle build or an evidence-ledger `check` has seen a retraction of a paper in this revision, `load` lists it under "Integrity learned outside this revision". [Internal event log (繁中)](../design/INTERNAL_EVENT_LOG.md)
 
 Revisions are immutable and appended atomically. `action="compare"` resolves normalized exact stored-topic names; ambiguous same-name chronicles require explicit `chronicle_ids`, and duplicate targets are rejected. Build inputs are bounded (`max_events` 1–200, at most 500 unique explicit PMIDs, topic text up to 500 characters), and structured actions return structured errors. If enabled session artifact persistence fails after the Chronicle revision is saved, the response exposes the failure instead of returning a misleading locator.
 

@@ -18,7 +18,7 @@ The PubMed search code can be traced to November 25, 2025 in `med-paper-assistan
 
 | Choose a version | Start here |
 | --- | --- |
-| Published v0.14.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.14.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
+| Published v0.15.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.15.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
 | Development checkout | Build the plugin from this checkout with the command below to test local changes. |
 
 ```sh
@@ -29,7 +29,13 @@ Select the generated directory in your agent's plugin installer. Keep the checko
 
 Four blinded review cases tested whether MeSH previews improve search decisions. [Methods, screening costs and results](#/mesh-preflight)
 
-## What's new in v0.14.0
+## What's new in v0.15.0
+
+- **Research lines from citations, named by the agent**: `output="structure"` now lists the topic's citation communities as `branches`, each with its hub papers, how much more its papers cite each other than chance (`cohesion_lift`) and the main-path paper it builds on. For remimazolam the 1,480 linked papers fall into nine lines, from the 2007 development line that holds the first seven papers of the main path to an anaphylaxis line. Vocabulary branches that spread over several lines are marked `spread`, so a comparator drug is not mistaken for a line. [First principles §12 (繁中)](design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md)
+- **Historical claims can be checked**: `read_research_chronicle` `check` tests up to 25 claims (which came first, which built on which, what lies on the main path, roots, earliest paper) against a stored revision and returns `supported`, `contradicted`, `not_supported` or `unverifiable` with the record behind each.
+- **Contexts share facts through a tenant event log, not a broker**: a retraction seen by a chronicle build reaches an evidence ledger's summary, and one seen by a ledger `check` reaches the chronicle revisions that contain the paper, marked as learned before or after the revision. An architecture test now fails the build when a module crosses the DDD layers or the two contexts import each other. [Internal event log (繁中)](design/INTERNAL_EVENT_LOG.md)
+
+v0.14.0 computed the chronicle's citation structure on the topic's whole PubMed set and added two time axes:
 
 - **Research Chronicle reads the whole literature of a topic**: each build computes the topic's citation structure on its complete PubMed set (up to 10,000 papers), not only the ranked candidates, which in the measured spike held 3 of the 26 papers on the citation main path. `output="structure"` gives the main path of all literature and of primary studies, roots outside the query that much of the set cites (for ketamine in depression, the two founding trials the query missed), recent papers attached to the path, and retracted papers that lie on a path with the share of citation paths through them. [Spike](reports/chronicle_knowledge_flow_spike_2026-12-03.md)
 - **Time on two axes**: `as_of_year` rebuilds the field as it stood at the end of a year, as a separate chronicle whose entries are selected by PubMed relevance rather than later citations, and `recorded_on` reads what had been recorded at a past moment. `compare` sets a live main path beside its historical cut. [Time and space design (繁中)](design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)

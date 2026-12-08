@@ -16,7 +16,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.14.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.14.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.15.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.15.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -27,7 +27,13 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 
 四個回顧主題的盲測記錄了 agent 看過 MeSH 預查後的選擇、找回的已知納入篇目與新增待篩筆數。[方法與逐題結果](#/mesh-preflight)
 
-## v0.14.0 新功能
+## v0.15.0 新功能
+
+- **研究線從引用網找出，由 agent 命名**：`output="structure"` 新增 `branches`，列出主題的引用社群，每條附樞紐論文、成員彼此引用高於隨機預期的程度（`cohesion_lift`），以及它承襲的主路徑論文。remimazolam 有引用連結的 1,480 篇分成九條線，從 2007 年起、包含主路徑前七篇的開發線，到過敏性休克線。散在多條線上的詞彙分支標為 `spread`，對照藥不會被誤認為研究線。[第一性原理第 12 節](design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md)
+- **歷史主張可以查核**：`read_research_chronicle` 的 `check` 對已存修訂查核最多 25 則主張（誰先發表、誰承襲誰、是否在主路徑上、根源、最早的論文），逐則回傳 `supported`、`contradicted`、`not_supported` 或 `unverifiable` 與依據。
+- **context 之間用租戶事件紀錄交換事實，不用 broker**：編年史 build 看到的撤稿會出現在 evidence ledger 的摘要；ledger `check` 看到的撤稿會出現在含有該論文的編年史修訂，並標明是修訂之前或之後得知。新增的架構測試會在模組跨越 DDD 分層、或兩個 context 互相 import 時失敗。[內部事件紀錄](design/INTERNAL_EVENT_LOG.md)
+
+v0.14.0 在主題完整的 PubMed 集合上計算編年史的引用結構，並加入兩個時間軸：
 
 - **研究編年史讀整個主題的文獻**：每次 build 都在該主題完整的 PubMed 集合（上限 10,000 篇）上計算引用結構，而不只看排序後的候選；在試驗中，候選只涵蓋引用主路徑 26 篇中的 3 篇。`output="structure"` 提供全部文獻與原始研究兩條主路徑、母體大量引用卻不在 query 內的根源（ketamine 治療憂鬱的例子找回了 query 漏掉的兩篇奠基試驗）、接在主路徑上的近期論文，以及位在路徑上的撤稿論文和經過它的引用路徑占比。[試驗報告](reports/chronicle_knowledge_flow_spike_2026-12-03.md)
 - **兩個時間軸**：`as_of_year` 重建某年年底時的領域樣貌，成為另一部編年史，條目依 PubMed 相關度挑選，不依後來的引用數；`recorded_on` 讀取某個過去時刻已記錄的內容。`compare` 可把現行主路徑與歷史截點並排。[時間與空間設計](design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)

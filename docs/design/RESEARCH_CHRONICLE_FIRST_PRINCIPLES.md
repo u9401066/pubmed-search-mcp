@@ -1,6 +1,6 @@
 # Research Chronicle 第一性原理：從檢索分組到知識流編年史
 
-> 狀態：2026-12-03 設計提案。A 階段（知識流核心）與 D 階段（時間誠實）已在 0.14.0 實作，實作取捨、雙時間模型與空間索引的決定見 [時間與空間](RESEARCH_CHRONICLE_TIME_AND_SPACE.md)；B、C、E 階段仍是提案。現行行為以 [Chronicle 規格](RESEARCH_CHRONICLE_REFACTOR_SPEC.md) 為準。
+> 狀態：2026-12-03 設計提案，2026-12-08 更新。A 階段（知識流核心）與 D 階段（時間誠實）已在 0.14.0 實作，實作取捨、雙時間模型與空間索引的決定見 [時間與空間](RESEARCH_CHRONICLE_TIME_AND_SPACE.md)。B 階段（支線）與 E 階段的 `check` 動作在 0.15.0 實作，取捨與實測見第 12 節；C 階段，以及 E 階段的命名者與判讀者角色、R3 任務仍是提案。現行行為以 [Chronicle 規格](RESEARCH_CHRONICLE_REFACTOR_SPEC.md) 為準。
 > 量測依據：[知識流試驗報告](../reports/chronicle_knowledge_flow_spike_2026-12-03.md)。兩個主題各取完整 PubMed 母體並套用 iCite 引用資料，全程沒有 agent 判讀。
 
 ## 結論先講
@@ -229,8 +229,56 @@ flowchart LR
 - 不在「當時」視角裡使用後見訊號。
 - 不新增 MCP 工具。
 
+## 12. 0.15.0 實作取捨：B 階段支線與 E 階段查核
+
+### 支線
+
+- **演算法。** 在無向的直接引用網上做 Louvain 模組度最佳化（resolution 1.0），所有平手都依時間（年份，再依 PMID）決定，所以同一個母體永遠得到同樣的支線。Leiden 保證社群內部連通；這裡用更便宜的方式取得同樣的保證：把每個社群切成連通分量。少於 `max(5, ceil(1% × 有引用連結的論文數))` 篇的社群只計數，最多列出 12 條。
+- **伺服器不命名。** 第 5 節原本提議用 MeSH 主要主題的「群內比例 ÷ 全體比例」命名。實作後決定只列出每條線的兩篇樞紐論文（成員最常引用者），命名交給 agent，理由是第 7 節的分工：讀幾篇標題替一條線命名，正是 Opus 比伺服器做得好的事；伺服器若用 MeSH 命名，等於讓詞彙回頭定義研究線。支線 ID 用樞紐 PMID（`flow-<pmid>`），名稱改了 ID 也不變。
+- **每條線附上證據。** `cohesion_lift`：線內引用數除以同樣引用數的隨機圖預期落在線內的數量（configuration model）。`attachment`：線外、成員最常引用的主路徑論文，取代「接在最早的年份」。`main_path_thread`：沿每條主路徑，依序經過哪些支線。`entry_papers`：編年史條目分別落在哪條線。
+- **詞彙分支的對照。** 投影時把現有的 MeSH 詞彙分支逐一對照引用社群：60% 以上的論文落在同一條知識流支線者標為 `aligned`，否則為 `spread`，也就是沒有知識流凝聚的詞彙分組（例如對照藥）。這就是第 10 節 B 階段驗收所說的 `lexical_only`。
+
+remimazolam 實測（2026-12-08，母體 1,572 篇，1,482 篇有引用連結，1,480 篇分入 9 條線）：
+
+| 支線 | 篇數 | 年份 | lift | 樞紐論文 | 接點 |
+|---|---:|---|---:|---|---|
+| flow-32677707 | 275 | 2015–2026 | 2.5 | 上消化道內視鏡多中心試驗（2021）；大腸鏡第三期試驗（2018） | 30292760，支氣管鏡試驗（69 位成員引用） |
+| flow-31972655 | 268 | 2020–2026 | 2.7 | 藥動藥效（2020）；藥理與臨床應用回顧（2022） | 32417976 |
+| flow-32417976 | 217 | 2020–2026 | 2.9 | 全身麻醉對照 propofol 的多中心試驗（2020） | 35139608，藥理回顧 |
+| flow-22190555 | 202 | 2007–2026 | 2.3 | 第一期劑量遞增試驗（2012）；CNS 7056 發現論文（2007） | 32417976，全身麻醉試驗 |
+| flow-36712948 | 183 | 2022–2026 | 4.3 | 老年術後譫妄（2023）；誘導後低血壓（2024） | 32417976 |
+| flow-36029704 | 115 | 2020–2026 | 4.7 | 全靜脈麻醉比較（2022）；恢復品質（2022） | 32417976 |
+| flow-30292760 | 95 | 2015–2026 | 6.7 | 支氣管鏡鎮靜對照安慰劑與 midazolam（2019） | 29723512，大腸鏡試驗 |
+| flow-36114552 | 94 | 2021–2026 | 9.3 | 加護病房長時間鎮靜（2022、2023） | 36411859，綜論 |
+| flow-34050439 | 31 | 2021–2026 | 22.0 | 過敏性休克（2021、2022） | 32417976 |
+
+全部文獻主路徑的前 7 篇都在開發線（flow-22190555）上，與第 5 節「主幹從發現與第一期開始」一致。現有的詞彙分支大多是 `spread`，正是第 5 節預期的情形：詞彙分組沒有知識流凝聚。
+
+### `check`
+
+`read_research_chronicle(action="check")` 對一部已存修訂查核最多 25 則歷史主張：
+
+| 主張 | 依據 | 判定 |
+|---|---|---|
+| `precedes`：A 早於 B | iCite 出版年 | 同年為 `unverifiable`（精度只到年） |
+| `builds_on`：A 承襲 B | A 的參考文獻清單是否含 B | 沒有引用為 `not_supported`（清單只含解得到 PMID 的參考文獻）；B 晚於 A 為 `contradicted` |
+| `on_main_path` | 修訂儲存的主路徑 | 依修訂判定，不依今天的文獻 |
+| `root` | 修訂儲存的根源清單 | 不在清單上為 `not_supported`（清單只有前 N 名） |
+| `published_by`：某年以前已發表 | iCite 出版年 | |
+| `earliest_in_population` | 修訂母體的第一個年份 | 早於母體起點為 `unverifiable`：它不在母體內 |
+
+四種判定：`supported`、`contradicted`、`not_supported`（紀錄不完整，不能判為錯）、`unverifiable`（沒有紀錄或精度不足）。as-of 修訂的查核會把截點之後才發表的論文標為 `after_cut`：這類主張用了後見之明，不屬於「當時」的敘述。iCite 讀不到時，依紀錄判定的主張全部回報 `unverifiable`，不回報錯誤。
+
+### 仍待完成
+
+- C 階段：qualifier、`IndexingMethod`、`CommentOn` 爭議邊，以及 `check` 的「爭議」主張。
+- E 階段的命名者（Haiku）與判讀者（Opus）兩個角色，以及 R3 任務。支線命名與 `check` 是否真的讓 agent 少說錯，要等 R3 量測，目前只有確定性測試與上述實測。
+- 撤稿等 integrity 事實現在會經由[內部事件紀錄](INTERNAL_EVENT_LOG.md)在 chronicle 與 ledger 之間流動；排程重建仍未實作。
+
 ## 參考文獻
 
+- Blondel VD, Guillaume JL, Lambiotte R, Lefebvre E. Fast unfolding of communities in large networks. *Journal of Statistical Mechanics* 2008:P10008.（Louvain）
+- Newman MEJ. Modularity and community structure in networks. *PNAS* 2006;103:8577–8582.（模組度與 configuration model）
 - Hummon NP, Doreian P. Connectivity in a citation network: the development of DNA theory. *Social Networks* 1989;11:39–63.（主路徑分析）
 - Batagelj V. Efficient algorithms for citation network analysis. arXiv:cs/0309023, 2003.（SPC 權重）
 - Liu JS, Lu LYY. An integrated approach for main path analysis. *JASIST* 2012;63:528–542.（key-route 主路徑）

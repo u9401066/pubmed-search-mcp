@@ -257,6 +257,8 @@ src/pubmed_search/
 │   └── value_objects/
 ├── application/
 │   ├── chronicle/
+│   ├── event_log.py   # EventLog port: tenant domain events
+│   ├── evidence_ledger/
 │   ├── export/
 │   ├── image_search/
 │   ├── pipeline/
@@ -265,6 +267,7 @@ src/pubmed_search/
 │   └── timeline/
 ├── infrastructure/
 │   ├── cache/
+│   ├── event_log.py   # SQLite events.sqlite adapter
 │   ├── http/
 │   ├── ncbi/
 │   ├── pubtator/
@@ -287,7 +290,9 @@ Presentation
   └─ mcp_server/resources.py
 
 Application
-  ├─ chronicle/   immutable revision 組裝、lineage、projection、audit、diff、narration、Mermaid 修復與母體知識流結構
+  ├─ chronicle/   immutable revision 組裝、lineage、projection、audit、diff、narration、Mermaid 修復、母體知識流結構、引用社群支線與歷史主張查核
+  ├─ evidence_ledger/ 多 agent 證據帳本：租約、紀錄、衝突、查核與摘要
+  ├─ event_log.py 租戶事件紀錄的 port；context 之間只透過它交換事實
   ├─ search/      查詢分析、語意增強、多源整合、重現性/排序
   ├─ timeline/    timeline 建構、policy-driven milestone 分析、landmark scoring、diagnostics 聚合
   ├─ pipeline/    executor、schema、validator、runner、store、report、templates
@@ -305,6 +310,7 @@ Infrastructure
   ├─ fulltext/    fulltext registry 與 identifier-aware orchestration policy
   ├─ sources/     Europe PMC / CORE / OpenAlex / Semantic Scholar / CrossRef / Unpaywall / Open-i / preprints / institutional direct-EZproxy / browser-session client
   ├─ scheduling/  APScheduler-backed pipeline scheduling
+  ├─ event_log.py SQLite 租戶事件紀錄（events.sqlite，WAL，多行程安全追加）
   ├─ pubtator/    semantic enhancement / entity extraction
   └─ http/        shared HTTP client concerns
 
@@ -314,6 +320,18 @@ Shared
 ```
 
 依賴方向維持由外向內：presentation → application → domain，infrastructure 實作外部整合並由上層組合使用。
+
+這個方向由架構適應度測試（`tests/test_architecture_layers.py`）強制：以 AST 掃描每個模組的
+import（含只用於型別註記者），`domain` 不得 import 其他層，`application` 不得 import
+`infrastructure` 或 `presentation`，`infrastructure` 不得 import `presentation`，`shared`
+不 import 任何層；`application.chronicle` 與 `application.evidence_ledger` 兩個 bounded
+context 互不 import。已知例外只有兩個型別註記（`TimelineBuilder` 與 reference verification
+以具體 `LiteratureSearcher` 標註），清單只能縮小。
+
+兩個 context 需要的跨界事實（撤稿等 integrity 觀察、chronicle 修訂）寫入租戶目錄的只增
+事件紀錄 `events.sqlite`，消費者在服務請求時拉取。本伺服器以多個短命行程執行、沒有常駐
+daemon，所以不用行程內 event bus，也不用外部 message broker；取捨見
+[內部事件紀錄](design/INTERNAL_EVENT_LOG.md)。
 
 Timeline 子系統目前拆分為：
 
@@ -337,7 +355,10 @@ PubMed 母體上計算：`citation_source.py` 經 ESearch 取全部 PMID 與出�
 iCite 參考文獻；純函式建立時間有序的引用 DAG，算出 SPC 主路徑、根源、研究前沿與
 撤稿流量占比，結果存入 snapshot metadata。`as_of_year` 以有效時間截斷母體並成為
 獨立 chronicle，revision 的 `updated_at` 是交易時間；設計見
-[時間與空間](design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)。
+[時間與空間](design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)。`flow_branches.py` 在同一張
+引用網上以確定性 Louvain 模組度找出研究線（再切成連通分量），附凝聚度 lift、樞紐論文與
+接點，命名交給 agent；`claims.py` 依 iCite 紀錄與已存結構查核 agent 寫下的歷史主張
+（`read_research_chronicle` 的 `check`）。
 
 Mermaid 輸出會先做 deterministic label／結構正規化，再依 `rich → safe → minimal`
 降級；完整座標與省略診斷仍保留在 `chronicle_map.json` 與

@@ -505,7 +505,10 @@ search that seeded it.
   conflicts and the search log; `check` re-matches every quote against fresh
   PubMed records and reads retraction status fresh; `close` is refused while
   records, findings or conflicts are open unless forced with a note, and the
-  ledger is then marked incomplete.
+  ledger is then marked incomplete. `summary` also lists `integrity_events`:
+  retractions or expressions of concern about included reports that the
+  tenant's event log holds (from a chronicle build or a ledger `check`) but the
+  ledger's stored metadata does not show.
 
 The server never decides what the evidence means: directions are the agents'
 judgments, and the arm that found a record is only a lead.
@@ -662,6 +665,8 @@ A rebuild's default summary compares the preceding revision and lists up to five
 | Was there a fork? | In `chronicle_map`, the layout anchor is the earliest dated entry in a branch or its descendants. Review `divergence_review.candidates` for a shared paper, two later papers and any earlier evidence of separate lines. Read contemporary comparative or consensus sources listed in `sources_for_review`. |
 | Which lines were most visible? | For each branch, `direct_activity` gives its directly assigned entries and the total across the revision in each observed year. Adoption by a community requires separate evidence. |
 | What does the field build on? | Load `output="structure"`. `main_path.all_literature` and `main_path.primary_studies` are the citation main paths of the whole population; `roots` are references outside the query that much of it cites; `integrity.retracted` reports retracted papers on a path with their `flow_share`. |
+| Which lines does the field have? | In `output="structure"`, `branches.items` are citation communities with `hubs` (name the line from their titles), `cohesion_lift`, the main-path paper they attach to, and `main_path_thread`; `branches.lexical_alignment` marks vocabulary branches as `aligned` or `spread`. |
+| Is my historical account right? | `read_research_chronicle(request={"action":"check",...})` checks up to 25 claims (`precedes`, `builds_on`, `on_main_path`, `root`, `published_by`, `earliest_in_population`) against the stored revision. Rewrite or drop claims that are not `supported`. |
 | Can I check a passage? | Load `output="evidence"`. Pass a row's populated `fulltext_lookup_source` to `get_fulltext`. `fulltext_coverage` counts stored links. If access fails, record the gap or match the exact PMID/DOI in an authorized local library. |
 
 Chronology is the primary axis and research branches are a secondary projection of the same stored entries. Branches describe patterns observed in the selected query/PMID/source/year scope, not causal descent. `earliest_observed_in_scope` identifies the earliest dated retrieved candidate only; it does not establish the field's true first report. Date-precision intervals must be disjoint before the graph can assert `precedes` or `supersedes`.
@@ -681,6 +686,7 @@ A paper matching several selected semantic signals has one primary branch and ex
 - `read_research_chronicle(request={"action":"diff","chronicle_id":"...","from_revision":1})` reports added, updated, and not-observed entries plus evidence and branch churn. Absence is never conclusive retirement.
 - `read_research_chronicle(request={"action":"narrate","chronicle_id":"...","mode":"full"})` renders prose where every claim cites its entry ID and article identifiers.
 - `read_research_chronicle(request={"action":"compare","selection":{"kind":"topics","values":["a","b"]}})` uses normalized exact stored-topic names. Multiple chronicles with the same topic are reported as ambiguous; select distinct Chronicle IDs instead. Duplicate targets are invalid.
+- `read_research_chronicle(request={"action":"check","chronicle_id":"...","claims":[{"kind":"precedes","pmid":"17585216","other":"22190555"},{"kind":"on_main_path","pmid":"30292760","path":"primary_studies"}]})` returns a verdict per claim (`supported`, `contradicted`, `not_supported`, `unverifiable`) with its evidence. Reference lists and top-N roots are incomplete, so a missing citation is `not_supported`, never `contradicted`; same-year order is `unverifiable`. On an `as_of_year` revision, claims naming papers published after the cut are flagged `after_cut`.
 
 The public schema and runtime checks bound Chronicle requests: `max_events` is 1–200, an explicit set has at most 500 unique PMIDs, topic text has at most 500 characters, list limits are 1–100, and comparisons contain 2–5 distinct chronicles. JSON projections and structured read actions keep validation/not-found errors structured.
 
@@ -693,6 +699,8 @@ Each build also computes a knowledge-flow structure on the **whole population**,
 - `roots` are out-of-population references ranked by the share of papers with reference data that cite them; `front` attaches recent papers to path anchors by shared references; `translation` is the yearly position in iCite's triangle of biomedicine.
 - `integrity.retracted` gives, per retracted paper, whether it lies on either path and its `flow_share` (the share of source-to-sink citation paths through it). A retracted paper on a path, or publication types that could not be read (`integrity.checked=false`), is an audit warning (`knowledge_flow`). Roots never include papers the query itself returned.
 - `papers[pmid].entry_id` links a path paper to its chronicle entry, and `entry_coverage` counts how many path papers are entries.
+- `branches` are citation communities (deterministic Louvain modularity, split into connected components; at least `max(5, 1%)` of linked papers, at most 12). Each has `cohesion_lift` (internal citations over a random graph's expectation), two `hubs`, an `attachment` to the main-path paper its members cite most, and `main_path_papers`; `main_path_thread` shows which branches each path runs through and `entry_papers` where the entries sit. The server does not name branches. `diff` reports branches that appeared, dissolved or grew.
+- `integrity_learned_elsewhere` (structure) and the summary section "Integrity learned outside this revision" list integrity facts from the tenant event log about this revision's papers that the revision does not show, each marked `before` or `after` the revision. A revision is never rewritten. See [internal event log (繁中)](design/INTERNAL_EVENT_LOG.md).
 - A citation edge records that one paper builds on another; it does not establish endorsement or causation.
 
 `as_of_year=T` builds a historical reconstruction: the population and entries stop at year T, entries are retrieved and selected by PubMed relevance rather than landmark scores or later citations, and the result is a separate chronicle with its own ID (`as_of_year` cannot continue a live chronicle or cut an explicit PMID set). `time_model` carries the valid-time cut, the source assertion time (iCite `last_modified`), the revision's transaction time and a `stance` per field: citation edges and paths are contemporaneous, publication types and translation reflect today's indexing, and retraction is hindsight. Citation counts on entries are still observed at build time.

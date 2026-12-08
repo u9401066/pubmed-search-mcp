@@ -138,6 +138,7 @@ docs/design/AGENT_INPUT_CONTRACT.md,design-records,status-in-document,docs/desig
 docs/design/EVIDENCE_LEDGER_AND_HUB.md,design-records,status-in-document,docs/design/EVIDENCE_LEDGER_AND_HUB.md
 docs/design/FULLTEXT_PREFETCH.md,design-records,status-in-document,docs/design/FULLTEXT_PREFETCH.md
 docs/design/FULLTEXT_REGISTRY_REFACTOR.md,design-records,status-in-document,docs/design/FULLTEXT_REGISTRY_REFACTOR.md
+docs/design/INTERNAL_EVENT_LOG.md,design-records,status-in-document,docs/design/INTERNAL_EVENT_LOG.md
 docs/design/PYTHON_SDK_AND_HTTP_CLI_DESIGN.md,design-records,status-in-document,docs/design/PYTHON_SDK_AND_HTTP_CLI_DESIGN.md
 docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md,design-records,status-in-document,docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md
 docs/design/RESEARCH_CHRONICLE_REFACTOR_SPEC.md,design-records,status-in-document,docs/design/RESEARCH_CHRONICLE_REFACTOR_SPEC.md

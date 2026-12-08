@@ -152,7 +152,7 @@ Reference verification, pre-delivery evidence checks and the shared evidence led
 | Tool | Description |
 | --- | --- |
 | `build_research_chronicle` | Build a persisted, versioned, evidence-backed Research Chronicle. |
-| `read_research_chronicle` | Read stored Research Chronicles: load, list, diff, narrate, analyze, compare. |
+| `read_research_chronicle` | Read stored Research Chronicles: load, list, diff, narrate, analyze, compare, check. |
 
 ## 圖片搜尋
 

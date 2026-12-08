@@ -1,6 +1,7 @@
 # Research Chronicle 的時間與空間：雙時間模型與空間索引的第一性原理
 
 > 狀態：2026-12-04。第 1–3 節與第 5–6 節描述 0.14.0 已實作的行為；第 4 節說明為什麼本版**不**引入空間資料庫，以及什麼條件出現時才該引入。
+> 0.15.0 補充：事實的交易時間（撤稿等 integrity 事實何時被本伺服器得知）記在租戶的[內部事件紀錄](INTERNAL_EVENT_LOG.md)，`load` 會標出每個事實是在修訂之前還是之後得知；B 階段支線也已實作，見[第一性原理第 12 節](RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md)。
 > 上游設計：[Chronicle 第一性原理](RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md)（A 階段知識流核心與 D 階段時間誠實在本版落地）。現行工具行為以 [Chronicle 規格](RESEARCH_CHRONICLE_REFACTOR_SPEC.md) 與 [工具說明](../guides/TOOLS_USAGE_GUIDE.md) 為準。
 
 ## 結論先講
@@ -117,7 +118,7 @@ PR 審查又找出四個問題，同樣修正：
 
 | 項目 | 為什麼延後 | 重新考慮的條件 |
 |---|---|---|
-| B 階段支線（Leiden 社群，以 MeSH 命名） | 需要確定性的社群演算法，以及凝聚度門檻的驗收資料 | R3 任務中出現「支線錯置」類的錯誤 |
+| B 階段支線（Leiden 社群，以 MeSH 命名） | 0.15.0 已實作：確定性 Louvain 加連通分量切分，附凝聚度 lift 與接點；命名交給 agent | — |
 | 原始引用圖工件 | 目前輸出只保留主路徑周圍的論文，以維持精簡 | agent 需要自行重算，或要外部視覺化 |
 | 日精度有效時間 | iCite 只有年份；PubMed 的 EDAT 與 PDAT 要另外抓 | 同年內的先後成為問題的核心，例如誰先發表 |
 | CD 指數（突破性） | 需要被引端的二階鄰居，請求量會倍增 | 公共紀錄快取能存下 `cited_by` |
