@@ -198,12 +198,17 @@ read_research_chronicle(request={"action":"narrate","chronicle_id":"remimazolam-
 read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-9f2b1c4d","output":"structure"})
 build_research_chronicle(topic="remimazolam", as_of_year=2019)
 read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-9f2b1c4d","recorded_on":"2026-06-30"})
+
+# 交出研究史前，查核其中的歷史主張（先後、承襲、主路徑、根源、首例）
+read_research_chronicle(request={"action":"check","chronicle_id":"remimazolam-9f2b1c4d","claims":[{"kind":"precedes","pmid":"17585216","other":"22190555"}]})
 ```
 
 output 可選: summary（預設）, json, chronicle_map, timeline, tree, structure,
 graph, evidence, milestones, mermaid, narrative。structure 在主題完整的 PubMed
 集合上計算引用主路徑（全部文獻與原始研究）、query 外的根源、研究前沿與路徑上的
-撤稿論文；主路徑是引用流向，不代表認同或因果。as_of_year 的條目依 PubMed
+撤稿論文；主路徑是引用流向，不代表認同或因果。branches 是引用社群：依 hubs 的
+標題替研究線命名，接點看 attachment，lexical_alignment 為 spread 的詞彙分支不是
+研究線。check 的判定不是 supported 時要改寫或刪除該主張。as_of_year 的條目依 PubMed
 相關度挑選，不依後來的引用數，time_model.stance 標出哪些欄位是後見之明。啟用 durable
 artifact 且寫入成功時，會保存完整 snapshot、投影、證據表與 audit；artifact 失敗
 不會回滾已提交的 Chronicle revision，回應會明確警告。
@@ -225,7 +230,7 @@ artifact 且寫入成功時，會保存完整 snapshot、投影、證據表與 a
 | evidence | 去重後的證據表與 fulltext_lookup_source | 取回可取得的全文，查核實際段落 |
 | milestones | 里程碑分佈、評選依據與支線代表篇目 | 查核入選原因及小支線 |
 | chronicle_map | 時序座標、分流候選、同期史料與逐年分支篇數 | 查核研究路線 |
-| structure | 完整母體的引用主路徑、根源、前沿、撤稿稽核與雙時間座標 | 領域建立在什麼上、query 漏了什麼 |
+| structure | 完整母體的引用主路徑、根源、研究線、前沿、撤稿稽核與雙時間座標 | 領域建立在什麼上、分成哪些線、query 漏了什麼 |
 | mermaid | 橫向年份主軸與觀察到的主題分支 | 標準嵌入圖 |
 | narrative | 有證據支撐的敘事 | 寫作 / 報告 |
 | json | 完整 snapshot | API 整合 |
@@ -472,7 +477,7 @@ search_clinvar("BRCA1", limit=10)
 
 ### 研究編年史
 - build_research_chronicle: Build a persisted, versioned, evidence-backed Research Chronicle.
-- read_research_chronicle: Read stored Research Chronicles: load, list, diff, narrate, analyze, compare.
+- read_research_chronicle: Read stored Research Chronicles: load, list, diff, narrate, analyze, compare, check.
 
 ### 圖片搜尋
 - search_biomedical_images: Search biomedical images from NLM Open-i.

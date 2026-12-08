@@ -24,6 +24,8 @@ description: "Persistent, versioned research evolution with build_research_chron
 ├── 「這個領域怎麼走到今天」 → build_research_chronicle(topic="...")
 ├── 「把我剛剛找的整理成脈絡」 → build_research_chronicle(pmids="last", topic="...")
 ├── 「主幹怎麼走、建立在哪些奠基論文上」 → read_research_chronicle(request={"action":"load","chronicle_id":"...","output":"structure"})
+├── 「這個領域分成哪幾條研究線」 → 同上，讀 structure 的 branches，依 hubs 標題命名
+├── 「我寫的這段研究史對不對」 → read_research_chronicle(request={"action":"check","chronicle_id":"...","claims":[...]})
 ├── 「2019 年時這個領域長什麼樣」 → build_research_chronicle(topic="...", as_of_year=2019)
 ├── 「上次之後有什麼新的」 → read_research_chronicle(request={"action":"diff","chronicle_id":"...","from_revision":N})
 ├── 「我們 6 月時記錄了什麼」 → read_research_chronicle(request={"action":"load","chronicle_id":"...","recorded_on":"2026-06-30"})
@@ -97,6 +99,40 @@ Chronicle ID 會出現在 summary 裡，後續 `read_research_chronicle` 都要�
 - `papers[pmid].entry_id` 連回編年史條目，`entry_coverage` 顯示主路徑有多少論文已是條目。主路徑上不是條目的論文，值得讀它的原文。
 - 引用邊代表「建立在其上」的書目事實，不代表認同或因果。回答時以 `cites` 描述，結論要回原文確認。
 
+### 研究線（`branches`）
+
+研究線從引用網找，不從詞彙切：在同一張引用網上做確定性 Louvain 模組度分群，再切成連通分量。夠大的社群（至少 `max(5, 有引用連結論文的 1%)` 篇，最多 12 條）列在 `branches.items`。
+
+- **伺服器不命名。** 讀每條線兩篇 `hubs`（成員最常引用的論文）的標題，自己替它命名；兩條線回答同一個問題時可以合併說明。ID `flow-<pmid>` 是穩定的，名稱可以改。
+- `cohesion_lift` 是線內引用數除以隨機圖的預期值：越高越像一條真正彼此承襲的線（remimazolam 實測各線 2.3–22；知識流試驗中，對照藥 propofol 的詞彙分組只有 1.3）。
+- `attachment` 是成員最常引用、但不在這條線上的主路徑論文：這條線**接在**哪裡。不要用「最早的年份」判斷接點。
+- `main_path_thread` 依序列出每條主路徑經過哪些線；`entry_papers` 顯示編年史條目落在哪些線，`outside_reported_branches` 是不在任何列出線上的條目。
+- `lexical_alignment` 把既有的 MeSH 詞彙分支逐一對照：`aligned` 表示它大致就是一條知識流線，`spread` 表示它是散在多條線上的詞彙分組（例如對照藥、量表），不要把它講成一條研究線。
+- `diff` 的 `structure.branches` 列出新出現、消失與成長的線。
+
+### 查核歷史主張（`check`）
+
+寫完一段研究史後、交給使用者前，把其中的歷史主張送給 `check`（每次 1–25 則），依的是這部已存修訂，不是今天的文獻：
+
+```python
+read_research_chronicle(request={"action":"check","chronicle_id":"remimazolam-9f2b1c4d","claims":[
+  {"kind":"precedes","pmid":"17585216","other":"22190555"},        # A 早於 B
+  {"kind":"builds_on","pmid":"22190555","other":"17585216"},       # A 引用（承襲）B
+  {"kind":"on_main_path","pmid":"30292760","path":"primary_studies"},
+  {"kind":"root","pmid":"..."},
+  {"kind":"published_by","pmid":"...","year":2019},
+  {"kind":"earliest_in_population","pmid":"..."}
+]})
+```
+
+- `supported`：紀錄支持。`contradicted`：紀錄顯示相反，必須改寫。`not_supported`：紀錄沒有顯示，但紀錄本身不完整（參考文獻只含解得到 PMID 者、根源只列前 N 名），要改成較弱的說法或另找原文。`unverifiable`：沒有紀錄或精度不足（同年、iCite 沒有資料、修訂沒有結構）。
+- as-of 修訂中標 `after_cut` 的主張用到截點之後的論文，不能寫進「當時」的敘述。
+- iCite 讀不到時，依紀錄判定的主張全部是 `unverifiable`，`limits` 會說明；這不是「主張錯了」。
+
+### 修訂之外得知的 integrity
+
+撤稿等 integrity 事實會記在租戶的事件紀錄裡：之後的 build 或 evidence ledger 的 `check` 看到撤稿，就會寫入。`load` 的摘要會加「Integrity learned outside this revision」，`output="structure"` 會加 `integrity_learned_elsewhere`，列出本修訂論文的這類事實，並標 `when`：`before` 表示系統早已知道、這部修訂沒有反映；`after` 是後見之明。修訂本身不改寫；回答時要說明這篇後來被撤稿，必要時重新 build。
+
 ### 時間：有效時間與交易時間
 
 - `as_of_year=T` 把母體與條目截在 T 年（含）以前，產生**另一部編年史**（獨立 ID），不能接在現行 chronicle 上，也不能用於 `pmids`。as-of 條目依 PubMed 相關度取回與挑選，不依 landmark 分數或後來的引用數。
@@ -139,6 +175,9 @@ read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-9f2
 # 知識流結構；或讀某日當時已記錄的版本
 read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-9f2b1c4d","output":"structure"})
 read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-9f2b1c4d","recorded_on":"2026-06-30","output":"structure"})
+
+# 查核歷史主張（判定與依據；見上方「查核歷史主張」）
+read_research_chronicle(request={"action":"check","chronicle_id":"remimazolam-9f2b1c4d","claims":[{"kind":"precedes","pmid":"17585216","other":"22190555"}]})
 
 # 版本比對：新增/更新/本次未觀察到的 entries、證據與分支變化
 read_research_chronicle(request={"action":"diff","chronicle_id":"remimazolam-9f2b1c4d","from_revision":1})
@@ -244,6 +283,9 @@ read_research_chronicle(request={"action":"narrate","chronicle_id":"...","mode":
 | 每次都重新 build 來看里程碑 | 用 `request={"action":"milestones","chronicle_id":"..."}` 讀已存的 |
 | 把主路徑說成「領域公認的正確路線」 | 主路徑是引用流量最大的路徑；說明它是書目結構，撤稿與次級文獻另行標出 |
 | 對現行 chronicle 加 `as_of_year` 續建 | as-of 是另一部編年史：用 `topic` 加 `as_of_year` 建立，再以 `compare` 並排 |
+| 把 MeSH 詞彙分支或 `spread` 分支當成研究線 | 研究線看 `branches.items`；詞彙分支先看 `lexical_alignment` |
+| 支線接點用最早年份判斷 | 用 `attachment`：成員最常引用的主路徑論文 |
+| 歷史主張沒查核就交給使用者 | 先送 `check`；`not_supported` 改弱說法，`contradicted` 必須改寫 |
 
 ---
 

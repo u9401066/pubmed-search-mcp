@@ -15,13 +15,16 @@ import logging
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
+from pubmed_search.application.event_log import EventLogError, integrity_observations, record_events, recorded_before
 from pubmed_search.domain.entities.chronicle import ChronicleInputScope, ChronicleSnapshot
+from pubmed_search.domain.value_objects.domain_events import chronicle_revision_recorded, integrity_observed
 from pubmed_search.shared.exceptions import PubMedSearchError
 
 from .analytics import analyze_milestones, compare_chronicles
 from .assembler import assemble_chronicle, canonical_topic_key, derive_chronicle_id
 from .audit import audit_chronicle
 from .citation_source import Population
+from .claims import verify_claims
 from .differ import diff_chronicles
 from .knowledge_flow import (
     DEFAULT_ROOT_LIMIT,
@@ -46,8 +49,11 @@ from .projectors import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from pubmed_search.application.event_log import EventLog
     from pubmed_search.domain.entities.timeline import ResearchTimeline
+    from pubmed_search.domain.value_objects.domain_events import DomainEvent
 
+    from .claims import HistoricalClaim
     from .knowledge_flow import CitationRecord, PublicationFlags
     from .store import ChronicleStore
 
@@ -166,6 +172,14 @@ class ChronicleCitationSource(Protocol):
         ...
 
 
+def _retracted_in_structure(snapshot: ChronicleSnapshot) -> list[dict[str, Any]]:
+    """Return the retracted papers a revision's knowledge-flow structure flags."""
+    structure = snapshot.metadata.get("knowledge_flow")
+    integrity = structure.get("integrity") if isinstance(structure, dict) else None
+    retracted = integrity.get("retracted") if isinstance(integrity, dict) else None
+    return [item for item in retracted or [] if isinstance(item, dict) and item.get("pmid")]
+
+
 class ChronicleService:
     """Build, persist, and read versioned research chronicles."""
 
@@ -174,6 +188,7 @@ class ChronicleService:
         evidence_provider: ChronicleEvidenceProvider,
         store: ChronicleStore,
         citation_source: ChronicleCitationSource | None = None,
+        events: EventLog | None = None,
     ) -> None:
         """Wire the service to its retrieval ports and revision store.
 
@@ -182,10 +197,14 @@ class ChronicleService:
             store: Persists and reads chronicle revisions.
             citation_source: Supplies the whole population and its citation
                 records. Without it, revisions carry no knowledge-flow structure.
+            events: Tenant event log. Builds record each revision and the
+                retractions they observe; reads report retractions other
+                contexts recorded that a revision does not reflect.
         """
         self._evidence = evidence_provider
         self._store = store
         self._citations = citation_source
+        self._events = events
 
     async def build(
         self,
@@ -373,6 +392,7 @@ class ChronicleService:
             min_year=min_year,
             max_year=max_year,
             as_of_year=as_of_year,
+            entry_pmids=[event.pmid for event in timeline.events if event.pmid and event.pmid.isdigit()],
         )
 
         def _assemble_revision(revision: int, previous: ChronicleSnapshot | None) -> ChronicleSnapshot:
@@ -442,7 +462,67 @@ class ChronicleService:
 
         # ChronicleStore uses an inter-process file lock and blocking filesystem
         # durability calls. Keep that work off the MCP server's async event loop.
-        return await asyncio.to_thread(self._store.append, resolved_id, _assemble_revision)
+        snapshot = await asyncio.to_thread(self._store.append, resolved_id, _assemble_revision)
+        await asyncio.to_thread(record_events, self._events, self._revision_events(snapshot))
+        return snapshot
+
+    @staticmethod
+    def _revision_events(snapshot: ChronicleSnapshot) -> list[DomainEvent]:
+        """Return the facts a persisted revision tells other contexts."""
+        events: list[DomainEvent] = [
+            chronicle_revision_recorded(
+                snapshot.chronicle_id,
+                snapshot.revision,
+                topic=snapshot.topic,
+                recorded_at=snapshot.updated_at,
+                as_of_year=snapshot.input_scope.filters.get("as_of_year"),
+            )
+        ]
+        for item in _retracted_in_structure(snapshot):
+            events.append(
+                integrity_observed(
+                    str(item.get("pmid")),
+                    "retracted",
+                    producer="chronicle",
+                    context={
+                        "chronicle_id": snapshot.chronicle_id,
+                        "revision": snapshot.revision,
+                        "on_main_path": bool(item.get("on_main_path") or item.get("on_primary_path")),
+                    },
+                )
+            )
+        return events
+
+    def integrity_learned_elsewhere(self, snapshot: ChronicleSnapshot) -> list[dict[str, Any]] | None:
+        """Return integrity facts about this revision's papers that the revision does not reflect.
+
+        Each fact is one the tenant's event log holds (from a later build, an
+        evidence-ledger check, ...) about a paper shown in the revision, other
+        than retractions the revision's own structure already flags. ``when``
+        says whether it was recorded before or after the revision: before
+        means the system knew and this revision missed it; after means it is
+        hindsight relative to the revision, which is never rewritten.
+        Returns ``None`` without an event log or when it cannot be read.
+        """
+        if self._events is None:
+            return None
+        pmids = {article.pmid for article in snapshot.evidence_articles if article.pmid}
+        structure = snapshot.metadata.get("knowledge_flow")
+        papers = structure.get("papers") if isinstance(structure, dict) else None
+        if isinstance(papers, dict):
+            pmids |= {str(pmid) for pmid in papers}
+        reflected = {str(item.get("pmid")) for item in _retracted_in_structure(snapshot)}
+        try:
+            observations = integrity_observations(self._events, pmids)
+        except EventLogError:
+            return None
+        learned: list[dict[str, Any]] = []
+        for observation in observations:
+            if observation["status"] == "retracted" and str(observation["pmid"]) in reflected:
+                continue
+            before = recorded_before(str(observation["recorded_at"]), snapshot.updated_at)
+            learned.append({**observation, "when": "unknown" if before is None else "before" if before else "after"})
+        return learned
 
     async def _knowledge_flow(
         self,
@@ -452,6 +532,7 @@ class ChronicleService:
         min_year: int | None,
         max_year: int | None,
         as_of_year: int | None,
+        entry_pmids: Sequence[str] = (),
     ) -> dict[str, Any] | None:
         """Compute the knowledge-flow structure of the revision's whole population.
 
@@ -506,7 +587,38 @@ class ChronicleService:
             root_details=root_details,
             cut_dropped=dropped,
             population_pmids=within,
+            entry_pmids=entry_pmids,
         )
+
+    async def check(self, snapshot: ChronicleSnapshot, claims: Sequence[HistoricalClaim]) -> dict[str, Any]:
+        """Check historical claims against *snapshot* and the papers' iCite records.
+
+        Structure claims (main path, roots, earliest) are judged against the
+        revision's stored structure; year and citation claims against iCite.
+        An iCite outage makes only the latter unverifiable.
+        """
+        pmids = list(dict.fromkeys(pmid for claim in claims for pmid in claim.pmids))
+        records: dict[str, CitationRecord] = {}
+        available = self._citations is not None
+        if self._citations is not None and pmids:
+            try:
+                records = await self._citations.citation_records(pmids)
+            except (PubMedSearchError, TimeoutError) as exc:
+                logger.warning("Chronicle claim check could not read iCite (%s)", type(exc).__name__)
+                available = False
+        report = verify_claims(
+            claims,
+            structure=snapshot.metadata.get("knowledge_flow"),
+            records=records,
+            records_available=available,
+        )
+        return {
+            "chronicle_id": snapshot.chronicle_id,
+            "revision": snapshot.revision,
+            "recorded_at": snapshot.updated_at,
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+            **report,
+        }
 
     def load(self, chronicle_id: str, revision: int | None = None) -> ChronicleSnapshot | None:
         """Load one chronicle revision, defaulting to the latest."""

@@ -39,7 +39,7 @@ evidence_ledger(request={"action":"record","ledger":"iqcode-dementia","agent":"s
 
 - Conflicts (agents disagree): `next_batch` with `"kind":"adjudicate"`, then `{"action":"adjudicate","resolutions":[{"conflict":"screen:<pmid>","resolution":"include"}]}`.
 - Several reports of one trial: `{"action":"link","study":"<primary pmid>","reports":["<pmid>", ...]}`.
-- `summary`: directions per claim, by study design, with quotes, conflicts and the search log.
+- `summary`: directions per claim, by study design, with quotes, conflicts and the search log. `integrity_events` lists retractions or expressions of concern about included reports that the tenant's event log holds (from a research chronicle build or an earlier `check`) but the ledger's stored records do not show; say so when you report those studies.
 - `check`: re-matches every quote against fresh PubMed records and reads retraction status fresh. Run it before delivering.
 - `close`: refused while records, findings or conflicts are open; `"force": true` with a `note` records the ledger as incomplete.
 

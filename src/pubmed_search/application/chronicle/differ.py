@@ -430,12 +430,47 @@ def _structure_section(before: ChronicleSnapshot, after: ChronicleSnapshot) -> d
             "left": [pmid for pmid in before_paths[name] if pmid not in after_set],
             "kept": len(before_set & after_set),
         }
+    before_branches, after_branches = _branch_sizes(before), _branch_sizes(after)
+    if before_branches is not None and after_branches is not None:
+        changes["branches"] = {
+            "appeared": [
+                {"id": branch, "papers": size}
+                for branch, size in after_branches.items()
+                if branch not in before_branches
+            ],
+            "dissolved": [
+                {"id": branch, "papers": size}
+                for branch, size in before_branches.items()
+                if branch not in after_branches
+            ],
+            "grew": [
+                {"id": branch, "from": before_branches[branch], "to": size}
+                for branch, size in after_branches.items()
+                if branch in before_branches and size > before_branches[branch]
+            ],
+            "note": (
+                "A branch is identified by its hub paper (the paper its members cite most). A line whose hub changed "
+                "appears once as dissolved and once as appeared."
+            ),
+        }
     changes["note"] = (
         "A main path is recomputed on each revision's whole population. Papers join or leave it when new papers "
         "or newly linked references shift the flow of citations, or when the scope changed; leaving the path "
         "does not mean a paper was refuted."
     )
     return {"structure": changes}
+
+
+def _branch_sizes(snapshot: ChronicleSnapshot) -> dict[str, int] | None:
+    """Return flow branch sizes by ID, or ``None`` for a revision without branches."""
+    structure = snapshot.metadata.get("knowledge_flow")
+    branches = structure.get("branches") if isinstance(structure, dict) else None
+    items = branches.get("items") if isinstance(branches, dict) else None
+    if not isinstance(items, list):
+        return None
+    return {
+        str(item["id"]): int(item.get("papers") or 0) for item in items if isinstance(item, dict) and item.get("id")
+    }
 
 
 __all__ = ["diff_chronicles"]

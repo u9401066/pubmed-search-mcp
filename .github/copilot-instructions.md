@@ -422,6 +422,8 @@ Check the earlier papers and the contemporary comparison or consensus sources be
 
 For what the whole topic population builds on, read `output="structure"`: citation main paths (all literature and primary studies), roots outside the query, and retracted papers on a path. A path is citation flow, not endorsement. `as_of_year` builds a separate historical reconstruction; `load` with `recorded_on` reads what was recorded at a past moment.
 
+The structure's `branches` are citation communities: name each line from its `hubs`, and use `attachment` (the main-path paper its members cite most) rather than the earliest year for where it builds on. Vocabulary branches marked `spread` in `lexical_alignment` are not research lines. Before presenting a history, check its claims with `read_research_chronicle(request={"action":"check","chronicle_id":chronicle_id,"claims":[...]})` and rewrite any claim that is not `supported`. `load` also lists integrity facts (such as a retraction an evidence-ledger `check` saw) learned outside the revision.
+
 ### Systematic Search
 **Trigger**: "comprehensive search", "systematic review", "find all papers"
 ```python
@@ -598,7 +600,7 @@ unified_search(query="<combined_boolean_query>")
 | Tool | Purpose |
 |------|---------|
 | `build_research_chronicle` | Build a persisted, versioned, evidence-backed Research Chronicle. |
-| `read_research_chronicle` | Read stored Research Chronicles: load, list, diff, narrate, analyze, compare. |
+| `read_research_chronicle` | Read stored Research Chronicles: load, list, diff, narrate, analyze, compare, check. |
 
 
 ### 圖片搜尋

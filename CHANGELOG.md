@@ -10,6 +10,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-08
+
+Research Chronicle finds a topic's research lines in its citation graph and
+checks the historical claims an agent writes about them. Chronicle and the
+evidence ledger now learn each other's integrity facts through a tenant event
+log, and an architecture test enforces the DDD layering that was until now only
+documented. Design: [internal event log (繁中)](docs/design/INTERNAL_EVENT_LOG.md),
+[Chronicle first principles §12 (繁中)](docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md).
+
+**Upgrade note:** the knowledge-flow structure schema is now
+`chronicle-knowledge-flow/v2`. Revisions recorded before 0.15.0 load without
+`branches`, and `diff` omits the branch comparison for them until the chronicle
+is rebuilt. Builds and ledger checks create `events.sqlite` in the tenant data
+directory; reading a tenant without it creates nothing. No MCP tool was added
+or removed (46).
+
+### Added
+
+- **Knowledge-flow branches** (`branches` in `output="structure"`): citation
+  communities found by deterministic Louvain modularity on the direct-citation
+  graph, split into connected components (Leiden's connectivity guarantee).
+  Each lists its size and years, `cohesion_lift` against a configuration-model
+  graph, two hub papers, the main-path paper its members cite most
+  (`attachment`) and its main-path papers. `main_path_thread` shows which lines
+  each main path runs through, and `entry_papers` where the chronicle's entries
+  sit. The server does not name lines; the agent names them from the hubs.
+  For remimazolam, 1,480 of 1,482 linked papers fall into nine lines.
+- **`lexical_alignment`**: each vocabulary (MeSH) branch of the chronicle is
+  marked `aligned` with one citation line or `spread` over several, so a
+  comparator grouping is not presented as a research line.
+- **`read_research_chronicle` `check`**: verifies 1–25 historical claims
+  (`precedes`, `builds_on`, `on_main_path`, `root`, `published_by`,
+  `earliest_in_population`) against a stored revision with iCite years and
+  reference lists and the revision's own structure. Verdicts are `supported`,
+  `contradicted`, `not_supported` (incomplete record) and `unverifiable`, each
+  with its evidence; claims about papers after an `as_of_year` cut are flagged
+  `after_cut`. An iCite outage yields `unverifiable`, never an error.
+- **Tenant event log** (`events.sqlite`): append-only, one sequence per tenant,
+  idempotent facts, pull-only reads and safe appends from several processes.
+  Chronicle builds record their revision and the retracted papers they observe;
+  evidence-ledger `check` records retractions, partial retractions and
+  expressions of concern. Logging never fails the producing operation.
+- **Integrity learned elsewhere**: `load` (summary and structure) lists
+  integrity facts about the revision's papers that the revision does not show,
+  marked `before` or `after` the revision; the ledger `summary` adds
+  `integrity_events` for included reports.
+- `diff` reports citation branches that appeared, dissolved or grew.
+- **Architecture fitness test**: an AST scan fails when `domain`,
+  `application`, `infrastructure` or `shared` import an outer layer, or when the
+  chronicle and evidence-ledger contexts import each other. Two type-only
+  exceptions are listed and the list can only shrink.
+
+### Documentation
+
+- Internal event log design (繁中): why a durable log rather than a message
+  broker or an in-process bus, its contract, producers and consumers, the
+  fitness test and what is deferred (MCP notifications, a scheduled rebuild
+  consumer, a transactional outbox).
+- Chronicle first principles §12 (繁中) records the branch and check design and
+  the live remimazolam result; the spec, tool guides, user guide, architecture,
+  chronicle and ledger skills, Copilot and Cline rules and server instructions
+  describe branches, `check` and learned integrity.
+
 ## [0.14.0] - 2026-12-04
 
 Research Chronicle now reads a topic's whole literature, not just the ranked
@@ -3553,7 +3616,8 @@ get_citation_metrics(pmids="last", min_rcr=1.5, min_percentile=75)
 - [PyPI Package](https://pypi.org/project/pubmed-search-mcp/)
 - [Smithery](https://smithery.ai/server/pubmed-search-mcp)
 
-[Unreleased]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.11.0...v0.12.0

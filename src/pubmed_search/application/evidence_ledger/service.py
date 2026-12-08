@@ -41,14 +41,18 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Protocol
 
+from pubmed_search.application.event_log import EventLogError, integrity_observations, record_events
 from pubmed_search.application.evidence_check import EvidenceCheckService, EvidenceItem
 from pubmed_search.domain.services.publication_integrity import assess_integrity
 from pubmed_search.domain.services.quote_grounding import quote_in_source
 from pubmed_search.domain.services.study_design import classify_study_design
+from pubmed_search.domain.value_objects.domain_events import NOTABLE_INTEGRITY, integrity_observed
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from contextlib import AbstractContextManager
+
+    from pubmed_search.application.event_log import EventLog
 
 DECISIONS = ("include", "exclude")
 DIRECTIONS = ("supports", "refutes", "no_difference", "mixed", "not_addressed")
@@ -364,11 +368,13 @@ class EvidenceLedgerService:
         *,
         clock: Callable[[], float] = time.time,
         pipeline_pmids: Callable[[str], list[str]] | None = None,
+        events: EventLog | None = None,
     ) -> None:
         self._store = store
         self._records = records
         self._clock = clock
         self._pipeline_pmids = pipeline_pmids
+        self._events = events
 
     # -- helpers ---------------------------------------------------------------
 
@@ -1053,6 +1059,7 @@ class EvidenceLedgerService:
             if (state.record_by_pmid[study]["metadata"] or {}).get("integrity")
             in {"retracted", "partially_retracted", "expression_of_concern"}
         ]
+        integrity_events = await asyncio.to_thread(self._integrity_events, state)
         return {
             "ledger": ledger_id,
             "question": state.ledger["question"],
@@ -1060,10 +1067,33 @@ class EvidenceLedgerService:
             "progress": state.progress(),
             "claims": claims,
             "integrity_flags": flagged,
+            **({"integrity_events": integrity_events} if integrity_events is not None else {}),
             "searches": [self._search_row(row) for row in state.searches],
             "agents": dict(Counter(row["agent"] for row in [*state.dispositions, *state.findings])),
             "scope": "Directions are the agents' judgments; quotes marked verified were matched verbatim against PubMed titles and abstracts.",
         }
+
+    def _integrity_events(self, state: LedgerState) -> list[dict[str, Any]] | None:
+        """Return event-log integrity facts about included reports that the stored records do not show.
+
+        Facts come from any context: a chronicle build, another ledger's or
+        this ledger's ``check``. ``None`` when there is no event log or it
+        cannot be read.
+        """
+        if self._events is None:
+            return None
+        reports = {pmid: study for study in state.included_studies for pmid in state.reports_of(study)}
+        try:
+            observations = integrity_observations(self._events, reports)
+        except EventLogError:
+            return None
+        return [
+            {**observation, "study": reports[str(observation["pmid"])]}
+            for observation in observations
+            if str(observation["pmid"]) in reports
+            and (state.record_by_pmid[str(observation["pmid"])]["metadata"] or {}).get("integrity")
+            != observation["status"]
+        ]
 
     async def check(self, ledger_id: str) -> dict[str, Any]:
         ledger_id = ledger_id_of(ledger_id)
@@ -1110,6 +1140,15 @@ class EvidenceLedgerService:
             if status in {"retracted", "partially_retracted", "expression_of_concern"}:
                 flags[pmid] = {"pmid": pmid, "status": status}
         blockers = state.blockers()
+        await asyncio.to_thread(
+            record_events,
+            self._events,
+            [
+                integrity_observed(pmid, flag["status"], producer="evidence_ledger", context={"ledger": ledger_id})
+                for pmid, flag in sorted(flags.items())
+                if flag.get("status") in NOTABLE_INTEGRITY
+            ],
+        )
         return {
             "ledger": ledger_id,
             "passed": not (problems or flags or unknown or any(blockers.values())),

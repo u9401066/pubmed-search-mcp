@@ -497,7 +497,8 @@ the decision to defer a spatial index are in
 | `translation` | Yearly mean position in iCite's triangle of biomedicine |
 | `integrity` | `checked` and, per retracted paper, path membership, direct citers, `flow_share` and the main path after it |
 | `time_model` | `valid_time`, `source_assertion_time`, `stance`; the projection adds `transaction_time` |
-| `papers` | Compact records of every paper the structure names; the projection adds `entry_id` |
+| `branches` | Citation communities with their evidence (0.15.0, below) |
+| `papers` | Compact records of every paper the structure names, with their `branch`; the projection adds `entry_id` |
 
 The structure is deterministic: the same records give byte-identical JSON
 whatever their order. A provider failure stores `status="unavailable"` and
@@ -529,3 +530,69 @@ row, notices and papers outside the valid-time cut are never roots.
 - **Comparisons.** `diff` adds `structure` (papers that joined or left each main
   path). `compare` adds `main_paths` when at least two chronicles have an `ok`
   structure, with the papers shared by every path.
+
+## Branches, claim checks and integrity learned elsewhere
+
+Implemented in 0.15.0; the structure schema is `chronicle-knowledge-flow/v2`.
+The reasoning and the live remimazolam result are in
+[Chronicle first principles §12 (繁中)](RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md);
+the event log is in [internal event log (繁中)](INTERNAL_EVENT_LOG.md).
+
+### Branches
+
+- Louvain modularity (resolution 1.0) on the undirected direct-citation graph,
+  ties broken by (year, PMID); every community is split into its connected
+  components. Communities with fewer than `max(5, ceil(0.01 × linked papers))`
+  papers are counted under `other`; at most 12 branches are listed.
+- Each item: `id` (`flow-<hub PMID>`), `papers`, `years`, `median_year`,
+  `cohesion_lift` (internal citations over the configuration-model
+  expectation), `primary_share`, `recent_papers`, two `hubs` with the members
+  citing them, `attachment` (the main-path paper outside the branch most
+  members cite, with `citing_members` and `share`, or `null`), and
+  `main_path_papers` counted per path.
+- The section adds `main_path_thread` (runs of branch IDs along each main path),
+  `entry_papers` (`by_branch` and `outside_reported_branches`), `method`,
+  `resolution`, `min_papers`, `linked_papers`, `assigned_papers` and a `naming`
+  note. The server never names a branch.
+- The projection adds `lexical_alignment`: each lexical (MeSH) branch is
+  `aligned` when at least 60% of its entry papers placed in a flow branch lie in
+  one of them, else
+  `spread`; fewer than four linked papers give `too_few_linked_papers`.
+- Branches are contemporaneous: an `as_of_year` structure recomputes them on the
+  cut graph. `diff` reports branches that `appeared`, `dissolved` or `grew`.
+
+### Claim checks
+
+`read_research_chronicle(request={"action":"check","chronicle_id":...,"claims":[...]})`
+checks 1–25 claims against one stored revision (`revision` optional). Claim
+models are a strict union discriminated by `kind`:
+
+| `kind` | Fields | Settled by |
+| --- | --- | --- |
+| `precedes` | `pmid` (earlier), `other` (later) | iCite publication years; same year is `unverifiable` |
+| `builds_on` | `pmid` (citing), `other` (cited) | The citing paper's iCite reference list |
+| `on_main_path` | `pmid`, `path` (`all_literature` or `primary_studies`) | The revision's stored main path |
+| `root` | `pmid` | The revision's stored roots |
+| `published_by` | `pmid`, `year` | iCite publication year |
+| `earliest_in_population` | `pmid` | The first year of the revision's population |
+
+Verdicts are `supported`, `contradicted`, `not_supported` (the record is
+incomplete, such as reference lists or top-N roots) and `unverifiable`. Each
+result carries its evidence and source. For an `as_of_year` revision, results
+naming a paper published after the cut carry `after_cut`. If iCite cannot be
+read, record-based claims are `unverifiable` and `limits` says why; the check
+never fails on a provider outage. The output is JSON with `chronicle_id`,
+`revision`, `recorded_at`, `checked_at`, `claims`, `counts`, `cut_year` and
+`limits`.
+
+### Integrity learned elsewhere
+
+Builds record `chronicle.revision_recorded` and an `record.integrity_observed`
+fact for every retracted paper in the structure in the tenant event log
+(`events.sqlite`); evidence-ledger `check` records the retractions, partial
+retractions and expressions of concern it sees. `load` (summary and structure)
+lists facts about the revision's entries and structure papers that the revision
+does not show, under `integrity_learned_elsewhere`, each with `when`:
+`before` (recorded before the revision; the revision missed it), `after`
+(hindsight) or `unknown`. A revision is never rewritten. Without a readable log
+the key is absent rather than empty.

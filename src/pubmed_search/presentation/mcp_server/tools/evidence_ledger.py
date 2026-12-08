@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pubmed_search.application.evidence_ledger import EvidenceLedgerError, EvidenceLedgerService
 from pubmed_search.application.evidence_ledger.purposes import run_purpose
+from pubmed_search.infrastructure.event_log import SQLiteEventLog
 from pubmed_search.infrastructure.evidence_ledger import SQLiteEvidenceLedgerStore
 from pubmed_search.presentation.mcp_server.tenancy import durable_storage_denied
 from pubmed_search.shared.settings import load_settings
@@ -312,9 +313,11 @@ def register_evidence_ledger_tools(
            quote_field "full_text" (kept as unverified).
         4. Disagreements become conflicts: next_batch kind "adjudicate" and
            adjudicate. link joins several reports of one study.
-        5. summary (directions by claim and design), check (re-verifies every
-           quote and reads retraction status fresh), close (refused while
-           records, findings or conflicts are open, unless force with a note).
+        5. summary (directions by claim and design; integrity_events lists
+           retractions other tools, such as a Research Chronicle build,
+           recorded for included reports), check (re-verifies every quote and
+           reads retraction status fresh), close (refused while records,
+           findings or conflicts are open, unless force with a note).
         """
         denied = durable_storage_denied("evidence_ledger", output_format="json")
         if denied:
@@ -326,7 +329,10 @@ def register_evidence_ledger_tools(
                 "Evidence ledger storage is unavailable", tool_name="evidence_ledger", output_format="json"
             )
         service = EvidenceLedgerService(
-            SQLiteEvidenceLedgerStore(root), searcher, pipeline_pmids=_pipeline_pmids(pipeline_runtime)
+            SQLiteEvidenceLedgerStore(root),
+            searcher,
+            pipeline_pmids=_pipeline_pmids(pipeline_runtime),
+            events=SQLiteEventLog(root),
         )
         try:
             return await _execute(service, searcher, request, load_settings().response_budget_chars or None)

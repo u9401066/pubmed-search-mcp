@@ -19,6 +19,7 @@ from pubmed_search.domain.value_objects.article_identifiers import (
 )
 
 from .divergence import project_divergence_review
+from .flow_branches import align_lexical_branches
 from .mermaid import MermaidRenderResult, render_chronicle_mermaid_projection
 from .ordering import chronology_key
 
@@ -670,6 +671,31 @@ def project_structure(snapshot: ChronicleSnapshot) -> dict[str, Any]:
             }
             for name in ("all_literature", "primary_studies")
             if isinstance(path := paths.get(name), list)
+        }
+    branches = structure.get("branches")
+    entry_papers = branches.get("entry_papers") if isinstance(branches, dict) else None
+    by_branch = entry_papers.get("by_branch") if isinstance(entry_papers, dict) else None
+    if isinstance(branches, dict) and isinstance(by_branch, dict):
+        entries_by_id = {entry.entry_id: entry for entry in snapshot.entries}
+        lexical = [
+            (
+                branch.branch_id,
+                branch.name,
+                [
+                    article.pmid
+                    for entry_id in branch.entry_ids
+                    if (member := entries_by_id.get(entry_id)) is not None
+                    for article in member.evidence.all_articles
+                    if article.pmid
+                ],
+            )
+            for branch in snapshot.branches
+        ]
+        structure["branches"] = {
+            **branches,
+            "lexical_alignment": align_lexical_branches(
+                lexical, {str(key): [str(pmid) for pmid in value] for key, value in by_branch.items()}
+            ),
         }
     return {**header, **structure}
 

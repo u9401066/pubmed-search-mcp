@@ -5,7 +5,7 @@ Two thin wrappers over :class:`ChronicleService`:
 - ``build_research_chronicle`` creates a new, persisted, evidence-backed
   revision from a topic or an explicit PMID list.
 - ``read_research_chronicle`` is the read facade: load, list, diff, narrate,
-  milestones, and compare.
+  milestones, compare, and check (historical claims).
 
 The chronicle's primary axis is chronological; branches are a secondary
 organizing dimension. Both are projections of the same stored snapshot, with shared
@@ -41,9 +41,11 @@ from pubmed_search.application.chronicle import (
     narrate_chronicle,
     observed_max_citations,
 )
+from pubmed_search.application.chronicle.claims import MAX_CLAIMS, HistoricalClaim
 from pubmed_search.application.chronicle.service import ChronicleNoEvidenceError
 from pubmed_search.application.timeline import LandmarkScorer, MilestoneDetector, TimelineBuilder
 from pubmed_search.application.timeline.timeline_builder import TimelineRetrievalError
+from pubmed_search.infrastructure.event_log import SQLiteEventLog
 from pubmed_search.presentation.mcp_server.tenancy import durable_storage_denied
 from pubmed_search.shared.exceptions import APIError, DataError
 from pubmed_search.shared.markdown import escape_markdown_code, escape_markdown_text
@@ -78,7 +80,7 @@ BUILD_OUTPUTS = (
 )
 
 #: Read actions accepted by ``read_research_chronicle``.
-READ_ACTIONS = ("load", "list", "diff", "narrate", "milestones", "compare")
+READ_ACTIONS = ("load", "list", "diff", "narrate", "milestones", "compare", "check")
 
 ChronicleOutput = Literal[
     "summary",
@@ -113,6 +115,7 @@ ChronicleIdText = Annotated[
     str,
     Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"),
 ]
+ClaimPMID = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,19}$", description="PubMed ID (digits)")]
 
 
 class _StrictChronicleReadRequest(BaseModel):
@@ -180,15 +183,89 @@ class ChronicleCompareRequest(_StrictChronicleReadRequest):
     selection: ChronicleCompareSelection
 
 
+class PrecedesClaim(_StrictChronicleReadRequest):
+    """`earlier` was published before `later` (iCite publication years)."""
+
+    kind: Literal["precedes"]
+    earlier: ClaimPMID
+    later: ClaimPMID
+
+
+class BuildsOnClaim(_StrictChronicleReadRequest):
+    """`pmid` cites `on` directly (iCite reference list, fixed at publication)."""
+
+    kind: Literal["builds_on"]
+    pmid: ClaimPMID
+    on: ClaimPMID
+
+
+class OnMainPathClaim(_StrictChronicleReadRequest):
+    """`pmid` lies on this revision's main path."""
+
+    kind: Literal["on_main_path"]
+    pmid: ClaimPMID
+    path: Literal["all_literature", "primary_studies"] = "all_literature"
+
+
+class RootClaim(_StrictChronicleReadRequest):
+    """`pmid` is one of this revision's roots: a reference outside the query that the topic builds on."""
+
+    kind: Literal["root"]
+    pmid: ClaimPMID
+
+
+class PublishedByClaim(_StrictChronicleReadRequest):
+    """`pmid` was published by the end of `year`."""
+
+    kind: Literal["published_by"]
+    pmid: ClaimPMID
+    year: PublicationYear
+
+
+class EarliestClaim(_StrictChronicleReadRequest):
+    """`pmid` is from the first publication year of this revision's population."""
+
+    kind: Literal["earliest_in_population"]
+    pmid: ClaimPMID
+
+
+HistoricalClaimInput = Annotated[
+    PrecedesClaim | BuildsOnClaim | OnMainPathClaim | RootClaim | PublishedByClaim | EarliestClaim,
+    Field(discriminator="kind"),
+]
+
+
+class ChronicleCheckRequest(_StrictChronicleReadRequest):
+    action: Literal["check"]
+    chronicle_id: ChronicleIdText
+    revision: PositiveRevision | None = None
+    claims: Annotated[list[HistoricalClaimInput], Field(min_length=1, max_length=MAX_CLAIMS)]
+
+
 ChronicleReadRequest = Annotated[
     ChronicleLoadRequest
     | ChronicleListRequest
     | ChronicleDiffRequest
     | ChronicleNarrateRequest
     | ChronicleMilestonesRequest
-    | ChronicleCompareRequest,
+    | ChronicleCompareRequest
+    | ChronicleCheckRequest,
     Field(discriminator="action"),
 ]
+
+
+def _historical_claim(claim: HistoricalClaimInput) -> HistoricalClaim:
+    """Translate one validated claim into the application's claim value."""
+    if isinstance(claim, PrecedesClaim):
+        return HistoricalClaim(kind="precedes", pmid=claim.earlier, other=claim.later)
+    if isinstance(claim, BuildsOnClaim):
+        return HistoricalClaim(kind="builds_on", pmid=claim.pmid, other=claim.on)
+    if isinstance(claim, OnMainPathClaim):
+        return HistoricalClaim(kind="on_main_path", pmid=claim.pmid, path=claim.path)
+    if isinstance(claim, PublishedByClaim):
+        return HistoricalClaim(kind="published_by", pmid=claim.pmid, year=claim.year)
+    return HistoricalClaim(kind=claim.kind, pmid=claim.pmid)
+
 
 #: How many spine entries the default summary shows.
 _SPINE_LIMIT = 12
@@ -207,15 +284,40 @@ _MAX_PUBLICATION_YEAR = datetime.now(timezone.utc).year + 1
 _SAFE_CHRONICLE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 
-def _chronicle_store() -> ChronicleStore:
-    """Return the chronicle revision store for the tenant of the current request.
+def _tenant_root() -> str:
+    """Return the storage root of the current request's tenant.
 
     Callers that cannot own durable storage are turned away by
     ``durable_storage_denied`` before reaching here, so the root is never None.
     """
     manager = get_session_manager()
-    root = getattr(manager, "data_dir", None) or DEFAULT_DATA_DIR
-    return ChronicleStore(f"{root}/chronicles")
+    return str(getattr(manager, "data_dir", None) or DEFAULT_DATA_DIR)
+
+
+def _chronicle_store() -> ChronicleStore:
+    """Return the chronicle revision store for the tenant of the current request."""
+    return ChronicleStore(f"{_tenant_root()}/chronicles")
+
+
+def _integrity_lines(learned: list[dict[str, Any]] | None) -> list[str]:
+    """Render integrity facts a revision does not reflect as a Markdown section."""
+    if not learned:
+        return []
+    lines = ["", "## Integrity learned outside this revision", ""]
+    for item in learned[:20]:
+        when = {"after": "after this revision", "before": "before this revision, which missed it"}.get(
+            str(item.get("when")), "at an unknown time"
+        )
+        lines.append(
+            f"- PMID {escape_markdown_text(str(item.get('pmid')))}: {escape_markdown_text(str(item.get('status')))}, "
+            f"recorded {escape_markdown_text(str(item.get('recorded_at'))[:10])} by "
+            f"{escape_markdown_text(str(item.get('producer')))} ({when})"
+        )
+    if len(learned) > 20:
+        lines.append(f"- … {len(learned) - 20} more")
+    lines.append("")
+    lines.append("The stored revision is not rewritten; rebuild the chronicle to recompute it with these facts.")
+    return lines
 
 
 def _resolve_pmids(pmids: PMIDBatchInput | None) -> list[str]:
@@ -246,7 +348,11 @@ def _read_response_format(request: ChronicleReadRequest) -> str:
     """Keep errors machine-readable for read actions whose success is JSON."""
     if isinstance(
         request,
-        ChronicleListRequest | ChronicleDiffRequest | ChronicleMilestonesRequest | ChronicleCompareRequest,
+        ChronicleListRequest
+        | ChronicleDiffRequest
+        | ChronicleMilestonesRequest
+        | ChronicleCompareRequest
+        | ChronicleCheckRequest,
     ):
         return "json"
     if isinstance(request, ChronicleLoadRequest) and request.output in _STRUCTURED_OUTPUTS:
@@ -461,10 +567,14 @@ def _knowledge_flow_line(snapshot: ChronicleSnapshot) -> str | None:
     population = structure.get("population") or {}
     paths = structure.get("main_path") or {}
     roots = structure.get("roots") or []
+    raw_branches = structure.get("branches")
+    lines = (raw_branches.get("items") if isinstance(raw_branches, dict) else None) or []
+    branch_note = f"; {len(lines)} citation branches" if lines else ""
     return (
         f"Knowledge flow{cut_note}: {population.get('papers', 0)} papers in the population; main path "
         f"{len(paths.get('all_literature') or [])} papers ({len(paths.get('primary_studies') or [])} on the "
-        f'primary-study path); {len(roots)} roots outside the query. Read it with output="structure"'
+        f"primary-study path); {len(roots)} roots outside the query{branch_note}. "
+        'Read it with output="structure"'
     )
 
 
@@ -676,8 +786,8 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
     citation_source = SearcherCitationSource.from_searcher(searcher)
 
     def service() -> ChronicleService:
-        # Resolved per call: the store is tenant-scoped, so it cannot be captured.
-        return ChronicleService(builder, _chronicle_store(), citation_source)
+        # Resolved per call: the store and the event log are tenant-scoped, so they cannot be captured.
+        return ChronicleService(builder, _chronicle_store(), citation_source, SQLiteEventLog(_tenant_root()))
 
     @mcp.tool()
     async def build_research_chronicle(
@@ -960,7 +1070,7 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
         ctx: Context | None = None,
     ) -> str:
         """
-        Read stored Research Chronicles: load, list, diff, narrate, analyze, compare.
+        Read stored Research Chronicles: load, list, diff, narrate, analyze, compare, check.
 
         This is the read facade over chronicles created by
         `build_research_chronicle`. Chronicles persist across sessions, so you
@@ -985,6 +1095,14 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
         - "compare": compare 2-5 chronicles side by side, including the evidence
           articles they share and, when they have structures, their main paths
           (compare a live chronicle with its as_of_year cut by Chronicle ID)
+        - "check": verify up to 25 historical claims you plan to write, each
+          with a verdict (supported, contradicted, not_supported,
+          unverifiable) and its evidence. Kinds: precedes (earlier, later),
+          builds_on (pmid cites on directly), on_main_path (pmid, path),
+          root (pmid), published_by (pmid, year), earliest_in_population
+          (pmid). Structure claims use the revision's stored structure; year
+          and citation claims use iCite. In an as_of_year chronicle, papers
+          published after the cut are flagged as hindsight.
 
         The required ``request`` discriminator makes invalid field combinations
         unrepresentable. ``compare`` takes one typed ``selection`` containing
@@ -1001,6 +1119,7 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
             read_research_chronicle(request={"action":"narrate","chronicle_id":"remimazolam-9f2b1c4d","mode":"full"})
             read_research_chronicle(request={"action":"milestones","chronicle_id":"remimazolam-9f2b1c4d"})
             read_research_chronicle(request={"action":"compare","selection":{"kind":"topics","values":["remimazolam","propofol"]}})
+            read_research_chronicle(request={"action":"check","chronicle_id":"remimazolam-9f2b1c4d","claims":[{"kind":"builds_on","pmid":"30292760","on":"26363333"},{"kind":"on_main_path","pmid":"17585216"}]})
         """
         response_format = _read_response_format(request)
 
@@ -1117,11 +1236,24 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                 f"Loaded chronicle {chronicle_id} revision {snapshot.revision}",
                 logger_name=__name__,
             )
+            if isinstance(request, ChronicleCheckRequest):
+                report = await chronicle_service.check(snapshot, [_historical_claim(claim) for claim in request.claims])
+                return json.dumps(report, indent=2, ensure_ascii=False)
             if isinstance(request, ChronicleNarrateRequest):
                 return chronicle_service.narrate(snapshot, mode=request.mode)
             if isinstance(request, ChronicleMilestonesRequest):
                 return _render_output(snapshot, "milestones")
-            return _markdown_response_body(_render_output(snapshot, request.output), output=request.output)
+            body = _render_output(snapshot, request.output)
+            if request.output in {"summary", "structure"}:
+                learned = await asyncio.to_thread(chronicle_service.integrity_learned_elsewhere, snapshot)
+                if learned and request.output == "summary":
+                    body = "\n".join([body.rstrip("\n"), *_integrity_lines(learned)]) + "\n"
+                elif learned is not None and request.output == "structure":
+                    payload = json.loads(body)
+                    if isinstance(payload, dict):
+                        payload["integrity_learned_elsewhere"] = learned
+                        body = json.dumps(payload, indent=2, ensure_ascii=False)
+            return _markdown_response_body(body, output=request.output)
 
         except ValueError as exc:
             logger.warning("Chronicle read request failed (%s)", type(exc).__name__)

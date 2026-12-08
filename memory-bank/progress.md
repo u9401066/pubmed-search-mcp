@@ -1,4 +1,15 @@
-# Progress (Updated: 2026-12-04)
+# Progress (Updated: 2026-12-08)
+
+## 2026-12-08 — v0.15.0 Chronicle branches, claim checks and tenant event log
+
+- Done: knowledge-flow branches (Louvain + connected components, lift, hubs,
+  attachment, main-path thread, entry papers) and lexical alignment; branch diff.
+- Done: `read_research_chronicle` `check` for six historical claim kinds.
+- Done: tenant event log with chronicle and ledger producers/consumers;
+  architecture fitness test for DDD layers and context boundaries.
+- Done: internal event log design (繁中), first principles §12, spec, guides,
+  skills, rules, plugin and version 0.15.0.
+- Next: phase C debate edges, R3 tasks, scheduled rebuild consumer.
 
 ## 2026-12-04 — v0.14.0 Chronicle knowledge flow and bitemporal time
 
