@@ -1,5 +1,32 @@
 # Active Context
 
+## Release record — v0.15.0 Chronicle branches, claim checks, event log (2026-12-08)
+
+`application/chronicle/flow_branches.py`: deterministic Louvain (resolution 1.0,
+ties by (year, PMID)) on the undirected direct-citation graph, communities split
+into connected components; `min_papers = max(5, ceil(1% linked))`, ≤12 items,
+id `flow-<hub pmid>`, `cohesion_lift` vs configuration model, 2 hubs,
+`attachment` (main-path paper members cite most), `main_path_thread`,
+`entry_papers`; server never names lines. Structure schema
+`chronicle-knowledge-flow/v2`; projector adds `lexical_alignment`
+(aligned ≥0.6 / spread / too_few_linked_papers); `diff.structure.branches`.
+`claims.py` + `read_research_chronicle` `check` (≤25 claims; precedes,
+builds_on, on_main_path, root, published_by, earliest_in_population; verdicts
+supported/contradicted/not_supported/unverifiable; `after_cut`). Tenant event
+log: domain `domain_events.py`, port `application/event_log.py`, adapter
+`infrastructure/event_log.py` (`events.sqlite`, WAL, BEGIN IMMEDIATE,
+dedupe_key, json_each read). Producers: chronicle build (revision + structure
+retractions), ledger `check` (notable integrity). Consumers: chronicle `load`
+`integrity_learned_elsewhere` (when before/after), ledger `summary`
+`integrity_events`. `tests/test_architecture_layers.py` enforces layers and the
+chronicle↔ledger boundary; 2 type-only ALLOWED exceptions (LiteratureSearcher
+in timeline_builder and reference_verification). Live remimazolam: 1,572
+papers, 9 branches, 1,480/1,482 assigned, dev line flow-22190555 holds the
+first 7 main-path papers. Design: `docs/design/INTERNAL_EVENT_LOG.md`, first
+principles §12. Next: phase C, namer/adjudicator roles and R3, scheduled
+rebuild consumer, ports for the 2 exceptions. Release status: v0.13.0–v0.15.0
+not tagged; PyPI has 0.12.0.
+
 ## Release record — v0.14.0 Chronicle knowledge flow and time (2026-12-04)
 
 Chronicle builds compute `metadata.knowledge_flow` on the topic's whole PubMed

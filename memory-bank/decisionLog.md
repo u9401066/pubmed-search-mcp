@@ -1,5 +1,23 @@
 # Decision Log
 
+## [2026-12-08] v0.15.0 event log, branches and claim checks
+
+- Cross-context facts go through a durable, append-only tenant event log
+  (`events.sqlite`), not an in-process bus or an external message broker: the
+  server is several short-lived processes sharing a tenant dir with no daemon,
+  consumers are rarely running when a fact is observed, and today's facts are
+  re-observable, so pull-based reads, first-observation dedupe and a
+  write-after-commit (no outbox) are enough. Logging never fails a producer.
+- Revisions are never rewritten; facts learned later are shown beside them with
+  `when` before/after the revision's transaction time.
+- Branches come from citation communities (deterministic Louvain, connected
+  components as Leiden's guarantee); the server lists hubs and the agent names
+  lines. MeSH branches are aligned against them instead of defining them.
+- `check` judges claims against the stored revision; incomplete records give
+  `not_supported`, never `contradicted`; providers failing give `unverifiable`.
+- DDD layering is enforced by an AST fitness test with a shrink-only exception
+  list, instead of documentation alone.
+
 ## [2026-11-25] v0.11.0 systematic-review and evidence-quality decisions
 
 - Deep strategy broadening stays a feature but is precision-first: exact tier gets
