@@ -598,7 +598,7 @@ unified_search(query="<combined_boolean_query>")
 | Tool | Purpose |
 |------|---------|
 | `build_research_chronicle` | Build a persisted, versioned, evidence-backed Research Chronicle. |
-| `read_research_chronicle` | Read stored Research Chronicles: load, list, diff, narrate, analyze, compare. |
+| `read_research_chronicle` | Read stored Research Chronicles: load, list, diff, narrate, analyze, compare, check. |
 
 
 ### 圖片搜尋

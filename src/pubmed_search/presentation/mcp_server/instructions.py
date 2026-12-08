@@ -472,7 +472,7 @@ search_clinvar("BRCA1", limit=10)
 
 ### 研究編年史
 - build_research_chronicle: Build a persisted, versioned, evidence-backed Research Chronicle.
-- read_research_chronicle: Read stored Research Chronicles: load, list, diff, narrate, analyze, compare.
+- read_research_chronicle: Read stored Research Chronicles: load, list, diff, narrate, analyze, compare, check.
 
 ### 圖片搜尋
 - search_biomedical_images: Search biomedical images from NLM Open-i.

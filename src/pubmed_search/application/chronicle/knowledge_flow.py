@@ -17,7 +17,9 @@ They turn a topic's whole population into:
   (nearest neighbour in a reference-set space);
 - the translational trajectory in iCite's triangle of biomedicine;
 - retracted papers, whether a main path runs through them, and the share of
-  all citation paths that pass through them.
+  all citation paths that pass through them;
+- branches: citation communities, each with its cohesion, hub papers and the
+  main-path paper it attaches to (:mod:`.flow_branches`).
 
 Time model. A citation's valid time is the citing paper's publication date and
 never changes afterwards, so the graph restricted to papers published by a
@@ -45,6 +47,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
+from .flow_branches import describe_branches
 from .ordering import definitely_precedes
 
 if TYPE_CHECKING:
@@ -52,7 +55,7 @@ if TYPE_CHECKING:
     from collections.abc import Set as AbstractSet
 
 #: Serialization contract for the stored structure.
-KNOWLEDGE_FLOW_SCHEMA = "chronicle-knowledge-flow/v1"
+KNOWLEDGE_FLOW_SCHEMA = "chronicle-knowledge-flow/v2"
 
 #: Default number of highest-SPC edges seeding key-route paths.
 DEFAULT_KEY_ROUTES = 10
@@ -577,6 +580,7 @@ def _paper_summary(
     graph: CitationGraph,
     primary: bool,
     retracted: frozenset[str],
+    branch: str | None = None,
 ) -> dict[str, Any]:
     """Return the compact description of one paper used in the structure."""
     summary: dict[str, Any] = {
@@ -585,6 +589,8 @@ def _paper_summary(
         "primary": primary,
         "cited_in_population": len(graph.successors.get(record.pmid, ())),
     }
+    if branch is not None:
+        summary["branch"] = branch
     if record.pmid in retracted:
         summary["retracted"] = True
     return summary
@@ -619,6 +625,7 @@ def build_knowledge_flow_structure(
     root_details: Mapping[str, CitationRecord] | None = None,
     cut_dropped: Mapping[str, int] | None = None,
     population_pmids: Collection[str] | None = None,
+    entry_pmids: Collection[str] | None = None,
     key_routes: int = DEFAULT_KEY_ROUTES,
     root_limit: int = DEFAULT_ROOT_LIMIT,
 ) -> dict[str, Any]:
@@ -635,6 +642,8 @@ def build_knowledge_flow_structure(
         cut_dropped: What :func:`cut_population` dropped (``undated``, ``later``).
         population_pmids: Every PMID the population query returned, before the
             cut and including papers iCite lacks. Roots must lie outside it.
+        entry_pmids: PMIDs shown as chronicle entries; the branch section
+            lists which branch each of them belongs to.
         key_routes: Number of highest-SPC edges seeding key-route paths.
         root_limit: Number of root candidates to report.
 
@@ -699,6 +708,16 @@ def build_knowledge_flow_structure(
         front["attachments"] = front["attachments"][:_FRONT_ANCHORS_SHOWN]
         front["other_anchors"] = {"anchors": len(hidden), "papers": sum(int(item["papers"]) for item in hidden)}
 
+    branches, branch_of = describe_branches(
+        graph,
+        year_of=lambda pmid: records[pmid].year,
+        chronology=lambda pmid: _year_key(records[pmid]),
+        main_paths={"all_literature": main_path, "primary_studies": primary_path},
+        primary=primary,
+        recent_from_year=window_start,
+        entry_pmids=[pmid for pmid in entry_pmids or () if pmid in records],
+    )
+
     flow_share = node_flow_shares(graph)
     integrity: list[dict[str, Any]] = []
     for pmid in sorted(retracted_set, key=int):
@@ -723,6 +742,12 @@ def build_knowledge_flow_structure(
     for pmid in [*main_path, *primary_path, *(node for path in routes for node in path), *retracted_set]:
         if pmid in records:
             referenced.setdefault(pmid, records[pmid])
+    for item in branches["items"]:
+        for pmid in [
+            *(hub["pmid"] for hub in item["hubs"]),
+            *([item["attachment"]["pmid"]] if item["attachment"] else []),
+        ]:
+            referenced.setdefault(pmid, records[pmid])
     if front:
         for item in front["attachments"]:
             for pmid in [item["anchor"], *item["examples"]]:
@@ -730,7 +755,9 @@ def build_knowledge_flow_structure(
         for pmid in front["unattached_examples"]:
             referenced.setdefault(pmid, records[pmid])
     papers = {
-        pmid: _paper_summary(record, graph=graph, primary=pmid in primary, retracted=retracted_set)
+        pmid: _paper_summary(
+            record, graph=graph, primary=pmid in primary, retracted=retracted_set, branch=branch_of.get(pmid)
+        )
         for pmid, record in sorted(referenced.items(), key=lambda item: _year_key(item[1]))
     }
 
@@ -768,7 +795,14 @@ def build_knowledge_flow_structure(
                 "icite_last_modified_max": observed[-1] if observed else None,
             },
             "stance": {
-                "contemporaneous": ["citation edges", "main paths", "key routes", "roots", "front attachment"],
+                "contemporaneous": [
+                    "citation edges",
+                    "main paths",
+                    "key routes",
+                    "roots",
+                    "front attachment",
+                    "branches",
+                ],
                 "indexing_time": ["translation trajectory", "publication types (primary, notices)"],
                 "hindsight": ["retracted", "flow_share of retracted papers"],
             },
@@ -802,6 +836,7 @@ def build_knowledge_flow_structure(
         "key_routes": routes,
         "roots": roots,
         "front": front,
+        "branches": branches,
         "translation": translation_trajectory(records.values()),
         "integrity": {"checked": flags is not None, "retracted": integrity},
         "papers": papers,

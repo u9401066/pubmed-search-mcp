@@ -170,7 +170,7 @@ PMID 格式、JSON 容器字串與整批驗證，依該指南的「輸入格式�
 | 工具 | 說明 |
 |------|------|
 | `build_research_chronicle` | Build a persisted, versioned, evidence-backed Research Chronicle. |
-| `read_research_chronicle` | Read stored Research Chronicles: load, list, diff, narrate, analyze, compare. |
+| `read_research_chronicle` | Read stored Research Chronicles: load, list, diff, narrate, analyze, compare, check. |
 
 ## 圖片搜尋
 *生物醫學圖片搜尋*
