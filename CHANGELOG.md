@@ -18,9 +18,13 @@ local deciders that need no service: word overlap with the ledger question
 until the agents have recorded one include and one exclude, then a classifier
 retrained on those decisions. Chronicle study designs gain a local classifier,
 trained on the population's own PubMed-indexed records, between text patterns
-and the optional decision model. A new harness round (R3) compares Opus with
-and without this server on a research-history task and a full-set screening
-task. Report: [local deciders and R3 (繁中)](docs/reports/local_deciders_and_r3_2026-12-09.md);
+and the optional decision model. A new harness round (R3, 30 Opus runs) found
+no accuracy gain from this server on a research-history task and a 348-record
+screening task, where Opus alone already scored 0.75–0.97; with the chronicle
+and `check`, wrong "builds on" claims fell from 6.4 per history to none and the
+task took 46 s instead of 166 s, but Opus never chose the chronicle or the
+ledger unprompted. R3 also found chronicle replies too large for the host's
+inline limit, fixed here. Report: [local deciders and R3 (繁中)](docs/reports/local_deciders_and_r3_2026-12-09.md);
 design: [query broker and decision points §4a (繁中)](docs/design/QUERY_BROKER_AND_DECISIONS.md).
 
 **Upgrade note:** no MCP tool was added or removed (46). `evidence_ledger`
@@ -68,7 +72,14 @@ direct dependency (it was already installed through biopython).
 - **R3 harness tasks**: `S10` (remimazolam research history with milestones
   and "builds on" links, graded live against PubMed dates and iCite
   references) and `S11` (screen 348 candidates of CLEF TAR topic CD010542,
-  F2 against pinned public qrels).
+  F2 against pinned public qrels), and a `P-guided` arm that appends a task's
+  guide naming the server workflow, so a workflow is measured apart from
+  whether the agent would choose it. Opus scored S10 0.969 / 0.975 / 0.976 and
+  S11 0.750 / 0.744 / 0.770 (native / plugin / guided; every difference inside
+  its 95% interval). Guided S10 claimed no wrong link in five runs (native:
+  6.4 per run) at 1.8× native cost; guided S11 kept recall at 0.875 in every
+  run but cost 5.6× native, since 348 abstracts take 15 `next_batch`/`record`
+  round trips within the response budget.
 
 ### Changed
 
@@ -78,6 +89,13 @@ direct dependency (it was already installed through biopython).
 
 ### Fixed
 
+- Chronicle JSON replies no longer embed the whole artifact locator (its
+  manifest summary repeats the rendering): they carry the artifact's ID, URI,
+  audit status, files and the call that reads the first, as the Markdown note
+  does, and a rendering over `PUBMED_RESPONSE_BUDGET_CHARS` is sent without
+  indentation. The remimazolam `output="structure"` reply fell from 74,977 to
+  34,513 characters; at the old size Claude Code saved it to a file and the
+  agent paged it with file tools.
 - The chronicle package stays importable with the standard library alone (the
   Mermaid CI fixture export runs with `python -S`): the design classifier
   imports numpy when it predicts.

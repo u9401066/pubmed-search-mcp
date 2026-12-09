@@ -14,7 +14,7 @@ The PubMed search code can be traced to November 25, 2025 in `med-paper-assistan
 
 | Choose a version | Start here |
 | --- | --- |
-| Published v0.16.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.16.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
+| Published v0.17.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.17.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
 | Development checkout | Build the plugin from this checkout with the command below to test local changes. |
 
 ```sh
@@ -25,7 +25,13 @@ Select the generated directory in your agent's plugin installer. Keep the checko
 
 Four blinded review cases tested whether MeSH previews improve search decisions. [Methods, screening costs and results](docs/reports/mesh-preflight-2017/README.md)
 
-## What's new in v0.16.0
+## What's new in v0.17.0
+
+- **Screening order learned from your own decisions**: `evidence_ledger` `next_batch` now puts likely includes first without any service: word overlap with the ledger question until the agents have recorded one include and one exclude, then a classifier retrained on their decisions. Replayed on seven CLEF TAR reviews, the screening needed to find 95% of the includes fell by about two thirds (WSS@95 0.647; insertion order −0.002). Nothing is excluded, and `PUBMED_SCREENING_DECIDERS=off` restores insertion order. [Report (繁中)](docs/reports/local_deciders_and_r3_2026-12-09.md)
+- **More chronicle study designs, labelled `[learned]`**: a classifier trained on the topic's own PubMed-indexed records names the design of papers that indexing and text patterns leave open, only when it is confident (96% correct on indexed papers with their types hidden). `pubmed://decisions/policies` shows which deciders answer each decision point and in what order.
+- **R3: does this server make Opus better?** On a research history and a 348-record screening, Opus alone already scored 0.75–0.97, and the server did not raise accuracy. With the chronicle and `check`, wrong "builds on" claims fell from 6.4 per history to none and the task took 46 s instead of 166 s, but Opus did not choose the chronicle or the ledger unprompted. Chronicle replies now fit the host's inline limit (a remimazolam structure fell from 74,977 to 34,513 characters).
+
+v0.16.0 added a decision table for every search, one source catalog and a measured optional decision model:
 
 - **See and change every choice a search makes**: `unified_search(dry_run=true)` returns the plan without searching: the sources, the strategies and a decision table that names each choice (sources, years, broadening, ranking, …), who made it and the argument that changes it. Every normal search keeps the same table in its journal and artifact. [Design (繁中)](docs/design/QUERY_BROKER_AND_DECISIONS.md)
 - **One source catalog**: pipeline search steps now call the same source runners as `unified_search`, and `sources="pubmed,library"` searches the full text you registered with `register_fulltext` beside PubMed, merged by PMID/DOI.
@@ -37,11 +43,7 @@ v0.15.0 added citation-community research lines, checks of historical claims and
 - **Historical claims can be checked**: `read_research_chronicle` `check` tests up to 25 claims (which came first, which built on which, what lies on the main path, roots, earliest paper) against a stored revision and returns `supported`, `contradicted`, `not_supported` or `unverifiable` with the record behind each.
 - **Contexts share facts through a tenant event log, not a broker**: a retraction seen by a chronicle build reaches an evidence ledger's summary, and one seen by a ledger `check` reaches the chronicle revisions that contain the paper, marked as learned before or after the revision. An architecture test now fails the build when a module crosses the DDD layers or the two contexts import each other. [Internal event log (繁中)](docs/design/INTERNAL_EVENT_LOG.md)
 
-v0.14.0 computed the chronicle's citation structure on the topic's whole PubMed set and added two time axes:
-
-- **Research Chronicle reads the whole literature of a topic**: each build computes the topic's citation structure on its complete PubMed set (up to 10,000 papers), not only the ranked candidates, which in the measured spike held 3 of the 26 papers on the citation main path. `output="structure"` gives the main path of all literature and of primary studies, roots outside the query that much of the set cites (for ketamine in depression, the two founding trials the query missed), recent papers attached to the path, and retracted papers that lie on a path with the share of citation paths through them. [Spike](docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md)
-- **Time on two axes**: `as_of_year` rebuilds the field as it stood at the end of a year, as a separate chronicle whose entries are selected by PubMed relevance rather than later citations, and `recorded_on` reads what had been recorded at a past moment. `compare` sets a live main path beside its historical cut. [Time and space design (繁中)](docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)
-
+v0.14.0 computed the chronicle's citation structure on the topic's whole PubMed set (main paths, roots outside the query, the research front and retracted papers on a path) and added two time axes, `as_of_year` and `recorded_on`. [Spike](docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md) · [time and space design (繁中)](docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)
 v0.13.0 added a local MeSH vocabulary (about 1 ms per lookup), phrase-level concept mapping, searches about four times faster, retraction and correction notices on every record, `evidence_check`, `evidence_ledger`, and an opt-in `core` tool profile. [Local MeSH](docs/guides/INTEGRATIONS.md#local-mesh-vocabulary) · [performance round](docs/reports/performance_round_2026-12-01.md)
 v0.12.0 added fulltext beyond PMC XML, `fulltext_plan`, `register_fulltext` and compact JSON search records (import `articles` wholesale with `options="full_records"`).
 
