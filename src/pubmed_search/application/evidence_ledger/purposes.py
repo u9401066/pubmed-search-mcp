@@ -15,6 +15,8 @@ Design:
     * ``related``: PubMed similar articles, citing articles and references of
       seed PMIDs.
     * ``gap``: count-only searches over a rows x columns grid; nothing is added.
+      Each non-empty cell is also counted for secondary literature, so a cell
+      holding only reviews and comments shows as ``review_only``.
 
     The server never labels a record as supporting or contradicting: the arm
     that found a record is a lead, and the agent's findings carry the judgment.
@@ -30,6 +32,8 @@ import asyncio
 import hashlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
+
+from pubmed_search.domain.value_objects.publication_types import SECONDARY_FILTER
 
 from .service import EvidenceLedgerError, EvidenceLedgerService, agent_of, ledger_id_of
 
@@ -222,7 +226,26 @@ async def _grid(
                 cell_query, retmax=0, min_year=min_year, max_year=max_year, use_history=False
             )
             count = int(snapshot.get("count") or 0)
-            cells.append({"row": row_label, "column": column_label, "count": count, "query": cell_query})
+            secondary = 0
+            if count:
+                split = await pubmed.esearch_snapshot(
+                    f"{cell_query} AND ({SECONDARY_FILTER})",
+                    retmax=0,
+                    min_year=min_year,
+                    max_year=max_year,
+                    use_history=False,
+                )
+                secondary = min(int(split.get("count") or 0), count)
+            cells.append(
+                {
+                    "row": row_label,
+                    "column": column_label,
+                    "count": count,
+                    "secondary": secondary,
+                    "primary_estimate": count - secondary,
+                    "query": cell_query,
+                }
+            )
             search = {
                 "search_id": _search_id("gap", f"{row_label}|{column_label}", cell_query),
                 "purpose": "gap",
@@ -239,6 +262,12 @@ async def _grid(
         "sparse_cells": [
             {"row": c["row"], "column": c["column"], "count": c["count"]} for c in cells if 0 < c["count"] <= 2
         ],
+        "review_only_cells": [
+            {"row": c["row"], "column": c["column"], "secondary": c["secondary"]}
+            for c in cells
+            if c["count"] and not c["primary_estimate"]
+        ],
+        "secondary_basis": "PubMed publication types (reviews, letters, comments, editorials, guidelines, protocols)",
     }
 
 

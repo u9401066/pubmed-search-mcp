@@ -41,7 +41,8 @@ from pubmed_search.application.chronicle import (
     narrate_chronicle,
     observed_max_citations,
 )
-from pubmed_search.application.chronicle.claims import MAX_CLAIMS, HistoricalClaim
+from pubmed_search.application.chronicle.claims import MAX_CLAIM_TERMS_CHARS, MAX_CLAIMS, HistoricalClaim
+from pubmed_search.application.chronicle.seeds import MAX_SEED_LIMIT, MAX_SEEDS
 from pubmed_search.application.chronicle.service import ChronicleNoEvidenceError
 from pubmed_search.application.timeline import LandmarkScorer, MilestoneDetector, TimelineBuilder
 from pubmed_search.application.timeline.timeline_builder import TimelineRetrievalError
@@ -122,6 +123,16 @@ ChronicleIdText = Annotated[
     Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"),
 ]
 ClaimPMID = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,19}$", description="PubMed ID (digits)")]
+SeedLimit = Annotated[int, Field(ge=1, le=MAX_SEED_LIMIT, description="Related papers kept besides the seeds")]
+ClaimTerms = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=MAX_CLAIM_TERMS_CHARS,
+        pattern=r".*\S.*",
+        description="PubMed clause ANDed with the chronicle's topic, e.g. 'children[mh] OR pediatric[tiab]'",
+    ),
+]
 
 
 class _StrictChronicleReadRequest(BaseModel):
@@ -235,8 +246,33 @@ class EarliestClaim(_StrictChronicleReadRequest):
     pmid: ClaimPMID
 
 
+class NeverCocitedClaim(_StrictChronicleReadRequest):
+    """No paper cites both `pmid` and `other` (by `year`, else by the chronicle's cut) in iCite."""
+
+    kind: Literal["never_cocited"]
+    pmid: ClaimPMID
+    other: ClaimPMID
+    year: PublicationYear | None = None
+
+
+class NoStudyBeforeClaim(_StrictChronicleReadRequest):
+    """PubMed has no record of the chronicle's topic matching `terms` (and `design`) published by `year`."""
+
+    kind: Literal["no_study_before"]
+    terms: ClaimTerms
+    year: PublicationYear
+    design: Literal["any", "rct", "primary", "secondary"] = "any"
+
+
 HistoricalClaimInput = Annotated[
-    PrecedesClaim | BuildsOnClaim | OnMainPathClaim | RootClaim | PublishedByClaim | EarliestClaim,
+    PrecedesClaim
+    | BuildsOnClaim
+    | OnMainPathClaim
+    | RootClaim
+    | PublishedByClaim
+    | EarliestClaim
+    | NeverCocitedClaim
+    | NoStudyBeforeClaim,
     Field(discriminator="kind"),
 ]
 
@@ -270,6 +306,12 @@ def _historical_claim(claim: HistoricalClaimInput) -> HistoricalClaim:
         return HistoricalClaim(kind="on_main_path", pmid=claim.pmid, path=claim.path)
     if isinstance(claim, PublishedByClaim):
         return HistoricalClaim(kind="published_by", pmid=claim.pmid, year=claim.year)
+    if isinstance(claim, NeverCocitedClaim):
+        return HistoricalClaim(kind="never_cocited", pmid=claim.pmid, other=claim.other, year=claim.year)
+    if isinstance(claim, NoStudyBeforeClaim):
+        return HistoricalClaim(
+            kind="no_study_before", pmid=None, year=claim.year, terms=claim.terms.strip(), design=claim.design
+        )
     return HistoricalClaim(kind=claim.kind, pmid=claim.pmid)
 
 
@@ -402,9 +444,26 @@ def _validate_as_of_year(as_of_year: int | None, *, max_year: int | None, has_pm
     if not 1000 <= as_of_year <= _MAX_PUBLICATION_YEAR:
         return f"as_of_year must be between 1000 and {_MAX_PUBLICATION_YEAR}"
     if has_pmids:
-        return "as_of_year applies to topic chronicles; it cannot cut an explicit PMID set"
+        return "as_of_year applies to topic chronicles; it cannot cut an explicit PMID or seed set"
     if max_year is not None and max_year > as_of_year:
         return "max_year cannot be later than as_of_year"
+    return None
+
+
+def _validate_seeds(raw: object, seeds: list[str], *, has_pmids: bool, seed_limit: object) -> str | None:
+    """Validate seed-mode inputs before retrieval begins."""
+    if seed_limit is not None and (
+        isinstance(seed_limit, bool) or not isinstance(seed_limit, int) or not 1 <= seed_limit <= MAX_SEED_LIMIT
+    ):
+        return f"seed_limit must be an integer between 1 and {MAX_SEED_LIMIT}"
+    if not raw:
+        return "seed_limit applies only with seed_pmids" if seed_limit is not None else None
+    if not seeds:
+        return "No usable seed PMIDs resolved"
+    if has_pmids:
+        return "Pass either pmids or seed_pmids, not both"
+    if len(seeds) > MAX_SEEDS:
+        return f"At most {MAX_SEEDS} seed PMIDs can be expanded at once"
     return None
 
 
@@ -832,6 +891,8 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
         chronicle_id: ChronicleIdText | None = None,
         output: ChronicleOutput = "summary",
         as_of_year: PublicationYear | None = None,
+        seed_pmids: PMIDBatchInput | None = None,
+        seed_limit: SeedLimit | None = None,
         ctx: Context | None = None,
     ) -> str:
         """
@@ -877,6 +938,20 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
         translational trajectory, and retracted papers on a main path. Read it
         with `output="structure"`.
 
+        The structure also lists research-gap candidates (`gaps`): pairs of
+        lines that share title vocabulary but rarely cite each other, lines
+        whose primary studies slowed to a quarter of their earlier rate while
+        recent papers still cite them, and gap sentences quoted verbatim from
+        recent reviews. Each candidate shows the counts it came from; they are
+        leads to judge, not conclusions. Verify the gap statements you write
+        with `read_research_chronicle` action "check" (`never_cocited`,
+        `no_study_before`).
+
+        `seed_pmids` starts from 1-20 known papers instead of a topic (like a
+        citation map): the population becomes the seeds and their most related
+        papers by co-citation and shared references (iCite), and the same
+        structure, lines and gap candidates are computed on it.
+
         Args:
             topic: Research topic (drug, gene, disease, intervention).
                    Required unless `pmids` or a stored `chronicle_id` is supplied.
@@ -903,6 +978,12 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                     there; hindsight signals such as retractions stay labelled.
                     Stored as a separate chronicle, so a live history and each
                     historical cut keep their own revisions.
+            seed_pmids: 1-20 seed PMIDs (delimited string or array, or "last").
+                    Expands them to related papers by co-citation and
+                    bibliographic coupling; not combinable with `pmids` or
+                    `as_of_year`. `topic` then only names the chronicle.
+            seed_limit: Related papers kept besides the seeds (default 300,
+                    up to 500).
 
         Returns:
             The requested rendering plus an artifact reference (ID, URI, files
@@ -920,6 +1001,7 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
             build_research_chronicle(topic="CAR-T therapy", output="mermaid")
             build_research_chronicle(topic="remimazolam", output="structure")
             build_research_chronicle(topic="remimazolam", as_of_year=2019, output="structure")
+            build_research_chronicle(seed_pmids="30292760,32417976", topic="Remimazolam trials", output="structure")
             build_research_chronicle(chronicle_id="remimazolam-9f2b1c4d")
         """
         if not isinstance(output, str):
@@ -974,7 +1056,7 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                 tool_name="build_research_chronicle",
                 output_format=response_format,
             )
-        as_of_error = _validate_as_of_year(as_of_year, max_year=max_year, has_pmids=bool(pmids))
+        as_of_error = _validate_as_of_year(as_of_year, max_year=max_year, has_pmids=bool(pmids or seed_pmids))
         if as_of_error:
             return ResponseFormatter.error(
                 error=as_of_error,
@@ -992,6 +1074,23 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                 tool_name="build_research_chronicle",
                 output_format=response_format,
             )
+        try:
+            seed_list = list(dict.fromkeys(_resolve_pmids(seed_pmids)))
+        except ValueError as exc:
+            return ResponseFormatter.error(
+                error=str(exc),
+                suggestion='Pass seed PubMed IDs such as seed_pmids="30292760,32417976"',
+                tool_name="build_research_chronicle",
+                output_format=response_format,
+            )
+        seed_error = _validate_seeds(seed_pmids, seed_list, has_pmids=bool(pmids), seed_limit=seed_limit)
+        if seed_error:
+            return ResponseFormatter.error(
+                error=seed_error,
+                suggestion='Example: build_research_chronicle(seed_pmids="30292760,32417976", output="structure")',
+                tool_name="build_research_chronicle",
+                output_format=response_format,
+            )
         if pmids and not pmid_list:
             return ResponseFormatter.error(
                 error="No usable PMIDs resolved",
@@ -1006,7 +1105,7 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                 tool_name="build_research_chronicle",
                 output_format=response_format,
             )
-        if not topic and not pmid_list and not chronicle_id:
+        if not topic and not pmid_list and not seed_list and not chronicle_id:
             return ResponseFormatter.error(
                 error="Must provide either 'topic' or 'pmids' (or an existing 'chronicle_id' to continue)",
                 suggestion='Examples: topic="remimazolam", pmids="last", or chronicle_id="remimazolam-intraoperative-08c229f3"',
@@ -1029,6 +1128,8 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                 max_year=max_year,
                 chronicle_id=chronicle_id,
                 as_of_year=as_of_year,
+                seed_pmids=seed_list or None,
+                seed_limit=seed_limit,
             )
             await safe_log(
                 ctx,
@@ -1069,11 +1170,18 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
             )
 
         except (ChronicleNoEvidenceError, TimelineRetrievalError) as exc:
-            public_error = (
-                DataError("The search returned no article evidence. This build saved no revision.")
-                if isinstance(exc, ChronicleNoEvidenceError)
-                else APIError("PubMed evidence retrieval failed. This build saved no revision.", retryable=False)
-            )
+            public_error: DataError | APIError
+            if isinstance(exc, ChronicleNoEvidenceError) and seed_list:
+                public_error = DataError(
+                    "The seeds could not be expanded: iCite has no record of them or could not be read. "
+                    "This build saved no revision."
+                )
+            elif isinstance(exc, ChronicleNoEvidenceError):
+                public_error = DataError("The search returned no article evidence. This build saved no revision.")
+            else:
+                public_error = APIError(
+                    "PubMed evidence retrieval failed. This build saved no revision.", retryable=False
+                )
             # A stored revision can be read independently of provider availability.
             request = {"action": "load", "chronicle_id": chronicle_id} if chronicle_id else {"action": "list"}
             return ResponseFormatter.error(
@@ -1136,9 +1244,15 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
           unverifiable) and its evidence. Kinds: precedes (earlier, later),
           builds_on (pmid cites on directly), on_main_path (pmid, path),
           root (pmid), published_by (pmid, year), earliest_in_population
-          (pmid). Structure claims use the revision's stored structure; year
-          and citation claims use iCite. In an as_of_year chronicle, papers
-          published after the cut are flagged as hindsight.
+          (pmid), and two gap kinds: never_cocited (pmid, other, optional
+          year: no paper cites both, from iCite citing-paper lists) and
+          no_study_before (terms, year, design any|rct|primary|secondary:
+          PubMed count of the topic AND terms by that year; topic chronicles
+          only, the query is returned). Structure claims use the revision's
+          stored structure; year and citation claims use iCite. "Supported"
+          for a gap claim means the record shows none, not that none exist.
+          In an as_of_year chronicle, papers published after the cut are
+          flagged as hindsight.
 
         The required ``request`` discriminator makes invalid field combinations
         unrepresentable. ``compare`` takes one typed ``selection`` containing
@@ -1156,6 +1270,7 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
             read_research_chronicle(request={"action":"milestones","chronicle_id":"remimazolam-9f2b1c4d"})
             read_research_chronicle(request={"action":"compare","selection":{"kind":"topics","values":["remimazolam","propofol"]}})
             read_research_chronicle(request={"action":"check","chronicle_id":"remimazolam-9f2b1c4d","claims":[{"kind":"builds_on","pmid":"30292760","on":"26363333"},{"kind":"on_main_path","pmid":"17585216"}]})
+            read_research_chronicle(request={"action":"check","chronicle_id":"remimazolam-9f2b1c4d","claims":[{"kind":"no_study_before","terms":"child[mh] OR pediatric[tiab]","year":2020,"design":"rct"}]})
         """
         response_format = _read_response_format(request)
 

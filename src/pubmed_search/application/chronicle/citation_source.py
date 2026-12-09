@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from pubmed_search.domain.value_objects.publication_types import SECONDARY_PUBLICATION_TYPES, publication_type_filter
 from pubmed_search.shared.exceptions import DataError
 
 from .knowledge_flow import CitationRecord, PublicationFlags
@@ -42,25 +43,10 @@ ICITE_FIELDS = [
 _TYPE_TERMS: dict[str, tuple[str, ...]] = {
     "retracted": ("retracted publication",),
     "notices": ("published erratum", "retraction notice", "expression of concern"),
-    "secondary": (
-        "review",
-        "systematic review",
-        "meta-analysis",
-        "network meta-analysis",
-        "scoping review",
-        "letter",
-        "comment",
-        "editorial",
-        "news",
-        "guideline",
-        "practice guideline",
-        "consensus statement",
-        "clinical trial protocol",
-        "bibliography",
-    ),
+    "secondary": SECONDARY_PUBLICATION_TYPES,
 }
 
-_TYPE_FILTERS = {name: " OR ".join(f'"{term}"[pt]' for term in terms) for name, terms in _TYPE_TERMS.items()}
+_TYPE_FILTERS = {name: publication_type_filter(terms) for name, terms in _TYPE_TERMS.items()}
 
 
 class PublicationTypeLookupError(DataError):
@@ -100,6 +86,38 @@ def _check_type_diagnostics(name: str, snapshot: dict[str, Any]) -> None:
 
 #: PMIDs per ESearch when checking an explicit PMID set for retractions.
 _UID_CHUNK = 200
+
+#: iCite fields of a citation neighbourhood (seed expansion, co-citation checks).
+ICITE_LINK_FIELDS = ["pmid", "year", "references", "citation_count"]
+
+
+@dataclass(frozen=True)
+class CitationLinks:
+    """A paper's citation neighbourhood as iCite records it.
+
+    Attributes:
+        pmid: The paper.
+        year: Publication year, if iCite has one.
+        references: PMIDs it cites.
+        cited_by: PMIDs citing it; empty unless requested.
+        citation_count: iCite's count of citing PMIDs (known without the list).
+    """
+
+    pmid: str
+    year: int | None
+    references: tuple[str, ...]
+    cited_by: tuple[str, ...]
+    citation_count: int
+
+
+@dataclass(frozen=True)
+class MatchCount:
+    """A PubMed count with the first PMIDs and the query exactly as run."""
+
+    count: int
+    pmids: list[str]
+    query: str
+    ignored: list[str] = field(default_factory=list)
 
 
 @runtime_checkable
@@ -144,6 +162,18 @@ def _score(value: Any) -> float | None:
         return None
     number = float(value)
     return number if 0.0 <= number <= 1.0 else None
+
+
+def _pmid_list(value: Any, *, exclude: str) -> tuple[str, ...]:
+    """Return the distinct valid PMIDs of an iCite list field, without *exclude*."""
+    if not isinstance(value, list):
+        return ()
+    seen: dict[str, None] = {}
+    for item in value:
+        pmid = _pmid(item)
+        if pmid is not None and pmid != exclude:
+            seen.setdefault(pmid, None)
+    return tuple(seen)
 
 
 def citation_record_from_icite(row: Any) -> CitationRecord | None:
@@ -225,6 +255,50 @@ class SearcherCitationSource:
             },
         )
 
+    async def citation_links(self, pmids: Sequence[str], *, with_cited_by: bool) -> dict[str, CitationLinks]:
+        """Return each paper's references (and citing PMIDs when *with_cited_by*) keyed by PMID."""
+        if not pmids:
+            return {}
+        fields = [*ICITE_LINK_FIELDS, *(["cited_by"] if with_cited_by else [])]
+        rows = await self._searcher.get_citation_metrics(list(pmids), fields=fields)
+        wanted = set(pmids)
+        links: dict[str, CitationLinks] = {}
+        for row in rows.values() if isinstance(rows, dict) else ():
+            record = citation_record_from_icite(row)
+            if record is None or record.pmid not in wanted:
+                continue
+            count = row.get("citation_count")
+            links[record.pmid] = CitationLinks(
+                pmid=record.pmid,
+                year=record.year,
+                references=record.references,
+                cited_by=_pmid_list(row.get("cited_by"), exclude=record.pmid) if with_cited_by else (),
+                citation_count=count if isinstance(count, int) and not isinstance(count, bool) and count >= 0 else 0,
+            )
+        return links
+
+    async def count_matching(self, query: str, *, max_year: int | None, retmax: int = 5) -> MatchCount:
+        """Return PubMed's count for *query* up to *max_year*, its first PMIDs, and ignored phrases."""
+        snapshot = await self._searcher.esearch_snapshot(query, retmax=retmax, max_year=max_year, use_history=False)
+        errors = snapshot.get("provider_errors") or {}
+        warnings = snapshot.get("provider_warnings") or {}
+        ignored = [
+            str(item)
+            for item in [
+                *(errors.get("phrases_not_found") or []),
+                *(errors.get("fields_not_found") or []),
+                *(warnings.get("phrases_ignored") or []),
+                *(warnings.get("quoted_phrases_not_found") or []),
+            ]
+        ]
+        count = snapshot.get("count")
+        return MatchCount(
+            count=count if isinstance(count, int) and not isinstance(count, bool) else 0,
+            pmids=[pmid for item in snapshot.get("pmids") or [] if (pmid := _pmid(item))][:retmax],
+            query=query,
+            ignored=ignored,
+        )
+
     async def citation_records(self, pmids: Sequence[str]) -> dict[str, CitationRecord]:
         """Return validated iCite records keyed by PMID; PMIDs iCite lacks are absent."""
         if not pmids:
@@ -290,6 +364,9 @@ class SearcherCitationSource:
 
 __all__ = [
     "ICITE_FIELDS",
+    "ICITE_LINK_FIELDS",
+    "CitationLinks",
+    "MatchCount",
     "MAX_POPULATION",
     "CitationSearcher",
     "Population",

@@ -23,6 +23,8 @@ import pytest
 
 from pubmed_search.application.chronicle import ChronicleService, ChronicleStore, SearcherCitationSource
 from pubmed_search.application.chronicle.citation_source import (
+    CitationLinks,
+    MatchCount,
     Population,
     PublicationTypeLookupError,
     citation_record_from_icite,
@@ -553,6 +555,10 @@ class FakeCitationSource:
         self.flags_fail = flags_fail
         self.population_calls: list[dict[str, Any]] = []
         self.flags_among_calls: list[list[str]] = []
+        self.link_calls: list[tuple[list[str], bool]] = []
+        self.count_calls: list[tuple[str, int | None]] = []
+        self.citation_counts: dict[str, int] = {}
+        self.match_counts: dict[str, int] = {}
 
     async def population(self, query: str, *, min_year: int | None = None, max_year: int | None = None) -> Population:
         if self.fail:
@@ -578,6 +584,31 @@ class FakeCitationSource:
     async def publication_flags_among(self, pmids: list[str]) -> PublicationFlags:
         self.flags_among_calls.append(list(pmids))
         return PublicationFlags()
+
+    async def citation_links(self, pmids: list[str], *, with_cited_by: bool) -> dict[str, CitationLinks]:
+        """Return references and, inverted from them, citing papers of the hand-built records."""
+        self.link_calls.append((list(pmids), with_cited_by))
+        cited_by: dict[str, list[str]] = {}
+        for citing, item in self.records.items():
+            for cited in item.references:
+                cited_by.setdefault(cited, []).append(citing)
+        known = {*self.records, *cited_by}
+        return {
+            pmid: CitationLinks(
+                pmid=pmid,
+                year=self.records[pmid].year if pmid in self.records else None,
+                references=self.records[pmid].references if pmid in self.records else (),
+                cited_by=tuple(sorted(cited_by.get(pmid, []), key=int)) if with_cited_by else (),
+                citation_count=self.citation_counts.get(pmid, len(cited_by.get(pmid, []))),
+            )
+            for pmid in pmids
+            if pmid in known
+        }
+
+    async def count_matching(self, query: str, *, max_year: int | None, retmax: int = 5) -> MatchCount:
+        self.count_calls.append((query, max_year))
+        count = self.match_counts.get(query, 0)
+        return MatchCount(count=count, pmids=[str(index) for index in range(1, min(count, retmax) + 1)], query=query)
 
 
 def citation_world() -> dict[str, CitationRecord]:
@@ -949,4 +980,4 @@ class TestToolSurface:
     async def test_as_of_year_is_rejected_for_explicit_pmids(self, structure_tools):
         body = await structure_tools["build_research_chronicle"](pmids="1,2", as_of_year=2019)
 
-        assert "explicit PMID set" in body
+        assert "explicit PMID or seed set" in body

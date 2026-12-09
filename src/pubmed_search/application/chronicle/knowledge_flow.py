@@ -48,6 +48,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 from .flow_branches import describe_branches
+from .gaps import gap_section
 from .ordering import definitely_precedes
 
 if TYPE_CHECKING:
@@ -718,6 +719,23 @@ def build_knowledge_flow_structure(
         entry_pmids=[pmid for pmid in entry_pmids or () if pmid in records],
     )
 
+    gaps = gap_section(graph, records=records, branch_of=branch_of, primary=primary, primary_basis=primary_basis)
+    line_summaries = {
+        item["id"]: {
+            "id": item["id"],
+            "papers": item["papers"],
+            "years": item["years"],
+            "hubs": [
+                {"pmid": hub["pmid"], "title": records[hub["pmid"]].title[:_TITLE_CHARS]} for hub in item["hubs"][:2]
+            ],
+        }
+        for item in branches["items"]
+    }
+    for candidate in gaps["unbridged_lines"]:
+        candidate["lines"] = [line_summaries.get(line, {"id": line}) for line in candidate["lines"]]
+    for candidate in gaps["stalled_lines"]:
+        candidate["line"] = line_summaries.get(candidate["line"], {"id": candidate["line"]})
+
     flow_share = node_flow_shares(graph)
     integrity: list[dict[str, Any]] = []
     for pmid in sorted(retracted_set, key=int):
@@ -767,7 +785,9 @@ def build_knowledge_flow_structure(
     limits: list[str] = []
     if not graph.order:
         limits.append("No citation links inside the population; no main path can be computed.")
-    if population.get("truncated"):
+    if population.get("truncated") and population.get("mode") == "seeds":
+        limits.append("The seed neighbourhood was cut at seed_limit; raise it (up to 500) for a fuller structure.")
+    elif population.get("truncated"):
         limits.append("The population was truncated; narrow the topic or the year range for a complete structure.")
     if records and with_references / len(records) < 0.5:
         limits.append("Fewer than half of the papers have reference data; structure is sparse.")
@@ -837,6 +857,7 @@ def build_knowledge_flow_structure(
         "roots": roots,
         "front": front,
         "branches": branches,
+        "gaps": gaps,
         "translation": translation_trajectory(records.values()),
         "integrity": {"checked": flags is not None, "retracted": integrity},
         "papers": papers,
