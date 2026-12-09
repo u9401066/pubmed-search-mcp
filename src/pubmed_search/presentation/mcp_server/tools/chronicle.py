@@ -53,7 +53,12 @@ from pubmed_search.shared.markdown import escape_markdown_code, escape_markdown_
 from pubmed_search.shared.settings import DEFAULT_DATA_DIR, load_settings
 
 from ._common import InputNormalizer, ResponseFormatter, get_last_search_pmids, get_session_manager
-from .artifact_memory import artifact_markdown_note, artifact_persistence_enabled, persist_tool_artifact
+from .artifact_memory import (
+    artifact_inline_reference,
+    artifact_markdown_note,
+    artifact_persistence_enabled,
+    persist_tool_artifact,
+)
 from .tool_input import PMIDBatchInput  # noqa: TC001 - runtime MCP schema annotations
 from .tool_runtime import safe_log, safe_report_progress
 
@@ -700,6 +705,21 @@ def _format_summary(
     return "\n".join(lines)
 
 
+def _dump_json(payload: Any) -> str:
+    """Serialize a JSON rendering, without indentation when it exceeds the response budget.
+
+    A structure for a topic of a thousand papers is tens of thousands of
+    characters; a host that saves an oversized result to a file makes the
+    agent page through it with file tools. Indentation is the part that can be
+    dropped without losing a field.
+    """
+    text = json.dumps(payload, indent=2, ensure_ascii=False)
+    budget = load_settings().response_budget_chars
+    if budget and len(text) > budget:
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return text
+
+
 def _render_output(snapshot: ChronicleSnapshot, output: str) -> str:
     """Render a snapshot in the requested output mode as tool text."""
     if output == "summary":
@@ -707,7 +727,7 @@ def _render_output(snapshot: ChronicleSnapshot, output: str) -> str:
     rendered = ChronicleService.render(snapshot, output)
     if isinstance(rendered, str):
         return rendered
-    return json.dumps(rendered, indent=2, ensure_ascii=False)
+    return _dump_json(rendered)
 
 
 def _with_artifact_note(
@@ -731,13 +751,13 @@ def _with_artifact_note(
             payload = json.loads(body)
             if isinstance(payload, dict):
                 payload["artifact"] = _artifact_failure()
-                return json.dumps(payload, indent=2, ensure_ascii=False)
+                return _dump_json(payload)
         return body + "\n\n> ⚠️ The Chronicle revision was saved, but its session artifact could not be persisted."
-    if output in _STRUCTURED_OUTPUTS:
+    if output in _STRUCTURED_OUTPUTS and artifact:
         payload = json.loads(body)
         if isinstance(payload, dict):
-            payload["artifact"] = artifact
-            return json.dumps(payload, indent=2, ensure_ascii=False)
+            payload["artifact"] = artifact_inline_reference(artifact)
+            return _dump_json(payload)
     return body + note
 
 
@@ -885,11 +905,14 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                     historical cut keep their own revisions.
 
         Returns:
-            The requested rendering plus an artifact locator when durable
-            artifact persistence is enabled and succeeds. The artifact contains
-            the full snapshot, projections, evidence table, milestone analysis,
-            and audit regardless of `output`. Artifact failure is reported but
-            does not roll back the already saved Chronicle revision.
+            The requested rendering plus an artifact reference (ID, URI, files
+            and the call that reads the first) when durable artifact
+            persistence is enabled and succeeds. The artifact contains the full
+            snapshot, projections, evidence table, milestone analysis, and
+            audit regardless of `output`. JSON renderings larger than the
+            response budget are sent without indentation. Artifact failure is
+            reported but does not roll back the already saved Chronicle
+            revision.
 
         Examples:
             build_research_chronicle(topic="remimazolam")
@@ -1265,7 +1288,7 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                     payload = json.loads(body)
                     if isinstance(payload, dict):
                         payload["integrity_learned_elsewhere"] = learned
-                        body = json.dumps(payload, indent=2, ensure_ascii=False)
+                        body = _dump_json(payload)
             return _markdown_response_body(body, output=request.output)
 
         except ValueError as exc:

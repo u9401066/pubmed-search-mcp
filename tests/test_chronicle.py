@@ -1548,6 +1548,46 @@ class TestChronicleTools:
         assert payload["artifact"]["artifact_id"] == "artifact-1"
         assert "Persistent Artifact" not in result
 
+    async def test_json_output_embeds_an_artifact_reference_within_the_response_budget(self, monkeypatch, tmp_path):
+        """R3: a structure reply carried the artifact's whole manifest summary and
+        exceeded the host's inline limit, so the agent paged a saved file."""
+        from pubmed_search.presentation.mcp_server.tools import chronicle as chronicle_tools
+
+        tools = self._register(monkeypatch, tmp_path, BASE_EVENTS)
+        start = 'read_session(request={"action":"artifact","artifact_file":"audit.json"})'
+
+        async def persist_artifact(**_kwargs: Any) -> dict[str, Any]:
+            return {
+                "artifact_id": "artifact-1",
+                "artifact_uri": "artifact://artifact-1",
+                "audit_status": "pass",
+                "summary": {"entries": ["x" * 400] * 50},
+                "read_order": ["audit.json", "snapshot.json"],
+                "read_files": {"audit.json": "by id", "snapshot.json": "by id"},
+                "read_files_by_uri": {"audit.json": start, "snapshot.json": "by uri"},
+                "remote_retrieval": {"supports_paging": True},
+            }
+
+        monkeypatch.setattr(chronicle_tools, "persist_tool_artifact", persist_artifact)
+        indented = await tools["build_research_chronicle"](topic="drug X", output="json")
+        reference = json.loads(indented)["artifact"]
+        assert reference == {
+            "artifact_id": "artifact-1",
+            "artifact_uri": "artifact://artifact-1",
+            "audit_status": "pass",
+            "files": ["audit.json", "snapshot.json"],
+            "start_with": start,
+        }
+        assert indented.startswith("{\n  ")
+
+        monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", str(len(indented) - 1))
+        compact = await tools["build_research_chronicle"](topic="drug X", output="json")
+        assert not compact.startswith("{\n")
+        assert len(compact) < len(indented)
+        rebuilt = json.loads(compact)
+        assert rebuilt["artifact"] == reference
+        assert rebuilt["entries"] == json.loads(indented)["entries"]
+
     async def test_read_list_then_load_then_diff(self, monkeypatch, tmp_path):
         tools = self._register(monkeypatch, tmp_path, BASE_EVENTS)
         await tools["build_research_chronicle"](topic="drug X")
