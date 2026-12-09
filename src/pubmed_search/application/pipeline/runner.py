@@ -15,12 +15,13 @@ from pubmed_search.application.pipeline.templates import materialize_pipeline_co
 from pubmed_search.domain.entities.pipeline import PipelineRun
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from contextlib import AbstractContextManager
 
     from pubmed_search.application.pipeline.budgets import PipelineExecutionPolicy
     from pubmed_search.application.pipeline.executor import (
         AlternateSearchAdapterFn,
+        SourceRunner,
     )
     from pubmed_search.application.pipeline.run_recorder import RunObserver
     from pubmed_search.application.pipeline.store import PipelineStore
@@ -42,8 +43,10 @@ class StoredPipelineRunner:
         execution_context: Callable[[], AbstractContextManager[None]] | None = None,
         run_observer: RunObserver | None = None,
         mesh_correction: Any = None,
+        source_runners: Mapping[str, SourceRunner] | None = None,
     ) -> None:
         self._store = store
+        self._source_runners = source_runners
         self._searcher = searcher
         self._alternate_search_adapter = alternate_search_adapter
         self._semantic_enhancer_factory = semantic_enhancer_factory
@@ -70,6 +73,7 @@ class StoredPipelineRunner:
             semantic_enhancer_factory=self._semantic_enhancer_factory,
             execution_policy=self._execution_policy,
             mesh_correction=self._mesh_correction,
+            source_runners=self._source_runners,
         )
         recorder = PipelineRunRecorder(store, on_recorded=self._run_observer)
 

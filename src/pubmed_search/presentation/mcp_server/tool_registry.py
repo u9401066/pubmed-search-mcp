@@ -303,6 +303,7 @@ def build_pipeline_runtime(
     from pubmed_search.infrastructure.scheduling import APSPipelineScheduler
     from pubmed_search.infrastructure.sources import search_alternate_source_adapter
     from pubmed_search.infrastructure.sources.runtime import bind_source_runtime
+    from pubmed_search.infrastructure.sources.unified_broker import build_default_search_functions
     from pubmed_search.shared.async_utils import bind_shared_async_client_runtime
 
     from .tools.pipeline_screening import screening_run_observer
@@ -341,6 +342,8 @@ def build_pipeline_runtime(
         run_observer=screening_run_observer(pipeline_store),
         searcher=searcher,
         alternate_search_adapter=_runtime_bound_source_search,
+        # The same provider runners as a normal unified_search.
+        source_runners=build_default_search_functions(searcher),
         semantic_enhancer_factory=get_semantic_enhancer,
         execution_policy=PipelineExecutionPolicy(
             run_timeout_seconds=resolved_settings.pipeline_run_timeout_seconds,

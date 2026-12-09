@@ -103,6 +103,17 @@ AlternateSearchAdapterFn = Callable[
     Coroutine[Any, Any, SourceAdapterResult[dict[str, Any]]],
 ]
 
+# The canonical source runners of unified_search's broker:
+# ``runner(query, limit, min_year, max_year, filters)`` returns mapped articles.
+# When the composition root injects them, pipeline search steps run through the
+# same provider code, mapping and provenance as a normal unified_search.
+SourceRunner = Callable[
+    [str, int, "int | None", "int | None", dict[str, Any]],
+    Coroutine[Any, Any, SourceAdapterResult[UnifiedArticle]],
+]
+#: PubMed-only filters a search step may carry.
+_PUBMED_STEP_FILTERS = ("age_group", "sex", "species", "language", "clinical_query")
+
 logger = logging.getLogger(__name__)
 _VARIABLE_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_.-]*)\}")
 _FULL_VARIABLE_PATTERN = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_.-]*)\}$")
@@ -219,15 +230,23 @@ class PipelineExecutor:
         exhaustive_page_size: int = PIPELINE_EXHAUSTIVE_PAGE_SIZE,
         exhaustive_metadata_batch_size: int = PIPELINE_EXHAUSTIVE_METADATA_BATCH,
         mesh_correction: Any = None,
+        source_runners: Mapping[str, SourceRunner] | None = None,
     ) -> None:
         """Create an executor with one validated provider-adapter seam.
 
         ``mesh_correction`` (a ``MeshCorrectionService``) only *suggests*
         corrections for MeSH clauses PubMed reports as not found; saved
         strategies are never rewritten.
+
+        ``source_runners`` are the canonical unified_search runners. The MCP
+        server always injects them, so a pipeline search step and a normal
+        search reach a provider through the same code; ``searcher`` and
+        ``alternate_search_adapter`` remain for embedders that run the
+        executor without the broker.
         """
 
         self._searcher = searcher
+        self._source_runners = dict(source_runners or {})
         self._mesh_correction = mesh_correction
         self._alternate_search_adapter = alternate_search_adapter
         self._execution_policy = execution_policy or PipelineExecutionPolicy()
@@ -770,8 +789,11 @@ class PipelineExecutor:
         unavailable_sources = [
             source
             for source in source_list
-            if (source == "pubmed" and self._searcher is None)
-            or (source in _PIPELINE_ALTERNATE_SOURCES and self._alternate_search_adapter is None)
+            if source not in self._source_runners
+            and (
+                (source == "pubmed" and self._searcher is None)
+                or (source in _PIPELINE_ALTERNATE_SOURCES and self._alternate_search_adapter is None)
+            )
         ]
         if unavailable_sources:
             return StepResult(
@@ -796,6 +818,10 @@ class PipelineExecutor:
         source_queries = {source: self._resolve_query(step, inputs, source=source) for source in source_list}
         for source in source_list:
             source_query = source_queries[source]
+            if source in self._source_runners:
+                coros.append(self._search_with_runner(source, source_query, limit, min_year, max_year, step.params))
+                source_order.append(source)
+                continue
             if source == "pubmed" and self._searcher:
                 coros.append(self._search_pubmed(source_query, limit, min_year, max_year, step.params))
                 source_order.append("pubmed")
@@ -1187,6 +1213,26 @@ class PipelineExecutor:
             "provider_warnings": dict(snapshot.get("provider_warnings") or {}),
         }
 
+    async def _search_with_runner(
+        self,
+        source: str,
+        query: str,
+        limit: int,
+        min_year: int | None,
+        max_year: int | None,
+        params: dict[str, Any],
+    ) -> SourceAdapterResult[UnifiedArticle]:
+        """Search one source through the canonical unified_search runner."""
+        if source != "pubmed" and pubmed_field_tags(query):
+            raise ValueError(f"Pipeline {source} search does not accept PubMed field syntax")
+        filters = {key: params[key] for key in _PUBMED_STEP_FILTERS if key in params} if source == "pubmed" else {}
+        await self._reserve_external_call()
+        result = await self._source_runners[source](query, limit, min_year, max_year, filters)
+        return cast(
+            "SourceAdapterResult[UnifiedArticle]",
+            validate_source_adapter_result(result, expected_source=source, expected_operation="search"),
+        )
+
     async def _search_pubmed(
         self,
         query: str,
@@ -1200,7 +1246,7 @@ class PipelineExecutor:
             kwargs["min_year"] = min_year
         if max_year is not None:
             kwargs["max_year"] = max_year
-        for key in ("age_group", "sex", "species", "language", "clinical_query"):
+        for key in _PUBMED_STEP_FILTERS:
             if key in params:
                 kwargs[key] = params[key]
 
