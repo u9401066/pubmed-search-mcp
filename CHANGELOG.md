@@ -44,7 +44,10 @@ construct `PipelineExecutor` without `source_runners` keep the previous path.
   searched beside providers when named in `sources` (`"pubmed,library"`). It is
   local and keyword-only, discloses that year filters cannot apply, and merges
   with provider records by PMID/DOI so a merged record lists `library` among its
-  sources. Saved pipelines do not accept it.
+  sources. Each such result carries `registered_fulltext` (`record_id`,
+  `origin`, `has_body`) in every output format, so a registered text without a
+  PMID or DOI can still be read back and supplied text is never mistaken for
+  provider-verified text. Saved pipelines do not accept it.
 - **Optional decision model** (`PUBMED_DECISION_MODEL_URL`, off by default):
   `DecisionModelPort` with an HTTP adapter for laya-serve
   (`/v1/systemone/batch`, loopback only unless
@@ -60,7 +63,9 @@ construct `PipelineExecutor` without `source_runners` keep the previous path.
     probability ≥ 0.9 (`PUBMED_DECISION_MODEL_DESIGN_MIN_PROBABILITY`).
   Every answer is recorded once in the tenant event log
   (`decision.model_answered`, input sha256, model revision) and reused. A slow
-  or failing model is skipped; the caller proceeds as without one. Requests
+  or failing model is skipped; the caller proceeds as without one. A screening
+  lease starts after scoring, so a slow model cannot hand out a batch whose
+  lease has already expired. Requests
   carry 16 records each (timeout 30 s by default); when a later request fails,
   the answers already received are kept and the rest are scored on a later
   call.

@@ -7,6 +7,7 @@ PubMed are replaced.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -346,6 +347,40 @@ async def test_the_scoring_window_grows_with_the_batch(tmp_path: Path, monkeypat
 
     assert len(model.asked) == 8
     assert _pmids(batch) == ["8", "7"]
+
+
+class SlowModel(ScriptedModel):
+    """Takes longer than the ledger's lease to answer."""
+
+    def __init__(self, answers: Mapping[str, Any], clock: list[float]) -> None:
+        super().__init__(answers)
+        self.clock = clock
+
+    async def decide(self, states: Any, questions: Any) -> Any:
+        self.clock[0] += 1_000
+        return await super().decide(states, questions)
+
+
+async def test_the_lease_starts_after_model_scoring(tmp_path: Path) -> None:
+    clock = [1_800_000_000.0]
+    service = EvidenceLedgerService(
+        SQLiteEvidenceLedgerStore(tmp_path),
+        Records(),
+        events=SQLiteEventLog(tmp_path),
+        decision_model=SlowModel({f"Record {pmid}": pmid / 100 for pmid in range(1, 11)}, clock),
+        clock=lambda: clock[0],
+    )
+    service.create("delirium", "Does dexmedetomidine prevent delirium?", lease_seconds=60)
+    service.seed_pmids("delirium", [str(pmid) for pmid in range(1, 11)], agent="planner")
+
+    first = await service.next_batch("delirium", agent="a", kind="screen", limit=3)
+    second = await service.next_batch("delirium", agent="b", kind="screen", limit=3)
+
+    # Scoring took 1,000 s, longer than the 60 s lease: the lease runs from when it was taken.
+    assert first["lease_expires_at"] == datetime.fromtimestamp(1_800_001_060, tz=timezone.utc).isoformat(
+        timespec="seconds"
+    )
+    assert not set(_pmids(first)) & set(_pmids(second))
 
 
 async def test_unscored_records_keep_their_place_after_scored_ones(tmp_path: Path) -> None:

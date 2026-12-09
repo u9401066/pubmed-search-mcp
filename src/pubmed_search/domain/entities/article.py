@@ -452,6 +452,24 @@ class RetrievalProvenance:
 
 
 @dataclass(frozen=True)
+class RegisteredFulltext:
+    """Full text the tenant registered (``register_fulltext``) that matched this record.
+
+    Supplied text is never provider-verified: ``origin`` says who supplied it
+    (``user_supplied`` / ``agent_supplied``) and ``record_id`` is the handle
+    that reads it back, which is the only identifier a record without a
+    PMID, DOI or PMCID has.
+    """
+
+    record_id: str
+    origin: str
+    has_body: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"record_id": self.record_id, "origin": self.origin, "has_body": self.has_body}
+
+
+@dataclass(frozen=True)
 class ChannelHit:
     """One hybrid-search channel that returned a record, with its provider rank."""
 
@@ -543,6 +561,8 @@ class UnifiedArticle:
     # Hybrid-search channels that returned this record, with each provider's
     # own rank. Empty outside hybrid search.
     channels: list[ChannelHit] = field(default_factory=list)
+    # Tenant-registered full text that matched (the ``library`` source).
+    registered_fulltext: RegisteredFulltext | None = None
 
     # === Internal (ranking scores, set by ResultAggregator) ===
     relevance_score: float | None = field(default=None, repr=False)
@@ -983,6 +1003,9 @@ class UnifiedArticle:
                 self.sources.append(source)
                 existing_sources.add(source.source)
 
+        if self.registered_fulltext is None:
+            self.registered_fulltext = other.registered_fulltext
+
         # A merged record keeps every strategy that surfaced it, so its best
         # tier is the most precise query that matched any duplicate.
         for provenance in other.retrieval:
@@ -1051,6 +1074,8 @@ class UnifiedArticle:
         result["integrity"] = self.integrity.to_dict()
         if self.channels:
             result["found_by"] = [hit.to_dict() for hit in self.channels]
+        if self.registered_fulltext is not None:
+            result["registered_fulltext"] = self.registered_fulltext.to_dict()
 
         # Add citation metrics if available
         if self.citation_metrics:

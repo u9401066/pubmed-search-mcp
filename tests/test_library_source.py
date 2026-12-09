@@ -18,6 +18,7 @@ from pubmed_search.application.fulltext.supplied import (
 )
 from pubmed_search.application.search.library_search import (
     LIBRARY_SOURCE,
+    library_article,
     library_runner,
     library_terms,
     search_library,
@@ -167,21 +168,25 @@ class _PubMed:
         return SourceAdapterResult(source="pubmed", operation="search", items=[article], total_count=1, status="ok")
 
 
-async def _search(tmp_path: Path, sources: str) -> dict[str, Any]:
+async def _run(tmp_path: Path, sources: str, output_format: str) -> str:
     store = SuppliedFulltextStore(tmp_path / "supplied")
     store.save(_record(_rid("a"), title="Remimazolam for bronchoscopy", pmid="111", body="remimazolam outcomes"))
     store.save(_record(_rid("b"), title="Remimazolam in the ICU"))
-    raw = await run_unified_search(
+    return await run_unified_search(
         searcher=AsyncMock(),
         query="remimazolam",
         sources=sources,
-        output_format="json",
+        output_format=output_format,
         options="shallow",
         analyzer_factory=_Analyzer,
         enhancer_factory=lambda: SemanticEnhancer(entity_resolver=_NoEntities()),
         search_functions={"pubmed": _PubMed(), LIBRARY_SOURCE: library_runner(lambda: store)},
     )
-    return json.loads(raw)
+
+
+async def _search(tmp_path: Path, sources: str) -> dict[str, Any]:
+    payload: dict[str, Any] = json.loads(await _run(tmp_path, sources, "json"))
+    return payload
 
 
 def _articles(payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -197,8 +202,38 @@ async def test_library_result_merges_with_the_pubmed_record_by_pmid(tmp_path: Pa
     assert len(merged) == 1
     assert merged[0]["source"] == "pubmed"
     assert set(merged[0]["sources"]) == {"pubmed", LIBRARY_SOURCE}
-    # The record PubMed does not know stays as a library-only result.
-    assert any(article.get("title") == "Remimazolam in the ICU" for article in articles)
+    assert merged[0]["registered_fulltext"] == {"record_id": _rid("a"), "origin": "user_supplied", "has_body": True}
+    # The record PubMed does not know stays as a library-only result, and its
+    # record id is the only handle that reads it back.
+    library_only = [article for article in articles if article.get("title") == "Remimazolam in the ICU"]
+    assert len(library_only) == 1
+    assert library_only[0]["registered_fulltext"] == {
+        "record_id": _rid("b"),
+        "origin": "user_supplied",
+        "has_body": False,
+    }
+
+
+async def test_markdown_names_the_registered_record_and_its_origin(tmp_path: Path) -> None:
+    text = await _run(tmp_path, "pubmed,library", "markdown")
+
+    assert f"**Registered full text**: `{_rid('b')}` (user\\_supplied, not provider-verified)" in text
+    assert f"`{_rid('a')}`" in text
+
+
+def test_registered_fulltext_survives_a_merge_into_the_provider_record() -> None:
+    pubmed = UnifiedArticle(title="T", primary_source="pubmed", pmid="111", sources=[SourceMetadata(source="pubmed")])
+    library = library_article(_record(_rid("c"), title="T", pmid="111", body="text"))
+
+    pubmed.merge_from(library)
+
+    assert pubmed.registered_fulltext is not None
+    assert pubmed.to_dict()["registered_fulltext"] == {
+        "record_id": _rid("c"),
+        "origin": "user_supplied",
+        "has_body": True,
+    }
+    assert "registered_fulltext" not in UnifiedArticle(title="T", primary_source="pubmed").to_dict()
 
 
 async def test_library_is_not_searched_unless_requested(tmp_path: Path) -> None:

@@ -945,6 +945,12 @@ async def _format_unified_results(
         found_by = _found_by_text(article)
         if found_by:
             output_parts.append(found_by)
+        registered = article.registered_fulltext
+        if registered is not None:
+            output_parts.append(
+                f"**Registered full text**: `{_escape_markdown_code(registered.record_id)}` "
+                f"({_escape_markdown_text(registered.origin)}, not provider-verified)"
+            )
 
         # Retraction / concern / erratum notices (only when one exists)
         integrity_badge = article.integrity.badge
@@ -1185,6 +1191,8 @@ def _list_article_payload(article: UnifiedArticle, *, rank: int) -> dict[str, An
         payload["broadened"] = True
     if article.integrity.flagged:
         payload["integrity"] = article.integrity.to_dict().get("status")
+    if article.registered_fulltext is not None:
+        payload["registered_fulltext"] = article.registered_fulltext.record_id
     return {key: value for key, value in payload.items() if value not in (None, "")}
 
 
@@ -1345,6 +1353,8 @@ def _markdown_list_lines(articles: list[UnifiedArticle]) -> list[str]:
         identifiers = [f"PMID {row['pmid']}" if row.get("pmid") else "", f"DOI {row['doi']}" if row.get("doi") else ""]
         if any(identifiers):
             parts.append("· " + " · ".join(item for item in identifiers if item))
+        if row.get("registered_fulltext"):
+            parts.append(f"· registered full text {_escape_markdown_text(str(row['registered_fulltext']))}")
         if row.get("integrity"):
             parts.append(f"· ⚠️ {row['integrity']}")
         if row.get("broadened"):
@@ -1387,9 +1397,11 @@ def _fit_markdown_to_budget(
 
 
 def _add_integrity_flag(payload: dict[str, Any], article: UnifiedArticle) -> None:
-    """Attach integrity notices and hybrid channels only when present, to keep rows small."""
+    """Attach integrity notices, hybrid channels and registered full text only when present."""
     if article.channels:
         payload["found_by"] = [hit.to_dict() for hit in article.channels]
+    if article.registered_fulltext is not None:
+        payload["registered_fulltext"] = article.registered_fulltext.to_dict()
     integrity = article.integrity
     if integrity.flagged:
         payload["integrity"] = integrity.to_dict()

@@ -27,7 +27,7 @@ import asyncio
 import re
 from typing import TYPE_CHECKING, Any
 
-from pubmed_search.domain.entities.article import SourceMetadata, UnifiedArticle
+from pubmed_search.domain.entities.article import RegisteredFulltext, SourceMetadata, UnifiedArticle
 from pubmed_search.shared.source_contracts import SourceAdapterResult
 
 if TYPE_CHECKING:
@@ -78,6 +78,9 @@ def library_article(record: SuppliedFulltextRecord) -> UnifiedArticle:
         doi=identifiers.get("doi"),
         pmc=identifiers.get("pmcid"),
         abstract=record.abstract or None,
+        registered_fulltext=RegisteredFulltext(
+            record_id=record.record_id, origin=record.origin, has_body=record.has_body
+        ),
         sources=[
             SourceMetadata(
                 source=LIBRARY_SOURCE,

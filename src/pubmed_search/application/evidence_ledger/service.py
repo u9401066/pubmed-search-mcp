@@ -602,7 +602,6 @@ class EvidenceLedgerService:
             raise EvidenceLedgerError(f"kind must be one of {', '.join((*KINDS, 'auto'))}")
         if not 1 <= limit <= MAX_BATCH:
             raise EvidenceLedgerError(f"limit must be between 1 and {MAX_BATCH}")
-        now = self._clock()
         priority: dict[str, float] = {}
         prioritized_by: dict[str, Any] | None = None
         if kind in {"screen", "auto"}:
@@ -610,6 +609,10 @@ class EvidenceLedgerService:
 
         def lease_items() -> tuple[LedgerState, str, list[str], float]:
             with self._write(ledger_id) as unit:
+                # Read the clock inside the transaction: model scoring above can
+                # outlast a short lease, and a stale "now" would hand out a batch
+                # that is already expired.
+                now = self._clock()
                 state = self._open_state(unit, now)
                 chosen_kind, items = kind, []
                 for candidate in KINDS if kind == "auto" else (kind,):

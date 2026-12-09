@@ -262,8 +262,12 @@ this tenant. It is local and keyword-only: every query term must appear in the
 title, abstract or body; Boolean operators and field tags are ignored, and year
 filters cannot apply (records carry no publication year; the response says so).
 A registered paper PubMed also returned is merged by PMID/DOI and lists
-`library` among its sources: you already hold its full text. `library` is never
-searched unless named, and saved pipelines do not accept it.
+`library` among its sources: you already hold its full text. Every such result
+carries `registered_fulltext` (`record_id`, `origin`, `has_body`); the
+`record_id` is the only handle for a registered text without a PMID or DOI, and
+`origin` says the text was supplied by the user or an agent, not verified by a
+provider. `library` is never searched unless named, and saved pipelines do not
+accept it.
 
 For iterative searching, `unified_search(query="sepsis biomarkers", options="exclude_seen")`
 filters PMID or normalized DOI identities returned by earlier completed/partial
