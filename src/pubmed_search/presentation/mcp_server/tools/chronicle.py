@@ -43,7 +43,7 @@ from pubmed_search.application.chronicle import (
 )
 from pubmed_search.application.chronicle.claims import MAX_CLAIM_TERMS_CHARS, MAX_CLAIMS, HistoricalClaim
 from pubmed_search.application.chronicle.seeds import MAX_SEED_LIMIT, MAX_SEEDS
-from pubmed_search.application.chronicle.service import ChronicleNoEvidenceError
+from pubmed_search.application.chronicle.service import ChronicleNoEvidenceError, ChronicleScopeError
 from pubmed_search.application.timeline import LandmarkScorer, MilestoneDetector, TimelineBuilder
 from pubmed_search.application.timeline.timeline_builder import TimelineRetrievalError
 from pubmed_search.infrastructure.decision_model import decision_model_from_settings
@@ -450,14 +450,23 @@ def _validate_as_of_year(as_of_year: int | None, *, max_year: int | None, has_pm
     return None
 
 
-def _validate_seeds(raw: object, seeds: list[str], *, has_pmids: bool, seed_limit: object) -> str | None:
-    """Validate seed-mode inputs before retrieval begins."""
+def _validate_seeds(
+    raw: object, seeds: list[str], *, has_pmids: bool, seed_limit: object, has_chronicle_id: bool = False
+) -> str | None:
+    """Validate seed-mode inputs before retrieval begins.
+
+    ``seed_limit`` alone is accepted with a ``chronicle_id``: the stored
+    chronicle may be a seed chronicle, and the service checks that once it has
+    loaded the stored scope.
+    """
     if seed_limit is not None and (
         isinstance(seed_limit, bool) or not isinstance(seed_limit, int) or not 1 <= seed_limit <= MAX_SEED_LIMIT
     ):
         return f"seed_limit must be an integer between 1 and {MAX_SEED_LIMIT}"
     if not raw:
-        return "seed_limit applies only with seed_pmids" if seed_limit is not None else None
+        if seed_limit is not None and not has_chronicle_id:
+            return "seed_limit applies only with seed_pmids or the chronicle_id of a seed chronicle"
+        return None
     if not seeds:
         return "No usable seed PMIDs resolved"
     if has_pmids:
@@ -983,7 +992,8 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                     bibliographic coupling; not combinable with `pmids` or
                     `as_of_year`. `topic` then only names the chronicle.
             seed_limit: Related papers kept besides the seeds (default 300,
-                    up to 500).
+                    up to 500). With a seed chronicle's `chronicle_id` alone it
+                    re-expands the stored seeds to this size.
 
         Returns:
             The requested rendering plus an artifact reference (ID, URI, files
@@ -1083,7 +1093,9 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                 tool_name="build_research_chronicle",
                 output_format=response_format,
             )
-        seed_error = _validate_seeds(seed_pmids, seed_list, has_pmids=bool(pmids), seed_limit=seed_limit)
+        seed_error = _validate_seeds(
+            seed_pmids, seed_list, has_pmids=bool(pmids), seed_limit=seed_limit, has_chronicle_id=bool(chronicle_id)
+        )
         if seed_error:
             return ResponseFormatter.error(
                 error=seed_error,
@@ -1188,6 +1200,13 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                 error=public_error,
                 suggestion="Use a stored revision if available and cite its revision number.",
                 example=f"read_research_chronicle(request={json.dumps(request)})",
+                tool_name="build_research_chronicle",
+                output_format=response_format,
+            )
+        except ChronicleScopeError as exc:
+            return ResponseFormatter.error(
+                error=str(exc),
+                suggestion="Pass seed_limit only when building or rebuilding a seed chronicle",
                 tool_name="build_research_chronicle",
                 output_format=response_format,
             )

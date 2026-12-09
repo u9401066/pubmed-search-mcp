@@ -141,7 +141,7 @@ build_research_chronicle(seed_pmids=["30292760", "22190555"], topic="remimazolam
 
 - 母體是種子加上和它們最相關的論文：每和種子一起被引用一次、共用一篇參考文獻、或直接引用／被引用，各得 1 分，至少 2 分，取前 `seed_limit` 篇（預設 300，最多 500）。全部來自 iCite。
 - 條目是種子加上分數最高的論文；主路徑、研究線、缺口候選用整個鄰域計算。`metadata.seed_expansion` 記錄讀了多少引用者與參考文獻、前 50 名的分數，以及是否截斷。
-- 不能和 `pmids` 或 `as_of_year` 一起用（被引清單包含之後的論文）。只給 `chronicle_id` 重跑時，用同樣的種子重新擴展。
+- 不能和 `pmids` 或 `as_of_year` 一起用（被引清單包含之後的論文）。只給 `chronicle_id` 重跑時，用同樣的種子重新擴展；結構說已截斷時，用 `build_research_chronicle(chronicle_id="...", seed_limit=500)` 擴大鄰域。
 - 種子模式沒有主題查詢，所以 `check` 的 `no_study_before` 會回 `unverifiable`。
 
 ### 研究缺口候選（`structure.gaps`）

@@ -52,7 +52,8 @@ for stated gaps. Gap-grid cells in `evidence_ledger` gain `secondary` and
   the whole neighbourhood. A seed that cites another seed counts as that
   seed's citing paper and reference. One remimazolam trial expanded to 1,814 qualifying
   papers in under a second; a two-seed build took 6.9 s. Re-running the
-  chronicle re-expands the same seeds; `as_of_year` is refused in seed mode.
+  chronicle re-expands the same seeds (`chronicle_id` with `seed_limit` changes
+  the neighbourhood size); `as_of_year` is refused in seed mode.
 - **Gap candidates** (`application/chronicle/gaps.py`, `structure.gaps`):
   `unbridged_lines` (title TF-IDF similarity ≥ 0.2 with topic-restating and
   study-form words removed, cross-citation lift ≤ 0.25, top 5 with shared

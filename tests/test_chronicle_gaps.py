@@ -395,6 +395,39 @@ class TestToolSurface:
         assert evaluation["stalled_lines"].startswith("Not validated")
         assert evaluation["report"].endswith("research_gaps_r4_2026-12-09.md")
 
+    async def test_a_population_without_two_lines_still_reads_stated_gaps(self, structure_tools):  # noqa: F811
+        body = json.loads(await structure_tools["build_research_chronicle"](topic="drug X", output="structure"))
+
+        gaps = body["gaps"]
+        assert gaps["status"] == "ok"
+        assert "unbridged_lines" in gaps["not_computed"]
+        assert gaps["stated"] is not None  # attempted; here no abstract reader is configured
+
+    async def test_a_stored_seed_chronicle_can_be_rebuilt_with_another_seed_limit(
+        self,
+        structure_tools,  # noqa: F811
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        from pubmed_search.domain.entities.timeline import ResearchTimeline
+        from pubmed_search.presentation.mcp_server.tools import chronicle as chronicle_tools
+
+        async def from_pmids(_self: Any, pmids: list[str], topic: str = "", **_: Any) -> ResearchTimeline:
+            return ResearchTimeline(topic=topic, events=[event for event in BASE_EVENTS if event.pmid in set(pmids)])
+
+        monkeypatch.setattr(chronicle_tools.TimelineBuilder, "build_timeline_from_pmids", from_pmids)
+        build = structure_tools["build_research_chronicle"]
+        seeded = json.loads(await build(seed_pmids="3", topic="Drug X map", output="json"))
+        topical = json.loads(await build(topic="drug X", output="json"))
+
+        # The structure's advice after truncation: raise seed_limit on the same chronicle.
+        rebuilt = json.loads(await build(chronicle_id=seeded["chronicle_id"], seed_limit=7, output="structure"))
+        refused = await build(chronicle_id=topical["chronicle_id"], seed_limit=7)
+
+        assert rebuilt["population"]["mode"] == "seeds"
+        assert rebuilt["population"]["seeds"] == ["3"]
+        assert rebuilt["population"]["limit"] == 7
+        assert "only to seed chronicles" in refused.replace("\\", "")
+
     @pytest.mark.parametrize(
         ("kwargs", "message"),
         [

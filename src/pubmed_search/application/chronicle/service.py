@@ -153,6 +153,14 @@ class ChronicleNoEvidenceError(ValueError):
     """The retrieval completed without article evidence for a new revision."""
 
 
+class ChronicleScopeError(ValueError):
+    """A build argument does not fit the stored chronicle it continues.
+
+    Only known after the stored scope is loaded, so the tool cannot check it
+    up front; the message names the arguments only and is safe to show.
+    """
+
+
 def _inherit_filter(requested: int | None, stored: Any, low: int, high: int) -> int | None:
     """Resolve one retrieval filter, keeping a stored value only if still in range.
 
@@ -445,6 +453,9 @@ class ChronicleService:
         min_year = _inherit_filter(min_year, inherited.get("min_year"), 1000, latest_year)
         max_year = _inherit_filter(max_year, inherited.get("max_year"), 1000, latest_year)
         as_of_year = _inherit_filter(as_of_year, inherited.get("as_of_year"), 1000, latest_year)
+        if seed_limit is not None and not normalized_seeds:
+            msg = "seed_limit applies only to seed chronicles (seed_pmids, or the chronicle_id of a seed chronicle)"
+            raise ChronicleScopeError(msg)
         seed_limit = _inherit_filter(seed_limit, inherited.get("seed_limit"), 1, MAX_SEED_LIMIT)
         if max_events is None:
             max_events = DEFAULT_CHRONICLE_EVENTS
