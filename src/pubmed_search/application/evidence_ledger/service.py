@@ -41,6 +41,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Protocol
 
+from pubmed_search.application.deciders.screening import (
+    MODEL,
+    POLICY_VERSION,
+    ScreeningDeciders,
+    ScreeningRanking,
+    rank_screening,
+)
 from pubmed_search.application.decision_model import (
     POINT_SCREENING_PRIORITY,
     DecisionModelPort,
@@ -53,7 +60,11 @@ from pubmed_search.application.evidence_check import EvidenceCheckService, Evide
 from pubmed_search.domain.services.publication_integrity import assess_integrity
 from pubmed_search.domain.services.quote_grounding import quote_in_source
 from pubmed_search.domain.services.study_design import classify_study_design
-from pubmed_search.domain.value_objects.domain_events import NOTABLE_INTEGRITY, integrity_observed
+from pubmed_search.domain.value_objects.domain_events import (
+    NOTABLE_INTEGRITY,
+    decision_policy_applied,
+    integrity_observed,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -80,6 +91,12 @@ SCREENING_SCORE_WINDOW = 64
 SCREENING_WINDOW_PER_BATCH = 4
 #: Abstract characters sent to the decision model; its encoder reads far fewer tokens.
 _MODEL_ABSTRACT_CHARS = 4_000
+#: Open records the local deciders rank per next_batch call, in queue order; later ones wait.
+SCREENING_RANK_LIMIT = 4_000
+#: Decided records the learner trains on (every include, then excludes in queue order).
+SCREENING_TRAIN_LIMIT = 4_000
+#: Leading PMIDs of a ranking kept in its decision.policy_applied event.
+_RANKING_EVENT_HEAD = 50
 _INCLUDE_KEY = "include"
 _LEDGER_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _AGENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$")
@@ -186,6 +203,50 @@ def record_metadata(row: dict[str, Any], read_at: str) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 # Snapshot rules
 # --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _ScreeningOrder:
+    """The screening order one next_batch call uses, and how it was made."""
+
+    order: list[str] = field(default_factory=list)
+    ranking: ScreeningRanking | None = None
+    model_scores: dict[str, float] = field(default_factory=dict)
+    described: dict[str, Any] | None = None
+
+
+def _training_labels(state: LedgerState) -> dict[str, int]:
+    """Screening decisions the learner may train on: 1 include, 0 exclude.
+
+    A record's effective decision counts; before it has one (a ledger asking
+    for two reviews per record), agreeing reviews count too. Conflicts do not.
+    At most :data:`SCREENING_TRAIN_LIMIT` records: includes first (at most
+    half), then excludes, each in queue order.
+    """
+    includes: list[str] = []
+    excludes: list[str] = []
+    for row in state.records:
+        position = state.screen[row["pmid"]]
+        decision = position.effective
+        if decision is None and not position.conflict and position.by_agent:
+            decisions = {review["decision"] for review in position.by_agent.values()}
+            decision = decisions.pop() if len(decisions) == 1 else None
+        if decision == "include":
+            includes.append(row["pmid"])
+        elif decision == "exclude":
+            excludes.append(row["pmid"])
+    includes = includes[: SCREENING_TRAIN_LIMIT // 2]
+    excludes = excludes[: SCREENING_TRAIN_LIMIT - len(includes)]
+    return {**dict.fromkeys(includes, 1), **dict.fromkeys(excludes, 0)}
+
+
+def _ranking_text(pmid: str, rows: dict[str, dict[str, Any]], state: LedgerState) -> str:
+    """Title and abstract a local decider reads; the stored title when PubMed returned nothing."""
+    row = rows.get(pmid)
+    if row is None:
+        metadata = state.record_by_pmid.get(pmid, {}).get("metadata") or {}
+        return str(metadata.get("title") or "")
+    return f"{row.get('title') or ''} {row.get('abstract') or ''}"
 
 
 @dataclass
@@ -386,6 +447,7 @@ class EvidenceLedgerService:
         pipeline_pmids: Callable[[str], list[str]] | None = None,
         events: EventLog | None = None,
         decision_model: DecisionModelPort | None = None,
+        screening_deciders: ScreeningDeciders | None = None,
     ) -> None:
         self._store = store
         self._records = records
@@ -393,6 +455,7 @@ class EvidenceLedgerService:
         self._pipeline_pmids = pipeline_pmids
         self._events = events
         self._decision_model = decision_model
+        self._screening_deciders = screening_deciders if screening_deciders is not None else ScreeningDeciders()
 
     # -- helpers ---------------------------------------------------------------
 
@@ -602,10 +665,10 @@ class EvidenceLedgerService:
             raise EvidenceLedgerError(f"kind must be one of {', '.join((*KINDS, 'auto'))}")
         if not 1 <= limit <= MAX_BATCH:
             raise EvidenceLedgerError(f"limit must be between 1 and {MAX_BATCH}")
-        priority: dict[str, float] = {}
-        prioritized_by: dict[str, Any] | None = None
+        ordering = _ScreeningOrder()
         if kind in {"screen", "auto"}:
-            priority, prioritized_by = await self._screening_priority(ledger_id, agent, limit)
+            ordering = await self._screening_priority(ledger_id, agent, limit)
+        rank_of = {pmid: index for index, pmid in enumerate(ordering.order)}
 
         def lease_items() -> tuple[LedgerState, str, list[str], float]:
             with self._write(ledger_id) as unit:
@@ -620,10 +683,10 @@ class EvidenceLedgerService:
                     # Items this agent already holds come first, so a repeated call returns the same batch.
                     held = [item for item in state.held_by(candidate, agent) if item in open_items]
                     rest = [item for item in open_items if item not in held]
-                    if candidate == "screen" and priority:
-                        # Order only: scored records by predicted inclusion, then the rest as inserted.
+                    if candidate == "screen" and rank_of:
+                        # Order only: ranked records first, then the rest as inserted.
                         position = {item: index for index, item in enumerate(rest)}
-                        rest.sort(key=lambda item: (item not in priority, -priority.get(item, 0.0), position[item]))
+                        rest.sort(key=lambda item: (item not in rank_of, rank_of.get(item, 0), position[item]))
                     items = (held + rest)[:limit]
                     if items:
                         chosen_kind = candidate
@@ -662,29 +725,80 @@ class EvidenceLedgerService:
             "progress": progress,
             "submit": self._submit_hint(ledger_id, agent, chosen_kind),
         }
-        if chosen_kind == "screen" and prioritized_by is not None:
+        if chosen_kind == "screen" and ordering.described is not None:
             for item, payload in zip(items, payload_items, strict=True):
-                if item in priority:
-                    payload["model_priority"] = {"score": round(priority[item], 4)}
-            response["prioritized_by"] = prioritized_by
+                if item in rank_of:
+                    payload["priority_rank"] = rank_of[item] + 1
+                if item in ordering.model_scores:
+                    payload["model_priority"] = {"score": round(ordering.model_scores[item], 4)}
+            response["prioritized_by"] = ordering.described
+            self._record_ranking(ledger_id, ordering)
         return response
 
-    async def _screening_priority(
-        self, ledger_id: str, agent: str, limit: int
-    ) -> tuple[dict[str, float], dict[str, Any] | None]:
-        """Predicted inclusion for open screening records, when a decision model is configured.
+    async def _screening_priority(self, ledger_id: str, agent: str, limit: int) -> _ScreeningOrder:
+        """An order for open screening records from the configured deciders.
 
-        Scores the next window of unscored open records and reuses scores the
-        event log already holds, so a long queue is ranked a window at a time.
+        Policy (``application.deciders.screening``): until the ledger holds an
+        include and an exclude, priors rank the queue (BM25 against the ledger
+        question, fused by mean rank with the decision model's scores when one
+        is configured); from then on a classifier retrained on the ledger's own
+        decisions ranks it alone, and the decision model is no longer asked.
         Only the order changes: every record still needs an agent's decision.
         """
+        deciders = self._screening_deciders
         model = self._decision_model
-        if model is None or not model.enabled_for(POINT_SCREENING_PRIORITY) or self._records is None:
-            return {}, None
+        model_on = model is not None and model.enabled_for(POINT_SCREENING_PRIORITY)
+        if self._records is None or not (deciders.lexical or deciders.learned or model_on):
+            return _ScreeningOrder()
         state = await asyncio.to_thread(self._snapshot, ledger_id)
         open_items = state.open_items("screen", agent)
         if len(open_items) <= limit:
-            return {}, None
+            return _ScreeningOrder()
+        labels = _training_labels(state)
+        counts = Counter(labels.values())
+        learner_ready = deciders.learned and counts[1] > 0 and counts[0] > 0
+        model_scores: dict[str, float] = {}
+        model_info: dict[str, Any] | None = None
+        if model_on and not learner_ready:
+            model_scores, model_info = await self._model_scores(state, ledger_id, open_items, limit)
+        ranked = open_items[:SCREENING_RANK_LIMIT]
+        texts: dict[str, str] = {}
+        if deciders.lexical or deciders.learned:
+            needed = [*ranked, *(labels if learner_ready else [])]
+            rows = await self._fetch(needed)
+            texts = {pmid: _ranking_text(pmid, rows, state) for pmid in needed}
+        ranking = await asyncio.to_thread(
+            rank_screening,
+            texts,
+            ranked,
+            labels,
+            str(state.ledger["question"]),
+            deciders,
+            model_scores=model_scores,
+        )
+        if ranking is None:
+            return _ScreeningOrder()
+        described = {"point": POINT_SCREENING_PRIORITY, **ranking.describe(open_count=len(open_items))}
+        if len(ranked) < len(open_items):
+            described["ranked"] = len(ranked)
+            described["note"] += f" Only the first {len(ranked)} open records in queue order were ranked."
+        used_model = MODEL in ranking.deciders
+        if used_model:
+            described["scored"] = sum(1 for pmid in ranked if pmid in model_scores)
+            if model_info is not None:
+                described["model"] = model_info
+            described["note"] += " model_priority.score ranks records; it is not a probability of inclusion."
+        return _ScreeningOrder(
+            order=ranking.order,
+            ranking=ranking,
+            model_scores=model_scores if used_model else {},
+            described=described,
+        )
+
+    async def _model_scores(
+        self, state: LedgerState, ledger_id: str, open_items: list[str], limit: int
+    ) -> tuple[dict[str, float], dict[str, Any] | None]:
+        """Decision-model inclusion scores for open records: recorded ones plus the next window."""
         known = recorded_probabilities(
             self._events, point=POINT_SCREENING_PRIORITY, context=ledger_id, key=_INCLUDE_KEY, pmids=open_items
         )
@@ -703,7 +817,7 @@ class EvidenceLedgerService:
                 ),
             )
             batch = await ask_decision_model(
-                model,
+                self._decision_model,
                 point=POINT_SCREENING_PRIORITY,
                 pmids=scorable,
                 states=[
@@ -723,19 +837,32 @@ class EvidenceLedgerService:
                 if _INCLUDE_KEY in answer:
                     known[pmid] = answer[_INCLUDE_KEY].probability
         scores = {pmid: known[pmid] for pmid in open_items if pmid in known}
-        if not scores:
-            return {}, None
-        return scores, {
-            "point": POINT_SCREENING_PRIORITY,
-            **({"model": info.to_dict()} if info is not None else {}),
-            "scored": len(scores),
-            "open": len(open_items),
-            "note": (
-                "Records are ordered by the decision model's inclusion score (model_priority.score). "
-                "The score ranks records; it is not a probability of inclusion. "
-                "Order only: nothing was excluded and every record still needs your decision."
-            ),
-        }
+        return scores, info.to_dict() if info is not None else None
+
+    def _record_ranking(self, ledger_id: str, ordering: _ScreeningOrder) -> None:
+        """Keep how the queue was ordered, so a screening run can be replayed and audited."""
+        ranking = ordering.ranking
+        if ranking is None:
+            return
+        record_events(
+            self._events,
+            [
+                decision_policy_applied(
+                    point=POINT_SCREENING_PRIORITY,
+                    subject=f"ledger:{ledger_id}",
+                    producer="evidence_ledger",
+                    data={
+                        "policy": POLICY_VERSION,
+                        "basis": ranking.basis,
+                        "deciders": list(ranking.deciders),
+                        "labels": dict(ranking.labels),
+                        "ranked": len(ordering.order),
+                        "head": ordering.order[:_RANKING_EVENT_HEAD],
+                    },
+                    order=ordering.order,
+                )
+            ],
+        )
 
     @staticmethod
     def _batch_pmids(state: LedgerState, kind: str, items: list[str]) -> list[str]:

@@ -16,6 +16,8 @@ import logging
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
+from pubmed_search.application.deciders.study_design import POLICY_VERSION as DESIGN_POLICY_VERSION
+from pubmed_search.application.deciders.study_design import predict_designs
 from pubmed_search.application.decision_model import (
     POINT_STUDY_DESIGN,
     DecisionModelPort,
@@ -24,12 +26,26 @@ from pubmed_search.application.decision_model import (
 )
 from pubmed_search.application.event_log import EventLogError, integrity_observations, record_events, recorded_before
 from pubmed_search.domain.entities.chronicle import ChronicleInputScope, ChronicleSnapshot
-from pubmed_search.domain.services.study_design import MODEL_FAMILY_DESCRIPTIONS, classify_study_design
-from pubmed_search.domain.value_objects.domain_events import chronicle_revision_recorded, integrity_observed
+from pubmed_search.domain.services.study_design import (
+    MODEL_FAMILY_DESCRIPTIONS,
+    classify_study_design,
+    indexed_design_family,
+)
+from pubmed_search.domain.value_objects.domain_events import (
+    chronicle_revision_recorded,
+    decision_policy_applied,
+    integrity_observed,
+)
 from pubmed_search.shared.exceptions import PubMedSearchError
 
 from .analytics import analyze_milestones, compare_chronicles
-from .assembler import MODEL_STUDY_DESIGN_KEY, assemble_chronicle, canonical_topic_key, derive_chronicle_id
+from .assembler import (
+    LEARNED_STUDY_DESIGN_KEY,
+    MODEL_STUDY_DESIGN_KEY,
+    assemble_chronicle,
+    canonical_topic_key,
+    derive_chronicle_id,
+)
 from .audit import audit_chronicle
 from .citation_source import Population
 from .claims import verify_claims
@@ -162,6 +178,18 @@ class ChronicleEvidenceProvider(Protocol):
         ...
 
 
+class ChronicleRecordSource(Protocol):
+    """PubMed records (publication types, title, abstract) for the design classifier's training sample."""
+
+    async def fetch_details(self, id_list: list[str], *, max_age_seconds: float | None = None) -> list[dict[str, Any]]:
+        """Return PubMed records for *id_list*; missing PMIDs are absent."""
+        ...
+
+
+#: Population records (newest PMIDs outside the timeline) fetched to train the design classifier.
+DESIGN_TRAINING_SAMPLE = 300
+
+
 class ChronicleCitationSource(Protocol):
     """Population and citation port for the knowledge-flow structure."""
 
@@ -213,6 +241,8 @@ class ChronicleService:
         events: EventLog | None = None,
         decision_model: DecisionModelPort | None = None,
         model_design_min_probability: float = MODEL_DESIGN_MIN_PROBABILITY,
+        design_records: ChronicleRecordSource | None = None,
+        design_classifier: bool = True,
     ) -> None:
         """Wire the service to its retrieval ports and revision store.
 
@@ -229,6 +259,11 @@ class ChronicleService:
                 PubMed indexing nor text patterns classify, marked ``[model]``.
             model_design_min_probability: Lowest answer probability at which
                 a model-named design is used; lower answers leave it unknown.
+            design_records: Supplies indexed population records that train the
+                local design classifier, beyond the timeline's own.
+            design_classifier: Whether the local classifier names designs that
+                indexing and text patterns left unclassified, marked ``[learned]``.
+                It runs before the decision model, which sees only what it left.
         """
         if not 0.0 < model_design_min_probability <= 1.0:
             raise ValueError("model_design_min_probability must be in (0, 1]")
@@ -238,6 +273,8 @@ class ChronicleService:
         self._events = events
         self._decision_model = decision_model
         self._model_design_min_probability = model_design_min_probability
+        self._design_records = design_records
+        self._design_classifier = design_classifier
 
     async def build(
         self,
@@ -419,8 +456,7 @@ class ChronicleService:
             as_of_key = f"as_of:{as_of_year}" if as_of_year is not None else ""
             resolved_id = existing_ids[0] if existing_ids else derive_chronicle_id(resolved_topic, scope_key=as_of_key)
 
-        timeline, model_designs = await self._with_model_study_designs(timeline, resolved_id)
-        knowledge_flow = await self._knowledge_flow(
+        knowledge_flow, population_pmids = await self._knowledge_flow(
             query=resolved_topic,
             pmids=normalized_pmids,
             min_year=min_year,
@@ -428,6 +464,11 @@ class ChronicleService:
             as_of_year=as_of_year,
             entry_pmids=[event.pmid for event in timeline.events if event.pmid and event.pmid.isdigit()],
         )
+        # Design cascade after indexing and text patterns: local classifier, then the optional model.
+        timeline, learned_designs = await self._with_learned_study_designs(
+            timeline, population_pmids or normalized_pmids, resolved_id
+        )
+        timeline, model_designs = await self._with_model_study_designs(timeline, resolved_id)
 
         def _assemble_revision(revision: int, previous: ChronicleSnapshot | None) -> ChronicleSnapshot:
             if previous is not None and not self._topics_match(previous.topic, resolved_topic):
@@ -469,6 +510,8 @@ class ChronicleService:
                 entry_id_overrides=historical_entry_ids,
             )
             snapshot.metadata["mermaid_validation"] = render_chronicle_mermaid_result(snapshot).to_dict()
+            if learned_designs is not None:
+                snapshot.metadata["design_classifier"] = learned_designs
             if model_designs is not None:
                 snapshot.metadata["decision_model"] = model_designs
             if knowledge_flow is not None:
@@ -560,6 +603,108 @@ class ChronicleService:
             learned.append({**observation, "when": "unknown" if before is None else "before" if before else "after"})
         return learned
 
+    async def _with_learned_study_designs(
+        self, timeline: ResearchTimeline, population_pmids: Sequence[str], chronicle_id: str
+    ) -> tuple[ResearchTimeline, dict[str, Any] | None]:
+        """Name designs nothing else classified with a classifier trained on indexed records.
+
+        Training records are the timeline's indexed events plus up to
+        :data:`DESIGN_TRAINING_SAMPLE` of the population's newest records
+        outside the timeline. Returns the timeline with predictions in event
+        metadata (a copy) and a summary, or ``None`` when the classifier is off.
+        """
+        if not self._design_classifier:
+            return timeline, None
+        training: list[tuple[str, str]] = []
+        targets: dict[str, str] = {}
+        for event in timeline.events:
+            metadata = event.metadata if isinstance(event.metadata, dict) else {}
+            abstract = metadata.get("abstract")
+            text = f"{event.title or ''} {abstract if isinstance(abstract, str) else ''}".strip()
+            family = indexed_design_family(metadata.get("publication_types"))
+            if family is not None and text:
+                training.append((text, family))
+                continue
+            if not event.pmid or not event.pmid.isdigit() or not text:
+                continue
+            design = classify_study_design(
+                metadata.get("publication_types"),
+                metadata.get("mesh_terms"),
+                title=event.title,
+                abstract=abstract if isinstance(abstract, str) else None,
+            )
+            if not design.classified:
+                targets[event.pmid] = text
+        if not targets:
+            return timeline, {"policy": DESIGN_POLICY_VERSION, "asked": 0, "filled": 0}
+        training += await self._design_training_sample(timeline, population_pmids)
+        result = await asyncio.to_thread(predict_designs, training, targets)
+        summary = result.describe()
+        if not result.predictions:
+            return timeline, summary
+        record_events(
+            self._events,
+            [
+                decision_policy_applied(
+                    point=POINT_STUDY_DESIGN,
+                    subject=f"chronicle:{chronicle_id}",
+                    producer="chronicle",
+                    data={
+                        **summary,
+                        "predictions": {
+                            pmid: {"family": item.family, "margin": item.margin}
+                            for pmid, item in sorted(result.predictions.items())
+                        },
+                    },
+                    order=[f"{pmid}:{item.family}" for pmid, item in sorted(result.predictions.items())],
+                )
+            ],
+        )
+        events = [
+            dataclasses.replace(
+                event,
+                metadata={
+                    **(event.metadata or {}),
+                    LEARNED_STUDY_DESIGN_KEY: {
+                        "family": result.predictions[event.pmid].family,
+                        "margin": result.predictions[event.pmid].margin,
+                    },
+                },
+            )
+            if event.pmid in result.predictions
+            else event
+            for event in timeline.events
+        ]
+        return dataclasses.replace(timeline, events=events), summary
+
+    async def _design_training_sample(
+        self, timeline: ResearchTimeline, population_pmids: Sequence[str]
+    ) -> list[tuple[str, str]]:
+        """Indexed population records outside the timeline, newest first; empty when unavailable."""
+        source = self._design_records
+        if source is None:
+            return []
+        in_timeline = {event.pmid for event in timeline.events if event.pmid}
+        candidates = sorted(
+            {pmid for pmid in population_pmids if pmid.isdigit() and pmid not in in_timeline}, key=int, reverse=True
+        )[:DESIGN_TRAINING_SAMPLE]
+        if not candidates:
+            return []
+        try:
+            rows = await source.fetch_details(candidates)
+        except (PubMedSearchError, TimeoutError) as exc:
+            logger.warning("Design classifier training sample unavailable (%s)", type(exc).__name__)
+            return []
+        sample = []
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            family = indexed_design_family(row.get("publication_types"))
+            text = f"{row.get('title') or ''} {row.get('abstract') or ''}".strip()
+            if family is not None and text:
+                sample.append((text, family))
+        return sample
+
     async def _with_model_study_designs(
         self, timeline: ResearchTimeline, chronicle_id: str
     ) -> tuple[ResearchTimeline, dict[str, Any] | None]:
@@ -576,7 +721,7 @@ class ChronicleService:
         for event in timeline.events:
             metadata = event.metadata if isinstance(event.metadata, dict) else {}
             abstract = metadata.get("abstract")
-            if not event.pmid or not event.pmid.isdigit():
+            if not event.pmid or not event.pmid.isdigit() or LEARNED_STUDY_DESIGN_KEY in metadata:
                 continue
             design = classify_study_design(
                 metadata.get("publication_types"),
@@ -637,17 +782,18 @@ class ChronicleService:
         max_year: int | None,
         as_of_year: int | None,
         entry_pmids: Sequence[str] = (),
-    ) -> dict[str, Any] | None:
+    ) -> tuple[dict[str, Any] | None, list[str]]:
         """Compute the knowledge-flow structure of the revision's whole population.
 
         Topic mode reads the topic's complete PMID set (not the ranked
         candidates); PMID mode uses the explicit set. Provider failures are
         recorded as an ``unavailable`` structure instead of failing the build.
-        Returns ``None`` when no citation source is configured.
+        Returns the structure (``None`` when no citation source is configured)
+        and the population's PMIDs (empty when it could not be read).
         """
         source = self._citations
         if source is None:
-            return None
+            return None, []
         try:
             if pmids:
                 population = Population(
@@ -668,7 +814,7 @@ class ChronicleService:
             return unavailable_structure(
                 f"Citation data could not be retrieved ({type(exc).__name__}); retry the build later.",
                 as_of_year=as_of_year,
-            )
+            ), []
 
         flags: PublicationFlags | None
         try:
@@ -682,7 +828,7 @@ class ChronicleService:
             flags = None
 
         provenance = {**population.provenance, "with_citation_data": len(records)}
-        return await asyncio.to_thread(
+        structure = await asyncio.to_thread(
             build_knowledge_flow_structure,
             cut,
             population=provenance,
@@ -693,6 +839,7 @@ class ChronicleService:
             population_pmids=within,
             entry_pmids=entry_pmids,
         )
+        return structure, list(population.pmids)
 
     async def check(self, snapshot: ChronicleSnapshot, claims: Sequence[HistoricalClaim]) -> dict[str, Any]:
         """Check historical claims against *snapshot* and the papers' iCite records.

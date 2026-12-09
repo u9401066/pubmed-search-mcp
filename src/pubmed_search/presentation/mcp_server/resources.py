@@ -346,4 +346,26 @@ def register_resources(mcp: MCPServer):
         }
         return json.dumps(reference, indent=2, ensure_ascii=False)
 
+    @mcp.resource(
+        "pubmed://decisions/policies",
+        **cast(
+            "Any",
+            _resource_kwargs(
+                name="pubmed_decision_policies",
+                title="Decision Policies",
+                description=(
+                    "Deciders this server runs at each decision point (screening priority, study design), "
+                    "their order and how they combine."
+                ),
+                category="decisions",
+            ),
+        ),
+    )
+    def get_decision_policies() -> str:
+        """Each decision point's policy, with the deciders this configuration enables."""
+        from pubmed_search.application.deciders.policies import effective_policies
+        from pubmed_search.shared.settings import load_settings
+
+        return json.dumps({"policies": effective_policies(load_settings())}, indent=2, ensure_ascii=False)
+
     logger.info("Registered MCP resources for filters and tools")

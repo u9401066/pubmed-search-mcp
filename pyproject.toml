@@ -54,6 +54,7 @@ dependencies = [
     "defusedxml>=0.7.1",
     "pyyaml>=6.0",
     "toons>=0.5.4",
+    "numpy>=1.26",  # local screening ranker and study-design classifier (already required by biopython)
 ]
 
 [project.scripts]

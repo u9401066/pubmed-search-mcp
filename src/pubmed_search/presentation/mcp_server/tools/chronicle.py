@@ -785,6 +785,8 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
     """Register the research chronicle tools (2 tools)."""
     builder = TimelineBuilder(searcher, MilestoneDetector(), LandmarkScorer())
     citation_source = SearcherCitationSource.from_searcher(searcher)
+    # The design classifier's training sample needs PubMed records; without them it trains on the timeline only.
+    design_records = searcher if callable(getattr(searcher, "fetch_details", None)) else None
 
     def service() -> ChronicleService:
         # Resolved per call: the store and the event log are tenant-scoped, so they cannot be captured.
@@ -796,6 +798,8 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
             SQLiteEventLog(_tenant_root()),
             decision_model=decision_model_from_settings(settings),
             model_design_min_probability=settings.decision_model_design_min_probability,
+            design_records=design_records,
+            design_classifier=settings.design_classifier,
         )
 
     @mcp.tool()

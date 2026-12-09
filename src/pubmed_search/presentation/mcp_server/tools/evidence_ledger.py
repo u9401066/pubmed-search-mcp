@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from pubmed_search.application.deciders.screening import ScreeningDeciders
 from pubmed_search.application.evidence_ledger import EvidenceLedgerError, EvidenceLedgerService
 from pubmed_search.application.evidence_ledger.purposes import run_purpose
 from pubmed_search.infrastructure.decision_model import decision_model_from_settings
@@ -335,6 +336,7 @@ def register_evidence_ledger_tools(
             pipeline_pmids=_pipeline_pmids(pipeline_runtime),
             events=SQLiteEventLog(root),
             decision_model=decision_model_from_settings(load_settings()),
+            screening_deciders=ScreeningDeciders.parse(load_settings().screening_deciders),
         )
         try:
             return await _execute(service, searcher, request, load_settings().response_budget_chars or None)

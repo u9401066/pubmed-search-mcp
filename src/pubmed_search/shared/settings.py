@@ -189,6 +189,15 @@ class AppSettings(BaseSettings):
     )
     decision_model_allow_remote: bool = Field(default=False, alias="PUBMED_DECISION_MODEL_ALLOW_REMOTE")
     decision_model_api_key: SecretStr | None = Field(default=None, alias="PUBMED_DECISION_MODEL_API_KEY")
+    # Local deciders that order the evidence-ledger screening queue (no service,
+    # no download): "lexical" ranks by BM25 against the ledger question until the
+    # ledger holds an include and an exclude, "learned" then retrains a classifier
+    # on the ledger's own decisions. "off" keeps insertion order (or the decision
+    # model's order alone when one is configured).
+    screening_deciders: str = Field(default="lexical,learned", alias="PUBMED_SCREENING_DECIDERS")
+    # Local study-design classifier for chronicle records PubMed has not indexed
+    # yet, trained on the population's own indexed records; "off" disables it.
+    design_classifier: bool = Field(default=True, alias="PUBMED_DESIGN_CLASSIFIER")
 
     scheduler_enabled: bool = Field(default=True, alias="PUBMED_SCHEDULER_ENABLED")
     scheduler_timezone: str = Field(default="UTC", alias="PUBMED_SCHEDULER_TIMEZONE")
@@ -281,6 +290,20 @@ class AppSettings(BaseSettings):
     def mesh_root(self) -> Path:
         """Directory of the local MeSH installation (public vocabulary, shared by all tenants)."""
         return Path(self.mesh_dir).expanduser() if self.mesh_dir else Path(self.data_dir).expanduser() / "mesh"
+
+    @field_validator("screening_deciders", mode="before")
+    @classmethod
+    def _check_screening_deciders(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        names = {part.strip().lower() for part in value.split(",") if part.strip()}
+        if names in ({"off"}, {"none"}, set()):
+            return "off"
+        unknown = names - {"lexical", "learned"}
+        if unknown:
+            msg = f"PUBMED_SCREENING_DECIDERS: unknown decider(s) {', '.join(sorted(unknown))}; use lexical, learned or off"
+            raise ValueError(msg)
+        return ",".join(name for name in ("lexical", "learned") if name in names)
 
     @field_validator("mesh_resolver", mode="before")
     @classmethod

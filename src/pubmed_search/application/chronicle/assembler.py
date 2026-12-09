@@ -31,6 +31,7 @@ from pubmed_search.domain.services.study_design import (
     BASIS_UNAVAILABLE,
     StudyDesign,
     classify_study_design,
+    with_learned_design,
     with_model_design,
 )
 
@@ -48,6 +49,8 @@ if TYPE_CHECKING:
 
 #: Event metadata key holding the decision model's design for an unclassified record.
 MODEL_STUDY_DESIGN_KEY = "model_study_design"
+#: Event metadata key of the local design classifier's prediction (see ``application.deciders.study_design``).
+LEARNED_STUDY_DESIGN_KEY = "learned_study_design"
 
 #: Milestone types that map onto a non-default chronicle entry type.
 _MILESTONE_TO_ENTRY_TYPE: dict[MilestoneType, ChronicleEntryType] = {
@@ -162,6 +165,12 @@ def _study_design_for(event: TimelineEvent) -> StudyDesign:
         title=event.title,
         abstract=abstract if isinstance(abstract, str) else None,
     )
+    learned = metadata.get(LEARNED_STUDY_DESIGN_KEY)
+    if isinstance(learned, dict) and isinstance(learned.get("family"), str):
+        margin = learned.get("margin")
+        design = with_learned_design(
+            design, learned["family"], float(margin) if isinstance(margin, int | float) else 0.0
+        )
     suggestion = metadata.get(MODEL_STUDY_DESIGN_KEY)
     if isinstance(suggestion, dict) and isinstance(suggestion.get("family"), str):
         probability = suggestion.get("probability")
@@ -196,7 +205,7 @@ def _entry_label(event: TimelineEvent, design: StudyDesign) -> tuple[str, str]:
         return design.display_label, f"study_design:{design.basis}"
     if text_milestone:
         return f"{event.milestone_label} [heuristic]", f"milestone_detection:{strategy}"
-    if design.model_derived:
+    if design.model_derived or design.learned:
         return design.display_label, f"study_design:{design.basis}"
     if design.basis == BASIS_NOT_INDEXED:
         return design.display_label, f"study_design:{design.basis}"
@@ -566,4 +575,10 @@ def assemble_chronicle(
     return snapshot
 
 
-__all__ = ["MODEL_STUDY_DESIGN_KEY", "assemble_chronicle", "canonical_topic_key", "derive_chronicle_id"]
+__all__ = [
+    "LEARNED_STUDY_DESIGN_KEY",
+    "MODEL_STUDY_DESIGN_KEY",
+    "assemble_chronicle",
+    "canonical_topic_key",
+    "derive_chronicle_id",
+]

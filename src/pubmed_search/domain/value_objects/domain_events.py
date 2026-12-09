@@ -4,7 +4,7 @@ A domain event records that the system observed something, and when. It is
 not a command and carries no instruction: a consumer decides what the fact
 means for its own state. Events are named in the past tense.
 
-Three events exist because three cross-context facts exist today:
+Four events exist because four cross-context facts exist today:
 
 - ``record.integrity_observed``: a PubMed record was seen retracted, partially
   retracted or under an expression of concern. The chronicle, the evidence
@@ -18,6 +18,10 @@ Three events exist because three cross-context facts exist today:
   acted on it. It keeps the answer, the model revision and a hash of the input,
   so a model-influenced result can be replayed and calibrated against what
   agents and PubMed indexing later decided.
+- ``decision.policy_applied``: a decision policy combined its deciders (local
+  rankers and classifiers, the optional model) into what the server did, such
+  as the order of a screening queue. It keeps the policy version, which
+  deciders answered and a hash of the outcome, so a run can be audited.
 
 An event's ``dedupe_key`` makes observing the same fact twice a no-op, so the
 first observation, the moment the system learned it, is the one kept.
@@ -25,6 +29,7 @@ first observation, the moment the system learned it, is the one kept.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -39,6 +44,9 @@ CHRONICLE_REVISION_RECORDED = "chronicle.revision_recorded"
 
 #: An optional decision model answered a question the server acted on.
 DECISION_MODEL_ANSWERED = "decision.model_answered"
+
+#: A decision policy combined its deciders into an action the server took.
+DECISION_POLICY_APPLIED = "decision.policy_applied"
 
 #: Integrity statuses that are worth telling other contexts about.
 NOTABLE_INTEGRITY = frozenset({"retracted", "partially_retracted", "expression_of_concern"})
@@ -120,15 +128,35 @@ def chronicle_revision_recorded(
     )
 
 
+def decision_policy_applied(
+    *, point: str, subject: str, producer: str, data: dict[str, Any], order: list[str]
+) -> DomainEvent:
+    """Return the event for a decision policy's outcome at *point* about *subject*.
+
+    *order* is the outcome (for a ranking, the ranked identifiers); only its
+    hash is kept, and the same outcome for the same subject is recorded once.
+    """
+    digest = hashlib.sha256("\n".join(order).encode("utf-8")).hexdigest()
+    return DomainEvent(
+        type=DECISION_POLICY_APPLIED,
+        subject=subject,
+        producer=producer,
+        data={"point": point, **data, "outcome_sha256": digest},
+        dedupe_key=f"{DECISION_POLICY_APPLIED}:{point}:{subject}:{digest}",
+    )
+
+
 __all__ = [
     "CHRONICLE_REVISION_RECORDED",
     "DECISION_MODEL_ANSWERED",
+    "DECISION_POLICY_APPLIED",
     "EVENT_SCHEMA",
     "INTEGRITY_OBSERVED",
     "NOTABLE_INTEGRITY",
     "DomainEvent",
     "RecordedEvent",
     "chronicle_revision_recorded",
+    "decision_policy_applied",
     "integrity_observed",
     "pmid_subject",
 ]
