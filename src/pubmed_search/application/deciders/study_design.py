@@ -23,10 +23,6 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
-
-from pubmed_search.application.deciders.text_models import fit_logistic, predict_logistic, tfidf_matrix, tokenize
-
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
@@ -95,6 +91,12 @@ def predict_designs(
             else f"fewer than two design families have {MIN_PER_FAMILY} indexed records"
         )
         return DesignPredictions(trained_on=len(training), families=dict(counts), asked=len(targets), abstained=reason)
+    # Imported here: the chronicle package must stay importable without numpy
+    # (the Mermaid CI contract renders fixtures with the standard library only).
+    import numpy as np
+
+    from pubmed_search.application.deciders.text_models import fit_logistic, predict_logistic, tfidf_matrix, tokenize
+
     target_ids = list(targets)
     documents = [tokenize(text) for text, _ in training] + [tokenize(targets[key]) for key in target_ids]
     matrix = tfidf_matrix(documents)
