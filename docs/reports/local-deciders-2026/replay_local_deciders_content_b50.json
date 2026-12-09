@@ -1,0 +1,52 @@
+{
+ "batch": 50,
+ "revealed_decisions": "content",
+ "topics": 7,
+ "results": {
+  "insertion": {
+   "macro_wss95": -0.002,
+   "recall_10pct": 0.091,
+   "recall_20pct": 0.253,
+   "per_topic_wss95": [
+    -0.038,
+    0.044,
+    -0.001,
+    0.01,
+    -0.021,
+    -0.032,
+    0.023
+   ],
+   "rank_seconds_total": 0.0
+  },
+  "lexical -> learned": {
+   "macro_wss95": 0.59,
+   "recall_10pct": 0.568,
+   "recall_20pct": 0.78,
+   "per_topic_wss95": [
+    0.809,
+    0.184,
+    0.819,
+    0.815,
+    0.384,
+    0.546,
+    0.57
+   ],
+   "rank_seconds_total": 17.2
+  },
+  "lexical+model -> learned": {
+   "macro_wss95": 0.619,
+   "recall_10pct": 0.623,
+   "recall_20pct": 0.864,
+   "per_topic_wss95": [
+    0.794,
+    0.356,
+    0.827,
+    0.788,
+    0.367,
+    0.494,
+    0.706
+   ],
+   "rank_seconds_total": 17.4
+  }
+ }
+}

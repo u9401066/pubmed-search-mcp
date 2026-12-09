@@ -10,6 +10,96 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-09
+
+Several deciders now answer one decision point together, and every combination
+was measured before it became a default. Evidence-ledger screening is ordered by
+local deciders that need no service: word overlap with the ledger question
+until the agents have recorded one include and one exclude, then a classifier
+retrained on those decisions. Chronicle study designs gain a local classifier,
+trained on the population's own PubMed-indexed records, between text patterns
+and the optional decision model. A new harness round (R3, 30 Opus runs) found
+no accuracy gain from this server on a research-history task and a 348-record
+screening task, where Opus alone already scored 0.75–0.97; with the chronicle
+and `check`, wrong "builds on" claims fell from 6.4 per history to none and the
+task took 46 s instead of 166 s, but Opus never chose the chronicle or the
+ledger unprompted. R3 also found chronicle replies too large for the host's
+inline limit, fixed here. Report: [local deciders and R3 (繁中)](docs/reports/local_deciders_and_r3_2026-12-09.md);
+design: [query broker and decision points §4a (繁中)](docs/design/QUERY_BROKER_AND_DECISIONS.md).
+
+**Upgrade note:** no MCP tool was added or removed (46). `evidence_ledger`
+`next_batch` now orders screening batches by default (insertion order before);
+`PUBMED_SCREENING_DECIDERS=off` restores insertion order, or the decision
+model's order alone when one is configured. Screen items gain `priority_rank`;
+`model_priority.score` appears only while the decision model is one of the
+deciders, and the model is no longer asked once the classifier can rank.
+Chronicle revisions may label designs `[learned]`; `PUBMED_DESIGN_CLASSIFIER=false`
+turns that off. A chronicle build now reads the topic population before naming
+designs and, with PubMed available, fetches up to 300 of its newest records
+(through the shared record cache) to train the classifier. `numpy` is now a
+direct dependency (it was already installed through biopython).
+
+### Added
+
+- **Local screening deciders** (`application/deciders/screening.py`,
+  `PUBMED_SCREENING_DECIDERS`, default `lexical,learned`): BM25 of title and
+  abstract against the ledger question, fused by mean rank with the decision
+  model's scores when one is configured, until the ledger holds an include and
+  an exclude; from then on a TF-IDF logistic regression retrained on the
+  ledger's decisions (agreeing single reviews count before a record reaches
+  its required reviews; conflicts do not) ranks the queue alone. Up to 4,000
+  open records are ranked per call; about 1.5 s at that size in a worker thread.
+  Replayed on seven CLEF TAR 2017 reviews with batches of 15, WSS@95 rose from
+  −0.002 (insertion order) to 0.647, and the share of includes found in the
+  first 10% screened from 9% to 59%; with the zero-shot model as a prior, 0.693
+  and 68%.
+- **Local study-design classifier** (`application/deciders/study_design.py`,
+  `PUBMED_DESIGN_CLASSIFIER`, default on): one TF-IDF logistic regression per
+  design family, trained on the timeline's and up to 300 population records'
+  PubMed publication types. It names a design only for records indexing and
+  text patterns leave unclassified, only when the top family leads the
+  runner-up by 0.3 and at least 100 indexed records trained it, and marks the
+  label `[learned]` (basis `local_classifier`). On 373 indexed records the
+  text patterns could not classify (publication types hidden), it filled 30%
+  at 96% accuracy trained within the topic and 15% at 96% across topics. Each
+  revision records a `design_classifier` summary.
+- **Decision policies as data** (`application/deciders/policies.py`) and the
+  read-only resource `pubmed://decisions/policies`: each decision point's
+  deciders, their order, how they combine and which this configuration runs.
+- **`decision.policy_applied` events**: every screening order and design fill
+  records the policy version, the deciders that answered, label counts and a
+  hash of the outcome (with the first 50 ranked PMIDs, or the filled designs).
+- **R3 harness tasks**: `S10` (remimazolam research history with milestones
+  and "builds on" links, graded live against PubMed dates and iCite
+  references) and `S11` (screen 348 candidates of CLEF TAR topic CD010542,
+  F2 against pinned public qrels), and a `P-guided` arm that appends a task's
+  guide naming the server workflow, so a workflow is measured apart from
+  whether the agent would choose it. Opus scored S10 0.969 / 0.975 / 0.976 and
+  S11 0.750 / 0.744 / 0.770 (native / plugin / guided; every difference inside
+  its 95% interval). Guided S10 claimed no wrong link in five runs (native:
+  6.4 per run) at 1.8× native cost; guided S11 kept recall at 0.875 in every
+  run but cost 5.6× native, since 348 abstracts take 15 `next_batch`/`record`
+  round trips within the response budget.
+
+### Changed
+
+- The study-design cascade is now PubMed indexing → text patterns
+  `[heuristic]` → local classifier `[learned]` → optional decision model
+  `[model]` → unknown; the model is asked only about what the classifier left.
+
+### Fixed
+
+- Chronicle JSON replies no longer embed the whole artifact locator (its
+  manifest summary repeats the rendering): they carry the artifact's ID, URI,
+  audit status, files and the call that reads the first, as the Markdown note
+  does, and a rendering over `PUBMED_RESPONSE_BUDGET_CHARS` is sent without
+  indentation. The remimazolam `output="structure"` reply fell from 74,977 to
+  34,513 characters; at the old size Claude Code saved it to a file and the
+  agent paged it with file tools.
+- The chronicle package stays importable with the standard library alone (the
+  Mermaid CI fixture export runs with `python -S`): the design classifier
+  imports numpy when it predicts.
+
 ## [0.16.0] - 2026-12-09
 
 `unified_search` shows and lets the agent change every choice the server makes,

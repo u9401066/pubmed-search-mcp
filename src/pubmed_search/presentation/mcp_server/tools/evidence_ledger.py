@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from pubmed_search.application.deciders.screening import ScreeningDeciders
 from pubmed_search.application.evidence_ledger import EvidenceLedgerError, EvidenceLedgerService
 from pubmed_search.application.evidence_ledger.purposes import run_purpose
 from pubmed_search.infrastructure.decision_model import decision_model_from_settings
@@ -308,7 +309,11 @@ def register_evidence_ledger_tools(
            gap (count grid over rows x columns). Each search is logged.
         3. Each agent loops next_batch (with its own agent label) and record
            until next_batch returns no items. Batches are leased: agents
-           working at the same time never get the same record. Screen items
+           working at the same time never get the same record. Screen
+           batches come likely includes first (priority_rank, prioritized_by):
+           ordered by the question until one include and one exclude exist,
+           then by a classifier retrained on the recorded decisions. Order
+           only; every record needs a decision. Screen items
            need dispositions; extract items need a finding per listed claim.
            A quote must be verbatim from the title or abstract (checked), or
            quote_field "full_text" (kept as unverified).
@@ -335,6 +340,7 @@ def register_evidence_ledger_tools(
             pipeline_pmids=_pipeline_pmids(pipeline_runtime),
             events=SQLiteEventLog(root),
             decision_model=decision_model_from_settings(load_settings()),
+            screening_deciders=ScreeningDeciders.parse(load_settings().screening_deciders),
         )
         try:
             return await _execute(service, searcher, request, load_settings().response_budget_chars or None)

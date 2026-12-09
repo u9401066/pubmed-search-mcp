@@ -152,6 +152,28 @@ async def persist_tool_artifact(
         return None
 
 
+def artifact_inline_reference(artifact: dict[str, Any]) -> dict[str, Any]:
+    """Return the part of an artifact locator a JSON response embeds.
+
+    The same facts as ``artifact_markdown_note``: identity, audit status, the
+    files and the call that reads the first one. The manifest summary and the
+    per-file read commands stay in the artifact (``read_session``), so a large
+    rendering is not sent twice.
+    """
+    read_order = artifact.get("read_order") or artifact.get("files") or []
+    reference = {
+        "artifact_id": artifact.get("artifact_id"),
+        "artifact_uri": artifact.get("artifact_uri"),
+        "audit_status": artifact.get("audit_status") or "unknown",
+        "files": read_order,
+        "start_with": (artifact.get("read_files_by_uri") or {}).get("audit.json") or artifact.get("read_via_uri"),
+        "read_via": artifact.get("read_via"),
+        "local_path": artifact.get("local_path"),
+        "manifest_path": artifact.get("manifest_path"),
+    }
+    return {key: value for key, value in reference.items() if value not in (None, "", [])}
+
+
 def artifact_markdown_note(artifact: dict[str, Any] | None) -> str:
     """Render a compact local-first artifact note for markdown responses."""
     if not artifact:

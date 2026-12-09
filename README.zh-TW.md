@@ -12,7 +12,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.16.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.16.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.17.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.17.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -23,7 +23,13 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 
 四個回顧主題的盲測記錄了 agent 看過 MeSH 預查後的選擇、找回的已知納入篇目與新增待篩筆數。[方法與逐題結果](docs/reports/mesh-preflight-2017/README.md)
 
-## v0.16.0 新功能
+## v0.17.0 新功能
+
+- **篩選順序從你們自己的判定學來**：`evidence_ledger` 的 `next_batch` 不需要任何外部服務，就會把可能納入的紀錄排在前面：agent 記下第一筆納入與第一筆排除之前，依和 ledger 問題的字詞重疊排序；之後改由用這些判定重新訓練的分類器排序。在七個 CLEF TAR 回顧上重播，找到 95% 納入研究所需的篩選量少了約三分之二（WSS@95 0.647；依加入順序為 −0.002）。不排除任何紀錄；`PUBMED_SCREENING_DECIDERS=off` 可恢復加入順序。[報告](docs/reports/local_deciders_and_r3_2026-12-09.md)
+- **編年史補上更多研究設計，標 `[learned]`**：用主題本身已有 PubMed 標引的紀錄訓練分類器，替標引與文字樣式都判斷不了的論文命名設計，而且只在有把握時才命名（隱藏出版類型的已標引論文上 96% 正確）。`pubmed://decisions/policies` 列出每個決策點由哪些決策者、依什麼順序作答。
+- **R3：這個伺服器有沒有讓 Opus 更強？** 在研究史與 348 筆篩選兩題上，Opus 單獨作業已達 0.75–0.97，加上伺服器沒有提高正確率。用 chronicle 與 `check` 查核時，研究史裡錯誤的「誰承襲誰」由每次 6.4 條降到 0，時間由 166 秒降到 46 秒；但沒有提示時，Opus 不會自己選用 chronicle 或 ledger。編年史的回應現在放得進 host 的 inline 上限（remimazolam 的結構由 74,977 字元降到 34,513 字元）。
+
+v0.16.0 新增每次搜尋的決策表、一份來源目錄，以及先量測再決定預設的選用決策模型：
 
 - **看得到、也改得動搜尋的每個選擇**：`unified_search(dry_run=true)` 不搜尋，只回傳計畫：來源、策略，以及一張決策表，列出每個選擇（來源、年份、放寬、排序……）、由誰決定、改變它的參數。一般搜尋也會把同一張表存進 journal 與 artifact。[設計](docs/design/QUERY_BROKER_AND_DECISIONS.md)
 - **一份來源目錄**：pipeline 的搜尋步驟改呼叫 `unified_search` 的同一組來源 runner；`sources="pubmed,library"` 會在 PubMed 之外一併搜尋你以 `register_fulltext` 登錄的全文，依 PMID／DOI 合併。
@@ -35,11 +41,7 @@ v0.15.0 新增引用社群研究線、歷史主張查核與租戶事件紀錄：
 - **歷史主張可以查核**：`read_research_chronicle` 的 `check` 對已存修訂查核最多 25 則主張（誰先發表、誰承襲誰、是否在主路徑上、根源、最早的論文），逐則回傳 `supported`、`contradicted`、`not_supported` 或 `unverifiable` 與依據。
 - **context 之間用租戶事件紀錄交換事實，不用 broker**：編年史 build 看到的撤稿會出現在 evidence ledger 的摘要；ledger `check` 看到的撤稿會出現在含有該論文的編年史修訂，並標明是修訂之前或之後得知。新增的架構測試會在模組跨越 DDD 分層、或兩個 context 互相 import 時失敗。[內部事件紀錄](docs/design/INTERNAL_EVENT_LOG.md)
 
-v0.14.0 在主題完整的 PubMed 集合上計算編年史的引用結構，並加入兩個時間軸：
-
-- **研究編年史讀整個主題的文獻**：每次 build 都在該主題完整的 PubMed 集合（上限 10,000 篇）上計算引用結構，而不只看排序後的候選；在試驗中，候選只涵蓋引用主路徑 26 篇中的 3 篇。`output="structure"` 提供全部文獻與原始研究兩條主路徑、母體大量引用卻不在 query 內的根源（ketamine 治療憂鬱的例子找回了 query 漏掉的兩篇奠基試驗）、接在主路徑上的近期論文，以及位在路徑上的撤稿論文和經過它的引用路徑占比。[試驗報告](docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md)
-- **兩個時間軸**：`as_of_year` 重建某年年底時的領域樣貌，成為另一部編年史，條目依 PubMed 相關度挑選，不依後來的引用數；`recorded_on` 讀取某個過去時刻已記錄的內容。`compare` 可把現行主路徑與歷史截點並排。[時間與空間設計](docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)
-
+v0.14.0 在主題完整的 PubMed 集合上計算編年史的引用結構（主路徑、query 之外的根源、研究前緣、位在路徑上的撤稿論文），並加入 `as_of_year` 與 `recorded_on` 兩個時間軸。[試驗報告](docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md) · [時間與空間設計](docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)
 v0.13.0 新增本地 MeSH 詞庫（每次查詢約 1 ms）、以詞組為單位的概念對應、約快四倍的搜尋、每筆紀錄的撤稿與勘誤通知、`evidence_check`、`evidence_ledger`，以及選用的 `core` 工具組。[本地 MeSH](docs/guides/INTEGRATIONS.md#local-mesh-vocabulary) · [效能報告](docs/reports/performance_round_2026-12-01.md)
 v0.12.0 新增 PMC XML 以外的全文、`fulltext_plan`、`register_fulltext` 與精簡的 JSON 搜尋紀錄（整批匯入 `articles` 時請加 `options="full_records"`）。
 

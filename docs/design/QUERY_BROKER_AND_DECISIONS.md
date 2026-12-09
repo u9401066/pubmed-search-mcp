@@ -1,7 +1,7 @@
 # 查詢 broker 與決策點：讓伺服器的選擇看得見、改得動
 
-> 狀態：2026-12-09，描述 0.16.0 已實作的行為。程式在 `application/unified/decisions.py`、`application/decision_model.py`、`infrastructure/decision_model.py`、`application/search/library_search.py` 與 `application/pipeline/executor.py`。
-> 量測：[決策模型差異檢測報告](../reports/decision_model_difference_2026-12-09.md)。相關設計：[內部事件紀錄](INTERNAL_EVENT_LOG.md)、[Evidence ledger](EVIDENCE_LEDGER_AND_HUB.md)、[Unified search 架構](../architecture/UNIFIED_SEARCH_ARCHITECTURE.zh-TW.md)。
+> 狀態：2026-12-09，描述 0.16.0 已實作的行為，以及 0.17.0 加入的多決策者組合（§4a）。程式在 `application/unified/decisions.py`、`application/decision_model.py`、`application/deciders/`、`infrastructure/decision_model.py`、`application/search/library_search.py` 與 `application/pipeline/executor.py`。
+> 量測：[決策模型差異檢測報告](../reports/decision_model_difference_2026-12-09.md)、[本機決策者與 R3 實測報告](../reports/local_deciders_and_r3_2026-12-09.md)。相關設計：[內部事件紀錄](INTERNAL_EVENT_LOG.md)、[Evidence ledger](EVIDENCE_LEDGER_AND_HUB.md)、[Unified search 架構](../architecture/UNIFIED_SEARCH_ARCHITECTURE.zh-TW.md)。
 
 ## 結論先講
 
@@ -74,6 +74,24 @@ infrastructure/decision_model.py   LayaDecisionModel (HTTP), decision_model_from
 
 這條規則也適用之後的決策點：先有量測、贏過不用模型的作法，才在文件中建議開啟。
 
+## 4a. 多個決策者怎麼組合（0.17.0）
+
+一個決策點可以有好幾個決策者：PubMed 標引、文字規則、本機學習模型、外接的決策模型，最後是 agent。它們怎麼組合，是一條**政策**，寫成資料放在 `application/deciders/policies.py`，回應、事件紀錄與這份文件都引用同一個名稱與版本。目前設定實際啟用哪些決策者，可以讀唯讀資源 `pubmed://decisions/policies`（不增加工具）。
+
+| 決策點 | 組合方式 | 決策者（依序） | 為什麼這樣組合 |
+|---|---|---|---|
+| `screening_priority`（`screening-priority/1`） | `prior_then_learned` | 先驗：BM25 對 ledger 問題、選用的決策模型（以名次平均融合）；學習器：以 ledger 已有判定重訓的 TF-IDF 邏輯迴歸 | 學習器需要至少一筆納入和一筆排除才能訓練，先驗補上冷啟動；有了判定後學習器單獨排序，因為再和先驗融合反而變差（WSS@95 0.627 對 0.647）。學習器接手後不再詢問外部模型 |
+| `study_design`（`study-design-learned/1`） | `cascade` | PubMed 標引 → 文字樣式 `[heuristic]` → 本機分類器 `[learned]` → 選用的決策模型 `[model]` → 未知 | 每一步只處理前面都判斷不了的論文；標籤說明出處。本機分類器用同一母體已標引論文的出版類型當標籤，只在最高類別領先次一類別 ≥ 0.3 時填入 |
+
+所有政策共同遵守：
+
+- **只排序或補空白，不排除，也不覆蓋標引。** 每筆紀錄仍要 agent 判定。
+- **確定性的判定不是決策點。** `check`、引文驗證、去重身分規則不交給任何模型。
+- **可重播。** 每次排序或填補都寫成 `decision.policy_applied` 事件：政策版本、實際作答的決策者、判定數、結果的 sha256（排序另存前 50 筆）。外部模型的每個答案仍另記 `decision.model_answered`。
+- **誰排前面看實測。** 本機決策者預設開啟是因為量測贏過不排序與單一模型（[報告](../reports/local_deciders_and_r3_2026-12-09.md)）；外部模型仍預設關閉。
+
+本機決策者為什麼可以在行程內：TF-IDF 與邏輯迴歸只用 numpy，沒有下載、沒有服務，4,000 筆紀錄重訓一次約 1.5 秒（在背景執行緒），同樣的 ledger 狀態得到同樣的順序。這和 §3「模型在行程外」不衝突：那條規則針對的是需要數百 MB 權重的模型。
+
 ## 5. 一份來源目錄
 
 **pipeline 合流。** pipeline 的 `search` 步驟改呼叫 `build_default_search_functions` 給 normal planner 的同一組 runner。同一個搜尋送到各來源的請求相同，回傳同一種 `SourceAdapterResult`；PRISMA-S 紀錄取自結果的 provenance，所以不變（有回歸測試）。runner 只轉送有設定的篩選條件。規劃仍然刻意分開：儲存的搜尋必須只執行它宣告的步驟，不繼承 normal 的放寬與 enrichment。
@@ -103,5 +121,6 @@ infrastructure/decision_model.py   LayaDecisionModel (HTTP), decision_model_from
 
 - 用 harness 量測「agent 修改過的計畫」與「預設計畫」在召回率、精確度與成本上的差異。
 - 依事件紀錄累積的結果調整融合權重與放寬策略（目前只記錄，不學習）。
-- 研究設計模型的微調：PubMed 已標引的出版類型是免費且大量的標籤，同一份資料上訓練的 TF-IDF 基線在文字樣式棄權的子集上已達 76%。
+- ~~研究設計模型的微調~~：0.17.0 改以本機分類器實作（§4a），同主題訓練時填補約 30%、準確率 96%；外接模型的微調仍未做。
+- 篩選的學習器目前每次 `next_batch` 都從頭重訓；ledger 很大時可改為增量更新或快取 TF-IDF。
 - 研究工作區、ledger 與編年史成為 `library` 以外的內部來源。

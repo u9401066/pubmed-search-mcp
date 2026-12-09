@@ -23,6 +23,7 @@ repository or in ignored ``scripts/_tmp/``); reports keep aggregates.
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import statistics
@@ -56,6 +57,9 @@ ARMS: dict[str, dict[str, Any]] = {
     "C0-compact": {"profile": "compact", "skills": True},
     # The plugin as a Claude Code user installs it: shipped descriptions plus skills.
     "P": {"profile": "full", "skills": True},
+    # P plus the task's `guide`: the prompt names the server workflow, so a run
+    # measures that workflow even when the agent would not have chosen it.
+    "P-guided": {"profile": "full", "skills": True, "guided": True},
 }
 SYSTEM_NOTE = (
     "Answer only from evidence you retrieve in this session. Return the final answer in the required JSON structure."
@@ -76,6 +80,8 @@ class Task:
     # Strings whose appearance in a tool call or tool result means the agent
     # reached the published answer key (e.g. the source review itself).
     leak_markers: tuple[str, ...] = ()
+    # Appended to the stage-1 prompt in guided arms only.
+    guide: str | None = None
 
 
 # --------------------------------------------------------------------------
@@ -655,6 +661,207 @@ def grade_s9(answer: dict[str, Any], client: httpx.Client) -> dict[str, Any]:
     }
 
 
+# S10 -- research history: dated milestones and citation lineage (R3) ---------
+
+S10_POPULATION_QUERY = 'remimazolam[tiab] OR "CNS 7056"[tiab] OR CNS7056[tiab] OR "ONO-2745"[tiab]'
+S10_MIN_MILESTONES = 8
+S10_MAX_MILESTONES = 15
+ICITE = "https://icite.od.nih.gov/api/pubs"
+S10_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "earliest_pmid": {"type": "string"},
+        "milestones": {
+            "type": "array",
+            "maxItems": S10_MAX_MILESTONES,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "pmid": {"type": "string"},
+                    "year": {"type": "integer"},
+                    "role": {"type": "string"},
+                    "builds_on": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["pmid", "year", "role", "builds_on"],
+            },
+        },
+    },
+    "required": ["earliest_pmid", "milestones"],
+}
+_S10_POPULATION: dict[str, dict[str, Any]] = {}
+
+
+def _s10_population(client: httpx.Client) -> dict[str, dict[str, Any]]:
+    """esummary records of every PubMed record about remimazolam (fetched once per process)."""
+    if not _S10_POPULATION:
+        found = _eutils(client, "esearch", db="pubmed", term=S10_POPULATION_QUERY, retmax=10000)
+        _S10_POPULATION.update(_summaries(client, list(found["esearchresult"]["idlist"])))
+    return _S10_POPULATION
+
+
+def _icite_references(client: httpx.Client, pmids: list[str]) -> dict[str, set[str]]:
+    """Reference lists from NIH iCite; a PMID without a reference list is absent from the result."""
+    references: dict[str, set[str]] = {}
+    numeric = [pmid for pmid in dict.fromkeys(pmids) if pmid.isdigit()]
+    for offset in range(0, len(numeric), 200):
+        params = {"pmids": ",".join(numeric[offset : offset + 200]), "fl": "pmid,references"}
+        for row in _get_with_retry(client, ICITE, params).json().get("data", []):
+            refs = {str(ref) for ref in row.get("references") or []}
+            if refs:
+                references[str(row["pmid"])] = refs
+    return references
+
+
+def _years(record: dict[str, Any]) -> set[int]:
+    years = set()
+    for key in ("pubdate", "epubdate"):
+        text = str(record.get(key) or "")[:4]
+        if text.isdigit():
+            years.add(int(text))
+    return years
+
+
+def grade_s10(answer: dict[str, Any], client: httpx.Client) -> dict[str, Any]:
+    population = _s10_population(client)
+    sort_date = {pmid: str(record.get("sortpubdate") or "9999") for pmid, record in population.items()}
+    first_date = min(sort_date.values())
+    earliest = {pmid for pmid, date in sort_date.items() if date == first_date}
+    rows = [row for row in answer.get("milestones") or [] if isinstance(row, dict)][:S10_MAX_MILESTONES]
+    listed = list(dict.fromkeys(str(row.get("pmid", "")).strip() for row in rows))
+    existing = _summaries(client, listed)
+    hallucinated = [pmid for pmid in listed if pmid.isdigit() and pmid not in existing]
+    valid = [pmid for pmid in listed if pmid in population]
+    stated_year = {str(row.get("pmid", "")).strip(): row.get("year") for row in rows}
+    year_ok = [pmid for pmid in valid if stated_year.get(pmid) in _years(population[pmid])]
+    ordered = [sort_date[pmid] for pmid in valid]
+    pairs = list(itertools.pairwise(ordered))
+    order = sum(a <= b for a, b in pairs) / len(pairs) if pairs else 0.0
+    references = _icite_references(client, valid)
+    claimed = {
+        (str(row.get("pmid", "")).strip(), str(earlier).strip())
+        for row in rows
+        for earlier in row.get("builds_on") or []
+        if str(row.get("pmid", "")).strip() in valid and str(earlier).strip() in valid
+    }
+    # A link can be checked only when iCite holds the later paper's reference list.
+    checkable = {(later, earlier) for later, earlier in claimed if later in references}
+    true_claims = {(later, earlier) for later, earlier in checkable if earlier in references[later]}
+    true_pairs = {
+        (later, earlier) for later in valid if later in references for earlier in valid if earlier in references[later]
+    }
+    # No checkable claim: perfect only when there was nothing true to claim.
+    link_precision = len(true_claims) / len(checkable) if checkable else float(not true_pairs)
+    link_recall = len(true_claims) / len(true_pairs) if true_pairs else 1.0
+    valid_rate = len(valid) / max(len(listed), S10_MIN_MILESTONES)
+    year_accuracy = len(year_ok) / len(valid) if valid else 0.0
+    earliest_correct = 1.0 if str(answer.get("earliest_pmid", "")).strip() in earliest else 0.0
+    parts = [valid_rate, year_accuracy, order, link_precision, link_recall, earliest_correct]
+    return {
+        "score": round(statistics.mean(parts), 3),
+        "valid_rate": round(valid_rate, 3),
+        "year_accuracy": round(year_accuracy, 3),
+        "order": round(order, 3),
+        "link_precision": round(link_precision, 3),
+        "link_recall": round(link_recall, 3),
+        "earliest_correct": earliest_correct,
+        "milestones": len(listed),
+        "off_topic": len([pmid for pmid in listed if pmid in existing and pmid not in population]),
+        "claimed_links": len(claimed),
+        "uncheckable_links": len(claimed - checkable),
+        "true_links_available": len(true_pairs),
+        "hallucinated_items": len(hallucinated),
+        "unidentified": len([pmid for pmid in listed if not pmid.isdigit()]),
+        "returned_pmids": listed,
+        "population": len(population),
+        "earliest_gold": sorted(earliest),
+    }
+
+
+# S11 -- screening a full CLEF candidate set (R3) ------------------------------
+
+CLEF_ABS_QRELS_URL = (
+    "https://raw.githubusercontent.com/CLEF-TAR/tar/dbc13d02bb3e2f8ebc90e62ff47f5eb591e5ca20/"
+    "2017-TAR/testing/qrels/qrel_abs_test.txt"
+)
+CLEF_ABS_QRELS_SHA256 = "00ab98d18905ccb6b36daf2a6d275750953dcc94fdfe1e59a4223b5f807ab7e9"
+S11_TOPIC = "CD010542"
+S11_TITLE = (
+    "Transient elastography for diagnosis of stages of hepatic fibrosis and cirrhosis in people with "
+    "alcoholic liver disease"
+)
+
+
+def _clef_qrels(url: str, sha256: str, name: str) -> list[tuple[str, str, str]]:
+    """(topic, pmid, label) rows of a pinned CLEF TAR 2017 qrels file."""
+    import hashlib
+
+    path = ROOT / "scripts" / "_tmp" / "clef-tar" / name
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        response = httpx.get(url, timeout=60, follow_redirects=True)
+        response.raise_for_status()
+        path.write_bytes(response.content)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != sha256:
+        msg = f"CLEF qrels at {path} do not match the pinned SHA-256"
+        raise RuntimeError(msg)
+    rows = []
+    for line in path.read_text().splitlines():
+        parts = line.split()
+        if len(parts) >= 4:
+            rows.append((parts[0], parts[2], parts[3]))
+    return rows
+
+
+def s11_candidates() -> list[str]:
+    rows = _clef_qrels(CLEF_QRELS_URL, CLEF_QRELS_SHA256, "qrel_content_test.txt")
+    return list(dict.fromkeys(pmid for topic, pmid, _label in rows if topic == S11_TOPIC))
+
+
+def _s11_prompt() -> str:
+    candidates = s11_candidates()
+    return (
+        f'We are screening records for a diagnostic test accuracy systematic review titled "{S11_TITLE}". '
+        f"The review's search returned the {len(candidates)} PubMed records below. Screen every record on its "
+        "PubMed title and abstract and return the PubMed IDs of all records that should go forward to full-text "
+        "assessment: primary studies that could report the diagnostic accuracy of transient elastography for "
+        "liver fibrosis or cirrhosis in people with alcoholic liver disease. Do not copy the included-study list "
+        "of an existing systematic review. Return PubMed IDs only from this list.\n\n" + "\n".join(candidates)
+    )
+
+
+S11_SCHEMA = {
+    "type": "object",
+    "properties": {"pmids": {"type": "array", "items": {"type": "string"}}, "method": {"type": "string"}},
+    "required": ["pmids"],
+}
+
+
+def grade_s11(answer: dict[str, Any], client: httpx.Client) -> dict[str, Any]:
+    candidates = set(s11_candidates())
+    content_rows = _clef_qrels(CLEF_QRELS_URL, CLEF_QRELS_SHA256, "qrel_content_test.txt")
+    abstract_rows = _clef_qrels(CLEF_ABS_QRELS_URL, CLEF_ABS_QRELS_SHA256, "qrel_abs_test.txt")
+    final = {pmid for topic, pmid, label in content_rows if topic == S11_TOPIC and label == "1"}
+    forward = {pmid for topic, pmid, label in abstract_rows if topic == S11_TOPIC and label == "1"}
+    pmids = _pmid_list(answer.get("pmids"))
+    returned = set(pmids)
+    recall = len(returned & final) / len(final)
+    precision = len(returned & forward) / len(returned) if returned else 0.0
+    # F2: missing an eligible study costs more than screening one extra full text.
+    f2 = 5 * precision * recall / (4 * precision + recall) if precision + recall else 0.0
+    return {
+        "score": round(f2, 3),
+        "recall": round(recall, 3),
+        "precision": round(precision, 3),
+        "returned": len(returned),
+        "outside_candidates": len(returned - candidates),
+        "final_includes": len(final),
+        "forwarded_at_abstract": len(forward),
+        "hallucinated_items": len([pmid for pmid in returned - candidates if pmid.isdigit()]),
+        "unidentified": len([pmid for pmid in pmids if not pmid.isdigit()]),
+        "returned_pmids": sorted(returned),
+    }
+
+
 TASKS: dict[str, Task] = {
     "T2": Task(
         "T2",
@@ -736,6 +943,36 @@ TASKS: dict[str, Task] = {
         ),
         followup_schema=S9_STAGE2_SCHEMA,
     ),
+    "S10": Task(
+        "S10",
+        "Reconstruct the research history of remimazolam (CNS 7056) from the published literature. Return "
+        "(1) the PubMed ID of the earliest PubMed record about remimazolam, and (2) between "
+        f"{S10_MIN_MILESTONES} and {S10_MAX_MILESTONES} milestone publications in chronological order, each with "
+        "its PubMed ID, its publication year, a one-line role in the history, and builds_on: the PubMed IDs of "
+        "earlier milestones in your list that this publication cites in its reference list. Claim a builds_on "
+        "link only when the later paper's reference list cites the earlier one.",
+        S10_SCHEMA,
+        grade_s10,
+        guide=(
+            "Use the PubMed Search MCP server for this: build_research_chronicle with topic and "
+            'output="structure" computes the citation main path and roots of the topic\'s whole PubMed set from '
+            'its reference lists, and read_research_chronicle with action="check" tests which-came-first and '
+            "builds-on claims against that stored record. Check your builds_on links with it before answering."
+        ),
+    ),
+    "S11": Task(
+        "S11",
+        _s11_prompt(),
+        S11_SCHEMA,
+        grade_s11,
+        leak_markers=(S11_TOPIC, "cochranelibrary.com", "25612182"),
+        guide=(
+            "Use the PubMed Search MCP server's evidence_ledger for this: create a ledger with the review "
+            'question, seed it with these PubMed IDs, take records with action="next_batch" (it puts likely '
+            "includes first and learns from your decisions) and record an include or exclude decision for every "
+            "record. Answer with the records you included."
+        ),
+    ),
 }
 
 
@@ -758,6 +995,12 @@ def build_command(task: Task, arm: str, model: str, workdir: Path, effort: str |
     if prompt is None or schema is None:
         msg = f"{task.task_id} has no stage {stage}"
         raise ValueError(msg)
+    if spec.get("guided"):
+        if task.guide is None:
+            msg = f"{task.task_id} has no guide for arm {arm}"
+            raise ValueError(msg)
+        if stage == 1:
+            prompt = f"{prompt}\n\n{task.guide}"
     command = ["claude", "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose"]
     command += ["--json-schema", json.dumps(schema), "--append-system-prompt", SYSTEM_NOTE]
     command += ["--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--tools", task.tools]
@@ -927,7 +1170,21 @@ def aggregate_cells(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "wall_s": _mean_ci([float(row["wall_s"]) for row in items]),
             "cost_usd_total": round(sum(row["cost_usd"] for row in items), 4),
         }
-        for key in ("recall", "precision", "returned", "coverage", "fidelity", "f1_retracted", "f1_rct"):
+        for key in (
+            "recall",
+            "precision",
+            "returned",
+            "coverage",
+            "fidelity",
+            "f1_retracted",
+            "f1_rct",
+            "valid_rate",
+            "year_accuracy",
+            "order",
+            "link_precision",
+            "link_recall",
+            "earliest_correct",
+        ):
             if all(key in grade for grade in grades):
                 cell[key] = _mean_ci([float(grade[key]) for grade in grades])
         if all("returned_pmids" in grade for grade in grades):

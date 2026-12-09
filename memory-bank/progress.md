@@ -1,5 +1,21 @@
 # Progress (Updated: 2026-12-09)
 
+## 2026-12-09 — v0.17.0 local deciders, decider policies and R3
+
+- Done: ledger screening ordered by BM25 then a classifier retrained on the
+  ledger's decisions (replayed WSS@95 0.647); local study-design classifier
+  `[learned]` from PubMed publication types; decider policies as data and
+  `pubmed://decisions/policies`; `decision.policy_applied` events.
+- Done: R3 (Opus, S10 research history, S11 348-record screening; native,
+  plugin and guided arms): no accuracy gain; with chronicle + `check` no wrong
+  "builds on" links and 3.6x faster; Opus never chose chronicle or ledger
+  unprompted; ledger single-agent screening 5.6x native cost.
+- Done: chronicle JSON replies embed a compact artifact reference and drop
+  indentation over the response budget (structure 74,977 -> 34,513 chars).
+- Next: route history questions to chronicle + `check` and measure adoption;
+  combined record-and-next for single-agent screening; R3 tasks beyond one
+  context (thousands of records, resumed sessions, several agents).
+
 ## 2026-12-09 — v0.16.0 decision points, one source catalog, measured decision model
 
 - Done: decision table and `dry_run` plan proposals in `unified_search`.

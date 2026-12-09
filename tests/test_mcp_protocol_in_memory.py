@@ -55,6 +55,11 @@ async def test_in_memory_protocol_lists_tools_resources_and_prompts():
         assert read_result.contents[0].mime_type == "application/json"
         assert "newborn" in read_result.contents[0].text
 
+        policies = json.loads((await client.read_resource("pubmed://decisions/policies")).contents[0].text)["policies"]
+        assert [policy["point"] for policy in policies] == ["screening_priority", "study_design"]
+        screening = {decider["name"]: decider["enabled"] for decider in policies[0]["deciders"]}
+        assert screening == {"lexical": True, "model": False, "learned": True}
+
         prompt_result = await client.list_prompts()
         assert any(prompt.name == "quick_search" for prompt in prompt_result.prompts)
 

@@ -29,6 +29,8 @@ BASIS_NOT_INDEXED = "publication_type_without_design"
 BASIS_UNAVAILABLE = "no_indexing_metadata"
 #: Suggested by the optional decision model for a record nothing else classified.
 BASIS_MODEL = "decision_model"
+#: Predicted by the local classifier trained on the population's own indexed records.
+BASIS_LEARNED = "local_classifier"
 
 INDEXED_BASES = frozenset({BASIS_PUBLICATION_TYPE, BASIS_MESH})
 
@@ -100,12 +102,19 @@ class StudyDesign:
             label += " [heuristic]"
         if self.model_derived:
             label += " [model]"
+        if self.learned:
+            label += " [learned]"
         return label
 
     @property
     def model_derived(self) -> bool:
         """Whether the optional decision model, not indexing or text, supplied the label."""
         return self.basis == BASIS_MODEL
+
+    @property
+    def learned(self) -> bool:
+        """Whether the local classifier trained on indexed records of the population supplied the label."""
+        return self.basis == BASIS_LEARNED
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for durable Chronicle provenance."""
@@ -123,6 +132,7 @@ class StudyDesign:
             "flags": list(self.flags),
             "indexed_publication_types": list(self.indexed_publication_types),
             **({"model_derived": True} if self.model_derived else {}),
+            **({"learned": True} if self.learned else {}),
         }
 
 
@@ -650,6 +660,26 @@ def with_model_design(design: StudyDesign, family: str, probability: float) -> S
     )
 
 
+def with_learned_design(design: StudyDesign, family: str, margin: float) -> StudyDesign:
+    """Fill an unclassified design with the local classifier's prediction.
+
+    Like :func:`with_model_design`, it never overrides indexing or a text
+    pattern. The label is marked ``[learned]`` and keeps the classifier's
+    margin over the runner-up family.
+    """
+    if design.classified or family not in MODEL_FAMILY_LABELS:
+        return design
+    return StudyDesign(
+        key=f"learned_{family}",
+        label=MODEL_FAMILY_LABELS[family],
+        family=family,
+        basis=BASIS_LEARNED,
+        matched=(f"margin={margin:.2f}",),
+        flags=design.flags,
+        indexed_publication_types=design.indexed_publication_types,
+    )
+
+
 def indexed_design_family(publication_types: Any = None) -> str | None:
     """Return the design family PubMed publication types state, or ``None``.
 
@@ -664,6 +694,7 @@ def indexed_design_family(publication_types: Any = None) -> str | None:
 
 
 __all__ = [
+    "BASIS_LEARNED",
     "BASIS_MESH",
     "BASIS_NOT_INDEXED",
     "BASIS_PUBLICATION_TYPE",
@@ -688,6 +719,7 @@ __all__ = [
     "StudyDesign",
     "classify_study_design",
     "indexed_design_family",
+    "with_learned_design",
     "is_background_mention",
     "negated_randomization",
     "with_model_design",
