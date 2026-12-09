@@ -788,12 +788,14 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
 
     def service() -> ChronicleService:
         # Resolved per call: the store and the event log are tenant-scoped, so they cannot be captured.
+        settings = load_settings()
         return ChronicleService(
             builder,
             _chronicle_store(),
             citation_source,
             SQLiteEventLog(_tenant_root()),
-            decision_model=decision_model_from_settings(load_settings()),
+            decision_model=decision_model_from_settings(settings),
+            model_design_min_probability=settings.decision_model_design_min_probability,
         )
 
     @mcp.tool()

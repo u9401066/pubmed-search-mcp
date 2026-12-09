@@ -102,7 +102,10 @@ _MAX_PMID_DIGITS = 20
 DEFAULT_CHRONICLE_EVENTS = 30
 
 #: Lowest decision-model probability at which an unclassified record gets a design.
-MODEL_DESIGN_MIN_PROBABILITY = 0.5
+#: Measured (docs/reports/decision_model_difference_2026-12-09.md): zero-shot
+#: answers on records the text patterns leave unclassified were 27% correct
+#: overall and 63% at >= 0.9, so only a high-confidence answer is used.
+MODEL_DESIGN_MIN_PROBABILITY = 0.9
 _MODEL_ABSTRACT_CHARS = 4_000
 
 _DESIGN_QUESTION = DecisionQuestion(
@@ -209,6 +212,7 @@ class ChronicleService:
         citation_source: ChronicleCitationSource | None = None,
         events: EventLog | None = None,
         decision_model: DecisionModelPort | None = None,
+        model_design_min_probability: float = MODEL_DESIGN_MIN_PROBABILITY,
     ) -> None:
         """Wire the service to its retrieval ports and revision store.
 
@@ -223,12 +227,17 @@ class ChronicleService:
             decision_model: Optional decision model. When configured for
                 ``study_design`` it names the design of records that neither
                 PubMed indexing nor text patterns classify, marked ``[model]``.
+            model_design_min_probability: Lowest answer probability at which
+                a model-named design is used; lower answers leave it unknown.
         """
+        if not 0.0 < model_design_min_probability <= 1.0:
+            raise ValueError("model_design_min_probability must be in (0, 1]")
         self._evidence = evidence_provider
         self._store = store
         self._citations = citation_source
         self._events = events
         self._decision_model = decision_model
+        self._model_design_min_probability = model_design_min_probability
 
     async def build(
         self,
@@ -598,14 +607,14 @@ class ChronicleService:
         filled: dict[int, dict[str, Any]] = {}
         for event, answers in zip(candidates, batch.answers, strict=True):
             answer = answers.get("design")
-            if answer is not None and answer.value and answer.probability >= MODEL_DESIGN_MIN_PROBABILITY:
+            if answer is not None and answer.value and answer.probability >= self._model_design_min_probability:
                 filled[id(event)] = {"family": answer.value, "probability": round(answer.probability, 4)}
         summary: dict[str, Any] = {
             "point": POINT_STUDY_DESIGN,
             "asked": len(candidates),
             "answered": batch.answered,
             "filled": len(filled),
-            "min_probability": MODEL_DESIGN_MIN_PROBABILITY,
+            "min_probability": self._model_design_min_probability,
         }
         if batch.info is not None:
             summary["model"] = batch.info.to_dict()

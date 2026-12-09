@@ -72,8 +72,12 @@ MAX_CLAIMS = 20
 MAX_ITEMS_PER_RECORD_CALL = 200
 DEFAULT_LEASE_SECONDS = 900
 _FETCH_BATCH = 200
-#: Open records the decision model scores per next_batch call (the rest wait for later calls).
+#: Open records the decision model scores per next_batch call (the rest wait for later calls):
+#: at least this many, and at least SCREENING_WINDOW_PER_BATCH times the batch size. Replaying
+#: the policy on CLEF TAR topics, a window of 4x the batch ranked as well as scoring the whole
+#: queue at once; 2x lost WSS@95 (docs/reports/decision_model_difference_2026-12-09.md).
 SCREENING_SCORE_WINDOW = 64
+SCREENING_WINDOW_PER_BATCH = 4
 #: Abstract characters sent to the decision model; its encoder reads far fewer tokens.
 _MODEL_ABSTRACT_CHARS = 4_000
 _INCLUDE_KEY = "include"
@@ -658,7 +662,7 @@ class EvidenceLedgerService:
         if chosen_kind == "screen" and prioritized_by is not None:
             for item, payload in zip(items, payload_items, strict=True):
                 if item in priority:
-                    payload["model_priority"] = {"p_include": round(priority[item], 4)}
+                    payload["model_priority"] = {"score": round(priority[item], 4)}
             response["prioritized_by"] = prioritized_by
         return response
 
@@ -681,7 +685,8 @@ class EvidenceLedgerService:
         known = recorded_probabilities(
             self._events, point=POINT_SCREENING_PRIORITY, context=ledger_id, key=_INCLUDE_KEY, pmids=open_items
         )
-        window = [pmid for pmid in open_items if pmid not in known][:SCREENING_SCORE_WINDOW]
+        window_size = max(SCREENING_SCORE_WINDOW, SCREENING_WINDOW_PER_BATCH * limit)
+        window = [pmid for pmid in open_items if pmid not in known][:window_size]
         info = None
         if window:
             rows = await self._fetch(window)
@@ -723,7 +728,8 @@ class EvidenceLedgerService:
             "scored": len(scores),
             "open": len(open_items),
             "note": (
-                "Records are ordered by the decision model's predicted inclusion (model_priority). "
+                "Records are ordered by the decision model's inclusion score (model_priority.score). "
+                "The score ranks records; it is not a probability of inclusion. "
                 "Order only: nothing was excluded and every record still needs your decision."
             ),
         }

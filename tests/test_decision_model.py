@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from pubmed_search.application.chronicle.assembler import MODEL_STUDY_DESIGN_KEY, _entry_label, _study_design_for
-from pubmed_search.application.chronicle.service import ChronicleService
+from pubmed_search.application.chronicle.service import MODEL_DESIGN_MIN_PROBABILITY, ChronicleService
 from pubmed_search.application.decision_model import (
     POINT_SCREENING_PRIORITY,
     POINT_STUDY_DESIGN,
@@ -25,6 +25,7 @@ from pubmed_search.application.decision_model import (
     recorded_probabilities,
 )
 from pubmed_search.application.evidence_ledger import EvidenceLedgerService
+from pubmed_search.application.evidence_ledger import service as ledger_service_module
 from pubmed_search.domain.entities.timeline import MilestoneType, ResearchTimeline, TimelineEvent
 from pubmed_search.domain.services.study_design import (
     BASIS_MODEL,
@@ -83,6 +84,9 @@ def test_loopback_endpoint_and_points_are_configurable() -> None:
     assert model.enabled_for(POINT_STUDY_DESIGN)
     assert not model.enabled_for(POINT_SCREENING_PRIORITY)
     assert isinstance(remote, LayaDecisionModel)
+    # Naming study designs is opt-in: measured zero-shot accuracy was too low to fill them by default.
+    assert remote.enabled_for(POINT_SCREENING_PRIORITY)
+    assert not remote.enabled_for(POINT_STUDY_DESIGN)
 
 
 # -- wire format ---------------------------------------------------------------
@@ -264,7 +268,8 @@ async def test_a_model_orders_screening_but_never_removes_a_record(tmp_path: Pat
     first = await service.next_batch("delirium", agent="a", kind="screen", limit=3)
 
     assert _pmids(first) == ["10", "9", "8"]
-    assert first["items"][0]["model_priority"] == {"p_include": 0.1}
+    assert first["items"][0]["model_priority"] == {"score": 0.1}
+    assert "not a probability" in first["prioritized_by"]["note"]
     assert first["prioritized_by"]["scored"] == 10
     assert first["prioritized_by"]["open"] == 10
     assert "nothing was excluded" in first["prioritized_by"]["note"]
@@ -284,6 +289,18 @@ async def test_scores_are_reused_from_the_event_log(tmp_path: Path) -> None:
     await service.next_batch("delirium", agent="b", kind="screen", limit=3)
 
     assert len(model.asked) == 10
+
+
+async def test_the_scoring_window_grows_with_the_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A window much larger than the batch keeps early batches close to a ranking of the whole queue.
+    monkeypatch.setattr(ledger_service_module, "SCREENING_SCORE_WINDOW", 2)
+    model = ScriptedModel({f"Record {pmid}": pmid / 100 for pmid in range(1, 11)})
+    service = _ledger(tmp_path, model)
+
+    batch = await service.next_batch("delirium", agent="a", kind="screen", limit=2)
+
+    assert len(model.asked) == 8
+    assert _pmids(batch) == ["8", "7"]
 
 
 async def test_unscored_records_keep_their_place_after_scored_ones(tmp_path: Path) -> None:
@@ -327,7 +344,7 @@ def _event(pmid: str, title: str, publication_types: list[str]) -> TimelineEvent
 
 async def test_chronicle_asks_only_about_unclassified_records(tmp_path: Path) -> None:
     model = ScriptedModel(
-        {"Unclassified A": ("observational", 0.8), "Unclassified B": ("review", 0.3)}, points=(POINT_STUDY_DESIGN,)
+        {"Unclassified A": ("observational", 0.95), "Unclassified B": ("review", 0.85)}, points=(POINT_STUDY_DESIGN,)
     )
     service = ChronicleService(evidence_provider=None, store=None, decision_model=model)  # type: ignore[arg-type]
     timeline = ResearchTimeline(
@@ -344,13 +361,33 @@ async def test_chronicle_asks_only_about_unclassified_records(tmp_path: Path) ->
     assert model.asked == ["Unclassified A", "Unclassified B"]
     assert summary is not None
     assert {key: summary[key] for key in ("asked", "answered", "filled")} == {"asked": 2, "answered": 2, "filled": 1}
-    assert updated.events[1].metadata[MODEL_STUDY_DESIGN_KEY] == {"family": "observational", "probability": 0.8}
+    # Below the measured default threshold an answer leaves the design unknown.
+    assert summary["min_probability"] == MODEL_DESIGN_MIN_PROBABILITY == 0.9
+    assert updated.events[1].metadata[MODEL_STUDY_DESIGN_KEY] == {"family": "observational", "probability": 0.95}
     assert MODEL_STUDY_DESIGN_KEY not in updated.events[2].metadata
     assert MODEL_STUDY_DESIGN_KEY not in timeline.events[1].metadata
     design = _study_design_for(updated.events[1])
     assert design.display_label == "Observational Study [model]"
     assert _entry_label(updated.events[1], design) == ("Observational Study [model]", "study_design:decision_model")
     assert _study_design_for(updated.events[0]).indexed
+
+
+async def test_design_threshold_is_configurable_and_validated() -> None:
+    model = ScriptedModel({"Unclassified B": ("review", 0.85)}, points=(POINT_STUDY_DESIGN,))
+    service = ChronicleService(
+        evidence_provider=None,  # type: ignore[arg-type]
+        store=None,  # type: ignore[arg-type]
+        decision_model=model,
+        model_design_min_probability=0.8,
+    )
+    timeline = ResearchTimeline(topic="remimazolam", events=[_event("3", "Unclassified B", [])])
+
+    updated, summary = await service._with_model_study_designs(timeline, "chronicle-1")
+
+    assert summary is not None and summary["filled"] == 1
+    assert updated.events[0].metadata[MODEL_STUDY_DESIGN_KEY]["family"] == "review"
+    with pytest.raises(ValueError, match="model_design_min_probability"):
+        ChronicleService(evidence_provider=None, store=None, model_design_min_probability=0)  # type: ignore[arg-type]
 
 
 async def test_chronicle_without_a_model_is_unchanged() -> None:

@@ -177,9 +177,14 @@ class AppSettings(BaseSettings):
     # unless PUBMED_DECISION_MODEL_ALLOW_REMOTE is set, since record text is sent.
     decision_model_url: str | None = Field(default=None, alias="PUBMED_DECISION_MODEL_URL")
     decision_model_name: str = Field(default="english", alias="PUBMED_DECISION_MODEL_NAME", min_length=1)
-    decision_model_points: str = Field(default="screening_priority,study_design", alias="PUBMED_DECISION_MODEL_POINTS")
+    # study_design is opt-in: zero-shot answers measured too inaccurate to fill designs by default.
+    decision_model_points: str = Field(default="screening_priority", alias="PUBMED_DECISION_MODEL_POINTS")
     decision_model_timeout_seconds: float = Field(
         default=10.0, alias="PUBMED_DECISION_MODEL_TIMEOUT_SECONDS", gt=0, le=120
+    )
+    # A model-named study design is used only at or above this probability.
+    decision_model_design_min_probability: float = Field(
+        default=0.9, alias="PUBMED_DECISION_MODEL_DESIGN_MIN_PROBABILITY", gt=0, le=1
     )
     decision_model_allow_remote: bool = Field(default=False, alias="PUBMED_DECISION_MODEL_ALLOW_REMOTE")
     decision_model_api_key: SecretStr | None = Field(default=None, alias="PUBMED_DECISION_MODEL_API_KEY")
