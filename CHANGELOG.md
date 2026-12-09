@@ -49,9 +49,11 @@ for stated gaps. Gap-grid cells in `evidence_ledger` gain `secondary` and
   direct citation; papers scoring at least 2 are ranked and the top
   `seed_limit` (default 300, up to 500) join the seeds. Entries are the seeds
   and the highest-ranked papers; the structure, lines and gap candidates use
-  the whole neighbourhood. One remimazolam trial expanded to 1,814 qualifying
+  the whole neighbourhood. A seed that cites another seed counts as that
+  seed's citing paper and reference. One remimazolam trial expanded to 1,814 qualifying
   papers in under a second; a two-seed build took 6.9 s. Re-running the
-  chronicle re-expands the same seeds; `as_of_year` is refused in seed mode.
+  chronicle re-expands the same seeds (`chronicle_id` with `seed_limit` changes
+  the neighbourhood size); `as_of_year` is refused in seed mode.
 - **Gap candidates** (`application/chronicle/gaps.py`, `structure.gaps`):
   `unbridged_lines` (title TF-IDF similarity ≥ 0.2 with topic-restating and
   study-form words removed, cross-citation lift ≤ 0.25, top 5 with shared
@@ -62,15 +64,21 @@ for stated gaps. Gap-grid cells in `evidence_ledger` gain `secondary` and
   and the matched cue; "further/future studies" count only with a need word and
   not after "no"/"not", and "lack of … data" only for evidence-quality data).
   Each section carries its thresholds, limits and the R4 outcome per kind.
+  Only unbridged pairs need two research lines: a single line can still stall,
+  stated gaps need none, and `not_computed` names a kind that could not run.
 - **Gap claims in `check`**: `never_cocited` (pmid, other, optional year: the
   two papers' iCite citing lists do not intersect by that year or the
-  chronicle's cut) and `no_study_before` (terms, year, design
+  chronicle's cut; without a year any common citing paper contradicts it, and
+  common citing papers whose year was not read make it `not_supported`, never
+  `supported`; each pair gets its own share of year lookups) and `no_study_before` (terms, year, design
   `any|rct|primary|secondary`: PubMed count of the chronicle's topic AND the
   terms by that year; topic chronicles only; the query is returned and a query
   PubMed did not run as written is `unverifiable`).
 - **Gap-grid split** in `evidence_ledger` purpose `gap`: each non-empty cell
   is also counted for secondary literature, with `primary_estimate` and
-  `review_only_cells`.
+  `review_only_cells`. When PubMed reports that it ignored part of the
+  publication-type filter, the cell's split is `null` and listed in
+  `split_unavailable_cells` instead of being read as review-only.
 - **R4 retrospective evaluation** (`docs/reports/research-gaps-2026/`): script,
   per-cut data and summaries for the pre-registered topics and an exploratory
   set of six declining fields.

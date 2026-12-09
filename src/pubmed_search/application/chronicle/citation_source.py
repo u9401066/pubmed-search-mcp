@@ -13,7 +13,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from pubmed_search.domain.value_objects.publication_types import SECONDARY_PUBLICATION_TYPES, publication_type_filter
+from pubmed_search.domain.value_objects.publication_types import (
+    SECONDARY_PUBLICATION_TYPES,
+    filter_not_run,
+    publication_type_filter,
+)
 from pubmed_search.shared.exceptions import DataError
 
 from .knowledge_flow import CitationRecord, PublicationFlags
@@ -53,32 +57,13 @@ class PublicationTypeLookupError(DataError):
     """PubMed did not run a publication-type filter as written."""
 
 
-def _phrase_key(text: str) -> str:
-    """Normalize a phrase PubMed reports (``'"letter"[pt]'`` -> ``letter``)."""
-    phrase = text.strip().lower()
-    if phrase.endswith("]") and "[" in phrase:
-        phrase = phrase[: phrase.rindex("[")]
-    return phrase.strip().strip('"').strip()
-
-
 def _check_type_diagnostics(name: str, snapshot: dict[str, Any]) -> None:
     """Reject a type-filter response when PubMed dropped or ignored part of the filter.
 
-    ESearch reports unrecognized phrases as data, not errors, and an ignored
-    filter term can silently broaden ``(topic) AND (filter)`` or leave a type
-    unflagged. Diagnostics about the topic's own words are not checked here:
-    the population query carries the same ones, so they cannot skew the sets.
+    Diagnostics about the topic's own words are not checked here: the
+    population query carries the same ones, so they cannot skew the sets.
     """
-    errors = snapshot.get("provider_errors") or {}
-    warnings = snapshot.get("provider_warnings") or {}
-    terms = set(_TYPE_TERMS[name])
-    reported = [
-        *(errors.get("phrases_not_found") or []),
-        *(warnings.get("phrases_ignored") or []),
-        *(warnings.get("quoted_phrases_not_found") or []),
-    ]
-    affected = [str(item) for item in reported if _phrase_key(str(item)) in terms]
-    affected += [f"field {item}" for item in errors.get("fields_not_found") or [] if _phrase_key(str(item)) == "pt"]
+    affected = filter_not_run(snapshot, _TYPE_TERMS[name])
     if affected:
         msg = f"PubMed did not run the {name} publication-type filter as written: {', '.join(affected)}"
         raise PublicationTypeLookupError(msg)

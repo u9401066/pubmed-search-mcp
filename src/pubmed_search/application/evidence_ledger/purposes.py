@@ -33,7 +33,11 @@ import hashlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
-from pubmed_search.domain.value_objects.publication_types import SECONDARY_FILTER
+from pubmed_search.domain.value_objects.publication_types import (
+    SECONDARY_FILTER,
+    SECONDARY_PUBLICATION_TYPES,
+    filter_not_run,
+)
 
 from .service import EvidenceLedgerError, EvidenceLedgerService, agent_of, ledger_id_of
 
@@ -226,7 +230,7 @@ async def _grid(
                 cell_query, retmax=0, min_year=min_year, max_year=max_year, use_history=False
             )
             count = int(snapshot.get("count") or 0)
-            secondary = 0
+            cell: dict[str, Any] = {"row": row_label, "column": column_label, "count": count}
             if count:
                 split = await pubmed.esearch_snapshot(
                     f"{cell_query} AND ({SECONDARY_FILTER})",
@@ -235,17 +239,18 @@ async def _grid(
                     max_year=max_year,
                     use_history=False,
                 )
-                secondary = min(int(split.get("count") or 0), count)
-            cells.append(
-                {
-                    "row": row_label,
-                    "column": column_label,
-                    "count": count,
-                    "secondary": secondary,
-                    "primary_estimate": count - secondary,
-                    "query": cell_query,
-                }
-            )
+                # A filter PubMed did not run as written gives a count of something
+                # else; report the split as unavailable rather than infer a gap.
+                dropped = filter_not_run(split, SECONDARY_PUBLICATION_TYPES)
+                if dropped:
+                    cell.update(secondary=None, primary_estimate=None, split_unavailable=", ".join(dropped))
+                else:
+                    secondary = min(int(split.get("count") or 0), count)
+                    cell.update(secondary=secondary, primary_estimate=count - secondary)
+            else:
+                cell.update(secondary=0, primary_estimate=0)
+            cell["query"] = cell_query
+            cells.append(cell)
             search = {
                 "search_id": _search_id("gap", f"{row_label}|{column_label}", cell_query),
                 "purpose": "gap",
@@ -265,7 +270,12 @@ async def _grid(
         "review_only_cells": [
             {"row": c["row"], "column": c["column"], "secondary": c["secondary"]}
             for c in cells
-            if c["count"] and not c["primary_estimate"]
+            if c["count"] and c["primary_estimate"] == 0
+        ],
+        "split_unavailable_cells": [
+            {"row": c["row"], "column": c["column"], "reason": c["split_unavailable"]}
+            for c in cells
+            if c.get("split_unavailable")
         ],
         "secondary_basis": "PubMed publication types (reviews, letters, comments, editorials, guidelines, protocols)",
     }

@@ -122,6 +122,8 @@ DEFAULT_CHRONICLE_EVENTS = 30
 
 #: Papers citing both of a ``never_cocited`` pair whose years are read.
 MAX_CO_CITING_DATED = 400
+#: Year lookups each ``never_cocited`` pair gets at least, however many pairs a check holds.
+MIN_CO_CITING_DATED = 20
 
 #: Related papers whose seed-expansion scores are stored with the revision.
 SEED_SCORES_KEPT = 50
@@ -149,6 +151,14 @@ _DESIGN_QUESTION = DecisionQuestion(
 
 class ChronicleNoEvidenceError(ValueError):
     """The retrieval completed without article evidence for a new revision."""
+
+
+class ChronicleScopeError(ValueError):
+    """A build argument does not fit the stored chronicle it continues.
+
+    Only known after the stored scope is loaded, so the tool cannot check it
+    up front; the message names the arguments only and is safe to show.
+    """
 
 
 def _inherit_filter(requested: int | None, stored: Any, low: int, high: int) -> int | None:
@@ -443,6 +453,9 @@ class ChronicleService:
         min_year = _inherit_filter(min_year, inherited.get("min_year"), 1000, latest_year)
         max_year = _inherit_filter(max_year, inherited.get("max_year"), 1000, latest_year)
         as_of_year = _inherit_filter(as_of_year, inherited.get("as_of_year"), 1000, latest_year)
+        if seed_limit is not None and not normalized_seeds:
+            msg = "seed_limit applies only to seed chronicles (seed_pmids, or the chronicle_id of a seed chronicle)"
+            raise ChronicleScopeError(msg)
         seed_limit = _inherit_filter(seed_limit, inherited.get("seed_limit"), 1, MAX_SEED_LIMIT)
         if max_events is None:
             max_events = DEFAULT_CHRONICLE_EVENTS
@@ -1007,15 +1020,18 @@ class ChronicleService:
         pmids = list(dict.fromkeys(pmid for pair in pairs for pmid in pair))
         try:
             links = await source.citation_links(pmids, with_cited_by=True)
+            # Each pair gets its own share of year lookups, oldest (lowest PMID) first,
+            # so one heavily co-cited pair cannot leave another pair's papers unread.
+            share = max(MAX_CO_CITING_DATED // len(pairs), MIN_CO_CITING_DATED)
             common = sorted(
                 {
                     pmid
                     for first, second in pairs
                     if first in links and second in links
-                    for pmid in set(links[first].cited_by) & set(links[second].cited_by)
+                    for pmid in sorted(set(links[first].cited_by) & set(links[second].cited_by), key=int)[:share]
                 },
                 key=int,
-            )[:MAX_CO_CITING_DATED]
+            )
             dated = await source.citation_links(common, with_cited_by=False) if common else {}
         except (PubMedSearchError, TimeoutError) as exc:
             logger.warning("Chronicle co-citation check could not read iCite (%s)", type(exc).__name__)

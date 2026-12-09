@@ -19,6 +19,7 @@ from pubmed_search.application.chronicle.citation_source import CitationLinks
 from pubmed_search.application.chronicle.claims import DESIGN_FILTERS, HistoricalClaim, verify_claims
 from pubmed_search.application.chronicle.gaps import (
     MIN_LINE_SIMILARITY,
+    gap_section,
     is_stalled,
     line_activity,
     line_pairs,
@@ -135,6 +136,24 @@ class TestStalledLines:
         assert line["recent_citers"] == citers
         assert is_stalled(line) is stalled
 
+    def test_a_single_line_can_stall_without_a_second_line_to_compare(self):
+        # Only unbridged pairs need two lines; one line still gets stalled-line detection.
+        records, members = stalled_world(3)
+        branch_of = dict.fromkeys(members["S"], "S")
+
+        section = gap_section(
+            build_citation_graph(records),
+            records=records,
+            branch_of=branch_of,
+            primary=set(members["S"]),
+            primary_basis="pubmed_publication_types",
+        )
+
+        assert section["status"] == "ok"
+        assert [line["line"] for line in section["stalled_lines"]] == ["S"]
+        assert section["unbridged_lines"] == []
+        assert "unbridged_lines" in section["not_computed"]
+
     def test_a_line_still_producing_a_third_of_its_rate_is_not_stalled(self):
         records, members = stalled_world(3)
         records["7"] = paper("7", 2021, "line study", "1")
@@ -202,6 +221,20 @@ class TestSeedRanking:
         assert scores["99"] == {"co_citation": 0, "coupling": 2, "direct": 0}
         assert qualifying == 2
         assert rank_neighbourhood(["10"], seeds, citers, references, limit=1)[0] == ["77"]
+
+    def test_a_seed_citing_another_seed_counts_as_a_citer_and_a_reference(self):
+        # Seed 20 cites seed 10 and paper 77. Seeds are fetched with the seeds, not as
+        # citers or references, so their own links must stand in for those reads.
+        seeds = {
+            "10": links("10", references=("5",), cited_by=("20",)),
+            "20": links("20", references=("10", "77"), cited_by=()),
+        }
+        references = {"5": links("5", cited_by=("10", "66"))}
+
+        kept, scores, _ = rank_neighbourhood(["10", "20"], seeds, {}, references, limit=5)
+
+        assert scores["77"] == {"co_citation": 1, "coupling": 0, "direct": 1}
+        assert "10" not in kept and "20" not in kept
 
     async def test_expansion_skips_generic_references_and_records_what_it_read(self):
         source = FakeCitationSource(citation_world())
@@ -271,6 +304,22 @@ class TestGapClaims:
             "unverifiable",
         ]
         assert report["claims"][0]["evidence"]["earliest"] == [{"pmid": "3", "year": 2020}]
+
+    def test_co_citing_papers_without_a_read_year_never_make_the_claim_supported(self):
+        # "8" cites both but its year was not read (the lookups are capped).
+        cited = {"1": links("1", cited_by=("3", "8")), "2": links("2", cited_by=("3", "8"))}
+        claims = [
+            HistoricalClaim("never_cocited", "1", other="2"),
+            HistoricalClaim("never_cocited", "1", other="2", year=2019),
+        ]
+
+        report = verify_claims(claims, structure=None, records={}, links=cited, citer_years={"3": 2020})
+
+        no_limit, by_2019 = report["claims"]
+        assert no_limit["verdict"] == "contradicted"  # any common citer disproves it without a year limit
+        assert no_limit["evidence"]["co_citing"] == 2
+        assert by_2019["verdict"] == "not_supported"  # "8" may predate 2019
+        assert by_2019["evidence"]["undated_co_citing"] == ["8"]
 
     def test_no_study_before_names_terms_not_pmids(self):
         claim = HistoricalClaim("no_study_before", None, terms="child[mh]", year=2020, design="rct")
@@ -345,6 +394,39 @@ class TestToolSurface:
         assert evaluation["unbridged_lines"].startswith("Validated")
         assert evaluation["stalled_lines"].startswith("Not validated")
         assert evaluation["report"].endswith("research_gaps_r4_2026-12-09.md")
+
+    async def test_a_population_without_two_lines_still_reads_stated_gaps(self, structure_tools):  # noqa: F811
+        body = json.loads(await structure_tools["build_research_chronicle"](topic="drug X", output="structure"))
+
+        gaps = body["gaps"]
+        assert gaps["status"] == "ok"
+        assert "unbridged_lines" in gaps["not_computed"]
+        assert gaps["stated"] is not None  # attempted; here no abstract reader is configured
+
+    async def test_a_stored_seed_chronicle_can_be_rebuilt_with_another_seed_limit(
+        self,
+        structure_tools,  # noqa: F811
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        from pubmed_search.domain.entities.timeline import ResearchTimeline
+        from pubmed_search.presentation.mcp_server.tools import chronicle as chronicle_tools
+
+        async def from_pmids(_self: Any, pmids: list[str], topic: str = "", **_: Any) -> ResearchTimeline:
+            return ResearchTimeline(topic=topic, events=[event for event in BASE_EVENTS if event.pmid in set(pmids)])
+
+        monkeypatch.setattr(chronicle_tools.TimelineBuilder, "build_timeline_from_pmids", from_pmids)
+        build = structure_tools["build_research_chronicle"]
+        seeded = json.loads(await build(seed_pmids="3", topic="Drug X map", output="json"))
+        topical = json.loads(await build(topic="drug X", output="json"))
+
+        # The structure's advice after truncation: raise seed_limit on the same chronicle.
+        rebuilt = json.loads(await build(chronicle_id=seeded["chronicle_id"], seed_limit=7, output="structure"))
+        refused = await build(chronicle_id=topical["chronicle_id"], seed_limit=7)
+
+        assert rebuilt["population"]["mode"] == "seeds"
+        assert rebuilt["population"]["seeds"] == ["3"]
+        assert rebuilt["population"]["limit"] == 7
+        assert "only to seed chronicles" in refused.replace("\\", "")
 
     @pytest.mark.parametrize(
         ("kwargs", "message"),

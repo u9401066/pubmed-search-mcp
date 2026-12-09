@@ -331,17 +331,28 @@ def _check_never_cocited(
         "cited_by": {first: len(links[first].cited_by), second: len(links[second].cited_by)},
         "co_citing_any_year": len(common),
     }
+    limit = f" by {by_year}" if by_year is not None else ""
+    if common and by_year is None:
+        # Without a year limit any common citing paper disproves the claim, dated or not.
+        known = sorted(
+            (pmid for pmid in common if citer_years.get(pmid) is not None), key=lambda p: (citer_years[p] or 0, int(p))
+        )
+        return _result(
+            claim,
+            "contradicted",
+            f"{len(common)} paper(s) in iCite cite both {first} and {second}.",
+            co_citing=len(common),
+            earliest=[{"pmid": pmid, "year": citer_years[pmid]} for pmid in known[:_COCITING_SHOWN]],
+            **counts,
+        )
     dated = sorted(
         (
             pmid
             for pmid in common
-            if (year := citer_years.get(pmid)) is not None and (by_year is None or year <= by_year)
+            if (year := citer_years.get(pmid)) is not None and by_year is not None and year <= by_year
         ),
         key=lambda pmid: (citer_years[pmid] or 0, int(pmid)),
     )
-    # Years are read for the lowest PMIDs first; a co-citing paper beyond that cap is newer and not listed.
-    undated = sorted((pmid for pmid in common if pmid in citer_years and citer_years[pmid] is None), key=int)
-    limit = f" by {by_year}" if by_year is not None else ""
     if dated:
         return _result(
             claim,
@@ -351,12 +362,15 @@ def _check_never_cocited(
             earliest=[{"pmid": pmid, "year": citer_years[pmid]} for pmid in dated[:_COCITING_SHOWN]],
             **counts,
         )
-    if undated:
+    # Years are read for a capped number of co-citing papers per check; a paper
+    # whose year was not read, or has none, may predate the limit.
+    unknown = sorted((pmid for pmid in common if citer_years.get(pmid) is None), key=int)
+    if unknown:
         return _result(
             claim,
             "not_supported",
-            f"{len(undated)} paper(s) without a publication year cite both; they may predate {by_year}.",
-            undated_co_citing=undated[:_COCITING_SHOWN],
+            f"{len(unknown)} paper(s) citing both have no year on record here; they may predate {by_year}.",
+            undated_co_citing=unknown[:_COCITING_SHOWN],
             **counts,
         )
     return _result(
