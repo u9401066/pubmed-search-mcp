@@ -18,7 +18,7 @@ The PubMed search code can be traced to November 25, 2025 in `med-paper-assistan
 
 | Choose a version | Start here |
 | --- | --- |
-| Published v0.15.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.15.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
+| Published v0.16.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.16.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
 | Development checkout | Build the plugin from this checkout with the command below to test local changes. |
 
 ```sh
@@ -29,7 +29,13 @@ Select the generated directory in your agent's plugin installer. Keep the checko
 
 Four blinded review cases tested whether MeSH previews improve search decisions. [Methods, screening costs and results](#/mesh-preflight)
 
-## What's new in v0.15.0
+## What's new in v0.16.0
+
+- **See and change every choice a search makes**: `unified_search(dry_run=true)` returns the plan without searching: the sources, the strategies and a decision table that names each choice (sources, years, broadening, ranking, …), who made it and the argument that changes it. Every normal search keeps the same table in its journal and artifact. [Design (繁中)](design/QUERY_BROKER_AND_DECISIONS.md)
+- **One source catalog**: pipeline search steps now call the same source runners as `unified_search`, and `sources="pubmed,library"` searches the full text you registered with `register_fulltext` beside PubMed, merged by PMID/DOI.
+- **An optional decision model, measured before it was switched on**: a local laya-serve endpoint can order `evidence_ledger` screening work (order only, nothing excluded). On seven CLEF TAR reviews it cut screening to 95% recall about as much as plain BM25 on the review title (WSS@95 0.339 vs 0.332, against −0.002 without ordering); learning from the agents' own decisions reached 0.673. Naming the design of papers whose design neither PubMed indexing nor text patterns give was right only 63% of the time even at confidence ≥ 0.9, so that point is opt-in. The model stays off by default. [Report (繁中)](reports/decision_model_difference_2026-12-09.md)
+
+v0.15.0 added citation-community research lines, checks of historical claims and a tenant event log:
 
 - **Research lines from citations, named by the agent**: `output="structure"` now lists the topic's citation communities as `branches`, each with its hub papers, how much more its papers cite each other than chance (`cohesion_lift`) and the main-path paper it builds on. For remimazolam the 1,480 linked papers fall into nine lines, from the 2007 development line that holds the first seven papers of the main path to an anaphylaxis line. Vocabulary branches that spread over several lines are marked `spread`, so a comparator drug is not mistaken for a line. [First principles §12 (繁中)](design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md)
 - **Historical claims can be checked**: `read_research_chronicle` `check` tests up to 25 claims (which came first, which built on which, what lies on the main path, roots, earliest paper) against a stored revision and returns `supported`, `contradicted`, `not_supported` or `unverifiable` with the record behind each.

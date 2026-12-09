@@ -30,6 +30,7 @@ evidence_ledger(request={"action":"record","ledger":"iqcode-dementia","agent":"s
 ```
 
 - A batch is leased to you (15 minutes by default). Submit what you were given; asking again returns your held items first.
+- When the server runs an optional decision model, screening items may carry `model_priority.score` and the batch says `prioritized_by`: likely includes were handed out first. The score only ranks records; it is not a probability of inclusion, so never exclude or include on it. Nothing is excluded, and every record still needs your decision.
 - Extraction items (`"kind":"extract"`) list the claims still needing a finding. Record one finding per claim:
   `{"pmid":"<report quoted>","claim_id":"c1","direction":"supports|refutes|no_difference|mixed|not_addressed","effect":"...","quote":"<verbatim from the abstract>"}`.
   The server rejects a quote that is not verbatim in the title or abstract; copy it exactly, or set `"quote_field":"full_text"` (kept as unverified).
