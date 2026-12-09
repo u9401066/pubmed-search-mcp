@@ -140,6 +140,7 @@ docs/design/FULLTEXT_PREFETCH.md,design-records,status-in-document,docs/design/F
 docs/design/FULLTEXT_REGISTRY_REFACTOR.md,design-records,status-in-document,docs/design/FULLTEXT_REGISTRY_REFACTOR.md
 docs/design/INTERNAL_EVENT_LOG.md,design-records,status-in-document,docs/design/INTERNAL_EVENT_LOG.md
 docs/design/PYTHON_SDK_AND_HTTP_CLI_DESIGN.md,design-records,status-in-document,docs/design/PYTHON_SDK_AND_HTTP_CLI_DESIGN.md
+docs/design/QUERY_BROKER_AND_DECISIONS.md,design-records,status-in-document,docs/design/QUERY_BROKER_AND_DECISIONS.md
 docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md,design-records,status-in-document,docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md
 docs/design/RESEARCH_CHRONICLE_REFACTOR_SPEC.md,design-records,status-in-document,docs/design/RESEARCH_CHRONICLE_REFACTOR_SPEC.md
 docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md,design-records,status-in-document,docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md
@@ -186,6 +187,8 @@ docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md,measurements-and-audit
 docs/reports/claude_code_harness_pilot_2026-11-25.md,measurements-and-audits,dated-evidence,docs/reports/claude_code_harness_pilot_2026-11-25.md
 docs/reports/claude_code_harness_r1_2026-12-01.md,measurements-and-audits,dated-evidence,docs/reports/claude_code_harness_r1_2026-12-01.md
 docs/reports/core_review_2026-09-15.md,measurements-and-audits,dated-evidence,docs/reports/core_review_2026-09-15.md
+docs/reports/decision-model-2026/README.md,measurements-and-audits,dated-evidence,docs/reports/decision-model-2026/README.md
+docs/reports/decision_model_difference_2026-12-09.md,measurements-and-audits,dated-evidence,docs/reports/decision_model_difference_2026-12-09.md
 docs/reports/hybrid_search_pilot_2026-11-26.md,measurements-and-audits,dated-evidence,docs/reports/hybrid_search_pilot_2026-11-26.md
 docs/reports/maintenance_audit_2026-09-15.md,measurements-and-audits,dated-evidence,docs/reports/maintenance_audit_2026-09-15.md
 docs/reports/mesh-preflight-2017/README.md,measurements-and-audits,dated-evidence,docs/reports/mesh-preflight-2017/README.md

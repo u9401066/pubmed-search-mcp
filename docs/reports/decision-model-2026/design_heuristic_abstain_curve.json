@@ -1,0 +1,167 @@
+{
+ "n": 373,
+ "truth": {
+  "review": 191,
+  "trial": 54,
+  "evidence_synthesis": 10,
+  "observational": 72,
+  "case_report": 9,
+  "commentary": 10,
+  "other": 26,
+  "guidance": 1
+ },
+ "curve": [
+  {
+   "threshold": 0.0,
+   "filled": 373,
+   "coverage": 1.0,
+   "accuracy_on_filled": 0.271,
+   "correct": 101,
+   "pred": {
+    "evidence_synthesis": 206,
+    "trial": 116,
+    "review": 25,
+    "observational": 9
+   },
+   "top_errors": [
+    "review->evidence_synthesis:148",
+    "observational->trial:38",
+    "observational->evidence_synthesis:29"
+   ]
+  },
+  {
+   "threshold": 0.5,
+   "filled": 265,
+   "coverage": 0.71,
+   "accuracy_on_filled": 0.313,
+   "correct": 83,
+   "pred": {
+    "evidence_synthesis": 145,
+    "trial": 92,
+    "review": 15,
+    "case_report": 6
+   },
+   "top_errors": [
+    "review->evidence_synthesis:108",
+    "observational->trial:24",
+    "observational->evidence_synthesis:17"
+   ]
+  },
+  {
+   "threshold": 0.6,
+   "filled": 203,
+   "coverage": 0.544,
+   "accuracy_on_filled": 0.35,
+   "correct": 71,
+   "pred": {
+    "evidence_synthesis": 107,
+    "trial": 77,
+    "review": 8,
+    "case_report": 6
+   },
+   "top_errors": [
+    "review->evidence_synthesis:83",
+    "observational->trial:18",
+    "observational->evidence_synthesis:10"
+   ]
+  },
+  {
+   "threshold": 0.7,
+   "filled": 135,
+   "coverage": 0.362,
+   "accuracy_on_filled": 0.393,
+   "correct": 53,
+   "pred": {
+    "evidence_synthesis": 62,
+    "trial": 61,
+    "case_report": 6,
+    "review": 4
+   },
+   "top_errors": [
+    "review->evidence_synthesis:52",
+    "observational->trial:15",
+    "other->trial:4"
+   ]
+  },
+  {
+   "threshold": 0.8,
+   "filled": 87,
+   "coverage": 0.233,
+   "accuracy_on_filled": 0.494,
+   "correct": 43,
+   "pred": {
+    "trial": 50,
+    "evidence_synthesis": 29,
+    "case_report": 5,
+    "review": 1
+   },
+   "top_errors": [
+    "review->evidence_synthesis:25",
+    "observational->trial:10",
+    "review->trial:3"
+   ]
+  },
+  {
+   "threshold": 0.85,
+   "filled": 61,
+   "coverage": 0.164,
+   "accuracy_on_filled": 0.574,
+   "correct": 35,
+   "pred": {
+    "trial": 35,
+    "evidence_synthesis": 20,
+    "case_report": 3,
+    "review": 1
+   },
+   "top_errors": [
+    "review->evidence_synthesis:17",
+    "observational->trial:5",
+    "commentary->trial:2"
+   ]
+  },
+  {
+   "threshold": 0.9,
+   "filled": 38,
+   "coverage": 0.102,
+   "accuracy_on_filled": 0.632,
+   "correct": 24,
+   "pred": {
+    "trial": 25,
+    "evidence_synthesis": 10,
+    "case_report": 2,
+    "commentary": 1
+   },
+   "top_errors": [
+    "review->evidence_synthesis:9",
+    "observational->trial:3",
+    "commentary->trial:2"
+   ]
+  },
+  {
+   "threshold": 0.95,
+   "filled": 22,
+   "coverage": 0.059,
+   "accuracy_on_filled": 0.682,
+   "correct": 15,
+   "pred": {
+    "trial": 15,
+    "evidence_synthesis": 5,
+    "case_report": 2
+   },
+   "top_errors": [
+    "review->evidence_synthesis:5",
+    "observational->trial:1",
+    "commentary->trial:1"
+   ]
+  }
+ ],
+ "unindexed": {
+  "n": 192,
+  "filled_at": {
+   "0.5": 120,
+   "0.7": 41,
+   "0.8": 18,
+   "0.9": 4
+  }
+ }
+}

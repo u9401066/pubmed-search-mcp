@@ -1,0 +1,564 @@
+{
+ "n_records_fetched": 900,
+ "n_eval_indexed": 705,
+ "n_unindexed_dropped": 195,
+ "truth_distribution": {
+  "review": 217,
+  "trial": 182,
+  "evidence_synthesis": 127,
+  "observational": 110,
+  "other": 29,
+  "case_report": 21,
+  "commentary": 10,
+  "protocol": 8,
+  "guidance": 1
+ },
+ "truth_basis_distribution": {
+  "pubmed_publication_type": 632,
+  "mesh_study_design_descriptor": 73
+ },
+ "per_topic_n": {
+  "remimazolam": 256,
+  "ketamine depression": 244,
+  "sepsis biomarkers": 205
+ },
+ "families_in_laya_question": [
+  "trial",
+  "evidence_synthesis",
+  "observational",
+  "review",
+  "case_report",
+  "guidance",
+  "protocol",
+  "commentary",
+  "other"
+ ],
+ "laya_question": {
+  "design": {
+   "type": "choice",
+   "instructions": "What is the study design of this article?",
+   "criteria": {
+    "trial": "clinical trial reporting results, randomized or non-randomized intervention study",
+    "evidence_synthesis": "systematic review or meta-analysis pooling earlier studies",
+    "observational": "observational study: cohort, case-control or cross-sectional",
+    "review": "narrative or scoping review of the literature, not systematic",
+    "case_report": "case report or case series of individual patients",
+    "guidance": "clinical practice guideline or consensus statement",
+    "protocol": "protocol of a planned trial or review, no results yet",
+    "commentary": "editorial, comment, letter or news item",
+    "other": "other research: laboratory, animal, validation, comparative or pilot study"
+   }
+  }
+ },
+ "repo_commit": "ad1535626acc315c5960e1a524be79d5e091d8d8",
+ "arms": {
+  "heuristic": {
+   "n": 705,
+   "accuracy": 0.4553191489361702,
+   "macro_f1": 0.44188079019884147,
+   "coverage": 0.47092198581560285,
+   "accuracy_on_covered": 0.9668674698795181,
+   "n_covered": 332,
+   "pred_distribution": {
+    "__abstain__": 373,
+    "trial": 128,
+    "evidence_synthesis": 115,
+    "observational": 41,
+    "review": 26,
+    "protocol": 11,
+    "case_report": 11
+   }
+  },
+  "tfidf_lr": {
+   "n": 705,
+   "accuracy": 0.798581560283688,
+   "macro_f1": 0.3685656503611049,
+   "coverage": 1.0,
+   "accuracy_on_covered": 0.798581560283688,
+   "n_covered": 705,
+   "pred_distribution": {
+    "review": 283,
+    "trial": 225,
+    "evidence_synthesis": 115,
+    "observational": 82
+   },
+   "ece_10bin": 0.2630381844638109,
+   "cv": "StratifiedKFold(5, shuffle=True, random_state=0), pooled over topics"
+  },
+  "tfidf_lr_leave_one_topic_out": {
+   "n": 705,
+   "accuracy": 0.577304964539007,
+   "macro_f1": 0.25143572420589166,
+   "coverage": 1.0,
+   "accuracy_on_covered": 0.577304964539007,
+   "n_covered": 705,
+   "pred_distribution": {
+    "review": 333,
+    "trial": 183,
+    "observational": 100,
+    "evidence_synthesis": 89
+   }
+  },
+  "laya_zero_shot": {
+   "n": 705,
+   "accuracy": 0.5191489361702127,
+   "macro_f1": 0.36126486995899443,
+   "coverage": 1.0,
+   "accuracy_on_covered": 0.5191489361702127,
+   "n_covered": 705,
+   "pred_distribution": {
+    "evidence_synthesis": 328,
+    "trial": 282,
+    "review": 40,
+    "observational": 24,
+    "case_report": 17,
+    "guidance": 7,
+    "protocol": 4,
+    "commentary": 3
+   },
+   "ece_10bin_answer_confidence": 0.1855418439716312,
+   "ece_10bin_confidence_field": 0.06442978723404254,
+   "mean_answer_confidence": 0.7046907801418439,
+   "reliability_answer_confidence": [
+    {
+     "bin": "0.2-0.3",
+     "n": 7,
+     "mean_conf": 0.2583,
+     "accuracy": 0.14285714285714285
+    },
+    {
+     "bin": "0.3-0.4",
+     "n": 43,
+     "mean_conf": 0.3583511627906976,
+     "accuracy": 0.20930232558139536
+    },
+    {
+     "bin": "0.4-0.5",
+     "n": 91,
+     "mean_conf": 0.4561065934065934,
+     "accuracy": 0.27472527472527475
+    },
+    {
+     "bin": "0.5-0.6",
+     "n": 100,
+     "mean_conf": 0.550704,
+     "accuracy": 0.32
+    },
+    {
+     "bin": "0.6-0.7",
+     "n": 103,
+     "mean_conf": 0.6492029126213593,
+     "accuracy": 0.3786407766990291
+    },
+    {
+     "bin": "0.7-0.8",
+     "n": 93,
+     "mean_conf": 0.7503580645161292,
+     "accuracy": 0.4838709677419355
+    },
+    {
+     "bin": "0.8-0.9",
+     "n": 94,
+     "mean_conf": 0.8509436170212765,
+     "accuracy": 0.6382978723404256
+    },
+    {
+     "bin": "0.9-1.0",
+     "n": 174,
+     "mean_conf": 0.9561712643678161,
+     "accuracy": 0.8908045977011494
+    }
+   ],
+   "coverage_accuracy_curve": [
+    {
+     "threshold": 0.0,
+     "coverage": 1.0,
+     "accuracy_on_covered": 0.5191489361702127,
+     "n_covered": 705,
+     "macro_f1_all": 0.36126486995899443
+    },
+    {
+     "threshold": 0.3,
+     "coverage": 0.9900709219858156,
+     "accuracy_on_covered": 0.5229226361031518,
+     "n_covered": 698,
+     "macro_f1_all": 0.3609494858517698
+    },
+    {
+     "threshold": 0.4,
+     "coverage": 0.9290780141843972,
+     "accuracy_on_covered": 0.5435114503816794,
+     "n_covered": 655,
+     "macro_f1_all": 0.3706515221615839
+    },
+    {
+     "threshold": 0.5,
+     "coverage": 0.8,
+     "accuracy_on_covered": 0.5868794326241135,
+     "n_covered": 564,
+     "macro_f1_all": 0.35966297033802885
+    },
+    {
+     "threshold": 0.6,
+     "coverage": 0.6581560283687943,
+     "accuracy_on_covered": 0.6443965517241379,
+     "n_covered": 464,
+     "macro_f1_all": 0.33729147826950984
+    },
+    {
+     "threshold": 0.7,
+     "coverage": 0.5120567375886524,
+     "accuracy_on_covered": 0.7202216066481995,
+     "n_covered": 361,
+     "macro_f1_all": 0.3594050566630964
+    },
+    {
+     "threshold": 0.8,
+     "coverage": 0.3801418439716312,
+     "accuracy_on_covered": 0.8022388059701493,
+     "n_covered": 268,
+     "macro_f1_all": 0.3368149489327551
+    },
+    {
+     "threshold": 0.9,
+     "coverage": 0.24680851063829787,
+     "accuracy_on_covered": 0.8908045977011494,
+     "n_covered": 174,
+     "macro_f1_all": 0.21279557044262928
+    },
+    {
+     "threshold": 0.95,
+     "coverage": 0.15460992907801419,
+     "accuracy_on_covered": 0.908256880733945,
+     "n_covered": 109,
+     "macro_f1_all": 0.13750951367110872
+    },
+    {
+     "threshold": 0.99,
+     "coverage": 0.014184397163120567,
+     "accuracy_on_covered": 0.9,
+     "n_covered": 10,
+     "macro_f1_all": 0.020054115661350805
+    }
+   ],
+   "coverage_accuracy_by_quantile": [
+    {
+     "target_coverage": 1.0,
+     "threshold": 0.0,
+     "coverage": 1.0,
+     "accuracy_on_covered": 0.5191489361702127
+    },
+    {
+     "target_coverage": 0.8,
+     "threshold": 0.5013999999999998,
+     "coverage": 0.8,
+     "accuracy_on_covered": 0.5868794326241135
+    },
+    {
+     "target_coverage": 0.6,
+     "threshold": 0.6369,
+     "coverage": 0.6,
+     "accuracy_on_covered": 0.6737588652482269
+    },
+    {
+     "target_coverage": 0.4,
+     "threshold": 0.7849399999999999,
+     "coverage": 0.4,
+     "accuracy_on_covered": 0.7872340425531915
+    },
+    {
+     "target_coverage": 0.2,
+     "threshold": 0.93194,
+     "coverage": 0.2,
+     "accuracy_on_covered": 0.900709219858156
+    }
+   ],
+   "confusion": {
+    "labels": [
+     "case_report",
+     "commentary",
+     "evidence_synthesis",
+     "guidance",
+     "observational",
+     "other",
+     "protocol",
+     "review",
+     "trial"
+    ],
+    "matrix_rows_truth_cols_pred": [
+     [
+      16,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      1,
+      1
+     ],
+     [
+      0,
+      1,
+      7,
+      0,
+      0,
+      0,
+      0,
+      0,
+      2
+     ],
+     [
+      0,
+      0,
+      111,
+      0,
+      0,
+      0,
+      0,
+      1,
+      15
+     ],
+     [
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     [
+      1,
+      0,
+      36,
+      0,
+      19,
+      0,
+      1,
+      0,
+      53
+     ],
+     [
+      0,
+      0,
+      11,
+      0,
+      1,
+      0,
+      0,
+      0,
+      17
+     ],
+     [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      7
+     ],
+     [
+      0,
+      1,
+      159,
+      5,
+      4,
+      0,
+      2,
+      38,
+      8
+     ],
+     [
+      0,
+      0,
+      3,
+      0,
+      0,
+      0,
+      0,
+      0,
+      179
+     ]
+    ]
+   },
+   "share_state_truncated": 0.548936170212766,
+   "truncated_questions_any": 387,
+   "mean_state_tokens_dropped": 61.18723404255319
+  },
+  "extra_heuristic_then_laya": {
+   "n": 705,
+   "accuracy": 0.5985815602836879,
+   "macro_f1": 0.49507903830328953,
+   "coverage": 1.0,
+   "accuracy_on_covered": 0.5985815602836879,
+   "n_covered": 705,
+   "pred_distribution": {
+    "evidence_synthesis": 321,
+    "trial": 244,
+    "review": 51,
+    "observational": 50,
+    "case_report": 19,
+    "protocol": 11,
+    "guidance": 6,
+    "commentary": 3
+   }
+  },
+  "extra_heuristic_then_tfidf_lr": {
+   "n": 705,
+   "accuracy": 0.8595744680851064,
+   "macro_f1": 0.5627756065868817,
+   "coverage": 1.0,
+   "accuracy_on_covered": 0.8595744680851064,
+   "n_covered": 705,
+   "pred_distribution": {
+    "review": 260,
+    "trial": 206,
+    "evidence_synthesis": 124,
+    "observational": 93,
+    "protocol": 11,
+    "case_report": 11
+   }
+  }
+ },
+ "majority_class_baseline": {
+  "n": 705,
+  "accuracy": 0.3078014184397163,
+  "macro_f1": 0.05230175946011087,
+  "coverage": 1.0,
+  "accuracy_on_covered": 0.3078014184397163,
+  "n_covered": 705,
+  "pred_distribution": {
+   "review": 705
+  }
+ },
+ "difference_vs_heuristic": {
+  "laya_agree_on_heuristic_covered": 0.8012048192771084,
+  "laya_agree_overall_abstain_as_label": 0.3773049645390071,
+  "tfidf_agree_on_heuristic_covered": 0.8554216867469879,
+  "n_heuristic_covered": 332,
+  "laya_accuracy_where_heuristic_abstains": 0.2707774798927614,
+  "tfidf_accuracy_where_heuristic_abstains": 0.7640750670241286,
+  "heuristic_accuracy_on_its_covered": 0.9668674698795181,
+  "laya_accuracy_on_heuristic_covered": 0.7981927710843374,
+  "tfidf_accuracy_on_heuristic_covered": 0.8373493975903614
+ },
+ "per_topic": {
+  "ketamine depression": {
+   "n": 244,
+   "heuristic": {
+    "n": 244,
+    "accuracy": 0.4098360655737705,
+    "macro_f1": 0.41054519319792804,
+    "coverage": 0.430327868852459,
+    "accuracy_on_covered": 0.9523809523809523,
+    "n_covered": 105
+   },
+   "laya_zero_shot": {
+    "n": 244,
+    "accuracy": 0.5368852459016393,
+    "macro_f1": 0.37590500084475986,
+    "coverage": 1.0,
+    "accuracy_on_covered": 0.5368852459016393,
+    "n_covered": 244
+   },
+   "tfidf_lr": {
+    "n": 244,
+    "accuracy": 0.75,
+    "macro_f1": 0.3430662777894493,
+    "coverage": 1.0,
+    "accuracy_on_covered": 0.75,
+    "n_covered": 244
+   }
+  },
+  "remimazolam": {
+   "n": 256,
+   "heuristic": {
+    "n": 256,
+    "accuracy": 0.67578125,
+    "macro_f1": 0.48870606512753184,
+    "coverage": 0.6875,
+    "accuracy_on_covered": 0.9829545454545454,
+    "n_covered": 176
+   },
+   "laya_zero_shot": {
+    "n": 256,
+    "accuracy": 0.70703125,
+    "macro_f1": 0.3575469057923583,
+    "coverage": 1.0,
+    "accuracy_on_covered": 0.70703125,
+    "n_covered": 256
+   },
+   "tfidf_lr": {
+    "n": 256,
+    "accuracy": 0.81640625,
+    "macro_f1": 0.33070853189126403,
+    "coverage": 1.0,
+    "accuracy_on_covered": 0.81640625,
+    "n_covered": 256
+   }
+  },
+  "sepsis biomarkers": {
+   "n": 205,
+   "heuristic": {
+    "n": 205,
+    "accuracy": 0.23414634146341465,
+    "macro_f1": 0.2820793510448683,
+    "coverage": 0.24878048780487805,
+    "accuracy_on_covered": 0.9411764705882353,
+    "n_covered": 51
+   },
+   "laya_zero_shot": {
+    "n": 205,
+    "accuracy": 0.2634146341463415,
+    "macro_f1": 0.21524552089461613,
+    "coverage": 1.0,
+    "accuracy_on_covered": 0.2634146341463415,
+    "n_covered": 205
+   },
+   "tfidf_lr": {
+    "n": 205,
+    "accuracy": 0.8341463414634146,
+    "macro_f1": 0.2850049092986946,
+    "coverage": 1.0,
+    "accuracy_on_covered": 0.8341463414634146,
+    "n_covered": 205
+   }
+  }
+ },
+ "unindexed_records_no_truth": {
+  "n": 195,
+  "heuristic_coverage": 0.015384615384615385,
+  "heuristic_distribution": {
+   "__abstain__": 192,
+   "protocol": 2,
+   "evidence_synthesis": 1
+  },
+  "laya_distribution": {
+   "evidence_synthesis": 120,
+   "trial": 65,
+   "case_report": 3,
+   "protocol": 2,
+   "commentary": 2,
+   "observational": 2,
+   "review": 1
+  },
+  "laya_agree_on_heuristic_covered": 0.0,
+  "laya_mean_answer_confidence": 0.5661748717948718,
+  "truth_basis_distribution": {
+   "publication_type_without_design": 195
+  }
+ },
+ "laya_bulk_latency_during_run": {
+  "n_calls": 900,
+  "wall_mean_s": 0.7501889839888864,
+  "wall_p95_s": 0.8635403850002146,
+  "cpu_mean_s": 2.8895062482155587,
+  "cpu_p95_s": 3.3638489138000636
+ }
+}
