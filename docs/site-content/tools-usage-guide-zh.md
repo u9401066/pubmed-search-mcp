@@ -547,7 +547,7 @@ Public schema 與 runtime validation 都限制 Chronicle request：`max_events` 
 - `stalled_lines`：近 3 年原始研究降到先前 6 年速度的 25% 以下（推算至少 3 篇），但窗內仍有至少 3 篇論文引用的研究線。未驗證，只當線索。
 - `stated`：最近 3 年最多 20 篇次級文獻摘要中寫出缺口的句子，逐字附字元位置與命中用語。不評分。
 
-`check` 新增兩種缺口主張：`{"kind":"never_cocited","pmid":"...","other":"...","year":2020}`（兩篇的 iCite 被引清單在該年或修訂截點前沒有交集；相反時列出最早的共同引用論文），以及 `{"kind":"no_study_before","terms":"children OR pediatric","year":2023,"design":"rct"}`（PubMed 計數：編年史主題 AND terms，出版年 ≤ year；`design` 為 `any`、`rct`、`primary` 或 `secondary`；只適用於主題型編年史；回傳實際查詢，PubMed 未照原樣執行時為 `unverifiable`）。`supported` 的意思是「紀錄中找不到」，不是「不存在」。
+`check` 新增兩種缺口主張：`{"kind":"never_cocited","pmid":"...","other":"...","year":2020}`（兩篇的 iCite 被引清單在該年或修訂截點前沒有交集；相反時列出最早的共同引用論文；沒有年份時任何共同引用者都推翻主張，年份沒讀到的共同引用者使判定為 `not_supported`），以及 `{"kind":"no_study_before","terms":"children OR pediatric","year":2023,"design":"rct"}`（PubMed 計數：編年史主題 AND terms，出版年 ≤ year；`design` 為 `any`、`rct`、`primary` 或 `secondary`；只適用於主題型編年史；回傳實際查詢，PubMed 未照原樣執行時為 `unverifiable`）。`supported` 的意思是「紀錄中找不到」，不是「不存在」。
 
 `build_research_chronicle(seed_pmids=[...], seed_limit=300)` 從 1–20 篇已知論文出發：母體是種子加上相關論文（與種子每共被引一次、每共用一篇參考文獻、每次直接引用各 1 分，至少 2 分，取前 `seed_limit` 篇，最多 500）。條目是種子與分數最高的論文；結構用整個鄰域計算，`metadata.seed_expansion` 記錄讀了什麼。種子模式不能和 `pmids` 或 `as_of_year` 同用。
 

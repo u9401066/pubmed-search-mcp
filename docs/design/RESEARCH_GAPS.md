@@ -34,7 +34,7 @@ R4 結果：斷開的研究線**已驗證**（17 對候選中 15 對在 7 年內
 1. 讀種子的參考文獻（`references`）與被引清單（`cited_by`）。
 2. **共被引**（co-citation，Small 1973）：讀引用種子的論文（最新的最多 600 篇）的參考文獻；某篇論文每和種子一起被引用一次，得 1 分。
 3. **書目耦合**（bibliographic coupling，Kessler 1963）：讀種子參考文獻的被引清單；某篇論文每和種子共用一篇參考文獻，得 1 分。被引超過 1,000 次的參考文獻太泛用（例如統計方法），不計。
-4. **直接引用**：引用種子或被種子引用，每篇種子加 1 分。
+4. **直接引用**：引用種子或被種子引用，每篇種子加 1 分。種子互相引用時，種子本身也當作另一篇種子的引用者或參考文獻，計入共被引與書目耦合。
 5. 依總分排序，取前 `seed_limit` 篇（預設 300，最多 500），總分至少 2；加上種子本身，就是這次的母體。
 6. 編年史條目取種子加上分數最高的論文（`max_events` 篇）；knowledge-flow 結構（主路徑、根源、前緣、研究線、缺口候選）用整個母體計算。
 
@@ -71,11 +71,13 @@ R4 結果：斷開的研究線**已驗證**（17 對候選中 15 對在 7 年內
 - 「further/future … studies」只在同句有 needed、required、warranted 等需要用語，且前面不是 no 或 not 時才算；「lack of … data」只接受描述證據品質的修飾詞（例如 published、clinical、long-term），以排除方法描述。
 - 每篇最多 2 句，總共最多 12 句。讀不到摘要時記為 `null` 並註明原因，不影響建構。
 
+只有斷開的研究線需要兩條以上的研究線；只有一條線時仍計算停滯與作者陳述的缺口，並在 `not_computed` 註明哪一種沒有計算。
+
 ## 4. `check` 的缺口主張
 
 | 種類 | 欄位 | 怎麼查 | 判定 |
 |---|---|---|---|
-| `never_cocited` | `pmid`、`other`、可選 `year` | iCite 兩篇的被引清單取交集，限定 `year`（或編年史切點）以前 | 無交集 → `supported`；有 → `contradicted`，附最早 5 篇 |
+| `never_cocited` | `pmid`、`other`、可選 `year` | iCite 兩篇的被引清單取交集，限定 `year`（或編年史切點）以前 | 無交集 → `supported`；有 → `contradicted`，附最早 5 篇。沒有年份限制時，任何共同引用者都是 `contradicted`；有年份限制而部分共同引用者的年份沒有讀到（年份查詢每對各有配額）→ `not_supported`，不會是 `supported` |
 | `no_study_before` | `terms`（PubMed 子句）、`year`、可選 `design`（`any`、`primary`、`rct`、`secondary`） | PubMed 計數：`(編年史主題) AND (terms) [AND 設計]`，出版年 ≤ `year` | 0 篇 → `supported`；> 0 → `contradicted`，附前 5 筆 PMID；PubMed 忽略了部分詞 → `unverifiable` |
 
 - `no_study_before` 只適用於主題型編年史（需要主題查詢）；PMID 或種子型回傳 `unverifiable` 並說明。
@@ -84,7 +86,7 @@ R4 結果：斷開的研究線**已驗證**（17 對候選中 15 對在 7 年內
 
 ## 5. Evidence ledger 的 `gap` 格子拆分
 
-`gap` 用途原本只回傳每格的計數。本版每格多查一次次級文獻計數（與 chronicle 相同的出版類型清單，移到 domain 層共用），回傳 `primary_estimate = 總數 − 次級`，並列出 `review_only_cells`（有次級文獻、沒有原始研究）。這種格子代表「大家都在回顧，沒有人做研究」。
+`gap` 用途原本只回傳每格的計數。本版每格多查一次次級文獻計數（與 chronicle 相同的出版類型清單，移到 domain 層共用），回傳 `primary_estimate = 總數 − 次級`，並列出 `review_only_cells`（有次級文獻、沒有原始研究）。這種格子代表「大家都在回顧，沒有人做研究」。PubMed 回報忽略了部分出版類型篩選時，該格的拆分記為 `null` 並列在 `split_unavailable_cells`，不推論為只有回顧；這個檢查與 chronicle 共用 domain 層的 `filter_not_run`。
 
 ## 6. R4：回溯評測（方法在評測前寫定）
 

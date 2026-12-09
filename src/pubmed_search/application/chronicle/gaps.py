@@ -527,21 +527,30 @@ def gap_section(
     ]
     if primary_basis != "pubmed_publication_types":
         limits.append("Primary studies follow iCite's research-article flag, so stalled lines are less reliable.")
-    if len(members) < 2 or not years:
+    if not years:
         return {
             "schema": GAPS_SCHEMA,
             "status": "insufficient",
-            "reason": "Fewer than two research lines; no line can be compared.",
+            "reason": "No population paper has a publication year.",
             "evaluation": EVALUATION,
             "unbridged_lines": [],
             "stalled_lines": [],
             "stated": None,
             "limits": limits,
         }
-    titles = {pmid: records[pmid].title for pmid in branch_of if pmid in records}
-    pairs = line_pairs(graph, members, branch_of, titles)
-    activity = line_activity(members, records, graph, primary, max(years))
-    return {
+    # Only unbridged pairs compare lines; a single line can still stall, and
+    # stated gaps need no line at all.
+    not_computed: dict[str, str] = {}
+    if len(members) < 2:
+        not_computed["unbridged_lines"] = "Fewer than two research lines; no pair of lines can be compared."
+        pairs: list[dict[str, Any]] = []
+    else:
+        titles = {pmid: records[pmid].title for pmid in branch_of if pmid in records}
+        pairs = line_pairs(graph, members, branch_of, titles)
+    if not members:
+        not_computed["stalled_lines"] = "No research line was reported."
+    activity = line_activity(members, records, graph, primary, max(years)) if members else []
+    section: dict[str, Any] = {
         "schema": GAPS_SCHEMA,
         "status": "ok",
         "thresholds": {
@@ -560,6 +569,9 @@ def gap_section(
         "stated": None,
         "limits": limits,
     }
+    if not_computed:
+        section["not_computed"] = not_computed
+    return section
 
 
 __all__ = [

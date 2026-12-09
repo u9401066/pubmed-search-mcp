@@ -122,6 +122,8 @@ DEFAULT_CHRONICLE_EVENTS = 30
 
 #: Papers citing both of a ``never_cocited`` pair whose years are read.
 MAX_CO_CITING_DATED = 400
+#: Year lookups each ``never_cocited`` pair gets at least, however many pairs a check holds.
+MIN_CO_CITING_DATED = 20
 
 #: Related papers whose seed-expansion scores are stored with the revision.
 SEED_SCORES_KEPT = 50
@@ -1007,15 +1009,18 @@ class ChronicleService:
         pmids = list(dict.fromkeys(pmid for pair in pairs for pmid in pair))
         try:
             links = await source.citation_links(pmids, with_cited_by=True)
+            # Each pair gets its own share of year lookups, oldest (lowest PMID) first,
+            # so one heavily co-cited pair cannot leave another pair's papers unread.
+            share = max(MAX_CO_CITING_DATED // len(pairs), MIN_CO_CITING_DATED)
             common = sorted(
                 {
                     pmid
                     for first, second in pairs
                     if first in links and second in links
-                    for pmid in set(links[first].cited_by) & set(links[second].cited_by)
+                    for pmid in sorted(set(links[first].cited_by) & set(links[second].cited_by), key=int)[:share]
                 },
                 key=int,
-            )[:MAX_CO_CITING_DATED]
+            )
             dated = await source.citation_links(common, with_cited_by=False) if common else {}
         except (PubMedSearchError, TimeoutError) as exc:
             logger.warning("Chronicle co-citation check could not read iCite (%s)", type(exc).__name__)

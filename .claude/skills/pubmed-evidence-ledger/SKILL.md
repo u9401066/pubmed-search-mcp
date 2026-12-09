@@ -17,7 +17,7 @@ description: "Shared evidence ledger for one research question, worked by one or
    - `"pipeline": "<name>"` (`unified_search(..., sources="pubmed", options="all")` saves the complete PubMed set as a pipeline);
    - `"purpose": "counter" | "conflict" | "consensus" | "evolution"` with `"query"`; `"related"` with `"seed_pmids"`; `"gap"` with `"query"`, `"rows"` and `"columns"` (`{label: PubMed clause}`).
    Every purpose search is logged with its count; "searched, none found" is a result to report.
-   A `gap` grid also counts each non-empty cell's reviews and other secondary papers: cells carry `secondary` and `primary_estimate`, and `review_only_cells` lists cells with reviews but no primary study (reviewed often, studied rarely). For gaps in how a field developed (research lines that do not cite each other, stalled lines, gaps stated in recent reviews) use the chronicle's `output="structure"` `gaps` instead.
+   A `gap` grid also counts each non-empty cell's reviews and other secondary papers: cells carry `secondary` and `primary_estimate`, and `review_only_cells` lists cells with reviews but no primary study (reviewed often, studied rarely). A cell in `split_unavailable_cells` has no split because PubMed ignored part of the type filter; do not call it review-only. For gaps in how a field developed (research lines that do not cite each other, stalled lines, gaps stated in recent reviews) use the chronicle's `output="structure"` `gaps` instead.
 3. Tell the team the ledger name and to use their own `agent` label.
 
 ## Every agent (screeners, extractors)

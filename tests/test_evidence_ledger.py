@@ -374,6 +374,41 @@ async def test_gap_grid_splits_each_cell_into_primary_and_secondary_counts(tmp_p
     assert sum('"review"[pt]' in query for query, _ in pubmed.queries) == 2  # the empty cell needs no split
 
 
+async def test_gap_grid_reports_an_unavailable_split_when_pubmed_ignored_the_type_filter(tmp_path: Path) -> None:
+    from pubmed_search.application.evidence_ledger import run_purpose
+
+    class IgnoringPubMed(PubMed):
+        async def esearch_snapshot(
+            self, query: str, *, retmax: int, use_history: bool = True, **_: Any
+        ) -> dict[str, Any]:
+            snapshot = await super().esearch_snapshot(query, retmax=retmax, use_history=use_history)
+            if '"review"[pt]' in query:
+                snapshot["provider_warnings"] = {"phrases_ignored": ['"scoping review"[pt]']}
+            return snapshot
+
+    pubmed = IgnoringPubMed({'"review"[pt]': 4, "ramelteon": 4})
+    service = EvidenceLedgerService(SQLiteEvidenceLedgerStore(tmp_path), pubmed)
+    service.create("split", "Where are delirium trials missing?")
+    grid = await run_purpose(
+        service,
+        pubmed,
+        "split",
+        agent="lead",
+        purpose="gap",
+        query="delirium",
+        rows={"adults": "adult[mh]"},
+        columns={"ramelteon": "ramelteon[tiab]"},
+    )
+
+    [cell] = grid["cells"]
+    # The secondary count came from a query PubMed changed, so no review-only gap is inferred from it.
+    assert (cell["count"], cell["secondary"], cell["primary_estimate"]) == (4, None, None)
+    assert grid["review_only_cells"] == []
+    assert grid["split_unavailable_cells"] == [
+        {"row": "adults", "column": "ramelteon", "reason": '"scoping review"[pt]'}
+    ]
+
+
 async def test_tool_requests_validate_and_trim_batches_to_the_response_budget(tmp_path: Path) -> None:
     from pydantic import TypeAdapter, ValidationError
 

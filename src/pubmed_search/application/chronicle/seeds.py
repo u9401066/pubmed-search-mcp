@@ -108,12 +108,14 @@ def rank_neighbourhood(
             continue
         for pmid in {*links.references, *links.cited_by}:
             direct[pmid] += 1
+        # A seed citing (or cited by) another seed is read with the seeds, not
+        # as a citer or reference, so its own links stand in for those reads.
         for citer in links.cited_by:
-            citer_record = citer_links.get(citer)
+            citer_record = citer_links.get(citer) or seed_links.get(citer)
             if citer_record is not None:
                 co_citation.update(set(citer_record.references))
         for reference in links.references:
-            reference_record = reference_links.get(reference)
+            reference_record = reference_links.get(reference) or seed_links.get(reference)
             if reference_record is not None:
                 coupling.update(set(reference_record.cited_by))
     scores: dict[str, dict[str, int]] = {}
