@@ -57,6 +57,9 @@ ARMS: dict[str, dict[str, Any]] = {
     "C0-compact": {"profile": "compact", "skills": True},
     # The plugin as a Claude Code user installs it: shipped descriptions plus skills.
     "P": {"profile": "full", "skills": True},
+    # P plus the task's `guide`: the prompt names the server workflow, so a run
+    # measures that workflow even when the agent would not have chosen it.
+    "P-guided": {"profile": "full", "skills": True, "guided": True},
 }
 SYSTEM_NOTE = (
     "Answer only from evidence you retrieve in this session. Return the final answer in the required JSON structure."
@@ -77,6 +80,8 @@ class Task:
     # Strings whose appearance in a tool call or tool result means the agent
     # reached the published answer key (e.g. the source review itself).
     leak_markers: tuple[str, ...] = ()
+    # Appended to the stage-1 prompt in guided arms only.
+    guide: str | None = None
 
 
 # --------------------------------------------------------------------------
@@ -948,6 +953,12 @@ TASKS: dict[str, Task] = {
         "link only when the later paper's reference list cites the earlier one.",
         S10_SCHEMA,
         grade_s10,
+        guide=(
+            "Use the PubMed Search MCP server for this: build_research_chronicle with topic and "
+            'output="structure" computes the citation main path and roots of the topic\'s whole PubMed set from '
+            'its reference lists, and read_research_chronicle with action="check" tests which-came-first and '
+            "builds-on claims against that stored record. Check your builds_on links with it before answering."
+        ),
     ),
     "S11": Task(
         "S11",
@@ -955,6 +966,12 @@ TASKS: dict[str, Task] = {
         S11_SCHEMA,
         grade_s11,
         leak_markers=(S11_TOPIC, "cochranelibrary.com", "25612182"),
+        guide=(
+            "Use the PubMed Search MCP server's evidence_ledger for this: create a ledger with the review "
+            'question, seed it with these PubMed IDs, take records with action="next_batch" (it puts likely '
+            "includes first and learns from your decisions) and record an include or exclude decision for every "
+            "record. Answer with the records you included."
+        ),
     ),
 }
 
@@ -978,6 +995,12 @@ def build_command(task: Task, arm: str, model: str, workdir: Path, effort: str |
     if prompt is None or schema is None:
         msg = f"{task.task_id} has no stage {stage}"
         raise ValueError(msg)
+    if spec.get("guided"):
+        if task.guide is None:
+            msg = f"{task.task_id} has no guide for arm {arm}"
+            raise ValueError(msg)
+        if stage == 1:
+            prompt = f"{prompt}\n\n{task.guide}"
     command = ["claude", "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose"]
     command += ["--json-schema", json.dumps(schema), "--append-system-prompt", SYSTEM_NOTE]
     command += ["--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--tools", task.tools]
