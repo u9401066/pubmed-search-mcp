@@ -650,6 +650,8 @@ For multiple seeds, use the `snowball` pipeline template (`query` required, `see
 
 For systematic reviews and meta-analyses, save a PubMed search step with `retrieval: exhaustive` (no `limit`; `max_records` ≤ 10000, counts above the cap are refused, not truncated) and run it with `unified_search(pipeline="saved:<name>")`. The response is a bounded preview: page the full set with `get_pipeline_history(view="records")`, report the strategy with `view="prisma_s"`, export with `prepare_export(pipeline_run="<name>[@<run_id>]")`, and screen plus count PRISMA 2020 flow with `pipeline_screening`. A `block_analysis` step (`inputs: [<search step>]`) reports block, cumulative AND and per-term unique-contribution counts.
 
+To review the plan first, call `unified_search(query=..., dry_run=true)`: nothing is searched and the response lists each decision (sources, years, broadening, ranking, ...) with who made it and the argument that changes it; call again with that argument and without `dry_run`. Add `library` to `sources` (e.g. `sources="pubmed,library"`) to also search full text registered with `register_fulltext`; it is local, keyword-only and never searched unless named.
+
 ### 3. Get Full Text
 
 For planned close reading, use `unified_search(..., fulltext="prefetch")` and read

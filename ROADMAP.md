@@ -1,5 +1,9 @@
 # Research roadmap / 研究路線
 
+## Available in v0.16.0
+
+`unified_search` records every choice it makes as a decision (value, who made it, basis, the argument that changes it), and `dry_run=true` proposes the plan without searching so an agent can amend one argument and run it. Pipeline search steps call the same source runners as a normal search, and the tenant's registered full text is the `library` source. An optional laya-serve decision model (off by default) can order evidence-ledger screening; measured on seven CLEF TAR reviews it matched a BM25 baseline (WSS@95 0.339 vs 0.332) while learning from the agents' own decisions reached 0.673, and zero-shot study-design labels were too inaccurate to enable by default ([report, 繁中](docs/reports/decision_model_difference_2026-12-09.md), [design, 繁中](docs/design/QUERY_BROKER_AND_DECISIONS.md)). Next: rank screening by learning from the ledger's own decisions, measure `dry_run` amendments against the default plan in the harness, train a local study-design classifier on PubMed publication types, and expose the research workspace, ledger and chronicle as internal sources.
+
 ## Available in v0.15.0
 
 Research Chronicle finds a topic's research lines as citation communities (deterministic Louvain modularity split into connected components), each with its cohesion against a random graph, hub papers and the main-path paper it builds on; the agent names them, and vocabulary branches that spread over several lines are marked as such. `read_research_chronicle` `check` verifies an agent's historical claims (precedence, building on, main path, roots, earliest paper) against a stored revision. Chronicle and the evidence ledger exchange integrity facts through an append-only tenant event log rather than a message broker, because the server runs as several short-lived processes with no daemon ([internal event log, 繁中](docs/design/INTERNAL_EVENT_LOG.md)); an architecture test enforces the DDD layers and context boundaries. Next: qualifier and `CommentOn` debate edges (phase C) with a `check` claim for debates, the namer and adjudicator agent roles and R3 tasks that measure whether branches and `check` reduce unsupported history, a scheduled rebuild that consumes the event log, and ports for the two remaining type-only layer exceptions.
@@ -32,7 +36,7 @@ The plugin can compare bounded PubMed concept combinations and open the evidence
 
 | 入口 | 目前可驗證的行為 | 下一步從哪裡接 |
 | --- | --- | --- |
-| Plugin 打包 | 產生器選入 13 個研究技能與 MCP 啟動設定。發行設定啟動 v0.15.0，開發設定啟動 checkout。 | 先讀已連線 server 的工具與輸入 schema，分清正式版與分支能力。[產生器](scripts/build_agent_plugin.py) · [重啟與安裝測試](tests/test_agent_plugin_package.py) |
+| Plugin 打包 | 產生器選入 13 個研究技能與 MCP 啟動設定。發行設定啟動 v0.16.0，開發設定啟動 checkout。 | 先讀已連線 server 的工具與輸入 schema，分清正式版與分支能力。[產生器](scripts/build_agent_plugin.py) · [重啟與安裝測試](tests/test_agent_plugin_package.py) |
 | 可執行的技能腳本 | 隨包的 `render_handoff.py` 可在離線環境把一頁 workspace JSON 轉成人可讀的交接，包含頁面缺口。 | 同一份受租戶保護的資料可供 agent、命令列與閱覽頁使用。[腳本正本](.claude/skills/pubmed-research-workspace/scripts/render_handoff.py) · [交接測試](tests/test_workspace_handoff_export.py) |
 | Copilot 工作區 hooks | 此 repo 的 Bash／PowerShell wrapper 已處理 session 開始、提問、工具前後及 session 結束。部分路徑相對於 checkout，目前這些 hook 隨工作區載入。 | 先選一個事件移植到安裝包，測安裝目錄、一般專案工作目錄與兩套 hook 同時存在時的行為。[現有 hook 合約](docs/development/COPILOT_HOOKS_PIPELINE_ENFORCEMENT.md) |
 | 研究服務 | MeSH 差集、workspace 分頁、未完成行動、Chronicle 修訂與來源定位都有既有入口。 | 排序、預算、授權、資料寫入與重試語意繼續由 application service 負責。宿主轉接程式只轉換事件和呈現回覆。[組合預查](src/pubmed_search/application/search/query_comparison.py) · [Workspace](src/pubmed_search/application/research_workspace.py) · [來源接手](src/pubmed_search/application/workspace_handoff.py) |

@@ -6,7 +6,7 @@
 
 ## 1. 一句話模型
 
-`unified_search` 不是單一 API call，而是「輸入安全邊界 → 可重播 journal → application use case → 查詢分析與來源能力規劃 → typed source-broker port → `UnifiedArticle` 聚合、去重、篩選與排名 → Markdown/JSON/TOON → artifact/audit/recovery」的 federation；`UnifiedSourceBroker` 擁有唯一 canonical infrastructure adapter catalog。傳入 `pipeline` 時則切到另一套 DAG executor，而不會經過 normal planner。
+`unified_search` 不是單一 API call，而是「輸入安全邊界 → 可重播 journal → application use case → 查詢分析與來源能力規劃 → typed source-broker port → `UnifiedArticle` 聚合、去重、篩選與排名 → Markdown/JSON/TOON → artifact/audit/recovery」的 federation；`UnifiedSourceBroker` 擁有唯一 canonical infrastructure adapter catalog（含租戶 `library` 來源）。傳入 `pipeline` 時則切到另一套 DAG executor，而不會經過 normal planner；但它的搜尋步驟呼叫同一組來源 runner。
 
 ## 2. Production 入口與 DDD 邊界
 
@@ -100,7 +100,7 @@ flowchart LR
     GLOBALCAP --> HANDOFF["Response plus recovery handoff"]
 ```
 
-### Normal 與 pipeline 並不是同一條資料平面
+### Normal 與 pipeline 共用同一份來源目錄
 
 ```mermaid
 flowchart TD
@@ -113,7 +113,7 @@ flowchart TD
 
     CHOICE -->|"pipeline"| PCFG["Bounded config parser schema and LimitBudget"]
     PCFG --> PDAG["Dependency-ready scheduling"]
-    PDAG --> PBROKER["Pipeline-specific search broker"]
+    PDAG --> PBROKER["Canonical source runners (same catalog)"]
     PBROKER --> PREPORT["Pipeline report and PipelineStore"]
 
     NART --> CAP["Global v3 output contract"]
@@ -121,7 +121,15 @@ flowchart TD
     CAP --> RESPONSE["MCP response"]
 ```
 
-因此，normal path 的 deep-search budget、auto-relax、enrichment、research artifact envelope 與完整 source page cursor/total provenance 目前不會自動套用到 pipeline；但兩條路徑會共用唯一的 canonical alternate-source adapter seam。
+0.16.0 起，pipeline 的 `search` 步驟呼叫的就是 normal planner 用的同一組 runner（`build_default_search_functions`，經 `PipelineExecutor(source_runners=...)` 與 `_search_with_runner`）。同一個搜尋送到 PubMed 與各替代來源的請求相同，回傳同一種 `SourceAdapterResult`。PRISMA-S 紀錄不變，因為它取自各結果的 provenance。runner 只轉送有設定的篩選條件。規劃刻意維持分開：pipeline 不繼承 normal 的 deep-search 預算、auto-relax、enrichment 與 research artifact envelope，因為儲存的搜尋必須只執行它宣告的步驟。沒有注入 runner 的嵌入者仍走舊的 `searcher`／`alternate_search_adapter` 路徑；窮舉檢索仍直接透過 searcher 分頁。
+
+### 決策會被記錄、也可以被修改
+
+normal planner 做的每個選擇，都是 `UnifiedSearchPlan.decisions` 裡的一列 `PlanDecision`（`application/unified/decisions.py`）：`point`（sources、year_range、semantic_enhancement、deep_search、broadening、mesh_correction、ranking、channel_weights）、`value`、`decided_by`（`default`、`agent`、`config`、`model`）、`basis`，以及改變它的參數（`override`）。這些列會存進 search-run journal 與 research artifact。`dry_run=true` 只回傳建議計畫，不搜尋任何來源；agent 改一個參數再呼叫一次即可。不變式（輸入驗證、配額、授權、識別碼合併規則、輸出上限）不是決策，留在程式裡。
+
+### 內部來源
+
+`library` 是租戶以 `register_fulltext` 登錄的全文，以來源的身分提供（`application/search/library_search.py`，registry 存取層級 `tenant`）。組合根透過 `UnifiedSourceBroker(internal_search_functions=...)` 依租戶綁定；沒有租戶儲存區時，回傳附說明的空結果。它在本機執行（不連網、不耗配額）、必須在 `sources` 明確指定、只做關鍵字比對，因此套用同一套 PMID／DOI 合併與融合，合併後的紀錄會在來源中列出 `library`。pipeline 維持公開資料庫的來源集合（`PIPELINE_SEARCH_SOURCES`），讓儲存的搜尋可以重現。
 
 ## 4. 完整 runtime symbol 清冊
 
@@ -245,7 +253,7 @@ flowchart TD
 | [`pipeline/validator.py`](../../src/pubmed_search/application/pipeline/validator.py) | `compute_config_hash`, `validate_pipeline_name`, `validate_pipeline_tags`, `_validate_output`, `validate_pipeline_config`, `parse_and_validate_config` | fail-closed canonical identity、dependency、enum、budget 與 semantic validation；不修復或改寫 caller value |
 | [`pipeline/templates.py`](../../src/pubmed_search/application/pipeline/templates.py) | `build_pico_pipeline`, `build_comprehensive_pipeline`, `build_exploration_pipeline`, `build_gene_drug_pipeline`, `build_pipeline_from_template`, `materialize_pipeline_config` | template → explicit steps |
 | [`pipeline/scheduling.py`](../../src/pubmed_search/application/pipeline/scheduling.py) | `run_ready_steps` | Ready-step scheduling and owned-task cancellation; shared transport admission remains authoritative. See [provider protection](SOURCE_CONTRACTS.md#scheduling-and-upstream-protection). |
-| [`pipeline/executor.py`](../../src/pubmed_search/application/pipeline/executor.py) | `AlternateSearchAdapterFn`, `classify_pipeline_outcome`, `pipeline_run_status`, `pipeline_outcome_message`, `PipelineExecutor`, `PipelineExecutor.execute`, `_record_step_outcome`, `_record_unexecuted_budget_steps`, `_budget_failure_result`, `_reserve_external_call`, `dry_run`, `prepare_config`, `_resolve_value`, `_validate`, `_validate_stop_at`, `_steps_through_stop_at`, `_topological_batches`, `_execute_step`, `_action_search`, `_search_pubmed`, `_search_alternate`, `_map_provider_items`, `_action_pico`, `_action_expand`, `_action_details`, `_action_related`, `_action_citing`, `_action_references`, `_require_pubmed_rows`, `_action_metrics`, `_action_merge`, `_action_filter`, `_article_citation_count`, `_canonical_article_type_value`, `_excluded_article_example`, `_article_key`, `_intersect_articles`, `_rrf_merge`, `_resolve_query`, `_apply_ranking` | 依賴就緒 DAG 與 action runtime；`alternate_search_adapter` 必須回傳承載 `dict` DTO 的已驗證 `SourceAdapterResult` envelope，保留 total/continuation/cost/provenance、只 mapping 一次，並與 normal search 共用 adapter contract 與整體 run budget |
+| [`pipeline/executor.py`](../../src/pubmed_search/application/pipeline/executor.py) | `AlternateSearchAdapterFn`, `classify_pipeline_outcome`, `pipeline_run_status`, `pipeline_outcome_message`, `PipelineExecutor`, `PipelineExecutor.execute`, `_record_step_outcome`, `_record_unexecuted_budget_steps`, `_budget_failure_result`, `_reserve_external_call`, `dry_run`, `prepare_config`, `_resolve_value`, `_validate`, `_validate_stop_at`, `_steps_through_stop_at`, `_topological_batches`, `_execute_step`, `_action_search`, `_search_with_runner`, `_search_pubmed`, `_search_alternate`, `_map_provider_items`, `_action_pico`, `_action_expand`, `_action_details`, `_action_related`, `_action_citing`, `_action_references`, `_require_pubmed_rows`, `_action_metrics`, `_action_merge`, `_action_filter`, `_article_citation_count`, `_canonical_article_type_value`, `_excluded_article_example`, `_article_key`, `_intersect_articles`, `_rrf_merge`, `_resolve_query`, `_apply_ranking` | 依賴就緒 DAG 與 action runtime；`alternate_search_adapter` 必須回傳承載 `dict` DTO 的已驗證 `SourceAdapterResult` envelope，保留 total/continuation/cost/provenance、只 mapping 一次，並與 normal search 共用 adapter contract 與整體 run budget |
 | [`pipeline/runner.py`](../../src/pubmed_search/application/pipeline/runner.py), [`pipeline_scheduler.py`](../../src/pubmed_search/infrastructure/scheduling/pipeline_scheduler.py) | `StoredPipelineRunner`, `execute_saved_pipeline`, `APSPipelineScheduler`, `_execute_job` | saved/scheduled execution；injected context 包住完整 DAG，讓 scheduler job 保留所屬 server 的 source runtime |
 | [`ncbi/citation.py`](../../src/pubmed_search/infrastructure/ncbi/citation.py), [`ncbi/icite.py`](../../src/pubmed_search/infrastructure/ncbi/icite.py) | `CitationMixin.get_related_articles`, `get_citing_articles`, `get_article_references`, `ICiteMixin.get_citation_metrics` | pipeline-only citation graph actions |
 | [`report_generator.py`](../../src/pubmed_search/application/pipeline/report_generator.py) | `generate_pipeline_report`, `_section_header`, `_section_executive_summary`, `_section_step_details`, `_step_output_summary`, `_section_source_statistics`, `_section_filter_diagnostics`, `_section_evidence_distribution`, `_section_articles`, `_format_article`, `_section_methodology_notes` | pipeline Markdown report |

@@ -135,6 +135,9 @@ unified_search 的來源依 registry 與部署設定決定，可透過 sources �
 | CORE | core | repository metadata 與可取得的全文 |
 | Scopus | scopus | 需設定授權與 enable flag |
 | Web of Science | web_of_science | 需設定授權與 enable flag |
+| 租戶全文庫 | library | register_fulltext 登錄的全文；本機關鍵字比對，只在指名時搜尋 |
+
+先看計畫：unified_search(query=..., dry_run=true) 不搜尋，回傳 decisions 表（每個選擇的值、由誰決定、理由與改變它的參數）；帶該參數、拿掉 dry_run 再呼叫即執行修改後的計畫。
 
 範例:
 ```

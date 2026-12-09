@@ -12,7 +12,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.15.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.15.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.16.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.16.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -23,7 +23,13 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 
 四個回顧主題的盲測記錄了 agent 看過 MeSH 預查後的選擇、找回的已知納入篇目與新增待篩筆數。[方法與逐題結果](docs/reports/mesh-preflight-2017/README.md)
 
-## v0.15.0 新功能
+## v0.16.0 新功能
+
+- **看得到、也改得動搜尋的每個選擇**：`unified_search(dry_run=true)` 不搜尋，只回傳計畫：來源、策略，以及一張決策表，列出每個選擇（來源、年份、放寬、排序……）、由誰決定、改變它的參數。一般搜尋也會把同一張表存進 journal 與 artifact。[設計](docs/design/QUERY_BROKER_AND_DECISIONS.md)
+- **一份來源目錄**：pipeline 的搜尋步驟改呼叫 `unified_search` 的同一組來源 runner；`sources="pubmed,library"` 會在 PubMed 之外一併搜尋你以 `register_fulltext` 登錄的全文，依 PMID／DOI 合併。
+- **選用的決策模型，先量測再決定預設**：本機的 laya-serve 可以替 `evidence_ledger` 的篩選工作排序（只排序、不排除）。在七個 CLEF TAR 回顧上，它減少的篩選量（找到 95% 納入研究前）和只用回顧標題做 BM25 相當（WSS@95 0.339 對 0.332；不排序為 −0.002）；從 agent 自己的判定學習可達 0.673。替 PubMed 標引與文字樣式都判斷不了的論文命名研究設計，即使只採用信心 ≥ 0.9 的答案也只有 63% 正確，所以這個決策點需明確啟用。模型預設關閉。[檢測報告](docs/reports/decision_model_difference_2026-12-09.md)
+
+v0.15.0 新增引用社群研究線、歷史主張查核與租戶事件紀錄：
 
 - **研究線從引用網找出，由 agent 命名**：`output="structure"` 新增 `branches`，列出主題的引用社群，每條附樞紐論文、成員彼此引用高於隨機預期的程度（`cohesion_lift`），以及它承襲的主路徑論文。remimazolam 有引用連結的 1,480 篇分成九條線，從 2007 年起、包含主路徑前七篇的開發線，到過敏性休克線。散在多條線上的詞彙分支標為 `spread`，對照藥不會被誤認為研究線。[第一性原理第 12 節](docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md)
 - **歷史主張可以查核**：`read_research_chronicle` 的 `check` 對已存修訂查核最多 25 則主張（誰先發表、誰承襲誰、是否在主路徑上、根源、最早的論文），逐則回傳 `supported`、`contradicted`、`not_supported` 或 `unverifiable` 與依據。

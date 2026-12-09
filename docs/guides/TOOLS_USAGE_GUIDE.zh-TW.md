@@ -216,6 +216,10 @@ provider-specific search tool：
 | Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | 可稽核的有界 provider execution：OpenAlex cursor 與 Semantic Scholar bulk。PubMed 是 keyword-only，此 mode 會拒絕它，錯誤訊息會附上同一查詢的 `options="all"` 呼叫。 |
 | Hybrid（實驗性） | `unified_search(query='"Delirium"[Mesh] AND dexmedetomidine', options="hybrid")` | 原查詢照原樣在 PubMed 執行（預設的精準優先分層）；去掉欄位標籤的翻譯版同時查 Europe PMC 全文與 OpenAlex（語意檢索，失敗時改用關鍵字）。結果以 reciprocal-rank fusion 排序並列出 `found_by`；`hybrid` 區塊揭露各通道的查詢與失敗。`breadth_quota` 為 PubMed 沒找到的紀錄保留名額。六個主題的實網試驗中，它沒有比預設搜尋找回更多研究，quota 反而降低召回（[試驗報告](../reports/hybrid_search_pilot_2026-11-26.md)）；適合探索，不宜當預設。 |
 
+**搜尋前先看計畫。** `unified_search(query=..., dry_run=true)` 只回傳計畫，不搜尋任何來源：包含來源、策略與一張 `decisions` 表。每一列是一個選擇（`sources`、`year_range`、`semantic_enhancement`、`deep_search`、`broadening`、`mesh_correction`、`ranking`、`channel_weights`），列出它的值、由誰決定（`default` 或 `agent`）、理由，以及改變它的參數，例如 `options="no_relax"` 或 `sources="auto,-semantic_scholar"`。帶上該參數、拿掉 `dry_run` 再呼叫一次，就會執行修改後的計畫。一般搜尋也會把同一張表存進 search-run journal 與 research artifact，讓讀者看得到哪些選擇是伺服器做的。驗證、配額、授權與識別碼合併規則不是決策，不能用這種方式改變。
+
+**搜尋自己登錄的全文。** `sources="pubmed,library"`（或 `"auto,library"`）會一併搜尋本租戶以 `register_fulltext` 登錄的文字。它在本機執行、只做關鍵字比對：每個查詢詞都必須出現在標題、摘要或內文中；布林運算子與欄位標籤會被忽略；年份篩選無法套用（登錄的紀錄沒有出版年，回應會說明）。PubMed 也找到的已登錄論文會依 PMID／DOI 合併，並在來源中列出 `library`，表示你已經有它的全文。沒有指名時不會搜尋 `library`，儲存的 pipeline 也不接受它。
+
 反覆搜尋時可用 `unified_search(query="sepsis biomarkers", options="exclude_seen")`，
 在 `limit` 截斷前排除本 session 先前 completed／partial 搜尋已回傳的 PMID 或
 正規化 DOI。回報排除數量、無歷史或歷史不可用狀態；歷史不可用時不排除任何文章。

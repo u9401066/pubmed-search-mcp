@@ -1,5 +1,20 @@
 # Decision Log
 
+## [2026-12-09] v0.16.0 decision points and the decision model
+
+- Decisions are data on the existing plan (`PlanDecision`), not a new broker
+  module or tool; agents amend them with existing arguments after `dry_run`.
+  Invariants (validation, quotas, licensing, merge rules, caps) stay in code.
+- The decision model runs out of process (HTTP to a local laya-serve) because
+  the server is many short-lived processes; off by default, loopback only,
+  abstains on any failure, and every answer is an event for replay.
+- Defaults follow measurement: `study_design` opt-in at 0.9 (27% / 63% on the
+  records it would fill); screening scores are ranks, not probabilities; the
+  scoring window scales with the batch. A model is not recommended for
+  screening order since BM25 matched it and learning from decisions doubled it.
+- `library` is opt-in and excluded from saved pipelines so PRISMA-S searches
+  stay reproducible.
+
 ## [2026-12-08] v0.15.0 event log, branches and claim checks
 
 - Cross-context facts go through a durable, append-only tenant event log

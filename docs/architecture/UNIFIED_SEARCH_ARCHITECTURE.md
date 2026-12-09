@@ -6,7 +6,7 @@
 
 ## 1. Mental model
 
-`unified_search` is a federation, not one provider request: raw-input security boundary → durable replay journal → application use case → query analysis and capability-aware planning → typed source-broker port → `UnifiedArticle` aggregation, deduplication, filtering, and ranking → Markdown/JSON/TOON → artifact audit and recovery. `UnifiedSourceBroker` owns the canonical infrastructure adapter catalog. Supplying `pipeline` switches to a separate DAG executor instead of the normal planner.
+`unified_search` is a federation, not one provider request: raw-input security boundary → durable replay journal → application use case → query analysis and capability-aware planning → typed source-broker port → `UnifiedArticle` aggregation, deduplication, filtering, and ranking → Markdown/JSON/TOON → artifact audit and recovery. `UnifiedSourceBroker` owns the canonical infrastructure adapter catalog, including the tenant `library` source. Supplying `pipeline` switches to a separate DAG executor instead of the normal planner; its search steps call the same source runners.
 
 ## 2. Production entries and DDD boundaries
 
@@ -100,7 +100,7 @@ flowchart LR
     GLOBALCAP --> HANDOFF["Response plus recovery handoff"]
 ```
 
-### Normal and pipeline mode are different data planes
+### Normal and pipeline mode share one source catalog
 
 ```mermaid
 flowchart TD
@@ -113,7 +113,7 @@ flowchart TD
 
     CHOICE -->|"pipeline"| PCFG["Bounded config parser schema and LimitBudget"]
     PCFG --> PDAG["Dependency-ready scheduling"]
-    PDAG --> PBROKER["Pipeline-specific search broker"]
+    PDAG --> PBROKER["Canonical source runners (same catalog)"]
     PBROKER --> PREPORT["Pipeline report and PipelineStore"]
 
     NART --> CAP["Global v3 output contract"]
@@ -121,7 +121,15 @@ flowchart TD
     CAP --> RESPONSE["MCP response"]
 ```
 
-The pipeline branch therefore does not automatically inherit the normal deep-search budget, auto-relaxation, enrichment, research artifact envelope, or complete source-page cursor/total provenance. It does use the same canonical alternate-source adapter seam.
+Since 0.16.0 a pipeline `search` step calls the same runners `build_default_search_functions` gives the normal planner (`PipelineExecutor(source_runners=...)`, `_search_with_runner`), so PubMed and every alternate source receive the same provider request for the same search and return the same typed `SourceAdapterResult`. A PRISMA-S record is unchanged: it is built from each result's provenance. The runner forwards only filters that are set. Planning stays separate by design: a pipeline does not inherit the normal deep-search budget, auto-relaxation, enrichment or research artifact envelope, because a saved search must run exactly the steps it declares. The legacy `searcher`/`alternate_search_adapter` path remains for embedders that inject no runners, and exhaustive retrieval still pages through the searcher.
+
+### Decisions are recorded and changeable
+
+Every choice the normal planner makes is a `PlanDecision` row on `UnifiedSearchPlan.decisions` (`application/unified/decisions.py`): `point` (sources, year_range, semantic_enhancement, deep_search, broadening, mesh_correction, ranking, channel_weights), `value`, `decided_by` (`default`, `agent`, `config`, `model`), `basis` and the argument that changes it (`override`). The rows are kept in the search-run journal and the research artifact. `dry_run=true` returns the proposal without searching any source; an agent amends one argument and calls again. Invariants (input validation, quotas, licensing, identifier merge rules, output caps) are not decisions and stay in code.
+
+### Internal sources
+
+`library` is the tenant's registered full text (`register_fulltext`) exposed as a source (`application/search/library_search.py`, registry access tier `tenant`). The composition root binds it per tenant through `UnifiedSourceBroker(internal_search_functions=...)`; without a tenant store it returns an explained empty result. It is local (no network, no quota), opt-in through `sources` and keyword-only, so the same PMID/DOI merge and fusion apply and a merged record lists `library` among its sources. Pipelines keep their public-database source set (`PIPELINE_SEARCH_SOURCES`) so a saved search stays reproducible.
 
 ## 4. Complete runtime symbol inventory
 
@@ -245,7 +253,7 @@ The tables are grouped by module. A leading underscore marks a Python internal A
 | [`pipeline/validator.py`](../../src/pubmed_search/application/pipeline/validator.py) | `compute_config_hash`, `validate_pipeline_name`, `validate_pipeline_tags`, `_validate_output`, `validate_pipeline_config`, `parse_and_validate_config` | Fail-closed canonical identity, dependency, enum, budget, and semantic validation; caller values are never repaired or rewritten |
 | [`pipeline/templates.py`](../../src/pubmed_search/application/pipeline/templates.py) | `build_pico_pipeline`, `build_comprehensive_pipeline`, `build_exploration_pipeline`, `build_gene_drug_pipeline`, `build_pipeline_from_template`, `materialize_pipeline_config` | Template to explicit steps |
 | [`pipeline/scheduling.py`](../../src/pubmed_search/application/pipeline/scheduling.py) | `run_ready_steps` | Ready-step scheduling and owned-task cancellation; shared transport admission remains authoritative. See [provider protection](SOURCE_CONTRACTS.md#scheduling-and-upstream-protection). |
-| [`pipeline/executor.py`](../../src/pubmed_search/application/pipeline/executor.py) | `AlternateSearchAdapterFn`, `classify_pipeline_outcome`, `pipeline_run_status`, `pipeline_outcome_message`, `PipelineExecutor`, `PipelineExecutor.execute`, `_record_step_outcome`, `_record_unexecuted_budget_steps`, `_budget_failure_result`, `_reserve_external_call`, `dry_run`, `prepare_config`, `_resolve_value`, `_validate`, `_validate_stop_at`, `_steps_through_stop_at`, `_topological_batches`, `_execute_step`, `_action_search`, `_search_pubmed`, `_search_alternate`, `_map_provider_items`, `_action_pico`, `_action_expand`, `_action_details`, `_action_related`, `_action_citing`, `_action_references`, `_require_pubmed_rows`, `_action_metrics`, `_action_merge`, `_action_filter`, `_article_citation_count`, `_canonical_article_type_value`, `_excluded_article_example`, `_article_key`, `_intersect_articles`, `_rrf_merge`, `_resolve_query`, `_apply_ranking` | Dependency-ready DAG and action runtime; `alternate_search_adapter` returns validated `SourceAdapterResult` envelopes carrying `dict` DTOs, preserves totals/continuation/cost/provenance, maps once, and shares the normal-search adapter contract and aggregate run budget |
+| [`pipeline/executor.py`](../../src/pubmed_search/application/pipeline/executor.py) | `AlternateSearchAdapterFn`, `classify_pipeline_outcome`, `pipeline_run_status`, `pipeline_outcome_message`, `PipelineExecutor`, `PipelineExecutor.execute`, `_record_step_outcome`, `_record_unexecuted_budget_steps`, `_budget_failure_result`, `_reserve_external_call`, `dry_run`, `prepare_config`, `_resolve_value`, `_validate`, `_validate_stop_at`, `_steps_through_stop_at`, `_topological_batches`, `_execute_step`, `_action_search`, `_search_with_runner`, `_search_pubmed`, `_search_alternate`, `_map_provider_items`, `_action_pico`, `_action_expand`, `_action_details`, `_action_related`, `_action_citing`, `_action_references`, `_require_pubmed_rows`, `_action_metrics`, `_action_merge`, `_action_filter`, `_article_citation_count`, `_canonical_article_type_value`, `_excluded_article_example`, `_article_key`, `_intersect_articles`, `_rrf_merge`, `_resolve_query`, `_apply_ranking` | Dependency-ready DAG and action runtime; `alternate_search_adapter` returns validated `SourceAdapterResult` envelopes carrying `dict` DTOs, preserves totals/continuation/cost/provenance, maps once, and shares the normal-search adapter contract and aggregate run budget |
 | [`pipeline/runner.py`](../../src/pubmed_search/application/pipeline/runner.py), [`pipeline_scheduler.py`](../../src/pubmed_search/infrastructure/scheduling/pipeline_scheduler.py) | `StoredPipelineRunner`, `execute_saved_pipeline`, `APSPipelineScheduler`, `_execute_job` | Saved/scheduled execution; an injected context wraps the complete DAG so scheduler jobs retain their owning server's source runtime |
 | [`ncbi/citation.py`](../../src/pubmed_search/infrastructure/ncbi/citation.py), [`ncbi/icite.py`](../../src/pubmed_search/infrastructure/ncbi/icite.py) | `CitationMixin.get_related_articles`, `get_citing_articles`, `get_article_references`, `ICiteMixin.get_citation_metrics` | Pipeline-only citation graph actions |
 | [`report_generator.py`](../../src/pubmed_search/application/pipeline/report_generator.py) | `generate_pipeline_report`, `_section_header`, `_section_executive_summary`, `_section_step_details`, `_step_output_summary`, `_section_source_statistics`, `_section_filter_diagnostics`, `_section_evidence_distribution`, `_section_articles`, `_format_article`, `_section_methodology_notes` | Pipeline Markdown report |
