@@ -24,6 +24,7 @@ from pubmed_search.presentation.mcp_server.server import build_asgi_app
 from pubmed_search.shared.source_contracts import SourceAdapterResult
 
 PRIMARY_PMID = "12345678"
+_CANONICAL_PUBMED_SEARCH = unified_broker._search_pubmed_adapter
 PIPELINE_PMID = "42424242"
 
 
@@ -434,6 +435,10 @@ async def _deterministic_pubmed_search(
     advanced_filters: dict[str, Any],
 ) -> SourceAdapterResult[UnifiedArticle]:
     _require_fixture(isinstance(searcher, DeterministicSearcher), "unified searcher ownership")
+    if query == "offline pipeline":
+        # Pipelines search through the same canonical runner; the real adapter
+        # lets DeterministicSearcher check the exact request a pipeline sends.
+        return await _CANONICAL_PUBMED_SEARCH(searcher, query, limit, min_year, max_year, advanced_filters)
     _require_fixture(query == "offline acceptance", f"unexpected unified query {query!r}")
     _require_fixture(limit == 1, f"unexpected unified limit {limit!r}")
     _require_fixture(min_year is None and max_year is None, "unexpected unified year bounds")

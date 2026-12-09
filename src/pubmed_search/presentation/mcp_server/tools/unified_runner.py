@@ -14,6 +14,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pubmed_search.application.pipeline.full_set import full_set_handoff
+from pubmed_search.application.search.library_search import LIBRARY_SOURCE, library_runner
 from pubmed_search.application.search.query_analyzer import QueryAnalyzer
 from pubmed_search.application.session.artifact_envelope import build_unified_search_artifact_envelope
 from pubmed_search.application.unified.execution import execute_unified_search
@@ -34,7 +35,7 @@ from pubmed_search.shared.settings import load_settings
 
 from .agent_output import is_structured_output_format, serialize_structured_payload
 from .artifact_memory import artifact_markdown_note, artifact_persistence_enabled, persist_tool_artifact
-from .fulltext_runtime import prefetch_search_fulltext
+from .fulltext_runtime import prefetch_search_fulltext, supplied_fulltext_store
 from .search_run_journal import (
     SearchRunJournal,
     classify_search_run_status,
@@ -448,6 +449,8 @@ async def run_unified_search(
         source_broker = UnifiedSourceBroker(
             searcher=searcher,
             search_functions_override=search_functions,
+            # The tenant library is an internal source: it reads this tenant's registered full text.
+            internal_search_functions={LIBRARY_SOURCE: library_runner(supplied_fulltext_store)},
         )
         use_case = UnifiedSearchUseCase(
             planner=build_unified_search_plan,

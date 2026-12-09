@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, Protocol, cast
 
+from pubmed_search.application.search.library_search import library_runner
 from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.application.unified.helpers import (
     DeepTierOutcome,
@@ -103,7 +104,11 @@ _DEFAULT_SEARCH_ADAPTER_NAMES: dict[str, str] = {
     "arxiv": "_search_arxiv_adapter",
     "medrxiv": "_search_medrxiv_adapter",
     "biorxiv": "_search_biorxiv_adapter",
+    "library": "_search_library_adapter",
 }
+
+# Without a tenant store bound by the composition root the library is empty.
+_search_library_adapter = library_runner(lambda: None)
 
 
 def _raise_if_semantic_scholar_rate_limited(error: SourceAdapterError | None) -> None:
@@ -296,12 +301,18 @@ class UnifiedSourceBroker:
 
     searcher: LiteratureSearcher
     search_functions_override: Mapping[str, Any] | None = None
+    # Tenant-bound internal sources (e.g. ``library``), resolved by the composition root.
+    internal_search_functions: Mapping[str, Any] = field(default_factory=dict)
 
     def build_search_functions(self) -> dict[str, Any]:
-        """Bind one request-scoped PubMed searcher into the source catalog."""
+        """Bind one request-scoped PubMed searcher (and tenant sources) into the source catalog.
+
+        Tenant-bound internal sources replace the unbound defaults; an explicit
+        override (tests, embedders) replaces both.
+        """
         if self.search_functions_override is not None:
-            return dict(self.search_functions_override)
-        return build_default_search_functions(self.searcher)
+            return {**self.internal_search_functions, **dict(self.search_functions_override)}
+        return {**build_default_search_functions(self.searcher), **self.internal_search_functions}
 
     async def execute_deep_search(
         self,
@@ -917,15 +928,16 @@ async def _search_pubmed_adapter(
         "query_executed": False,
         "warnings": [],
     }
-    search_filters = {key: value for key, value in advanced_filters.items() if not key.startswith("_")}
+    # Only filters that are set reach the provider: an unset year or filter is
+    # the provider default, and every caller (unified search, pipelines) then
+    # sends the same request for the same search.
+    search_filters = {
+        key: value
+        for key, value in {"min_year": min_year, "max_year": max_year, **advanced_filters}.items()
+        if not key.startswith("_") and value is not None
+    }
     try:
-        page = await searcher.search_page(
-            query=query,
-            limit=limit,
-            min_year=min_year,
-            max_year=max_year,
-            **search_filters,
-        )
+        page = await searcher.search_page(query=query, limit=limit, **search_filters)
         if (
             not isinstance(page, SourceSearchPage)
             or page.source != "pubmed"

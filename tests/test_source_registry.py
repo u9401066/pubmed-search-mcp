@@ -156,6 +156,7 @@ class TestSourceRegistry:
             "arxiv",
             "medrxiv",
             "biorxiv",
+            "library",
         ]
         assert selection.mode == "explicit"
         assert selection.sources == ("pubmed", "openalex", "semantic_scholar", "crossref")
