@@ -179,8 +179,9 @@ class AppSettings(BaseSettings):
     decision_model_name: str = Field(default="english", alias="PUBMED_DECISION_MODEL_NAME", min_length=1)
     # study_design is opt-in: zero-shot answers measured too inaccurate to fill designs by default.
     decision_model_points: str = Field(default="screening_priority", alias="PUBMED_DECISION_MODEL_POINTS")
+    # Per request of 16 records; laya on a 4-vCPU CPU needs about 8-12 s for one.
     decision_model_timeout_seconds: float = Field(
-        default=10.0, alias="PUBMED_DECISION_MODEL_TIMEOUT_SECONDS", gt=0, le=120
+        default=30.0, alias="PUBMED_DECISION_MODEL_TIMEOUT_SECONDS", gt=0, le=300
     )
     # A model-named study design is used only at or above this probability.
     decision_model_design_min_probability: float = Field(

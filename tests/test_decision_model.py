@@ -37,6 +37,7 @@ from pubmed_search.domain.services.study_design import (
 from pubmed_search.domain.value_objects.domain_events import DECISION_MODEL_ANSWERED
 from pubmed_search.infrastructure.decision_model import (
     MAX_STATES_PER_REQUEST,
+    STATES_PER_REQUEST,
     LayaDecisionModel,
     decision_model_from_settings,
     parse_answer,
@@ -130,11 +131,12 @@ async def test_batches_are_split_to_the_server_limit_and_revision_is_recorded() 
         api_key="local-token",
         client_factory=lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(handler), **kwargs),
     )
-    states = [{"title": f"Record {index}", "abstract": ""} for index in range(MAX_STATES_PER_REQUEST + 6)]
+    states = [{"title": f"Record {index}", "abstract": ""} for index in range(STATES_PER_REQUEST + 6)]
 
     info, answers = await model.decide(states, [INCLUDE])
 
-    assert [len(body["states"]) for body in posted] == [MAX_STATES_PER_REQUEST, 6]
+    assert STATES_PER_REQUEST <= MAX_STATES_PER_REQUEST
+    assert [len(body["states"]) for body in posted] == [STATES_PER_REQUEST, 6]
     assert posted[0]["questions"] == {"inc": {"type": "noul", "instructions": "Include?"}}
     assert posted[0]["model"] == "english"
     assert info == DecisionModelInfo(provider="laya", model="english", revision="55cf4c4")
@@ -186,6 +188,49 @@ class ScriptedModel:
 class FailingModel(ScriptedModel):
     async def decide(self, states: Any, questions: Any) -> Any:
         raise httpx.ConnectError("laya-serve is not running")
+
+
+async def test_a_slow_model_keeps_the_chunks_it_finished() -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        if request.url.path == "/health":
+            return httpx.Response(200, json={"status": "ok", "revisions": {"english": "r"}})
+        calls += 1
+        if calls == 2:
+            raise httpx.ReadTimeout("model too slow", request=request)
+        body = json.loads(request.content)
+        return httpx.Response(200, json={"results": [{"answers": {"inc": NOUL_ANSWER}} for _ in body["states"]]})
+
+    model = LayaDecisionModel(
+        "http://127.0.0.1:8000",
+        states_per_request=2,
+        client_factory=lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    states = [{"title": f"Record {index}", "abstract": ""} for index in range(5)]
+
+    _, answers = await model.decide(states, [INCLUDE])
+
+    assert calls == 2
+    assert [bool(answer) for answer in answers] == [True, True, False, False, False]
+
+
+async def test_a_model_that_fails_at_once_raises() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            return httpx.Response(503)
+        raise httpx.ReadTimeout("model too slow", request=request)
+
+    model = LayaDecisionModel(
+        "http://127.0.0.1:8000",
+        client_factory=lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(handler), **kwargs),
+    )
+
+    with pytest.raises(httpx.ReadTimeout):
+        await model.decide([{"title": "Record", "abstract": ""}], [INCLUDE])
+    with pytest.raises(ValueError, match="states_per_request"):
+        LayaDecisionModel("http://127.0.0.1:8000", states_per_request=MAX_STATES_PER_REQUEST + 1)
 
 
 async def test_a_failing_model_abstains_instead_of_failing_the_caller(tmp_path: Path) -> None:

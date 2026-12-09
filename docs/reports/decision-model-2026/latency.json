@@ -1,0 +1,83 @@
+{
+ "import_seconds": 0.8531298479992984,
+ "load_seconds_warm_disk_cache": 2.3932218059999286,
+ "rss_mb_before_load": 246.70703125,
+ "rss_mb_after_load": 2035.0625,
+ "checkpoint": {
+  "checkpoint_repo": "convaiinnovations/laya",
+  "checkpoint_revision": "55cf4c4ebb4ebe31b2550e8bdf3bd21b99753851",
+  "laya_version": "0.5.13",
+  "torch_version": "2.15.0+cpu",
+  "n_params": 421293827
+ },
+ "cpu": ": Intel(R) Xeon(R) Processor @ 2.10GHz",
+ "logical_cpus": 4,
+ "sample": "noul: every 35th candidate of the pooled eval topics (first 100); choice: first 100 design records in file order; 2 warm-up calls; one predict per record",
+ "noul_threads4": {
+  "wall_s": {
+   "n": 100,
+   "mean": 0.5076259976900019,
+   "p50": 0.5217693299996427,
+   "p95": 0.7449132162999831,
+   "max": 0.7984659859994281
+  },
+  "process_cpu_s": {
+   "n": 100,
+   "mean": 2.020899093699999,
+   "p50": 2.075583187499987,
+   "p95": 2.972260341899995,
+   "max": 3.1898554729999944
+  }
+ },
+ "choice_threads4": {
+  "wall_s": {
+   "n": 100,
+   "mean": 0.696303028429993,
+   "p50": 0.71703452400061,
+   "p95": 0.8166590142000586,
+   "max": 0.9349439059997167
+  },
+  "process_cpu_s": {
+   "n": 100,
+   "mean": 2.7721389977199977,
+   "p50": 2.860269850000037,
+   "p95": 3.2341901785999694,
+   "max": 3.6392828310000027
+  }
+ },
+ "noul_threads1": {
+  "wall_s": {
+   "n": 30,
+   "mean": 1.86664255563331,
+   "p50": 2.0511410734998208,
+   "p95": 2.6253693291004305,
+   "max": 2.7133669969998664
+  },
+  "process_cpu_s": {
+   "n": 30,
+   "mean": 1.8582318814333292,
+   "p50": 2.049907100000013,
+   "p95": 2.6113190832999886,
+   "max": 2.708276512999987
+  }
+ },
+ "choice_threads1": {
+  "wall_s": {
+   "n": 30,
+   "mean": 2.224087358166586,
+   "p50": 2.3955889909998405,
+   "p95": 2.6605601505500998,
+   "max": 2.67634223999994
+  },
+  "process_cpu_s": {
+   "n": 30,
+   "mean": 2.2099984887999957,
+   "p50": 2.37442123149998,
+   "p95": 2.626275794549997,
+   "max": 2.6736744349999526
+  }
+ },
+ "noul_batch8_threads4_per_record_s": 0.6328234259999954,
+ "rss_mb_after_inference": 2139.2890625,
+ "peak_rss_mb": 2838.4453125
+}

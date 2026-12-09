@@ -60,7 +60,10 @@ construct `PipelineExecutor` without `source_runners` keep the previous path.
     probability ≥ 0.9 (`PUBMED_DECISION_MODEL_DESIGN_MIN_PROBABILITY`).
   Every answer is recorded once in the tenant event log
   (`decision.model_answered`, input sha256, model revision) and reused. A slow
-  or failing model is skipped; the caller proceeds as without one.
+  or failing model is skipped; the caller proceeds as without one. Requests
+  carry 16 records each (timeout 30 s by default); when a later request fails,
+  the answers already received are kept and the rest are scored on a later
+  call.
 
 ### Changed
 
@@ -86,7 +89,12 @@ construct `PipelineExecutor` without `source_runners` keep the previous path.
   reached 0.673. Replaying the ledger's batching showed a scoring window of 64
   for batches of 50 lost 0.10 WSS@95, hence the window of at least four times
   the batch. Scores averaged 0.62 where 2.5% of records were included, hence
-  `score` rather than `p_include`.
+  `score` rather than `p_include`; laya's own temperature calibration only
+  lowered ECE from 0.60 to 0.51.
+- Cost (4-vCPU CPU): about 0.5 s per record (p95 0.74 s), 2 GB resident
+  memory, no gain from batching; BM25 ranks a 981-record topic in 0.05 s. A
+  64-record request therefore exceeded the first 10 s timeout every time, so
+  the model abstained silently; hence 16 records per request and 30 s.
 
 ### Documentation
 

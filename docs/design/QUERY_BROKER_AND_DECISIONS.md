@@ -54,7 +54,7 @@ infrastructure/decision_model.py   LayaDecisionModel (HTTP), decision_model_from
 - **在行程外，不在行程內。** 每個 MCP host 開一個短命的 stdio 行程；每個行程各載入一顆約 800 MB 的模型不合理，也會把 torch 帶進 `uvx` 安裝。adapter 以 HTTP 呼叫本機的 laya-serve，同一台機器的所有行程共用一顆模型。
 - **預設關閉。** 沒有設定 `PUBMED_DECISION_MODEL_URL` 時使用 `NullDecisionModel`，所有呼叫端的行為和沒有模型時逐位元相同。
 - **預設只連本機。** 題目與摘要會送給模型；非 loopback 位址必須明確設定 `PUBMED_DECISION_MODEL_ALLOW_REMOTE=true`。
-- **失敗就棄權。** 逾時、錯誤、回傳筆數不符，都當作沒有答案，呼叫端照常完成。
+- **失敗就棄權。** 逾時、錯誤、回傳筆數不符，都當作沒有答案，呼叫端照常完成。每個請求送 16 筆（CPU 上每筆約 0.5 秒），逾時預設 30 秒；後段請求失敗時保留已取得的答案，其餘下次再問。
 - **每個答案都記錄。** 寫入租戶事件紀錄（`decision.model_answered`）：決策點、PMID、輸入的 sha256、答案、機率、模型與版本。同一輸入、同一模型版本只記一次，下次直接重用。這同時滿足可重現（系統性回顧要能重播）與之後校準的需要。
 
 兩個決策點：
