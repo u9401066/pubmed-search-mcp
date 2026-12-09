@@ -143,6 +143,17 @@ def detect_and_expand_icd_codes(query: str) -> tuple[str, list[dict]]:
 # ============================================================================
 
 
+def ranking_config_for(mode: str) -> RankingConfig:
+    """Return the ranking configuration for one named mode."""
+    if mode == "impact":
+        return RankingConfig.impact_focused()
+    if mode == "recency":
+        return RankingConfig.recency_focused()
+    if mode == "quality":
+        return RankingConfig.quality_focused()
+    return RankingConfig.default()
+
+
 class DispatchStrategy:
     """
     Determines which sources to query based on query analysis.
@@ -203,24 +214,29 @@ class DispatchStrategy:
         return "simple"
 
     @staticmethod
-    def get_ranking_config(analysis: AnalyzedQuery) -> RankingConfig:
-        """Get ranking configuration based on query analysis."""
+    def get_ranking_mode(analysis: AnalyzedQuery) -> str:
+        """Name the ranking mode chosen for a query that asked for none."""
         intent = analysis.intent
 
         # SYSTEMATIC: Quality focused (favor RCTs, meta-analyses)
         if intent == QueryIntent.SYSTEMATIC:
-            return RankingConfig.quality_focused()
+            return "quality"
 
         # COMPARISON: Impact focused (favor high-cited comparative studies)
         if intent == QueryIntent.COMPARISON:
-            return RankingConfig.impact_focused()
+            return "impact"
 
         # EXPLORATION with recent constraint: Recency focused
         if intent == QueryIntent.EXPLORATION and analysis.year_from:
-            return RankingConfig.recency_focused()
+            return "recency"
 
         # Default: Balanced
-        return RankingConfig.default()
+        return "balanced"
+
+    @staticmethod
+    def get_ranking_config(analysis: AnalyzedQuery) -> RankingConfig:
+        """Get ranking configuration based on query analysis."""
+        return ranking_config_for(DispatchStrategy.get_ranking_mode(analysis))
 
     @staticmethod
     def should_enrich_with_unpaywall(analysis: AnalyzedQuery) -> bool:

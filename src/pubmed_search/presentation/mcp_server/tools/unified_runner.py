@@ -46,6 +46,7 @@ from .tool_runtime import safe_report_progress
 from .tool_session import get_mesh_correction_service
 from .unified_formatting import _format_as_json, _format_unified_results
 from .unified_pipeline import _execute_pipeline_mode_outcome
+from .unified_plan_preview import format_plan_preview
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -456,7 +457,7 @@ async def run_unified_search(
             analyzer_factory=analyzer_factory,
             enhancer_factory=enhancer_factory,
             source_registry_factory=lambda: registry,
-            fulltext_prefetch=prefetch_search_fulltext if not dry_run else None,
+            fulltext_prefetch=prefetch_search_fulltext,
             mesh_correction=get_mesh_correction_service(),
         )
         plan_recorded = False
@@ -467,6 +468,17 @@ async def run_unified_search(
             plan_recorded = True
 
         try:
+            if dry_run:
+                # Propose the plan and its decisions; no source is searched.
+                proposed = await use_case.plan(request, progress=_progress)
+                await _record_plan(proposed)
+                completed_run = await journal.complete_dry_run()
+                await notify_session_resources_updated(ctx)
+                return format_plan_preview(
+                    proposed,
+                    output_format=output_format,
+                    search_run=compact_search_run_handoff(completed_run),
+                )
             outcome = await use_case.execute(
                 request,
                 progress=_progress,

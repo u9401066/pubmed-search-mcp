@@ -20,18 +20,20 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.pipeline.full_set import exhaustive_pipeline_hint
-from pubmed_search.application.search.channel_fusion import HYBRID_CHANNELS
+from pubmed_search.application.search.channel_fusion import DEFAULT_CHANNEL_WEIGHTS, HYBRID_CHANNELS
 from pubmed_search.application.search.query_analyzer import AnalyzedQuery, QueryAnalyzer
 from pubmed_search.application.search.query_dialect import neutralize_pubmed_query
 from pubmed_search.application.search.query_validator import pubmed_field_tags
-from pubmed_search.application.search.result_aggregator import RankingConfig
 from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan
 
-from .helpers import DispatchStrategy, detect_and_expand_icd_codes, expand_icd_matches
+from .decisions import EnhancementDecision, PlanDecision, SourceChoice, plan_decisions
+from .helpers import DispatchStrategy, detect_and_expand_icd_codes, expand_icd_matches, ranking_config_for
 from .tiering import strategy_tier
 from .use_case import SourceSelectionError as _SourceSelectionError
 
 if TYPE_CHECKING:
+    from pubmed_search.application.search.result_aggregator import RankingConfig
+
     from .request import UnifiedSearchRequest
 
 logger = logging.getLogger(__name__)
@@ -64,6 +66,8 @@ class UnifiedSearchPlan:
     # holds only the entity-independent exact tier; ``resolve_enhancement``
     # completes the plan before any step that reads entities.
     pending_enhancement: asyncio.Task[DeferredEnhancement | None] | None = None
+    # Every choice the planner made, who made it and the argument that changes it.
+    decisions: tuple[PlanDecision, ...] = ()
 
     async def resolve_enhancement(self) -> DeferredEnhancement | None:
         """Wait for deferred entity resolution and fold it into this plan.
@@ -375,7 +379,17 @@ async def build_unified_search_plan(
 
     enhancer: Any = None
     defer_enhancement = False
+    enhancement: EnhancementDecision = "run"
+    if request.retrieval_mode != "auto":
+        enhancement_basis = f"retrieval mode '{request.retrieval_mode}' is a complete provider contract"
+    elif analysis.intent.value == "lookup":
+        enhancement_basis = "lookup queries need no entity expansion"
+    elif analysis.complexity.value == "simple":
+        enhancement_basis = "simple queries need no entity expansion"
+    else:
+        enhancement_basis = "PubTator3 entities for synonym variants and ranking"
     if skip_enhancement:
+        enhancement = "skipped"
         logger.info("Skipping semantic enhancement for the selected retrieval policy")
     else:
         await progress(2, 10, "Enhancing query with PubTator3...")
@@ -384,12 +398,16 @@ async def build_unified_search_plan(
         # only to broaden and to rank, so resolution can overlap the exact
         # tier instead of delaying every provider request.
         defer_enhancement = request.deep_search and callable(getattr(enhancer, "exact_strategies", None))
-        if not defer_enhancement:
+        if defer_enhancement:
+            enhancement = "deferred"
+            enhancement_basis += "; resolved while the exact query runs"
+        else:
             enhanced_query = await _enhance_within_budget(enhancer, query)
             if enhanced_query and enhanced_query.entities:
                 matched_entity_names = [entity.resolved_name for entity in enhanced_query.entities]
 
     registry = source_registry_factory()
+    dispatch_profile = DispatchStrategy.get_auto_dispatch_profile(analysis)
     auto_sources = DispatchStrategy.get_sources(analysis, registry=registry)
     user_sources: list[str] | None = None
     excluded_sources: set[str] = set()
@@ -429,25 +447,30 @@ async def build_unified_search_plan(
     # main aggregation. Cross-source merging still requires a compatible
     # stable identifier; a shared title alone cannot establish version identity.
     # Only inject when the user didn't already select them explicitly.
+    preprints_added: list[str] = []
     if request.include_preprints:
         preprint_keys = ("arxiv", "medrxiv", "biorxiv")
         for key in preprint_keys:
             if registry.is_enabled(key) and key not in dispatch_sources and key not in excluded_sources:
                 dispatch_sources.append(key)
+                preprints_added.append(key)
 
     dispatch_sources = _apply_retrieval_capabilities(
         request=request,
         dispatch_sources=dispatch_sources,
         registry=registry,
     )
+    restricted_to_pubmed_syntax = False
     if not request.hybrid:
         # Hybrid search translates the query per channel instead of narrowing
         # or rejecting it; every other request keeps PubMed syntax on PubMed.
+        before_restriction = list(dispatch_sources)
         dispatch_sources = _restrict_auto_sources_to_query_dialect(
             request=request,
             dispatch_sources=dispatch_sources,
             registry=registry,
         )
+        restricted_to_pubmed_syntax = dispatch_sources != before_restriction
         _validate_query_dialect(
             request=request,
             dispatch_sources=dispatch_sources,
@@ -496,14 +519,8 @@ async def build_unified_search_plan(
     await progress(3, 10, f"Sources: {', '.join(dispatch_sources)}")
     logger.info("Selected sources: %s", dispatch_sources)
 
-    if request.ranking == "impact":
-        ranking_config = RankingConfig.impact_focused()
-    elif request.ranking == "recency":
-        ranking_config = RankingConfig.recency_focused()
-    elif request.ranking == "quality":
-        ranking_config = RankingConfig.quality_focused()
-    else:
-        ranking_config = DispatchStrategy.get_ranking_config(analysis)
+    ranking_mode = request.ranking if request.ranking != "balanced" else DispatchStrategy.get_ranking_mode(analysis)
+    ranking_config = ranking_config_for(ranking_mode)
 
     if matched_entity_names:
         ranking_config.matched_entities = matched_entity_names
@@ -525,7 +542,30 @@ async def build_unified_search_plan(
         pending_enhancement=pending_enhancement,
         hybrid_semantic_query=hybrid_semantic_query,
         hybrid_dropped_clauses=hybrid_dropped_clauses,
+        decisions=plan_decisions(
+            request=request,
+            analysis=analysis,
+            dispatch_sources=dispatch_sources,
+            source_choice=SourceChoice(
+                profile=dispatch_profile,
+                auto_sources=tuple(auto_sources),
+                restricted_to_pubmed_syntax=restricted_to_pubmed_syntax,
+                preprints_added=tuple(preprints_added),
+                hybrid_channels=request.hybrid and user_sources is None,
+            ),
+            enhancement=enhancement,
+            enhancement_basis=enhancement_basis,
+            ranking_mode=ranking_mode,
+            channel_weights=_hybrid_channel_weights(dispatch_sources) if request.hybrid else None,
+        ),
     )
+
+
+def _hybrid_channel_weights(dispatch_sources: list[str]) -> dict[str, float]:
+    """The fusion weight each dispatched hybrid channel receives."""
+    return {
+        source: DEFAULT_CHANNEL_WEIGHTS.get(source, 1.0) for source in dispatch_sources if source in HYBRID_CHANNELS
+    }
 
 
 async def _enhance_within_budget(enhancer: Any, query: str) -> EnhancedQuery | None:

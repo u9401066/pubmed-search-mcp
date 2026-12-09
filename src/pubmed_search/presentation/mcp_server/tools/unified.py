@@ -399,6 +399,10 @@ def register_unified_search_tools(
                        filter      — post-filter (params: min_year, max_year, article_types, min_citations, has_abstract)
                      seed_limit (1-10) snowballs from the first unique input PMIDs;
                      it needs inputs, is exclusive with pmid, and excludes seeds.
+            dry_run: With a query, return the proposed plan without searching:
+                     sources, strategies and each decision (value, decided_by,
+                     basis, override). Amend a decision with its override
+                     argument, then call again without dry_run.
 
         Returns:
             Formatted search results with:

@@ -187,6 +187,25 @@ class UnifiedSearchUseCase:
         self._fulltext_prefetch = fulltext_prefetch
         self._mesh_correction = mesh_correction
 
+    async def plan(self, request: UnifiedSearchRequest, *, progress: ProgressPort) -> UnifiedSearchPlan:
+        """Propose a plan and its decisions without searching any source.
+
+        Entity resolution that planning deferred is completed (within its own
+        budget) so the proposal lists every strategy the search would run.
+        """
+        plan = await self._planner(
+            request,
+            progress=progress,
+            analyzer_factory=self._analyzer_factory,
+            enhancer_factory=self._enhancer_factory,
+            source_registry_factory=self._source_registry_factory,
+        )
+        try:
+            await plan.resolve_enhancement()
+        finally:
+            plan.cancel_pending_enhancement()
+        return plan
+
     async def execute(
         self,
         request: UnifiedSearchRequest,
