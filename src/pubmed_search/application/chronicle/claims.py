@@ -4,6 +4,8 @@ An agent writing the history of a field makes claims of a few recurring
 shapes: one paper came before another, a paper built on another, a paper lies
 on the field's main line, the field rests on a paper outside the query, a paper
 was already published by some year, or a paper was the earliest of the topic.
+An agent naming a research gap makes two more: no paper has yet connected two
+pieces of work, or no study of some kind existed by some year.
 Each shape has a record that settles it, so the server can check it instead of
 trusting the narrative. This is the historical counterpart of
 ``evidence_check``: the agent writes, the server verifies.
@@ -17,6 +19,11 @@ Sources and their stance:
 - Main paths, roots and the population's first year come from the stored
   knowledge-flow structure of the revision being checked, so the verdict is
   about that revision, not about today's literature.
+- Gap claims are absences. ``never_cocited`` intersects the two papers'
+  citing-paper lists in iCite; ``no_study_before`` counts PubMed records of
+  the chronicle's topic. "Supported" means the record shows none, which is not
+  proof that none exist: iCite holds only citations that resolve to a PMID,
+  and a PubMed count depends on the words searched (the query is returned).
 
 Verdicts:
 
@@ -35,9 +42,12 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from pubmed_search.domain.value_objects.publication_types import SECONDARY_FILTER
+
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from .citation_source import CitationLinks, MatchCount
     from .knowledge_flow import CitationRecord
 
 #: Claim kinds and the fields each one uses besides ``pmid``.
@@ -48,7 +58,23 @@ CLAIM_KINDS: dict[str, tuple[str, ...]] = {
     "root": (),
     "published_by": ("year",),
     "earliest_in_population": (),
+    "never_cocited": ("other",),
+    "no_study_before": ("terms", "year"),
 }
+
+#: Study designs a ``no_study_before`` claim may restrict the count to, as PubMed clauses.
+DESIGN_FILTERS: dict[str, str] = {
+    "any": "",
+    "rct": '"randomized controlled trial"[pt]',
+    "primary": f"NOT ({SECONDARY_FILTER})",
+    "secondary": f"({SECONDARY_FILTER})",
+}
+
+#: Longest PubMed clause a ``no_study_before`` claim may carry.
+MAX_CLAIM_TERMS_CHARS = 300
+
+#: Co-citing papers listed as evidence against a ``never_cocited`` claim.
+_COCITING_SHOWN = 5
 
 #: Main paths a claim may name.
 MAIN_PATHS = ("all_literature", "primary_studies")
@@ -70,23 +96,40 @@ class HistoricalClaim:
     Attributes:
         kind: One of :data:`CLAIM_KINDS`.
         pmid: The paper the claim is about. For ``precedes`` the earlier paper;
-            for ``builds_on`` the citing paper.
-        other: The second paper: the later one (``precedes``) or the paper
-            built on (``builds_on``).
+            for ``builds_on`` the citing paper. ``None`` for ``no_study_before``.
+        other: The second paper: the later one (``precedes``), the paper built
+            on (``builds_on``) or the paper never cited together (``never_cocited``).
         path: Main path for ``on_main_path`` (default ``all_literature``).
-        year: Year for ``published_by``.
+        year: Year for ``published_by`` and ``no_study_before``; optional
+            last year of citing papers for ``never_cocited``.
+        terms: PubMed clause for ``no_study_before``, ANDed with the topic.
+        design: Design restriction for ``no_study_before`` (see :data:`DESIGN_FILTERS`).
     """
 
     kind: str
-    pmid: str
+    pmid: str | None
     other: str | None = None
     path: str | None = None
     year: int | None = None
+    terms: str | None = None
+    design: str | None = None
 
     def __post_init__(self) -> None:
         """Reject a claim whose kind or fields do not fit together."""
         if self.kind not in CLAIM_KINDS:
             raise ValueError(f"Unknown claim kind {self.kind!r}; expected one of {', '.join(CLAIM_KINDS)}")
+        if self.kind == "no_study_before":
+            if self.pmid is not None or self.other is not None:
+                raise ValueError("A no_study_before claim names terms and a year, not PMIDs")
+            if self.year is None or not (self.terms or "").strip():
+                raise ValueError("A no_study_before claim needs terms and a year")
+            if len(self.terms or "") > MAX_CLAIM_TERMS_CHARS:
+                raise ValueError(f"terms must have at most {MAX_CLAIM_TERMS_CHARS} characters")
+            if (self.design or "any") not in DESIGN_FILTERS:
+                raise ValueError(f"design must be one of {', '.join(DESIGN_FILTERS)}")
+            return
+        if self.pmid is None:
+            raise ValueError(f"A {self.kind} claim needs a PMID")
         for value in (self.pmid, self.other):
             if value is not None and not (value.isascii() and value.isdigit() and value.lstrip("0")):
                 raise ValueError(f"PMIDs must be positive ASCII digits, got {value!r}")
@@ -100,11 +143,31 @@ class HistoricalClaim:
     @property
     def pmids(self) -> tuple[str, ...]:
         """Return the PMIDs the claim names."""
-        return (self.pmid,) if self.other is None else (self.pmid, self.other)
+        return tuple(pmid for pmid in (self.pmid, self.other) if pmid is not None)
+
+    @property
+    def paper(self) -> str:
+        """Return the claim's PMID (every kind but ``no_study_before`` names one)."""
+        if self.pmid is None:
+            raise ValueError(f"A {self.kind} claim names no PMID")
+        return self.pmid
+
+    def pubmed_query(self, topic_query: str) -> str:
+        """Return the PubMed query a ``no_study_before`` claim is counted with."""
+        design = DESIGN_FILTERS[self.design or "any"]
+        query = f"({topic_query}) AND ({(self.terms or '').strip()})"
+        if design.startswith("NOT "):
+            return f"{query} {design}"
+        return f"{query} AND {design}" if design else query
 
 
 def _result(claim: HistoricalClaim, verdict: str, reason: str, **evidence: Any) -> dict[str, Any]:
-    stated: dict[str, Any] = {"kind": claim.kind, "pmid": claim.pmid}
+    stated: dict[str, Any] = {"kind": claim.kind}
+    if claim.pmid is not None:
+        stated["pmid"] = claim.pmid
+    if claim.terms is not None:
+        stated["terms"] = claim.terms
+        stated["design"] = claim.design or "any"
     if claim.other is not None:
         stated["other"] = claim.other
     if claim.kind == "on_main_path":
@@ -121,17 +184,17 @@ def _year(records: Mapping[str, CitationRecord], pmid: str) -> int | None:
 
 def _check_precedes(claim: HistoricalClaim, records: Mapping[str, CitationRecord]) -> dict[str, Any]:
     later = claim.other or ""
-    earlier_year, later_year = _year(records, claim.pmid), _year(records, later)
-    evidence = {"years": {claim.pmid: earlier_year, later: later_year}, "source": "iCite publication year"}
+    earlier_year, later_year = _year(records, claim.paper), _year(records, later)
+    evidence = {"years": {claim.paper: earlier_year, later: later_year}, "source": "iCite publication year"}
     if earlier_year is None or later_year is None:
         return _result(claim, "unverifiable", "A publication year is unknown.", **evidence)
     if earlier_year < later_year:
         return _result(
-            claim, "supported", f"{claim.pmid} ({earlier_year}) precedes {later} ({later_year}).", **evidence
+            claim, "supported", f"{claim.paper} ({earlier_year}) precedes {later} ({later_year}).", **evidence
         )
     if earlier_year > later_year:
         return _result(
-            claim, "contradicted", f"{claim.pmid} ({earlier_year}) follows {later} ({later_year}).", **evidence
+            claim, "contradicted", f"{claim.paper} ({earlier_year}) follows {later} ({later_year}).", **evidence
         )
     return _result(
         claim,
@@ -143,12 +206,12 @@ def _check_precedes(claim: HistoricalClaim, records: Mapping[str, CitationRecord
 
 def _check_builds_on(claim: HistoricalClaim, records: Mapping[str, CitationRecord]) -> dict[str, Any]:
     cited = claim.other or ""
-    citing = records.get(claim.pmid)
+    citing = records.get(claim.paper)
     cited_year = _year(records, cited)
     if citing is None:
-        return _result(claim, "unverifiable", f"iCite has no record of {claim.pmid}.", source="iCite references")
+        return _result(claim, "unverifiable", f"iCite has no record of {claim.paper}.", source="iCite references")
     evidence = {
-        "years": {claim.pmid: citing.year, cited: cited_year},
+        "years": {claim.paper: citing.year, cited: cited_year},
         "references_with_pmid": len(citing.references),
         "source": "iCite references (fixed at publication)",
     }
@@ -156,17 +219,17 @@ def _check_builds_on(claim: HistoricalClaim, records: Mapping[str, CitationRecor
         return _result(
             claim,
             "contradicted",
-            f"{cited} ({cited_year}) was published after {claim.pmid} ({citing.year}), so it cannot be built on.",
+            f"{cited} ({cited_year}) was published after {claim.paper} ({citing.year}), so it cannot be built on.",
             **evidence,
         )
     if cited in citing.references:
-        return _result(claim, "supported", f"{claim.pmid} cites {cited} directly.", **evidence)
+        return _result(claim, "supported", f"{claim.paper} cites {cited} directly.", **evidence)
     if not citing.references:
-        return _result(claim, "unverifiable", f"iCite lists no PMID-resolved references for {claim.pmid}.", **evidence)
+        return _result(claim, "unverifiable", f"iCite lists no PMID-resolved references for {claim.paper}.", **evidence)
     return _result(
         claim,
         "not_supported",
-        f"{claim.pmid} does not cite {cited} among its {len(citing.references)} PMID-resolved references; "
+        f"{claim.paper} does not cite {cited} among its {len(citing.references)} PMID-resolved references; "
         "references without a PMID and indirect influence are not checked.",
         **evidence,
     )
@@ -178,13 +241,13 @@ def _check_on_main_path(claim: HistoricalClaim, structure: Mapping[str, Any]) ->
     paths: Mapping[str, Any] = raw_paths if isinstance(raw_paths, dict) else {}
     path = [str(pmid) for pmid in paths.get(name) or []]
     other = "primary_studies" if name == "all_literature" else "all_literature"
-    on_other = claim.pmid in {str(pmid) for pmid in paths.get(other) or []}
+    on_other = claim.paper in {str(pmid) for pmid in paths.get(other) or []}
     evidence = {"path": name, "path_length": len(path), f"on_{other}": on_other, "source": "stored structure"}
-    if claim.pmid in path:
+    if claim.paper in path:
         return _result(
             claim,
             "supported",
-            f"Position {path.index(claim.pmid) + 1} of {len(path)} on the {name} main path.",
+            f"Position {path.index(claim.paper) + 1} of {len(path)} on the {name} main path.",
             **evidence,
         )
     return _result(claim, "contradicted", f"Not on this revision's {name} main path.", **evidence)
@@ -193,7 +256,7 @@ def _check_on_main_path(claim: HistoricalClaim, structure: Mapping[str, Any]) ->
 def _check_root(claim: HistoricalClaim, structure: Mapping[str, Any]) -> dict[str, Any]:
     roots = [item for item in structure.get("roots") or [] if isinstance(item, dict)]
     for rank, item in enumerate(roots, start=1):
-        if str(item.get("pmid")) == claim.pmid:
+        if str(item.get("pmid")) == claim.paper:
             return _result(
                 claim,
                 "supported",
@@ -212,7 +275,7 @@ def _check_root(claim: HistoricalClaim, structure: Mapping[str, Any]) -> dict[st
 
 
 def _check_published_by(claim: HistoricalClaim, records: Mapping[str, CitationRecord]) -> dict[str, Any]:
-    year = _year(records, claim.pmid)
+    year = _year(records, claim.paper)
     evidence = {"publication_year": year, "source": "iCite publication year"}
     if year is None:
         return _result(claim, "unverifiable", "The publication year is unknown.", **evidence)
@@ -229,7 +292,7 @@ def _check_earliest(
     raw_years = population.get("years")
     years = raw_years if isinstance(raw_years, list) else None
     first = years[0] if years else None
-    year = _year(records, claim.pmid)
+    year = _year(records, claim.paper)
     evidence = {"publication_year": year, "population_first_year": first, "source": "stored structure and iCite"}
     if first is None or year is None:
         return _result(claim, "unverifiable", "The paper's or the population's first year is unknown.", **evidence)
@@ -253,12 +316,95 @@ def _check_earliest(
     )
 
 
+def _check_never_cocited(
+    claim: HistoricalClaim,
+    links: Mapping[str, CitationLinks],
+    citer_years: Mapping[str, int | None],
+    by_year: int | None,
+) -> dict[str, Any]:
+    first, second = claim.pmid or "", claim.other or ""
+    missing = [pmid for pmid in (first, second) if pmid not in links]
+    if missing:
+        return _result(claim, "unverifiable", f"iCite has no record of {', '.join(missing)}.")
+    common = set(links[first].cited_by) & set(links[second].cited_by)
+    counts: dict[str, Any] = {
+        "cited_by": {first: len(links[first].cited_by), second: len(links[second].cited_by)},
+        "co_citing_any_year": len(common),
+    }
+    dated = sorted(
+        (
+            pmid
+            for pmid in common
+            if (year := citer_years.get(pmid)) is not None and (by_year is None or year <= by_year)
+        ),
+        key=lambda pmid: (citer_years[pmid] or 0, int(pmid)),
+    )
+    # Years are read for the lowest PMIDs first; a co-citing paper beyond that cap is newer and not listed.
+    undated = sorted((pmid for pmid in common if pmid in citer_years and citer_years[pmid] is None), key=int)
+    limit = f" by {by_year}" if by_year is not None else ""
+    if dated:
+        return _result(
+            claim,
+            "contradicted",
+            f"{len(dated)} paper(s) cite both{limit}; the earliest is PMID {dated[0]} ({citer_years[dated[0]]}).",
+            co_citing=len(dated),
+            earliest=[{"pmid": pmid, "year": citer_years[pmid]} for pmid in dated[:_COCITING_SHOWN]],
+            **counts,
+        )
+    if undated:
+        return _result(
+            claim,
+            "not_supported",
+            f"{len(undated)} paper(s) without a publication year cite both; they may predate {by_year}.",
+            undated_co_citing=undated[:_COCITING_SHOWN],
+            **counts,
+        )
+    return _result(
+        claim,
+        "supported",
+        f"No paper in iCite cites both {first} and {second}{limit} (citations that resolve to a PMID only).",
+        **counts,
+    )
+
+
+def _check_no_study_before(claim: HistoricalClaim, match: MatchCount | None, problem: str | None) -> dict[str, Any]:
+    if match is None:
+        return _result(claim, "unverifiable", problem or "PubMed could not be searched.")
+    evidence: dict[str, Any] = {"query": match.query, "max_year": claim.year, "count": match.count}
+    if match.ignored:
+        return _result(
+            claim,
+            "unverifiable",
+            f"PubMed did not run the query as written ({', '.join(match.ignored)}); rephrase the terms.",
+            **evidence,
+        )
+    if match.count:
+        return _result(
+            claim,
+            "contradicted",
+            f"PubMed finds {match.count} record(s) of the topic matching the terms by {claim.year}.",
+            first_pmids=match.pmids,
+            **evidence,
+        )
+    return _result(
+        claim,
+        "supported",
+        f"PubMed finds no record of the topic matching the terms by {claim.year}; the count depends on the words "
+        "searched.",
+        **evidence,
+    )
+
+
 def verify_claims(
     claims: Sequence[HistoricalClaim],
     *,
     structure: Mapping[str, Any] | None,
     records: Mapping[str, CitationRecord],
     records_available: bool = True,
+    links: Mapping[str, CitationLinks] | None = None,
+    citer_years: Mapping[str, int | None] | None = None,
+    pubmed_counts: Mapping[int, MatchCount] | None = None,
+    problems: Mapping[int, str] | None = None,
 ) -> dict[str, Any]:
     """Return a verdict with evidence for each claim, plus counts and limits.
 
@@ -268,6 +414,10 @@ def verify_claims(
         records: iCite records of every PMID the claims name (missing PMIDs
             make year- and reference-based claims unverifiable).
         records_available: ``False`` when iCite could not be read at all.
+        links: iCite citing-paper lists of the papers ``never_cocited`` claims name.
+        citer_years: Publication years of the papers citing both of a pair.
+        pubmed_counts: PubMed counts of ``no_study_before`` claims, by claim index.
+        problems: Why a claim's PubMed count is missing, by claim index.
     """
     if not claims:
         raise ValueError("Pass at least one claim to check")
@@ -286,6 +436,8 @@ def verify_claims(
             result = _check_on_main_path(claim, usable or {})
         elif claim.kind == "root":
             result = _check_root(claim, usable or {})
+        elif claim.kind == "no_study_before":
+            result = _check_no_study_before(claim, (pubmed_counts or {}).get(index), (problems or {}).get(index))
         elif not records_available:
             result = _result(claim, "unverifiable", "iCite could not be read; retry the check later.")
         elif claim.kind == "precedes":
@@ -294,6 +446,9 @@ def verify_claims(
             result = _check_builds_on(claim, records)
         elif claim.kind == "published_by":
             result = _check_published_by(claim, records)
+        elif claim.kind == "never_cocited":
+            by_year = claim.year if claim.year is not None else cut_year
+            result = _check_never_cocited(claim, links or {}, citer_years or {}, by_year)
         else:
             result = _check_earliest(claim, usable or {}, records)
         if cut_year is not None:
@@ -321,6 +476,8 @@ def verify_claims(
 
 __all__ = [
     "CLAIM_KINDS",
+    "DESIGN_FILTERS",
+    "MAX_CLAIM_TERMS_CHARS",
     "MAIN_PATHS",
     "MAX_CLAIMS",
     "VERDICTS",

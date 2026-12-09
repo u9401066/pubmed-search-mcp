@@ -1,0 +1,381 @@
+[
+ {
+  "topic": "sugammadex",
+  "cut": 2018,
+  "reviews_read": 20,
+  "items": [
+   {
+    "id": "gap-stated-30025517-1",
+    "kind": "stated_gap",
+    "pmid": "30025517",
+    "year": 2018,
+    "title": "Postoperative complications with neuromuscular blocking drugs and/or reversal agents in obstructive sleep apne",
+    "sentence": "More high-quality studies are needed.",
+    "start": 2290,
+    "end": 2327,
+    "cue": "More high-quality studies are needed"
+   }
+  ]
+ },
+ {
+  "topic": "transversus abdominis plane block",
+  "cut": 2018,
+  "reviews_read": 20,
+  "items": [
+   {
+    "id": "gap-stated-29902215-1",
+    "kind": "stated_gap",
+    "pmid": "29902215",
+    "year": 2018,
+    "title": "Clinical analgesic efficacy of dexamethasone as a local anesthetic adjuvant for transversus abdominis plane (T",
+    "sentence": "Perineural dexamethasone has been shown to prolong the duration of local anesthetic (LA) effect in regional anesthesia; however, the use of perineural dexamethasone as an adjuvant to to the transversus abdominis plane (TAP) block remains controversial.",
+    "start": 0,
+    "end": 252,
+    "cue": "remains controversial"
+   }
+  ]
+ },
+ {
+  "topic": "videolaryngoscopy",
+  "cut": 2018,
+  "reviews_read": 20,
+  "items": [
+   {
+    "id": "gap-stated-29576112-1",
+    "kind": "stated_gap",
+    "pmid": "29576112",
+    "year": 2018,
+    "title": "Videolaryngoscopy versus direct laryngoscopy for emergency orotracheal intubation outside the operating room: ",
+    "sentence": "Further trials investigating the utility of VL over DL in specific situations are required.",
+    "start": 1790,
+    "end": 1881,
+    "cue": "Further trials"
+   },
+   {
+    "id": "gap-stated-29405258-1",
+    "kind": "stated_gap",
+    "pmid": "29405258",
+    "year": 2018,
+    "title": "Videolaryngoscopy vs. Macintosh laryngoscopy for double-lumen tube intubation in thoracic surgery: a systemati",
+    "sentence": "However, the advantages of videolaryngoscopy for intubation with a double-lumen tube remain controversial compared with traditional Macintosh laryngoscopy.",
+    "start": 143,
+    "end": 298,
+    "cue": "remain controversial"
+   }
+  ]
+ },
+ {
+  "topic": "high-flow nasal cannula",
+  "cut": 2018,
+  "reviews_read": 20,
+  "items": [
+   {
+    "id": "gap-stated-30334625-1",
+    "kind": "stated_gap",
+    "pmid": "30334625",
+    "year": 2018,
+    "title": "The infant with severe bronchiolitis: from high flow nasal cannula to continuous positive airway pressure and ",
+    "sentence": "There is a lack of quality studies for the use of any of the proposed ventilatory support in infants with bronchiolitis, especially in the severe forms.",
+    "start": 1407,
+    "end": 1559,
+    "cue": "lack of quality studies"
+   },
+   {
+    "id": "gap-stated-30313100-1",
+    "kind": "stated_gap",
+    "pmid": "30313100",
+    "year": 2018,
+    "title": "Effect of high-flow nasal cannula oxygen therapy vs conventional oxygen therapy on adult postcardiothoracic op",
+    "sentence": "The effect of high-flow nasal cannula (HFNC) on adult post cardiothoracic operation remains controversial.",
+    "start": 0,
+    "end": 106,
+    "cue": "remains controversial"
+   }
+  ]
+ },
+ {
+  "topic": "ketamine depression",
+  "cut": 2018,
+  "reviews_read": 20,
+  "items": [
+   {
+    "id": "gap-stated-30573991-1",
+    "kind": "stated_gap",
+    "pmid": "30573991",
+    "year": 2018,
+    "title": "Is the History Repeated? Can (2<i>R</i>,6<i>R</i>)-Hydroxynorketamine be Another Antidepressant?",
+    "sentence": "However, this is still controversial.",
+    "start": 955,
+    "end": 992,
+    "cue": "is still controversial"
+   },
+   {
+    "id": "gap-stated-30450382-1",
+    "kind": "stated_gap",
+    "pmid": "30450382",
+    "year": 2018,
+    "title": "On the safety of repeated ketamine infusions for the treatment of depression: Effects of sex and developmental",
+    "sentence": "The safety of such repeated treatments with ketamine has not been thoroughly investigated.",
+    "start": 806,
+    "end": 896,
+    "cue": "has not been thoroughly investigated"
+   },
+   {
+    "id": "gap-stated-30450382-2",
+    "kind": "stated_gap",
+    "pmid": "30450382",
+    "year": 2018,
+    "title": "On the safety of repeated ketamine infusions for the treatment of depression: Effects of sex and developmental",
+    "sentence": "Although more studies are needed, some clinical and preclinical reports indicated that repeated infusions of low doses of ketamine may have addictive properties, and suggested that adolescent and adult female subjects may be more sensitive to ketamine's addictive effects.",
+    "start": 897,
+    "end": 1169,
+    "cue": "more studies are needed"
+   },
+   {
+    "id": "gap-stated-30427812-1",
+    "kind": "stated_gap",
+    "pmid": "30427812",
+    "year": 2018,
+    "title": "Is Ketamine the Future Clozapine for Depression? A Case Series and Literature Review on Maintenance Ketamine i",
+    "sentence": "Future systematic controlled studies are warranted to establish the efficacy and safety profile of long-term ketamine as maintenance therapy for TRD with suicidal behavior.",
+    "start": 1436,
+    "end": 1608,
+    "cue": "Future systematic controlled studies"
+   },
+   {
+    "id": "gap-stated-30291554-1",
+    "kind": "stated_gap",
+    "pmid": "30291554",
+    "year": 2018,
+    "title": "Episodic Migraine With and Without Aura: Key Differences and Implications for Pathophysiology, Management, and",
+    "sentence": "Although substantial evidence supports cortical spreading depression as the cause of visual aura, the role (if any) of CSD in headache pain is not well understood.",
+    "start": 286,
+    "end": 449,
+    "cue": "not well understood"
+   },
+   {
+    "id": "gap-stated-30291554-2",
+    "kind": "stated_gap",
+    "pmid": "30291554",
+    "year": 2018,
+    "title": "Episodic Migraine With and Without Aura: Key Differences and Implications for Pathophysiology, Management, and",
+    "sentence": "Recent imaging evidence suggests a possible hypothalamic origin for a headache attack, but further research is needed.",
+    "start": 450,
+    "end": 568,
+    "cue": "further research"
+   },
+   {
+    "id": "gap-stated-30077114-1",
+    "kind": "stated_gap",
+    "pmid": "30077114",
+    "year": 2018,
+    "title": "Ketamine in electroconvulsive therapy for depressive disorder: A systematic review and meta-analysis.",
+    "sentence": "However, it is still unclear whether ketamine usage in ECT is efficacious as an antidepressant.",
+    "start": 178,
+    "end": 273,
+    "cue": "is still unclear"
+   }
+  ]
+ },
+ {
+  "topic": "tranexamic acid trauma",
+  "cut": 2018,
+  "reviews_read": 20,
+  "items": [
+   {
+    "id": "gap-stated-30376893-1",
+    "kind": "stated_gap",
+    "pmid": "30376893",
+    "year": 2018,
+    "title": "Traumatic injury clinical trial evaluating tranexamic acid in children (TIC-TOC): study protocol for a pilot r",
+    "sentence": "The antifibrinolytic drug tranexamic acid (TXA) improves survival in adults with traumatic hemorrhage, however, the drug has not been evaluated in a clinical trial in severely injured children.",
+    "start": 89,
+    "end": 282,
+    "cue": "has not been evaluated"
+   },
+   {
+    "id": "gap-stated-30233155-1",
+    "kind": "stated_gap",
+    "pmid": "30233155",
+    "year": 2018,
+    "title": "A systematic review of tranexamic acid usage in patients undergoing femoral fracture surgery.",
+    "sentence": "However, still further studies are needed to identify the optimal route of administration, TXA dosage and timing.",
+    "start": 1928,
+    "end": 2041,
+    "cue": "further studies"
+   },
+   {
+    "id": "gap-stated-30080793-1",
+    "kind": "stated_gap",
+    "pmid": "30080793",
+    "year": 2018,
+    "title": "Pediatric Massive Transfusion: A Systematic Review.",
+    "sentence": "There were no randomized controlled trials and 4 nonrandomized trials with a further 21 articles that were deemed relevant.",
+    "start": 745,
+    "end": 868,
+    "cue": "no randomized controlled trials"
+   },
+   {
+    "id": "gap-stated-29929380-1",
+    "kind": "stated_gap",
+    "pmid": "29929380",
+    "year": 2018,
+    "title": "Efficacy and Safety of Tranexamic Acid for Blood Salvage in Intertrochanteric Fracture Surgery: A Meta-Analysi",
+    "sentence": "The use of tranexamic acid (TXA) for reducing blood loss in intertrochanteric fracture (IF) surgery remains controversial.",
+    "start": 0,
+    "end": 122,
+    "cue": "remains controversial"
+   },
+   {
+    "id": "gap-stated-29794717-1",
+    "kind": "stated_gap",
+    "pmid": "29794717",
+    "year": 2018,
+    "title": "Antifibrinolytic Agents in Plastic Surgery: Current Practices and Future Directions.",
+    "sentence": "Further investigation of these agents in the fields of burn care, aesthetic surgery, and microsurgery is warranted to standardize protocols for clinical use.",
+    "start": 1606,
+    "end": 1763,
+    "cue": "Further investigation"
+   },
+   {
+    "id": "gap-stated-29772364-1",
+    "kind": "stated_gap",
+    "pmid": "29772364",
+    "year": 2018,
+    "title": "Pathophysiology and Nonsurgical Treatment of Chronic Subdural Hematoma: From Past to Present to Future.",
+    "sentence": "There is a lack of level I evidence in the nonsurgical treatment of CSDH.",
+    "start": 1458,
+    "end": 1531,
+    "cue": "lack of level I evidence"
+   },
+   {
+    "id": "gap-stated-29738409-1",
+    "kind": "stated_gap",
+    "pmid": "29738409",
+    "year": 2018,
+    "title": "Reduction of Blood Loss by Tranexamic Acid Following Total Hip and Knee Arthroplasty: A Meta-Analysis.",
+    "sentence": "Optimal methodology remains to be clarified; however, there are substantial economic benefits of utilizing either IV or IA TXA, with greater cost benefits when using IA TXA.",
+    "start": 2448,
+    "end": 2621,
+    "cue": "remains to be clarified"
+   },
+   {
+    "id": "gap-stated-29573898-1",
+    "kind": "stated_gap",
+    "pmid": "29573898",
+    "year": 2018,
+    "title": "Efficacy of prehospital administration of tranexamic acid in trauma patients: A meta-analysis of the randomize",
+    "sentence": "Antifibrinolytic agent tranexamic acid (TXA) has a potential clinical benefit for in-hospital patients with severe bleeding but its effectiveness in pre-hospital settings remains unclear.",
+    "start": 0,
+    "end": 187,
+    "cue": "remains unclear"
+   },
+   {
+    "id": "gap-stated-29573898-2",
+    "kind": "stated_gap",
+    "pmid": "29573898",
+    "year": 2018,
+    "title": "Efficacy of prehospital administration of tranexamic acid in trauma patients: A meta-analysis of the randomize",
+    "sentence": "Additional randomized controlled clinical trials are needed to determine the significance of these trends.",
+    "start": 1522,
+    "end": 1628,
+    "cue": "Additional randomized controlled clinical trials are needed"
+   },
+   {
+    "id": "gap-stated-29533435-1",
+    "kind": "stated_gap",
+    "pmid": "29533435",
+    "year": 2018,
+    "title": "Intramuscular Tranexamic Acid in Tactical and Combat Settings.",
+    "sentence": "The strength of the available data was variable, generally weak in quality, and included laboratory research, case reports, retrospective observational reviews, and few prospective studies.",
+    "start": 823,
+    "end": 1012,
+    "cue": "few prospective studies"
+   },
+   {
+    "id": "gap-stated-29493552-1",
+    "kind": "stated_gap",
+    "pmid": "29493552",
+    "year": 2018,
+    "title": "Pediatric trauma transfusion and cognitive aids.",
+    "sentence": "Transfusion strategies, including the massive transfusion protocol and use of antifibrinolytics, are still controversial.",
+    "start": 424,
+    "end": 545,
+    "cue": "are still controversial"
+   },
+   {
+    "id": "gap-stated-29493552-2",
+    "kind": "stated_gap",
+    "pmid": "29493552",
+    "year": 2018,
+    "title": "Pediatric trauma transfusion and cognitive aids.",
+    "sentence": "Future research that is pediatric focused is needed for the optimal care of our youngest patients.",
+    "start": 1799,
+    "end": 1897,
+    "cue": "Future research"
+   }
+  ]
+ },
+ {
+  "topic": "dexmedetomidine delirium",
+  "cut": 2018,
+  "reviews_read": 20,
+  "items": [
+   {
+    "id": "gap-stated-30348620-1",
+    "kind": "stated_gap",
+    "pmid": "30348620",
+    "year": 2018,
+    "title": "Surgery, neuroinflammation and cognitive impairment.",
+    "sentence": "In addition, evidence supporting novel therapeutic avenues, such as nicotinic and HMGB-1 targeting and remote ischaemic pre-conditioning, is limited and necessitates further investigation.",
+    "start": 1201,
+    "end": 1389,
+    "cue": "further investigation"
+   },
+   {
+    "id": "gap-stated-30266265-1",
+    "kind": "stated_gap",
+    "pmid": "30266265",
+    "year": 2018,
+    "title": "Evaluating the use of dexmedetomidine for the reduction of delirium: An integrative review.",
+    "sentence": "Further research is needed to determine the benefits of dexmedetomidine in patients on mechanical ventilation and optimal timing and duration of administration.",
+    "start": 947,
+    "end": 1107,
+    "cue": "Further research"
+   },
+   {
+    "id": "gap-stated-30083844-1",
+    "kind": "stated_gap",
+    "pmid": "30083844",
+    "year": 2018,
+    "title": "Does Dexmedetomidine Ameliorate Postoperative Cognitive Dysfunction? A Brief Review of the Recent Literature.",
+    "sentence": "Dexmedetomidine may reduce acute postoperative delirium, but further studies are needed prior to recommending the use of dexmedetomidine for the direct reduction of POCD.",
+    "start": 1377,
+    "end": 1547,
+    "cue": "further studies"
+   },
+   {
+    "id": "gap-stated-30032877-1",
+    "kind": "stated_gap",
+    "pmid": "30032877",
+    "year": 2018,
+    "title": "Efficacy of perioperative dexmedetomidine on postoperative delirium: systematic review and meta-analysis with ",
+    "sentence": "The influence of dexmedetomidine on postoperative delirium (POD) in adult surgical patients remains controversial.",
+    "start": 0,
+    "end": 114,
+    "cue": "remains controversial"
+   },
+   {
+    "id": "gap-stated-29958125-1",
+    "kind": "stated_gap",
+    "pmid": "29958125",
+    "year": 2018,
+    "title": "Perioperative dexmedetomidine reduces delirium after cardiac surgery: A meta-analysis of randomized controlled",
+    "sentence": "Future studies are needed to ascertain the effect of dexmedetomidine on the incidence of delirium after coronary artery bypass grafting (CABG) and in patient with cognitive disorder at baseline, whether intraoperative dexmedetomidine infusion could reduce postoperative delirium and the optimal dose of dexmedetomidine.",
+    "start": 1961,
+    "end": 2280,
+    "cue": "Future studies"
+   }
+  ]
+ }
+]

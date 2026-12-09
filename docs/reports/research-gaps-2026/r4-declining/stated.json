@@ -1,0 +1,174 @@
+[
+ {
+  "topic": "aprotinin",
+  "cut": 2015,
+  "reviews_read": 20,
+  "items": [
+   {
+    "id": "gap-stated-25956410-1",
+    "kind": "stated_gap",
+    "pmid": "25956410",
+    "year": 2015,
+    "title": "Antifibrinolytic drugs for acute traumatic injury.",
+    "sentence": "The effects of aprotinin in this patient group remain uncertain.",
+    "start": 2760,
+    "end": 2824,
+    "cue": "remain uncertain"
+   },
+   {
+    "id": "gap-stated-25797505-1",
+    "kind": "stated_gap",
+    "pmid": "25797505",
+    "year": 2015,
+    "title": "Tranexamic acid: a clinical review.",
+    "sentence": "Many questions remain unanswered regarding other clinical effects of TXA such as anti-inflammatory response to cardiopulmonary bypass, the risk of thromboembolic events, adverse neurological effects such as seizures, and its morbidity and mortality, all of which necessitate further clinical trials on its usage and safety in various clinical settings.",
+    "start": 794,
+    "end": 1146,
+    "cue": "further clinical trials"
+   },
+   {
+    "id": "gap-stated-25569385-1",
+    "kind": "stated_gap",
+    "pmid": "25569385",
+    "year": 2015,
+    "title": "Systematic review of interventions for minimizing perioperative blood transfusion for surgery for craniosynost",
+    "sentence": "None of the interventions studied are shown to be cost-effective because of lack of evidence.",
+    "start": 2050,
+    "end": 2143,
+    "cue": "lack of evidence"
+   },
+   {
+    "id": "gap-stated-25159711-1",
+    "kind": "stated_gap",
+    "pmid": "25159711",
+    "year": 2014,
+    "title": "Adjunct agents for bleeding.",
+    "sentence": "Although preliminary data document a potential therapeutic role for prohemostatic pharmacologic approaches, further evidence arising from randomized controlled trials is needed to assess the safety and efficacy of such agents in the setting of critical bleeding.",
+    "start": 630,
+    "end": 892,
+    "cue": "further evidence"
+   },
+   {
+    "id": "gap-stated-24886242-1",
+    "kind": "stated_gap",
+    "pmid": "24886242",
+    "year": 2014,
+    "title": "Treatment of acute pancreatitis with protease inhibitors administered through intravenous infusion: an updated",
+    "sentence": "The intravenous use of protease inhibitors in patients with acute pancreatitis is still controversial.",
+    "start": 0,
+    "end": 102,
+    "cue": "is still controversial"
+   }
+  ]
+ },
+ {
+  "topic": "hydroxyethyl starch",
+  "cut": 2015,
+  "reviews_read": 20,
+  "items": []
+ },
+ {
+  "topic": "rosiglitazone",
+  "cut": 2015,
+  "reviews_read": 20,
+  "items": [
+   {
+    "id": "gap-stated-26189925-1",
+    "kind": "stated_gap",
+    "pmid": "26189925",
+    "year": 2015,
+    "title": "Comparative effectiveness of pharmacological interventions for nonalcoholic steatohepatitis: A systematic revi",
+    "sentence": "Future comparative trials of combination therapies targeting distinct histological features are warranted.",
+    "start": 1859,
+    "end": 1965,
+    "cue": "Future comparative trials"
+   }
+  ]
+ },
+ {
+  "topic": "droperidol",
+  "cut": 2015,
+  "reviews_read": 20,
+  "items": [
+   {
+    "id": "gap-stated-26522652-1",
+    "kind": "stated_gap",
+    "pmid": "26522652",
+    "year": 2015,
+    "title": "Stimulation of the wrist acupuncture point PC6 for preventing postoperative nausea and vomiting.",
+    "sentence": "There is inconclusive evidence supporting the use of a combined strategy of PC6 acupoint stimulation and antiemetic drug over drug prophylaxis, and further high-quality trials are needed.",
+    "start": 4913,
+    "end": 5100,
+    "cue": "high-quality trials are needed"
+   },
+   {
+    "id": "gap-stated-26411330-1",
+    "kind": "stated_gap",
+    "pmid": "26411330",
+    "year": 2015,
+    "title": "Drugs for the treatment of nausea and vomiting in adults in the emergency department setting.",
+    "sentence": "The review was limited by the paucity of clinical trials in this setting.",
+    "start": 3477,
+    "end": 3550,
+    "cue": "paucity of clinical trials"
+   },
+   {
+    "id": "gap-stated-26411330-2",
+    "kind": "stated_gap",
+    "pmid": "26411330",
+    "year": 2015,
+    "title": "Drugs for the treatment of nausea and vomiting in adults in the emergency department setting.",
+    "sentence": "Future research should include the use of placebo and consider focusing on specific diagnostic groups and controlling for factors such as intravenous fluid administered.",
+    "start": 3551,
+    "end": 3720,
+    "cue": "Future research"
+   },
+   {
+    "id": "gap-stated-23724438-1",
+    "kind": "stated_gap",
+    "pmid": "23724438",
+    "year": 2013,
+    "title": "Antipsychotic drugs and breastfeeding.",
+    "sentence": "Only few prospective studies assessing'use of haloperidol, chlorpromazine and olanzapine during breastfeeding were identified.",
+    "start": 1499,
+    "end": 1625,
+    "cue": "few prospective studies"
+   }
+  ]
+ },
+ {
+  "topic": "intra-aortic balloon pump",
+  "cut": 2015,
+  "reviews_read": 20,
+  "items": [
+   {
+    "id": "gap-stated-26766900-1",
+    "kind": "stated_gap",
+    "pmid": "26766900",
+    "year": 2015,
+    "title": "Effect of milrinone on cardiac functions in patients undergoing coronary artery bypass graft: a meta-analysis ",
+    "sentence": "The available sample size is small; therefore, future studies should be directed toward a better understanding of the benefit of milrinone to CABG patients.",
+    "start": 1855,
+    "end": 2011,
+    "cue": "future studies"
+   },
+   {
+    "id": "gap-stated-26208379-1",
+    "kind": "stated_gap",
+    "pmid": "26208379",
+    "year": 2015,
+    "title": "Lack of Survival Benefit Found With Use of Intraaortic Balloon Pump in Extracorporeal Membrane Oxygenation: A ",
+    "sentence": "In the absence of large randomized trials, a meta-analysis would best elucidate potential benefit.",
+    "start": 309,
+    "end": 407,
+    "cue": "absence of large randomized trials"
+   }
+  ]
+ },
+ {
+  "topic": "vertebroplasty",
+  "cut": 2015,
+  "reviews_read": 20,
+  "items": []
+ }
+]

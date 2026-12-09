@@ -1,6 +1,6 @@
 ---
 name: pubmed-research-chronicle
-description: "Persistent, versioned research evolution with build_research_chronicle. Triggers: 研究脈絡, 研究演變, 研究編年史, research chronicle, 領域怎麼演進, 上次之後有什麼新的, 追蹤主題, 里程碑, milestone, timeline, 主題比較"
+description: "Persistent, versioned research evolution with build_research_chronicle. Triggers: 研究脈絡, 研究演變, 研究編年史, research chronicle, 領域怎麼演進, 上次之後有什麼新的, 追蹤主題, 里程碑, milestone, timeline, 主題比較, 研究缺口, research gap, 種子論文, seed papers, 相關論文地圖"
 ---
 
 # 研究編年史指南
@@ -25,6 +25,8 @@ description: "Persistent, versioned research evolution with build_research_chron
 ├── 「把我剛剛找的整理成脈絡」 → build_research_chronicle(pmids="last", topic="...")
 ├── 「主幹怎麼走、建立在哪些奠基論文上」 → read_research_chronicle(request={"action":"load","chronicle_id":"...","output":"structure"})
 ├── 「這個領域分成哪幾條研究線」 → 同上，讀 structure 的 branches，依 hubs 標題命名
+├── 「從這幾篇論文出發，畫出相關研究」 → build_research_chronicle(seed_pmids=["...","..."], topic="...")
+├── 「這個領域有什麼研究缺口」 → load output="structure"，讀 gaps；再用 check 的 never_cocited / no_study_before 查核
 ├── 「我寫的這段研究史對不對」 → read_research_chronicle(request={"action":"check","chronicle_id":"...","claims":[...]})
 ├── 「2019 年時這個領域長什麼樣」 → build_research_chronicle(topic="...", as_of_year=2019)
 ├── 「上次之後有什麼新的」 → read_research_chronicle(request={"action":"diff","chronicle_id":"...","from_revision":N})
@@ -128,6 +130,43 @@ read_research_chronicle(request={"action":"check","chronicle_id":"remimazolam-9f
 - `supported`：紀錄支持。`contradicted`：紀錄顯示相反，必須改寫。`not_supported`：紀錄沒有顯示，但紀錄本身不完整（參考文獻只含解得到 PMID 者、根源只列前 N 名），要改成較弱的說法或另找原文。`unverifiable`：沒有紀錄或精度不足（同年、iCite 沒有資料、修訂沒有結構）。
 - as-of 修訂中標 `after_cut` 的主張用到截點之後的論文，不能寫進「當時」的敘述。
 - iCite 讀不到時，依紀錄判定的主張全部是 `unverifiable`，`limits` 會說明；這不是「主張錯了」。
+
+### 從種子論文開始（`seed_pmids`）
+
+使用者手上已有 1–20 篇關鍵論文，想看它們周圍的研究時，用種子而不是主題：
+
+```python
+build_research_chronicle(seed_pmids=["30292760", "22190555"], topic="remimazolam seed map")
+```
+
+- 母體是種子加上和它們最相關的論文：每和種子一起被引用一次、共用一篇參考文獻、或直接引用／被引用，各得 1 分，至少 2 分，取前 `seed_limit` 篇（預設 300，最多 500）。全部來自 iCite。
+- 條目是種子加上分數最高的論文；主路徑、研究線、缺口候選用整個鄰域計算。`metadata.seed_expansion` 記錄讀了多少引用者與參考文獻、前 50 名的分數，以及是否截斷。
+- 不能和 `pmids` 或 `as_of_year` 一起用（被引清單包含之後的論文）。只給 `chronicle_id` 重跑時，用同樣的種子重新擴展。
+- 種子模式沒有主題查詢，所以 `check` 的 `no_study_before` 會回 `unverifiable`。
+
+### 研究缺口候選（`structure.gaps`）
+
+`output="structure"` 的 `gaps` 列出三種**候選**，每則附算出它的計數。伺服器不宣稱「這是缺口」；由你讀計數與原文判斷、命名，再查核：
+
+| 種類 | 是什麼 | R4 實測（`gaps.evaluation`） | 怎麼用 |
+|---|---|---|---|
+| `unbridged_lines` | 兩條研究線標題用詞相近（相似度 ≥ 0.2），卻幾乎不互相引用（`cross_lift` ≤ 0.25） | **已驗證**：17 對中 15 對在 7 年內被一起引用，比較組一半 | 說成「這兩群研究在處理相近的問題、還沒連上，領域可能正往這裡匯合」，**不要**說成「沒人研究」 |
+| `stalled_lines` | 一條線近 3 年的原始研究不到先前 6 年速度的四分之一，卻仍有 ≥ 3 篇引用 | **未驗證**：成長中的領域都沒出現 | 只當線索：可能已解決、被取代或轉向其他設計，要讀最近的引用論文 |
+| `stated` | 近 3 年最多 20 篇回顧的摘要中，逐字寫出缺口的句子（附字元位置與命中用語） | **未評分** | 引用時保留原句與 PMID；確認句子講的是本主題，不是相鄰主題 |
+
+- 每則 `unbridged_lines` 附共用詞、觀察與預期的引用數，以及兩條線的樞紐論文標題；先看共用詞是否真的指同一個問題（R4 的兩個誤判都是相同的詞指不同的事）。
+- 0.18.0 之前建的修訂沒有 `gaps`，要重新 build。
+
+查核缺口主張（加進 `check` 的 `claims`）：
+
+```python
+{"kind":"never_cocited","pmid":"17585216","other":"30292760","year":2020},   # 2020 年前沒有論文同時引用兩篇
+{"kind":"no_study_before","terms":"children OR pediatric","year":2023,"design":"rct"}  # 主題 AND terms 的 RCT 在 2023 年前 0 篇
+```
+
+- `never_cocited`：iCite 兩篇被引清單的交集；`contradicted` 會附最早的共同引用論文。
+- `no_study_before`：PubMed 計數（主題 AND `terms`，`design` 為 `any`、`rct`、`primary`、`secondary`），回傳實際查詢；PubMed 忽略部分詞時為 `unverifiable`。只適用於主題型編年史。
+- `supported` 的意思是「紀錄中找不到」，不是「世界上不存在」。寫成「在 PubMed 中以此查詢找不到 2023 年前的 RCT」，並附查詢。
 
 ### 修訂之外得知的 integrity
 
@@ -288,6 +327,9 @@ read_research_chronicle(request={"action":"narrate","chronicle_id":"...","mode":
 | 把 MeSH 詞彙分支或 `spread` 分支當成研究線 | 研究線看 `branches.items`；詞彙分支先看 `lexical_alignment` |
 | 支線接點用最早年份判斷 | 用 `attachment`：成員最常引用的主路徑論文 |
 | 歷史主張沒查核就交給使用者 | 先送 `check`；`not_supported` 改弱說法，`contradicted` 必須改寫 |
+| 把 `unbridged_lines` 說成「沒人研究的缺口」 | 它是「相近但還沒連上的研究線」，R4 中多數很快被一起引用；附共用詞與兩條線的樞紐論文 |
+| 把 `stalled_lines` 當成已證實的缺口 | 標為未驗證的線索；讀最近的引用論文，判斷是解決、取代還是被放棄 |
+| 「沒有 RCT」不附查詢 | 用 `no_study_before` 查核，回答時附它回傳的查詢與年份 |
 
 ---
 

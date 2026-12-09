@@ -5,6 +5,7 @@ test suite is not a measured improvement on a public retrieval benchmark.
 
 | Evidence | Start here |
 | --- | --- |
+| Research-gap candidates R4 (2026-12-09) | [Were the research-gap candidates of a 2015 or 2018 chronicle bridged or rebuilt within seven years, compared with lines and pairs not chosen? Pre-registered retrospective evaluation on seven topics plus an exploratory set of declining fields (繁中)](research_gaps_r4_2026-12-09.md), [results](research-gaps-2026/), [design](../design/RESEARCH_GAPS.md) |
 | Local deciders and R3 (2026-12-09) | [Screening order learned from the ledger's own decisions, a local study-design classifier, decider policies, and R3: Opus alone vs Opus with this server on research history and full-set screening (繁中)](local_deciders_and_r3_2026-12-09.md), [results](local-deciders-2026/), [design §4a](../design/QUERY_BROKER_AND_DECISIONS.md) |
 | Decision model difference (2026-12-09) | [Does an optional laya decision model change screening order or study-design labels, and is it better than no model? Offline CLEF TAR and PubMed-indexed measurement (繁中)](decision_model_difference_2026-12-09.md), [results](decision-model-2026/), [design](../design/QUERY_BROKER_AND_DECISIONS.md) |
 | Chronicle knowledge-flow spike (2026-12-03) | [Full-population citation structure for two topics: main path, roots the query missed, citation communities, debate edges (繁中)](chronicle_knowledge_flow_spike_2026-12-03.md), [design proposal](../design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md) |

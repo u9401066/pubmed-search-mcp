@@ -42,6 +42,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pubmed_search.application.deciders.screening import (
+    LEARNED,
     MODEL,
     POLICY_VERSION,
     ScreeningDeciders,
@@ -743,6 +744,8 @@ class EvidenceLedgerService:
         question, fused by mean rank with the decision model's scores when one
         is configured); from then on a classifier retrained on the ledger's own
         decisions ranks it alone, and the decision model is no longer asked.
+        When the classifier abstains (the labelled texts share no term to
+        train on), the priors rank the queue again, the model included.
         Only the order changes: every record still needs an agent's decision.
         """
         deciders = self._screening_deciders
@@ -767,15 +770,16 @@ class EvidenceLedgerService:
             needed = [*ranked, *(labels if learner_ready else [])]
             rows = await self._fetch(needed)
             texts = {pmid: _ranking_text(pmid, rows, state) for pmid in needed}
+        question = str(state.ledger["question"])
         ranking = await asyncio.to_thread(
-            rank_screening,
-            texts,
-            ranked,
-            labels,
-            str(state.ledger["question"]),
-            deciders,
-            model_scores=model_scores,
+            rank_screening, texts, ranked, labels, question, deciders, model_scores=model_scores
         )
+        if model_on and learner_ready and (ranking is None or ranking.basis != LEARNED):
+            # The classifier abstained: ask the model as on a ledger without decisions.
+            model_scores, model_info = await self._model_scores(state, ledger_id, open_items, limit)
+            ranking = await asyncio.to_thread(
+                rank_screening, texts, ranked, labels, question, deciders, model_scores=model_scores
+            )
         if ranking is None:
             return _ScreeningOrder()
         described = {"point": POINT_SCREENING_PRIORITY, **ranking.describe(open_count=len(open_items))}

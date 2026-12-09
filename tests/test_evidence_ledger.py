@@ -347,6 +347,33 @@ async def test_gap_grid_counts_cells_and_related_records_their_relation(tmp_path
     assert [entry["source"] for entry in found_by["502"]] == ["related:similar:123", "related:citing:123"]
 
 
+async def test_gap_grid_splits_each_cell_into_primary_and_secondary_counts(tmp_path: Path) -> None:
+    from pubmed_search.application.evidence_ledger import run_purpose
+
+    pubmed = PubMed({'"review"[pt]': 2, "melatonin": 5, "suvorexant": 0, "ramelteon": 2})
+    service = EvidenceLedgerService(SQLiteEvidenceLedgerStore(tmp_path), pubmed)
+    service.create("split", "Where are delirium trials missing?")
+    grid = await run_purpose(
+        service,
+        pubmed,
+        "split",
+        agent="lead",
+        purpose="gap",
+        query="delirium",
+        rows={"adults": "adult[mh]"},
+        columns={"melatonin": "melatonin[tiab]", "suvorexant": "suvorexant[tiab]", "ramelteon": "ramelteon[tiab]"},
+    )
+
+    cells = {cell["column"]: cell for cell in grid["cells"]}
+    assert (cells["melatonin"]["count"], cells["melatonin"]["secondary"], cells["melatonin"]["primary_estimate"]) == (
+        5,
+        2,
+        3,
+    )
+    assert grid["review_only_cells"] == [{"row": "adults", "column": "ramelteon", "secondary": 2}]
+    assert sum('"review"[pt]' in query for query, _ in pubmed.queries) == 2  # the empty cell needs no split
+
+
 async def test_tool_requests_validate_and_trim_batches_to_the_response_budget(tmp_path: Path) -> None:
     from pydantic import TypeAdapter, ValidationError
 

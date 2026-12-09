@@ -1,5 +1,21 @@
 # Progress (Updated: 2026-12-09)
 
+## 2026-12-09 — v0.18.0 research-gap candidates, seed expansion, R4
+
+- Done: `build_research_chronicle(seed_pmids, seed_limit)` expands 1-20 seeds
+  by co-citation, coupling and direct citation (iCite) into the population.
+- Done: `structure.gaps` (`research-gaps/v1`): unbridged lines, stalled lines,
+  stated gap sentences of the newest reviews; `check` kinds `never_cocited`
+  and `no_study_before`; ledger gap grid split into secondary and primary.
+- Done: R4 retrospective evaluation (7 topics, cuts 2015 and 2018,
+  7-year follow-up): unbridged validated (15/17 bridged vs 50%; 6/9
+  structures); stalled none in growing fields, unvalidated; stated not scored.
+- Done: the three Codex findings on PR #38 (lazy S11 qrels, opt-in guided
+  arms validated before runs, model when the learner abstains).
+- Next: R5 prospective study (record candidates and agent readings now, score
+  later against Opus alone); more declining fields for stalled lines;
+  registry gaps once trials can be matched to papers by title.
+
 ## 2026-12-09 — v0.17.0 local deciders, decider policies and R3
 
 - Done: ledger screening ordered by BM25 then a classifier retrained on the

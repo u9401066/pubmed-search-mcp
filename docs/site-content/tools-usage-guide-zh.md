@@ -503,7 +503,8 @@ PMC 網站系統性或大量下載；大量再利用請改用 PMC Open Access su
 | 哪條支線較活躍？ | `direct_activity` 逐年列出直接歸入該線與整版當年的篇數。若要說明特定群體如何採用某做法，需另查當時的紀錄。 |
 | 這個領域建立在什麼上？ | 讀取 `output="structure"`。`main_path.all_literature` 與 `main_path.primary_studies` 是完整母體的引用主路徑；`roots` 是母體大量引用、卻不在 query 內的文獻；`integrity.retracted` 列出位於路徑上的撤稿論文及其 `flow_share`。 |
 | 這個領域有哪些研究線？ | 在 `output="structure"` 中，`branches.items` 是引用社群，附 `hubs`（依其標題替研究線命名）、`cohesion_lift`、所接的主路徑論文與 `main_path_thread`；`branches.lexical_alignment` 把詞彙分支標為 `aligned` 或 `spread`。 |
-| 我寫的研究史對嗎？ | `read_research_chronicle(request={"action":"check",...})` 對已存修訂查核最多 25 則主張（`precedes`、`builds_on`、`on_main_path`、`root`、`published_by`、`earliest_in_population`）。不是 `supported` 的主張要改寫或刪除。 |
+| 我寫的研究史對嗎？ | `read_research_chronicle(request={"action":"check",...})` 對已存修訂查核最多 25 則主張（`precedes`、`builds_on`、`on_main_path`、`root`、`published_by`、`earliest_in_population`，以及缺口主張 `never_cocited` 與 `no_study_before`）。不是 `supported` 的主張要改寫或刪除。 |
+| 缺口在哪裡？ | 在 `output="structure"` 中，`gaps` 列出附計數的候選：`unbridged_lines`（標題用詞相近卻少互相引用的研究線；R4 發現多數幾年內就被一起引用，所以當作匯合訊號，而不是沒人研究）、`stalled_lines`（原始研究降到先前速度的四分之一以下但仍被引用；未驗證）、`stated`（近期回顧逐字寫出的缺口句子）。說出缺口主張前，先用 `never_cocited` 或 `no_study_before` 查核。 |
 | 能查證內文嗎？ | 讀取 `output="evidence"`，將有值的 `fulltext_lookup_source` 交給 `get_fulltext`。`fulltext_coverage` 統計已存的全文連結。取得失敗時，可記錄存取缺口，或用 PMID／DOI 比對有權使用的本機文庫。 |
 
 分支描述選定 query / PMID / source / year 範圍裡觀察到的模式，不是因果演化。`earliest_observed_in_scope` 只標示 retrieved candidates 中最早的有日期文章，不證明它是整個領域的 first report。只有在日期 precision 所代表的區間互不重疊時，graph 才會宣稱 `precedes` 或 `supersedes`。
@@ -539,6 +540,16 @@ Public schema 與 runtime validation 都限制 Chronicle request：`max_events` 
 - `branches` 是引用社群（確定性 Louvain 模組度，再切成連通分量；至少占有引用連結論文的 `max(5 篇, 1%)`，最多 12 條）。每條附 `cohesion_lift`（線內引用數除以隨機圖的預期值）、兩篇 `hubs`、接到成員最常引用之主路徑論文的 `attachment`，以及 `main_path_papers`；`main_path_thread` 顯示每條主路徑依序經過哪些支線，`entry_papers` 顯示條目落在哪裡。伺服器不替支線命名。`diff` 會列出新出現、消失與成長的支線。
 - `integrity_learned_elsewhere`（structure）與摘要中的「Integrity learned outside this revision」列出租戶事件紀錄中，關於本修訂論文、但修訂本身沒有顯示的 integrity 事實，並標明是修訂之前（`before`）或之後（`after`）得知。修訂從不改寫。見[內部事件紀錄](design/INTERNAL_EVENT_LOG.md)。
 - 引用邊只表示一篇建立在另一篇之上，不代表認同或因果。
+
+`gaps`（schema `research-gaps/v1`）列出研究缺口候選，每則附算出它的計數，段落另有 `thresholds`、`limits`，以及標明各種候選 R4 結果的 `evaluation`（[設計](design/RESEARCH_GAPS.md)、[R4 報告](reports/research_gaps_r4_2026-12-09.md)）：
+
+- `unbridged_lines`：標題用詞相近（TF-IDF 餘弦 ≥ 0.2，去除重述主題與研究形式的詞）、互相引用卻不到隨機預期四分之一（`cross_lift` ≤ 0.25）的研究線對，附共用詞與兩條線的樞紐論文。已驗證為「即將匯合」的訊號：17 對中 15 對在 7 年內被一起引用，比較組為一半。
+- `stalled_lines`：近 3 年原始研究降到先前 6 年速度的 25% 以下（推算至少 3 篇），但窗內仍有至少 3 篇論文引用的研究線。未驗證，只當線索。
+- `stated`：最近 3 年最多 20 篇次級文獻摘要中寫出缺口的句子，逐字附字元位置與命中用語。不評分。
+
+`check` 新增兩種缺口主張：`{"kind":"never_cocited","pmid":"...","other":"...","year":2020}`（兩篇的 iCite 被引清單在該年或修訂截點前沒有交集；相反時列出最早的共同引用論文），以及 `{"kind":"no_study_before","terms":"children OR pediatric","year":2023,"design":"rct"}`（PubMed 計數：編年史主題 AND terms，出版年 ≤ year；`design` 為 `any`、`rct`、`primary` 或 `secondary`；只適用於主題型編年史；回傳實際查詢，PubMed 未照原樣執行時為 `unverifiable`）。`supported` 的意思是「紀錄中找不到」，不是「不存在」。
+
+`build_research_chronicle(seed_pmids=[...], seed_limit=300)` 從 1–20 篇已知論文出發：母體是種子加上相關論文（與種子每共被引一次、每共用一篇參考文獻、每次直接引用各 1 分，至少 2 分，取前 `seed_limit` 篇，最多 500）。條目是種子與分數最高的論文；結構用整個鄰域計算，`metadata.seed_expansion` 記錄讀了什麼。種子模式不能和 `pmids` 或 `as_of_year` 同用。
 
 `as_of_year=T` 建立歷史重建：母體與 entries 截在 T 年，entries 依 PubMed 相關度取回與挑選，不依 landmark 分數或後來的引用數，結果是另一部有獨立 ID 的 chronicle（`as_of_year` 不能接續 live chronicle，也不能截斷明確 PMID 集合）。`time_model` 帶有有效時間截點、來源斷言時間（iCite `last_modified`）、revision 的交易時間，以及每個欄位的 `stance`：引用邊與路徑是當時的事實，出版類型與轉譯座標反映今天的索引，撤稿是後見之明。entries 上的引用數仍是建置時的觀測值。
 

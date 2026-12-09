@@ -1,0 +1,456 @@
+{
+ "protocol": "docs/design/RESEARCH_GAPS.md section 6",
+ "thresholds": {
+  "min_line_similarity": 0.2,
+  "max_cross_lift": 0.25,
+  "stall_years": 3,
+  "min_expected_primary": 3.0,
+  "min_recent_citers": 3,
+  "follow_up_years": 7
+ },
+ "structures": 14,
+ "pairs": {
+  "rated": 399,
+  "candidates": 17,
+  "low_link_dissimilar_pairs": 174,
+  "candidate": {
+   "mean_bridge_rate": 0.1054,
+   "bridged_share": 0.8824,
+   "median_lead_years": 1
+  },
+  "low_link_dissimilar": {
+   "mean_bridge_rate": 0.0382,
+   "bridged_share": 0.5
+  },
+  "all_pairs": {
+   "mean_bridge_rate": 0.1461
+  },
+  "spearman_all_pairs": {
+   "similarity_vs_bridge_rate": 0.845,
+   "cross_lift_vs_bridge_rate": 0.874
+  },
+  "spearman_low_link_pairs": {
+   "similarity_vs_bridge_rate": 0.711
+  },
+  "post_hoc_primary_bridges": {
+   "candidate_mean_rate": 0.0987,
+   "low_link_dissimilar_mean_rate": 0.031,
+   "candidate_bridged_share": 0.8824,
+   "low_link_dissimilar_bridged_share": 0.431
+  },
+  "per_structure": [
+   {
+    "topic": "sugammadex",
+    "cut": 2015,
+    "candidate_mean": 0.1384,
+    "comparison_mean": 0.1694,
+    "candidate_higher": false
+   },
+   {
+    "topic": "videolaryngoscopy",
+    "cut": 2018,
+    "candidate_mean": 0.0826,
+    "comparison_mean": 0.0076,
+    "candidate_higher": true
+   },
+   {
+    "topic": "high-flow nasal cannula",
+    "cut": 2018,
+    "candidate_mean": 0.1106,
+    "comparison_mean": 0.0352,
+    "candidate_higher": true
+   },
+   {
+    "topic": "ketamine depression",
+    "cut": 2015,
+    "candidate_mean": 0.1045,
+    "comparison_mean": 0.0698,
+    "candidate_higher": true
+   },
+   {
+    "topic": "ketamine depression",
+    "cut": 2018,
+    "candidate_mean": 0.134,
+    "comparison_mean": 0.151,
+    "candidate_higher": false
+   },
+   {
+    "topic": "tranexamic acid trauma",
+    "cut": 2015,
+    "candidate_mean": 0.0954,
+    "comparison_mean": 0.036,
+    "candidate_higher": true
+   },
+   {
+    "topic": "tranexamic acid trauma",
+    "cut": 2018,
+    "candidate_mean": 0.0083,
+    "comparison_mean": 0.0329,
+    "candidate_higher": false
+   },
+   {
+    "topic": "dexmedetomidine delirium",
+    "cut": 2015,
+    "candidate_mean": 0.193,
+    "comparison_mean": 0.0651,
+    "candidate_higher": true
+   },
+   {
+    "topic": "dexmedetomidine delirium",
+    "cut": 2018,
+    "candidate_mean": 0.0822,
+    "comparison_mean": 0.0506,
+    "candidate_higher": true
+   }
+  ],
+  "structures_where_candidates_bridge_more": 6,
+  "structures_compared": 9,
+  "candidate_examples": [
+   {
+    "topic": "sugammadex",
+    "cut": 2015,
+    "similarity": 0.27,
+    "cross_lift": 0.233,
+    "shared_terms": [
+     "sequence",
+     "rocuronium",
+     "rapid",
+     "induction"
+    ],
+    "sizes": [
+     78,
+     21
+    ],
+    "later_citing_both": 24,
+    "bridge_rate": 0.1283,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "sugammadex",
+    "cut": 2015,
+    "similarity": 0.211,
+    "cross_lift": 0.206,
+    "shared_terms": [
+     "block",
+     "residual",
+     "rocuronium",
+     "reversal"
+    ],
+    "sizes": [
+     21,
+     97
+    ],
+    "later_citing_both": 42,
+    "bridge_rate": 0.1183,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "sugammadex",
+    "cut": 2015,
+    "similarity": 0.239,
+    "cross_lift": 0.186,
+    "shared_terms": [
+     "reversal",
+     "blockade",
+     "rocuronium",
+     "surgery"
+    ],
+    "sizes": [
+     55,
+     97
+    ],
+    "later_citing_both": 61,
+    "bridge_rate": 0.1685,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "transversus abdominis plane block",
+    "cut": 2015,
+    "similarity": 0.242,
+    "cross_lift": 0.168,
+    "shared_terms": [
+     "surgery",
+     "postoperative",
+     "blocks",
+     "tap"
+    ],
+    "sizes": [
+     45,
+     40
+    ],
+    "later_citing_both": 43,
+    "bridge_rate": 0.1126,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "videolaryngoscopy",
+    "cut": 2018,
+    "similarity": 0.352,
+    "cross_lift": 0.245,
+    "shared_terms": [
+     "laryngoscopy",
+     "direct",
+     "tracheal",
+     "glidescope"
+    ],
+    "sizes": [
+     36,
+     26
+    ],
+    "later_citing_both": 18,
+    "bridge_rate": 0.0826,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "high-flow nasal cannula",
+    "cut": 2018,
+    "similarity": 0.319,
+    "cross_lift": 0.21,
+    "shared_terms": [
+     "high",
+     "flow",
+     "respiratory",
+     "therapy"
+    ],
+    "sizes": [
+     166,
+     244
+    ],
+    "later_citing_both": 269,
+    "bridge_rate": 0.1741,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "high-flow nasal cannula",
+    "cut": 2018,
+    "similarity": 0.212,
+    "cross_lift": 0.049,
+    "shared_terms": [
+     "care",
+     "intensive",
+     "unit",
+     "ventilation"
+    ],
+    "sizes": [
+     136,
+     31
+    ],
+    "later_citing_both": 37,
+    "bridge_rate": 0.047,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "ketamine depression",
+    "cut": 2015,
+    "similarity": 0.275,
+    "cross_lift": 0.071,
+    "shared_terms": [
+     "rats",
+     "nmda",
+     "receptor",
+     "depression"
+    ],
+    "sizes": [
+     265,
+     182
+    ],
+    "later_citing_both": 148,
+    "bridge_rate": 0.0922,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "ketamine depression",
+    "cut": 2015,
+    "similarity": 0.333,
+    "cross_lift": 0.056,
+    "shared_terms": [
+     "analgesia",
+     "anesthesia",
+     "anaesthesia",
+     "rats"
+    ],
+    "sizes": [
+     182,
+     238
+    ],
+    "later_citing_both": 34,
+    "bridge_rate": 0.1168,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "ketamine depression",
+    "cut": 2018,
+    "similarity": 0.223,
+    "cross_lift": 0.04,
+    "shared_terms": [
+     "rats",
+     "rat",
+     "pain",
+     "administration"
+    ],
+    "sizes": [
+     242,
+     461
+    ],
+    "later_citing_both": 215,
+    "bridge_rate": 0.1335,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "ketamine depression",
+    "cut": 2018,
+    "similarity": 0.203,
+    "cross_lift": 0.039,
+    "shared_terms": [
+     "rats",
+     "activity",
+     "actions",
+     "inhibition"
+    ],
+    "sizes": [
+     304,
+     461
+    ],
+    "later_citing_both": 269,
+    "bridge_rate": 0.1344,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "tranexamic acid trauma",
+    "cut": 2015,
+    "similarity": 0.249,
+    "cross_lift": 0.0,
+    "shared_terms": [
+     "deficiency",
+     "inhibitor"
+    ],
+    "sizes": [
+     10,
+     9
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "tranexamic acid trauma",
+    "cut": 2015,
+    "similarity": 0.291,
+    "cross_lift": 0.0,
+    "shared_terms": [
+     "traumatic",
+     "antifibrinolytic",
+     "treatment",
+     "haemorrhage"
+    ],
+    "sizes": [
+     24,
+     25
+    ],
+    "later_citing_both": 29,
+    "bridge_rate": 0.1908,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "tranexamic acid trauma",
+    "cut": 2018,
+    "similarity": 0.232,
+    "cross_lift": 0.0,
+    "shared_terms": [
+     "deficiency",
+     "inhibitor"
+    ],
+    "sizes": [
+     11,
+     9
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "tranexamic acid trauma",
+    "cut": 2018,
+    "similarity": 0.24,
+    "cross_lift": 0.028,
+    "shared_terms": [
+     "traumatic",
+     "treatment",
+     "antifibrinolytic",
+     "fibrinolysis"
+    ],
+    "sizes": [
+     105,
+     20
+    ],
+    "later_citing_both": 6,
+    "bridge_rate": 0.0167,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "dexmedetomidine delirium",
+    "cut": 2015,
+    "similarity": 0.304,
+    "cross_lift": 0.0,
+    "shared_terms": [
+     "unit",
+     "sedation",
+     "intensive",
+     "care"
+    ],
+    "sizes": [
+     10,
+     6
+    ],
+    "later_citing_both": 11,
+    "bridge_rate": 0.193,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "dexmedetomidine delirium",
+    "cut": 2018,
+    "similarity": 0.239,
+    "cross_lift": 0.103,
+    "shared_terms": [
+     "anesthesia",
+     "surgery",
+     "prevention",
+     "propofol"
+    ],
+    "sizes": [
+     84,
+     57
+    ],
+    "later_citing_both": 35,
+    "bridge_rate": 0.0822,
+    "first_bridge_lead_years": 1
+   }
+  ]
+ },
+ "lines": {
+  "stalled": {
+   "lines": 0,
+   "rebuilt_share": null,
+   "mean_rebuild_ratio": null,
+   "median_rebuild_ratio": null,
+   "median_lead_years": null,
+   "examples": []
+  },
+  "dormant": {
+   "lines": 0,
+   "rebuilt_share": null,
+   "mean_rebuild_ratio": null,
+   "median_rebuild_ratio": null,
+   "median_lead_years": null,
+   "examples": []
+  },
+  "active": {
+   "lines": 79,
+   "rebuilt_share": 1.0,
+   "mean_rebuild_ratio": 5.8774,
+   "median_rebuild_ratio": 4.3913,
+   "median_lead_years": 1,
+   "examples": []
+  }
+ }
+}

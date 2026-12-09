@@ -50,6 +50,7 @@ from .audit import audit_chronicle
 from .citation_source import Population
 from .claims import verify_claims
 from .differ import diff_chronicles
+from .gaps import stated_gaps
 from .knowledge_flow import (
     DEFAULT_ROOT_LIMIT,
     ROOT_LOOKAHEAD,
@@ -69,14 +70,16 @@ from .projectors import (
     project_timeline,
     render_chronicle_mermaid_result,
 )
+from .seeds import DEFAULT_SEED_LIMIT, MAX_SEED_LIMIT, MAX_SEEDS, expand_seeds
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from pubmed_search.application.event_log import EventLog
     from pubmed_search.domain.entities.timeline import ResearchTimeline
     from pubmed_search.domain.value_objects.domain_events import DomainEvent
 
+    from .citation_source import CitationLinks, MatchCount
     from .claims import HistoricalClaim
     from .knowledge_flow import CitationRecord, PublicationFlags
     from .store import ChronicleStore
@@ -116,6 +119,18 @@ _MAX_PMID_DIGITS = 20
 
 #: Timeline events considered when the caller does not specify a bound.
 DEFAULT_CHRONICLE_EVENTS = 30
+
+#: Papers citing both of a ``never_cocited`` pair whose years are read.
+MAX_CO_CITING_DATED = 400
+
+#: Related papers whose seed-expansion scores are stored with the revision.
+SEED_SCORES_KEPT = 50
+
+#: Most recent secondary papers whose abstracts are read for stated gaps.
+STATED_GAP_PAPERS = 20
+
+#: Last years of the population whose secondary literature is read for stated gaps.
+STATED_GAP_YEARS = 3
 
 #: Lowest decision-model probability at which an unclassified record gets a design.
 #: Measured (docs/reports/decision_model_difference_2026-12-09.md): zero-shot
@@ -207,6 +222,14 @@ class ChronicleCitationSource(Protocol):
         """Return citation records (reference lists included) keyed by PMID."""
         ...
 
+    async def citation_links(self, pmids: Sequence[str], *, with_cited_by: bool) -> dict[str, CitationLinks]:
+        """Return references (and citing PMIDs when asked) keyed by PMID."""
+        ...
+
+    async def count_matching(self, query: str, *, max_year: int | None, retmax: int = 5) -> MatchCount:
+        """Return PubMed's count for *query* up to *max_year* with its first PMIDs."""
+        ...
+
     async def publication_flags(
         self,
         query: str,
@@ -288,6 +311,8 @@ class ChronicleService:
         source_artifact_uris: list[str] | None = None,
         pipeline_run_ids: list[str] | None = None,
         as_of_year: int | None = None,
+        seed_pmids: list[str] | None = None,
+        seed_limit: int | None = None,
     ) -> ChronicleSnapshot:
         """Build a new chronicle revision and persist it.
 
@@ -316,6 +341,12 @@ class ChronicleService:
                 the population stop there, and the knowledge-flow structure is
                 computed on that cut. It is stored as its own chronicle so its
                 revisions never mix with the live history.
+            seed_pmids: One to :data:`~.seeds.MAX_SEEDS` known papers. The
+                population becomes the seeds and their most related papers by
+                co-citation and bibliographic coupling (iCite); entries are the
+                seeds and the highest-ranked related papers. Re-running the
+                chronicle re-expands the same seeds.
+            seed_limit: Related papers kept besides the seeds (seed mode).
 
         Returns:
             The persisted :class:`ChronicleSnapshot`, audit included.
@@ -361,10 +392,33 @@ class ChronicleService:
         normalized_pmids = sorted({pmid.strip().lstrip("0") for pmid in raw_pmids})
         if len(normalized_pmids) > _MAX_CHRONICLE_PMIDS:
             raise ValueError(f"At most {_MAX_CHRONICLE_PMIDS} unique PMIDs can be chronicled at once")
+        if seed_pmids is not None and not isinstance(seed_pmids, list):
+            raise ValueError("seed_pmids must be a list of PubMed ID strings")
+        invalid_seeds = [
+            pmid
+            for pmid in seed_pmids or []
+            if not isinstance(pmid, str)
+            or not pmid.strip().isascii()
+            or not pmid.strip().isdigit()
+            or len(pmid.strip()) > _MAX_PMID_DIGITS
+            or not pmid.strip().lstrip("0")
+        ]
+        if invalid_seeds:
+            preview = ", ".join(repr(value) for value in invalid_seeds[:5])
+            raise ValueError(f"seed_pmids must contain positive ASCII-digit PubMed IDs; invalid values: {preview}")
+        normalized_seeds = list(dict.fromkeys(pmid.strip().lstrip("0") for pmid in seed_pmids or []))
+        if len(normalized_seeds) > MAX_SEEDS:
+            raise ValueError(f"At most {MAX_SEEDS} seed PMIDs can be expanded at once")
+        if normalized_seeds and normalized_pmids:
+            raise ValueError("Pass either pmids or seed_pmids, not both")
+        if seed_limit is not None and (
+            isinstance(seed_limit, bool) or not isinstance(seed_limit, int) or not 1 <= seed_limit <= MAX_SEED_LIMIT
+        ):
+            raise ValueError(f"seed_limit must be an integer between 1 and {MAX_SEED_LIMIT}")
 
         existing_hint = await asyncio.to_thread(self._store.load, chronicle_id) if chronicle_id else None
         inherited: dict[str, Any] = {}
-        if provided_topic is None and not normalized_pmids:
+        if provided_topic is None and not normalized_pmids and not normalized_seeds:
             if existing_hint is None:
                 if chronicle_id:
                     msg = f"Chronicle '{chronicle_id}' not found. Provide 'topic' or 'pmids' to create a new chronicle."
@@ -374,19 +428,30 @@ class ChronicleService:
             if existing_hint.input_scope.mode == "pmids" and existing_hint.input_scope.pmids:
                 normalized_pmids = sorted(set(existing_hint.input_scope.pmids))
                 resolved_topic = existing_hint.topic
+            elif existing_hint.input_scope.mode == "seeds" and existing_hint.input_scope.pmids:
+                normalized_seeds = list(existing_hint.input_scope.pmids)
+                resolved_topic = existing_hint.topic
             else:
                 resolved_topic = existing_hint.input_scope.query or existing_hint.topic
                 provided_topic = resolved_topic
             inherited = existing_hint.input_scope.filters
         else:
-            resolved_topic = provided_topic or (existing_hint.topic if existing_hint else "Custom Chronicle")
+            fallback = f"Seed map {', '.join(normalized_seeds[:3])}" if normalized_seeds else "Custom Chronicle"
+            resolved_topic = provided_topic or (existing_hint.topic if existing_hint else fallback)
 
         max_events = _inherit_filter(max_events, inherited.get("max_events"), 1, _MAX_CHRONICLE_EVENTS)
         min_year = _inherit_filter(min_year, inherited.get("min_year"), 1000, latest_year)
         max_year = _inherit_filter(max_year, inherited.get("max_year"), 1000, latest_year)
         as_of_year = _inherit_filter(as_of_year, inherited.get("as_of_year"), 1000, latest_year)
+        seed_limit = _inherit_filter(seed_limit, inherited.get("seed_limit"), 1, MAX_SEED_LIMIT)
         if max_events is None:
             max_events = DEFAULT_CHRONICLE_EVENTS
+        if normalized_seeds and seed_limit is None:
+            seed_limit = DEFAULT_SEED_LIMIT
+        if normalized_seeds and as_of_year is not None:
+            raise ValueError(
+                "as_of_year applies to topic chronicles; a seed neighbourhood is read from today's citations"
+            )
         if as_of_year is not None:
             if normalized_pmids:
                 raise ValueError("as_of_year applies to topic chronicles; it cannot cut an explicit PMID set")
@@ -396,7 +461,26 @@ class ChronicleService:
         if min_year is not None and max_year is not None and min_year > max_year:
             raise ValueError("min_year cannot be later than max_year")
 
-        if normalized_pmids:
+        expansion = None
+        if normalized_seeds:
+            if self._citations is None:
+                raise ValueError("Seed expansion needs citation data (iCite), which is not configured here")
+            try:
+                expansion = await expand_seeds(
+                    self._citations, normalized_seeds, limit=seed_limit or DEFAULT_SEED_LIMIT
+                )
+            except (PubMedSearchError, TimeoutError) as exc:
+                msg = f"iCite could not be read to expand the seeds ({type(exc).__name__}); retry later."
+                raise ChronicleNoEvidenceError(msg) from exc
+            if not expansion.seeds:
+                msg = "None of the seed PMIDs has an iCite record; no Chronicle revision was saved. Check the PMIDs."
+                raise ChronicleNoEvidenceError(msg)
+            timeline = await self._evidence.build_timeline_from_pmids(
+                pmids=expansion.population[: max(max_events, len(expansion.seeds))],
+                topic=resolved_topic,
+            )
+            mode = "seeds"
+        elif normalized_pmids:
             timeline = await self._evidence.build_timeline_from_pmids(
                 pmids=normalized_pmids,
                 topic=resolved_topic,
@@ -420,7 +504,13 @@ class ChronicleService:
             mode = "topic"
 
         if not timeline.events:
-            scope_label = f"the {len(normalized_pmids)} requested PMIDs" if normalized_pmids else repr(resolved_topic)
+            scope_label = (
+                f"the {len(normalized_pmids)} requested PMIDs"
+                if normalized_pmids
+                else f"the {len(normalized_seeds)} seeds and their neighbourhood"
+                if normalized_seeds
+                else repr(resolved_topic)
+            )
             msg = (
                 f"No PubMed article evidence was retrieved for {scope_label}; "
                 "no Chronicle revision was saved. Check the identifiers, broaden the topic, or adjust the year range."
@@ -430,16 +520,20 @@ class ChronicleService:
         scope = ChronicleInputScope(
             mode=mode,
             query=resolved_topic,
-            pmids=normalized_pmids,
+            pmids=normalized_seeds or normalized_pmids,
             source_artifact_uris=list(source_artifact_uris or []),
             pipeline_run_ids=list(pipeline_run_ids or []),
             filters={"max_events": max_events, "min_year": min_year, "max_year": max_year}
-            | ({"as_of_year": as_of_year} if as_of_year is not None else {}),
+            | ({"as_of_year": as_of_year} if as_of_year is not None else {})
+            | ({"seed_limit": seed_limit} if normalized_seeds else {}),
             source_counts=self._extract_source_counts(timeline),
         )
 
         if chronicle_id:
             resolved_id = chronicle_id
+        elif normalized_seeds:
+            seed_key = f"seeds:{','.join(sorted(normalized_seeds, key=int))}"
+            resolved_id = derive_chronicle_id(resolved_topic, scope_key=seed_key)
         elif provided_topic is None:
             pmid_scope_key = f"pmids:{','.join(normalized_pmids)}"
             resolved_id = derive_chronicle_id(resolved_topic, scope_key=pmid_scope_key)
@@ -458,11 +552,12 @@ class ChronicleService:
 
         knowledge_flow, population_pmids = await self._knowledge_flow(
             query=resolved_topic,
-            pmids=normalized_pmids,
+            pmids=expansion.population if expansion is not None else normalized_pmids,
             min_year=min_year,
             max_year=max_year,
             as_of_year=as_of_year,
             entry_pmids=[event.pmid for event in timeline.events if event.pmid and event.pmid.isdigit()],
+            population_provenance=expansion.provenance if expansion is not None else None,
         )
         # Design cascade after indexing and text patterns: local classifier, then the optional model.
         timeline, learned_designs = await self._with_learned_study_designs(
@@ -516,6 +611,13 @@ class ChronicleService:
                 snapshot.metadata["decision_model"] = model_designs
             if knowledge_flow is not None:
                 snapshot.metadata["knowledge_flow"] = knowledge_flow
+            if expansion is not None:
+                snapshot.metadata["seed_expansion"] = {
+                    **expansion.provenance,
+                    "top_related": [
+                        {"pmid": pmid, **expansion.scores[pmid]} for pmid in expansion.related[:SEED_SCORES_KEPT]
+                    ],
+                }
             if as_of_year is not None:
                 snapshot.metadata["valid_time"] = {
                     "cut_year": as_of_year,
@@ -782,11 +884,13 @@ class ChronicleService:
         max_year: int | None,
         as_of_year: int | None,
         entry_pmids: Sequence[str] = (),
+        population_provenance: Mapping[str, Any] | None = None,
     ) -> tuple[dict[str, Any] | None, list[str]]:
         """Compute the knowledge-flow structure of the revision's whole population.
 
         Topic mode reads the topic's complete PMID set (not the ranked
-        candidates); PMID mode uses the explicit set. Provider failures are
+        candidates); PMID and seed modes use the explicit set, described by
+        *population_provenance* when given. Provider failures are
         recorded as an ``unavailable`` structure instead of failing the build.
         Returns the structure (``None`` when no citation source is configured)
         and the population's PMIDs (empty when it could not be read).
@@ -798,7 +902,9 @@ class ChronicleService:
             if pmids:
                 population = Population(
                     pmids=list(pmids),
-                    provenance={"mode": "pmids", "available": len(pmids), "retrieved": len(pmids), "truncated": False},
+                    provenance=dict(population_provenance)
+                    if population_provenance is not None
+                    else {"mode": "pmids", "available": len(pmids), "retrieved": len(pmids), "truncated": False},
                 )
             else:
                 population = await source.population(query, min_year=min_year, max_year=max_year)
@@ -839,7 +945,110 @@ class ChronicleService:
             population_pmids=within,
             entry_pmids=entry_pmids,
         )
+        gaps = structure.get("gaps")
+        if isinstance(gaps, dict) and gaps.get("status") == "ok":
+            gaps["stated"] = await self._stated_gaps(cut, flags)
         return structure, list(population.pmids)
+
+    async def _stated_gaps(
+        self, records: Mapping[str, CitationRecord], flags: PublicationFlags | None
+    ) -> dict[str, Any]:
+        """Quote the gap sentences of the population's most recent secondary literature."""
+        if flags is None:
+            return {"status": "unavailable", "reason": "PubMed publication types could not be read.", "items": []}
+        if self._design_records is None:
+            return {"status": "unavailable", "reason": "PubMed abstracts cannot be read here.", "items": []}
+        years = [record.year for record in records.values() if record.year is not None]
+        if not years:
+            return {"status": "ok", "papers_read": 0, "items": []}
+        since = max(years) - STATED_GAP_YEARS + 1
+        recent = sorted(
+            (pmid for pmid in flags.secondary if pmid in records and (records[pmid].year or 0) >= since),
+            key=lambda pmid: (-(records[pmid].year or 0), -int(pmid)),
+        )[:STATED_GAP_PAPERS]
+        if not recent:
+            return {"status": "ok", "since_year": since, "papers_read": 0, "items": []}
+        try:
+            rows = await self._design_records.fetch_details(recent)
+        except (PubMedSearchError, TimeoutError) as exc:
+            logger.warning("Stated gaps unavailable (%s)", type(exc).__name__)
+            return {
+                "status": "unavailable",
+                "reason": f"PubMed abstracts could not be read ({type(exc).__name__}).",
+                "items": [],
+            }
+        by_pmid = {str(row.get("pmid")): row for row in rows or [] if isinstance(row, dict)}
+        papers = [
+            {
+                "pmid": pmid,
+                "year": records[pmid].year,
+                "title": by_pmid[pmid].get("title") or records[pmid].title,
+                "abstract": by_pmid[pmid].get("abstract"),
+            }
+            for pmid in recent
+            if pmid in by_pmid
+        ]
+        return {
+            "status": "ok",
+            "since_year": since,
+            "papers_read": len(papers),
+            "source": "PubMed abstracts of the most recent secondary literature; sentences quoted verbatim",
+            "items": stated_gaps(papers),
+        }
+
+    async def _co_citations(
+        self, claims: Sequence[HistoricalClaim]
+    ) -> tuple[dict[str, CitationLinks], dict[str, int | None]]:
+        """Read the citing papers of ``never_cocited`` pairs and the years of those citing both."""
+        source = self._citations
+        pairs = [claim.pmids for claim in claims if claim.kind == "never_cocited"]
+        if source is None or not pairs:
+            return {}, {}
+        pmids = list(dict.fromkeys(pmid for pair in pairs for pmid in pair))
+        try:
+            links = await source.citation_links(pmids, with_cited_by=True)
+            common = sorted(
+                {
+                    pmid
+                    for first, second in pairs
+                    if first in links and second in links
+                    for pmid in set(links[first].cited_by) & set(links[second].cited_by)
+                },
+                key=int,
+            )[:MAX_CO_CITING_DATED]
+            dated = await source.citation_links(common, with_cited_by=False) if common else {}
+        except (PubMedSearchError, TimeoutError) as exc:
+            logger.warning("Chronicle co-citation check could not read iCite (%s)", type(exc).__name__)
+            return {}, {}
+        return links, {pmid: dated[pmid].year if pmid in dated else None for pmid in common}
+
+    async def _gap_counts(
+        self, snapshot: ChronicleSnapshot, claims: Sequence[HistoricalClaim]
+    ) -> tuple[dict[int, MatchCount], dict[int, str]]:
+        """Count PubMed records for each ``no_study_before`` claim within the chronicle's topic."""
+        counts: dict[int, MatchCount] = {}
+        problems: dict[int, str] = {}
+        scope = snapshot.input_scope
+        for index, claim in enumerate(claims):
+            if claim.kind != "no_study_before":
+                continue
+            if scope.mode != "topic" or not scope.query:
+                problems[index] = (
+                    "no_study_before counts PubMed records of a topic chronicle; this chronicle was built from "
+                    f"{scope.mode}, so there is no topic query to count within."
+                )
+                continue
+            if self._citations is None:
+                problems[index] = "PubMed counts are not available here."
+                continue
+            try:
+                counts[index] = await self._citations.count_matching(
+                    claim.pubmed_query(scope.query), max_year=claim.year
+                )
+            except (PubMedSearchError, TimeoutError) as exc:
+                logger.warning("Chronicle gap count unavailable (%s)", type(exc).__name__)
+                problems[index] = f"PubMed could not be searched ({type(exc).__name__}); retry the check later."
+        return counts, problems
 
     async def check(self, snapshot: ChronicleSnapshot, claims: Sequence[HistoricalClaim]) -> dict[str, Any]:
         """Check historical claims against *snapshot* and the papers' iCite records.
@@ -857,11 +1066,17 @@ class ChronicleService:
             except (PubMedSearchError, TimeoutError) as exc:
                 logger.warning("Chronicle claim check could not read iCite (%s)", type(exc).__name__)
                 available = False
+        links, citer_years = await self._co_citations(claims) if available else ({}, {})
+        pubmed_counts, problems = await self._gap_counts(snapshot, claims)
         report = verify_claims(
             claims,
             structure=snapshot.metadata.get("knowledge_flow"),
             records=records,
             records_available=available,
+            links=links,
+            citer_years=citer_years,
+            pubmed_counts=pubmed_counts,
+            problems=problems,
         )
         return {
             "chronicle_id": snapshot.chronicle_id,

@@ -581,9 +581,9 @@ class ChronicleInputScope:
     """How a chronicle revision was produced.
 
     Attributes:
-        mode: ``topic``, ``pmids``, ``session``, ``artifact``, or ``pipeline``.
+        mode: ``topic``, ``pmids``, ``seeds``, ``session``, ``artifact``, or ``pipeline``.
         query: Topic or query string, when the chronicle came from a search.
-        pmids: Explicit PMIDs the chronicle was built from.
+        pmids: Explicit PMIDs the chronicle was built from (the seeds in seed mode).
         source_artifact_uris: Upstream artifacts feeding this chronicle.
         pipeline_run_ids: Pipeline runs feeding this chronicle.
         filters: Search filters applied.

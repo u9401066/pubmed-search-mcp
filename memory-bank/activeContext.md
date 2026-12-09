@@ -1,5 +1,24 @@
 # Active Context
 
+## Release record — v0.18.0 Research-gap candidates and seed expansion (2026-12-09)
+
+`application/chronicle/seeds.py`: `expand_seeds` reads seeds' iCite links,
+the references of up to 600 newest citers (co-citation) and the cited_by of
+up to 400 seed references with <=1,000 citations (coupling), +1 per direct
+link, keeps score >=2, top `seed_limit` (300, max 500). Service `build(...,
+seed_pmids, seed_limit)`: mode `seeds`, no `as_of_year`, id from
+`seeds:<sorted>`, `metadata.seed_expansion`. `application/chronicle/gaps.py`:
+`line_pairs` (title TF-IDF minus topic terms >=30% and stopwords; cosine;
+`cross_lift`), `is_unbridged` (sim >=0.2, lift <=0.25), `line_activity` /
+`is_stalled` (6-year prior vs 3-year window, expected >=3, <=25%, >=3
+citers), `stated_gap_sentences` (gap cues; further/future calls need a need
+word and no preceding no/not), `gap_section` with `EVALUATION` from R4.
+Claims `never_cocited` (iCite cited_by intersection by year) and
+`no_study_before` (PubMed count of topic AND terms [design] by year; topic
+chronicles only). `domain/value_objects/publication_types.py` holds the
+secondary types shared by chronicle and ledger. R4 script and data in
+`docs/reports/research-gaps-2026/`.
+
 ## Release record — v0.17.0 Local deciders, decision policies, R3 (2026-12-09)
 
 `application/deciders/`: `text_models.py` (numpy-only tokenize, BM25, CSR

@@ -1,0 +1,2966 @@
+{
+ "protocol": "docs/design/RESEARCH_GAPS.md section 6",
+ "thresholds": {
+  "min_line_similarity": 0.2,
+  "max_cross_lift": 0.25,
+  "stall_years": 3,
+  "min_expected_primary": 3.0,
+  "min_recent_citers": 3,
+  "follow_up_years": 7
+ },
+ "structures": 12,
+ "pairs": {
+  "rated": 733,
+  "candidates": 146,
+  "low_link_dissimilar_pairs": 337,
+  "candidate": {
+   "mean_bridge_rate": 0.0538,
+   "bridged_share": 0.8904,
+   "median_lead_years": 1.0
+  },
+  "low_link_dissimilar": {
+   "mean_bridge_rate": 0.0409,
+   "bridged_share": 0.7656
+  },
+  "all_pairs": {
+   "mean_bridge_rate": 0.0901
+  },
+  "spearman_all_pairs": {
+   "similarity_vs_bridge_rate": 0.555,
+   "cross_lift_vs_bridge_rate": 0.698
+  },
+  "spearman_low_link_pairs": {
+   "similarity_vs_bridge_rate": 0.313
+  },
+  "post_hoc_primary_bridges": {
+   "candidate_mean_rate": 0.0482,
+   "low_link_dissimilar_mean_rate": 0.0331,
+   "candidate_bridged_share": 0.8425,
+   "low_link_dissimilar_bridged_share": 0.635
+  },
+  "per_structure": [
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "candidate_mean": 0.0535,
+    "comparison_mean": 0.0446,
+    "candidate_higher": true
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "candidate_mean": 0.0645,
+    "comparison_mean": 0.0499,
+    "candidate_higher": true
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2012,
+    "candidate_mean": 0.0447,
+    "comparison_mean": 0.0228,
+    "candidate_higher": true
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2015,
+    "candidate_mean": 0.0415,
+    "comparison_mean": 0.023,
+    "candidate_higher": true
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2012,
+    "candidate_mean": 0.0724,
+    "comparison_mean": 0.0456,
+    "candidate_higher": true
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2015,
+    "candidate_mean": 0.0932,
+    "comparison_mean": 0.0438,
+    "candidate_higher": true
+   },
+   {
+    "topic": "droperidol",
+    "cut": 2012,
+    "candidate_mean": 0.067,
+    "comparison_mean": 0.0281,
+    "candidate_higher": true
+   },
+   {
+    "topic": "droperidol",
+    "cut": 2015,
+    "candidate_mean": 0.1818,
+    "comparison_mean": 0.0901,
+    "candidate_higher": true
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "candidate_mean": 0.046,
+    "comparison_mean": 0.0254,
+    "candidate_higher": true
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "candidate_mean": 0.0354,
+    "comparison_mean": 0.0072,
+    "candidate_higher": true
+   },
+   {
+    "topic": "vertebroplasty",
+    "cut": 2015,
+    "candidate_mean": 0.1068,
+    "comparison_mean": 0.0338,
+    "candidate_higher": true
+   }
+  ],
+  "structures_where_candidates_bridge_more": 11,
+  "structures_compared": 11,
+  "candidate_examples": [
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.363,
+    "cross_lift": 0.071,
+    "shared_terms": [
+     "rats",
+     "rat",
+     "human",
+     "characterization"
+    ],
+    "sizes": [
+     462,
+     175
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.233,
+    "cross_lift": 0.089,
+    "shared_terms": [
+     "inhibitors",
+     "protease",
+     "plasma",
+     "inhibition"
+    ],
+    "sizes": [
+     462,
+     385
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.427,
+    "cross_lift": 0.163,
+    "shared_terms": [
+     "human",
+     "plasma",
+     "characterization",
+     "purification"
+    ],
+    "sizes": [
+     462,
+     395
+    ],
+    "later_citing_both": 3,
+    "bridge_rate": 0.0698,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.255,
+    "cross_lift": 0.05,
+    "shared_terms": [
+     "rats",
+     "rat",
+     "inhibitors",
+     "human"
+    ],
+    "sizes": [
+     462,
+     145
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.0385,
+    "first_bridge_lead_years": 3
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.267,
+    "cross_lift": 0.047,
+    "shared_terms": [
+     "rat",
+     "release",
+     "activity",
+     "inhibition"
+    ],
+    "sizes": [
+     462,
+     374
+    ],
+    "later_citing_both": 5,
+    "bridge_rate": 0.0862,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.25,
+    "cross_lift": 0.051,
+    "shared_terms": [
+     "human",
+     "protease",
+     "activity",
+     "serine"
+    ],
+    "sizes": [
+     462,
+     243
+    ],
+    "later_citing_both": 3,
+    "bridge_rate": 0.1071,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.37,
+    "cross_lift": 0.136,
+    "shared_terms": [
+     "trasylol",
+     "inhibitors",
+     "experimental",
+     "protease"
+    ],
+    "sizes": [
+     175,
+     385
+    ],
+    "later_citing_both": 4,
+    "bridge_rate": 0.1739,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.446,
+    "cross_lift": 0.188,
+    "shared_terms": [
+     "inhibitors",
+     "protease",
+     "inhibitor",
+     "proteinase"
+    ],
+    "sizes": [
+     175,
+     395
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.287,
+    "cross_lift": 0.019,
+    "shared_terms": [
+     "protease",
+     "inhibitors",
+     "rats",
+     "rat"
+    ],
+    "sizes": [
+     175,
+     145
+    ],
+    "later_citing_both": 2,
+    "bridge_rate": 0.069,
+    "first_bridge_lead_years": 3
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.302,
+    "cross_lift": 0.184,
+    "shared_terms": [
+     "cell",
+     "rat",
+     "cells",
+     "aprotinin"
+    ],
+    "sizes": [
+     175,
+     374
+    ],
+    "later_citing_both": 3,
+    "bridge_rate": 0.0469,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.204,
+    "cross_lift": 0.066,
+    "shared_terms": [
+     "fibrin",
+     "experimental",
+     "aprotinin",
+     "human"
+    ],
+    "sizes": [
+     175,
+     331
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.31,
+    "cross_lift": 0.045,
+    "shared_terms": [
+     "cells",
+     "human",
+     "vitro",
+     "protease"
+    ],
+    "sizes": [
+     175,
+     243
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.283,
+    "cross_lift": 0.161,
+    "shared_terms": [
+     "inhibitors",
+     "protease",
+     "proteinase",
+     "inhibitor"
+    ],
+    "sizes": [
+     385,
+     395
+    ],
+    "later_citing_both": 3,
+    "bridge_rate": 0.0682,
+    "first_bridge_lead_years": 3
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.224,
+    "cross_lift": 0.107,
+    "shared_terms": [
+     "aprotinin",
+     "inhibition",
+     "rat",
+     "activity"
+    ],
+    "sizes": [
+     385,
+     374
+    ],
+    "later_citing_both": 4,
+    "bridge_rate": 0.0667,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.273,
+    "cross_lift": 0.225,
+    "shared_terms": [
+     "aprotinin",
+     "cell",
+     "cells",
+     "activity"
+    ],
+    "sizes": [
+     395,
+     374
+    ],
+    "later_citing_both": 8,
+    "bridge_rate": 0.1013,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.318,
+    "cross_lift": 0.075,
+    "shared_terms": [
+     "human",
+     "activity",
+     "cells",
+     "protease"
+    ],
+    "sizes": [
+     395,
+     243
+    ],
+    "later_citing_both": 2,
+    "bridge_rate": 0.0377,
+    "first_bridge_lead_years": 3
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2012,
+    "similarity": 0.232,
+    "cross_lift": 0.058,
+    "shared_terms": [
+     "activation",
+     "cell",
+     "endothelial",
+     "cells"
+    ],
+    "sizes": [
+     374,
+     243
+    ],
+    "later_citing_both": 3,
+    "bridge_rate": 0.0435,
+    "first_bridge_lead_years": 3
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.285,
+    "cross_lift": 0.073,
+    "shared_terms": [
+     "rats",
+     "inhibitors",
+     "rat",
+     "human"
+    ],
+    "sizes": [
+     473,
+     156
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.0714,
+    "first_bridge_lead_years": 5
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.281,
+    "cross_lift": 0.086,
+    "shared_terms": [
+     "inhibitors",
+     "protease",
+     "plasma",
+     "rat"
+    ],
+    "sizes": [
+     473,
+     474
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.05,
+    "first_bridge_lead_years": 5
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.421,
+    "cross_lift": 0.161,
+    "shared_terms": [
+     "human",
+     "plasma",
+     "characterization",
+     "purification"
+    ],
+    "sizes": [
+     473,
+     369
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.0294,
+    "first_bridge_lead_years": 5
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.256,
+    "cross_lift": 0.029,
+    "shared_terms": [
+     "human",
+     "activity",
+     "protease",
+     "activation"
+    ],
+    "sizes": [
+     473,
+     249
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.266,
+    "cross_lift": 0.047,
+    "shared_terms": [
+     "rat",
+     "activity",
+     "release",
+     "activation"
+    ],
+    "sizes": [
+     473,
+     356
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.02,
+    "first_bridge_lead_years": 4
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.295,
+    "cross_lift": 0.097,
+    "shared_terms": [
+     "rats",
+     "human",
+     "rat",
+     "inhibitors"
+    ],
+    "sizes": [
+     473,
+     193
+    ],
+    "later_citing_both": 2,
+    "bridge_rate": 0.0556,
+    "first_bridge_lead_years": 7
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.359,
+    "cross_lift": 0.167,
+    "shared_terms": [
+     "trasylol",
+     "inhibitors",
+     "experimental",
+     "inhibitor"
+    ],
+    "sizes": [
+     156,
+     474
+    ],
+    "later_citing_both": 2,
+    "bridge_rate": 0.1429,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.366,
+    "cross_lift": 0.214,
+    "shared_terms": [
+     "inhibitors",
+     "protease",
+     "inhibitor",
+     "proteinase"
+    ],
+    "sizes": [
+     156,
+     369
+    ],
+    "later_citing_both": 4,
+    "bridge_rate": 0.1538,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.35,
+    "cross_lift": 0.076,
+    "shared_terms": [
+     "growth",
+     "cells",
+     "plasmin",
+     "vitro"
+    ],
+    "sizes": [
+     156,
+     249
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.223,
+    "cross_lift": 0.192,
+    "shared_terms": [
+     "aprotinin",
+     "fibrin",
+     "experimental",
+     "human"
+    ],
+    "sizes": [
+     156,
+     361
+    ],
+    "later_citing_both": 3,
+    "bridge_rate": 0.0714,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.274,
+    "cross_lift": 0.0,
+    "shared_terms": [
+     "inhibitors",
+     "protease",
+     "rats",
+     "cells"
+    ],
+    "sizes": [
+     156,
+     193
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.281,
+    "cross_lift": 0.172,
+    "shared_terms": [
+     "inhibitors",
+     "inhibitor",
+     "proteinase",
+     "protease"
+    ],
+    "sizes": [
+     474,
+     369
+    ],
+    "later_citing_both": 4,
+    "bridge_rate": 0.125,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.255,
+    "cross_lift": 0.146,
+    "shared_terms": [
+     "aprotinin",
+     "rat",
+     "activity",
+     "protease"
+    ],
+    "sizes": [
+     474,
+     356
+    ],
+    "later_citing_both": 4,
+    "bridge_rate": 0.0833,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.201,
+    "cross_lift": 0.081,
+    "shared_terms": [
+     "inhibitors",
+     "protease",
+     "proteinase",
+     "aprotinin"
+    ],
+    "sizes": [
+     474,
+     193
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.0263,
+    "first_bridge_lead_years": 3
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.311,
+    "cross_lift": 0.075,
+    "shared_terms": [
+     "human",
+     "cells",
+     "cell",
+     "binding"
+    ],
+    "sizes": [
+     369,
+     249
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.0323,
+    "first_bridge_lead_years": 4
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.251,
+    "cross_lift": 0.199,
+    "shared_terms": [
+     "cell",
+     "aprotinin",
+     "cells",
+     "activity"
+    ],
+    "sizes": [
+     369,
+     356
+    ],
+    "later_citing_both": 5,
+    "bridge_rate": 0.082,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.339,
+    "cross_lift": 0.242,
+    "shared_terms": [
+     "protease",
+     "inhibitors",
+     "serine",
+     "human"
+    ],
+    "sizes": [
+     369,
+     193
+    ],
+    "later_citing_both": 3,
+    "bridge_rate": 0.06,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.229,
+    "cross_lift": 0.067,
+    "shared_terms": [
+     "cell",
+     "endothelial",
+     "receptor",
+     "cells"
+    ],
+    "sizes": [
+     249,
+     356
+    ],
+    "later_citing_both": 3,
+    "bridge_rate": 0.0667,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.226,
+    "cross_lift": 0.021,
+    "shared_terms": [
+     "human",
+     "cells",
+     "protease",
+     "activation"
+    ],
+    "sizes": [
+     249,
+     193
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.0294,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "aprotinin",
+    "cut": 2015,
+    "similarity": 0.218,
+    "cross_lift": 0.192,
+    "shared_terms": [
+     "surgery",
+     "aprotinin",
+     "model",
+     "cells"
+    ],
+    "sizes": [
+     356,
+     361
+    ],
+    "later_citing_both": 13,
+    "bridge_rate": 0.1912,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2012,
+    "similarity": 0.283,
+    "cross_lift": 0.132,
+    "shared_terms": [
+     "resuscitation",
+     "acute",
+     "severe",
+     "shock"
+    ],
+    "sizes": [
+     237,
+     215
+    ],
+    "later_citing_both": 42,
+    "bridge_rate": 0.0766,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2012,
+    "similarity": 0.263,
+    "cross_lift": 0.183,
+    "shared_terms": [
+     "fluid",
+     "volume",
+     "surgery",
+     "cardiac"
+    ],
+    "sizes": [
+     69,
+     332
+    ],
+    "later_citing_both": 19,
+    "bridge_rate": 0.056,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2012,
+    "similarity": 0.299,
+    "cross_lift": 0.169,
+    "shared_terms": [
+     "blood",
+     "hemodilution",
+     "dogs",
+     "therapy"
+    ],
+    "sizes": [
+     110,
+     541
+    ],
+    "later_citing_both": 18,
+    "bridge_rate": 0.0687,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2012,
+    "similarity": 0.213,
+    "cross_lift": 0.006,
+    "shared_terms": [
+     "blood",
+     "cerebral",
+     "ischemia",
+     "oxygenation"
+    ],
+    "sizes": [
+     110,
+     318
+    ],
+    "later_citing_both": 2,
+    "bridge_rate": 0.0323,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2012,
+    "similarity": 0.256,
+    "cross_lift": 0.218,
+    "shared_terms": [
+     "acute",
+     "cerebral",
+     "model",
+     "therapy"
+    ],
+    "sizes": [
+     110,
+     332
+    ],
+    "later_citing_both": 19,
+    "bridge_rate": 0.0538,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2012,
+    "similarity": 0.282,
+    "cross_lift": 0.159,
+    "shared_terms": [
+     "acute",
+     "blood",
+     "cerebral",
+     "model"
+    ],
+    "sizes": [
+     110,
+     215
+    ],
+    "later_citing_both": 10,
+    "bridge_rate": 0.0694,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2012,
+    "similarity": 0.2,
+    "cross_lift": 0.136,
+    "shared_terms": [
+     "injury",
+     "rats",
+     "reduces",
+     "reperfusion"
+    ],
+    "sizes": [
+     51,
+     332
+    ],
+    "later_citing_both": 2,
+    "bridge_rate": 0.0063,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2012,
+    "similarity": 0.231,
+    "cross_lift": 0.028,
+    "shared_terms": [
+     "blood",
+     "substitutes",
+     "exchange",
+     "haemodilution"
+    ],
+    "sizes": [
+     541,
+     318
+    ],
+    "later_citing_both": 2,
+    "bridge_rate": 0.009,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2012,
+    "similarity": 0.221,
+    "cross_lift": 0.168,
+    "shared_terms": [
+     "blood",
+     "human",
+     "hes",
+     "storage"
+    ],
+    "sizes": [
+     541,
+     152
+    ],
+    "later_citing_both": 9,
+    "bridge_rate": 0.0354,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2012,
+    "similarity": 0.36,
+    "cross_lift": 0.144,
+    "shared_terms": [
+     "shock",
+     "blood",
+     "volume",
+     "resuscitation"
+    ],
+    "sizes": [
+     541,
+     215
+    ],
+    "later_citing_both": 29,
+    "bridge_rate": 0.1018,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2012,
+    "similarity": 0.21,
+    "cross_lift": 0.002,
+    "shared_terms": [
+     "rat",
+     "cerebral",
+     "rats",
+     "blood"
+    ],
+    "sizes": [
+     318,
+     332
+    ],
+    "later_citing_both": 2,
+    "bridge_rate": 0.0064,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2012,
+    "similarity": 0.224,
+    "cross_lift": 0.034,
+    "shared_terms": [
+     "oxygen",
+     "blood",
+     "treatment",
+     "rat"
+    ],
+    "sizes": [
+     318,
+     215
+    ],
+    "later_citing_both": 2,
+    "bridge_rate": 0.0208,
+    "first_bridge_lead_years": 3
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2015,
+    "similarity": 0.329,
+    "cross_lift": 0.182,
+    "shared_terms": [
+     "blood",
+     "hemodilution",
+     "acute",
+     "haemodilution"
+    ],
+    "sizes": [
+     566,
+     163
+    ],
+    "later_citing_both": 20,
+    "bridge_rate": 0.069,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2015,
+    "similarity": 0.258,
+    "cross_lift": 0.209,
+    "shared_terms": [
+     "shock",
+     "hemorrhagic",
+     "resuscitation",
+     "model"
+    ],
+    "sizes": [
+     60,
+     163
+    ],
+    "later_citing_both": 5,
+    "bridge_rate": 0.0685,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2015,
+    "similarity": 0.229,
+    "cross_lift": 0.176,
+    "shared_terms": [
+     "fluid",
+     "volume",
+     "cardiac",
+     "acute"
+    ],
+    "sizes": [
+     79,
+     507
+    ],
+    "later_citing_both": 15,
+    "bridge_rate": 0.0375,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2015,
+    "similarity": 0.221,
+    "cross_lift": 0.09,
+    "shared_terms": [
+     "volume",
+     "fluid",
+     "pressure",
+     "cardiac"
+    ],
+    "sizes": [
+     79,
+     415
+    ],
+    "later_citing_both": 4,
+    "bridge_rate": 0.0242,
+    "first_bridge_lead_years": 3
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2015,
+    "similarity": 0.241,
+    "cross_lift": 0.093,
+    "shared_terms": [
+     "acute",
+     "resuscitation",
+     "shock",
+     "severe"
+    ],
+    "sizes": [
+     507,
+     163
+    ],
+    "later_citing_both": 17,
+    "bridge_rate": 0.0422,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2015,
+    "similarity": 0.228,
+    "cross_lift": 0.027,
+    "shared_terms": [
+     "blood",
+     "substitutes",
+     "haemodilution",
+     "exchange"
+    ],
+    "sizes": [
+     604,
+     322
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2015,
+    "similarity": 0.212,
+    "cross_lift": 0.157,
+    "shared_terms": [
+     "blood",
+     "human",
+     "peripheral",
+     "hes"
+    ],
+    "sizes": [
+     604,
+     170
+    ],
+    "later_citing_both": 7,
+    "bridge_rate": 0.0405,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2015,
+    "similarity": 0.348,
+    "cross_lift": 0.099,
+    "shared_terms": [
+     "blood",
+     "hemodilution",
+     "shock",
+     "resuscitation"
+    ],
+    "sizes": [
+     604,
+     163
+    ],
+    "later_citing_both": 9,
+    "bridge_rate": 0.0552,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2015,
+    "similarity": 0.213,
+    "cross_lift": 0.007,
+    "shared_terms": [
+     "rat",
+     "cerebral",
+     "ischemia",
+     "rats"
+    ],
+    "sizes": [
+     322,
+     415
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2015,
+    "similarity": 0.271,
+    "cross_lift": 0.035,
+    "shared_terms": [
+     "oxygen",
+     "blood",
+     "oxygenation",
+     "perfusion"
+    ],
+    "sizes": [
+     322,
+     163
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.0323,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "hydroxyethyl starch",
+    "cut": 2015,
+    "similarity": 0.395,
+    "cross_lift": 0.194,
+    "shared_terms": [
+     "shock",
+     "hemorrhagic",
+     "resuscitation",
+     "model"
+    ],
+    "sizes": [
+     415,
+     163
+    ],
+    "later_citing_both": 14,
+    "bridge_rate": 0.0875,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2012,
+    "similarity": 0.221,
+    "cross_lift": 0.133,
+    "shared_terms": [
+     "epithelial",
+     "expression",
+     "receptor",
+     "proliferator-activated"
+    ],
+    "sizes": [
+     497,
+     112
+    ],
+    "later_citing_both": 26,
+    "bridge_rate": 0.053,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2012,
+    "similarity": 0.278,
+    "cross_lift": 0.189,
+    "shared_terms": [
+     "expression",
+     "peroxisome",
+     "cells",
+     "receptor"
+    ],
+    "sizes": [
+     497,
+     63
+    ],
+    "later_citing_both": 11,
+    "bridge_rate": 0.0243,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2012,
+    "similarity": 0.221,
+    "cross_lift": 0.232,
+    "shared_terms": [
+     "human",
+     "thiazolidinediones",
+     "troglitazone",
+     "rat"
+    ],
+    "sizes": [
+     392,
+     290
+    ],
+    "later_citing_both": 55,
+    "bridge_rate": 0.1109,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2012,
+    "similarity": 0.211,
+    "cross_lift": 0.187,
+    "shared_terms": [
+     "cells",
+     "ppar",
+     "thiazolidinediones",
+     "receptor"
+    ],
+    "sizes": [
+     392,
+     121
+    ],
+    "later_citing_both": 41,
+    "bridge_rate": 0.0847,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2012,
+    "similarity": 0.279,
+    "cross_lift": 0.18,
+    "shared_terms": [
+     "expression",
+     "peroxisome",
+     "diabetic",
+     "cells"
+    ],
+    "sizes": [
+     392,
+     63
+    ],
+    "later_citing_both": 14,
+    "bridge_rate": 0.0359,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2012,
+    "similarity": 0.268,
+    "cross_lift": 0.182,
+    "shared_terms": [
+     "type",
+     "drug",
+     "mellitus",
+     "thiazolidinediones"
+    ],
+    "sizes": [
+     290,
+     494
+    ],
+    "later_citing_both": 62,
+    "bridge_rate": 0.0987,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2012,
+    "similarity": 0.247,
+    "cross_lift": 0.176,
+    "shared_terms": [
+     "treatment",
+     "peroxisome",
+     "cells",
+     "receptor"
+    ],
+    "sizes": [
+     267,
+     63
+    ],
+    "later_citing_both": 15,
+    "bridge_rate": 0.0395,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2012,
+    "similarity": 0.222,
+    "cross_lift": 0.21,
+    "shared_terms": [
+     "diabetes",
+     "type",
+     "treatment",
+     "diabetic"
+    ],
+    "sizes": [
+     112,
+     63
+    ],
+    "later_citing_both": 6,
+    "bridge_rate": 0.0423,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2012,
+    "similarity": 0.217,
+    "cross_lift": 0.2,
+    "shared_terms": [
+     "type",
+     "diabetes",
+     "treatment",
+     "oral"
+    ],
+    "sizes": [
+     63,
+     494
+    ],
+    "later_citing_both": 22,
+    "bridge_rate": 0.0422,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2012,
+    "similarity": 0.201,
+    "cross_lift": 0.146,
+    "shared_terms": [
+     "glucose",
+     "thiazolidinediones",
+     "treatment",
+     "diabetes"
+    ],
+    "sizes": [
+     494,
+     913
+    ],
+    "later_citing_both": 205,
+    "bridge_rate": 0.1921,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2015,
+    "similarity": 0.223,
+    "cross_lift": 0.222,
+    "shared_terms": [
+     "rats",
+     "expression",
+     "rat",
+     "epithelial"
+    ],
+    "sizes": [
+     414,
+     110
+    ],
+    "later_citing_both": 12,
+    "bridge_rate": 0.0453,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2015,
+    "similarity": 0.286,
+    "cross_lift": 0.218,
+    "shared_terms": [
+     "cells",
+     "ppar",
+     "receptor",
+     "agonist"
+    ],
+    "sizes": [
+     414,
+     192
+    ],
+    "later_citing_both": 21,
+    "bridge_rate": 0.061,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2015,
+    "similarity": 0.296,
+    "cross_lift": 0.18,
+    "shared_terms": [
+     "cells",
+     "ppar",
+     "receptor",
+     "cell"
+    ],
+    "sizes": [
+     460,
+     192
+    ],
+    "later_citing_both": 25,
+    "bridge_rate": 0.071,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2015,
+    "similarity": 0.291,
+    "cross_lift": 0.245,
+    "shared_terms": [
+     "drug",
+     "diabetes",
+     "type",
+     "drugs"
+    ],
+    "sizes": [
+     337,
+     537
+    ],
+    "later_citing_both": 59,
+    "bridge_rate": 0.1578,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2015,
+    "similarity": 0.245,
+    "cross_lift": 0.141,
+    "shared_terms": [
+     "treatment",
+     "disease",
+     "rats",
+     "improves"
+    ],
+    "sizes": [
+     709,
+     307
+    ],
+    "later_citing_both": 60,
+    "bridge_rate": 0.1418,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2015,
+    "similarity": 0.211,
+    "cross_lift": 0.177,
+    "shared_terms": [
+     "insulin",
+     "resistance",
+     "treatment",
+     "expression"
+    ],
+    "sizes": [
+     120,
+     1191
+    ],
+    "later_citing_both": 23,
+    "bridge_rate": 0.0355,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2015,
+    "similarity": 0.254,
+    "cross_lift": 0.104,
+    "shared_terms": [
+     "ppar",
+     "cells",
+     "receptor",
+     "agonist"
+    ],
+    "sizes": [
+     192,
+     307
+    ],
+    "later_citing_both": 16,
+    "bridge_rate": 0.0448,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2015,
+    "similarity": 0.367,
+    "cross_lift": 0.246,
+    "shared_terms": [
+     "peroxisome",
+     "proliferator-activated",
+     "receptor",
+     "cells"
+    ],
+    "sizes": [
+     307,
+     349
+    ],
+    "later_citing_both": 37,
+    "bridge_rate": 0.1011,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "rosiglitazone",
+    "cut": 2015,
+    "similarity": 0.217,
+    "cross_lift": 0.159,
+    "shared_terms": [
+     "type",
+     "glucose",
+     "diabetes",
+     "treatment"
+    ],
+    "sizes": [
+     537,
+     1191
+    ],
+    "later_citing_both": 139,
+    "bridge_rate": 0.1803,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "droperidol",
+    "cut": 2012,
+    "similarity": 0.272,
+    "cross_lift": 0.064,
+    "shared_terms": [
+     "fentanyl",
+     "innovar",
+     "combination",
+     "blood"
+    ],
+    "sizes": [
+     95,
+     128
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "droperidol",
+    "cut": 2012,
+    "similarity": 0.331,
+    "cross_lift": 0.219,
+    "shared_terms": [
+     "fentanyl",
+     "neuroleptanalgesia",
+     "anaesthesia",
+     "influence"
+    ],
+    "sizes": [
+     195,
+     128
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "droperidol",
+    "cut": 2012,
+    "similarity": 0.243,
+    "cross_lift": 0.174,
+    "shared_terms": [
+     "fentanyl",
+     "anaesthesia",
+     "influence",
+     "pressure"
+    ],
+    "sizes": [
+     28,
+     128
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.1429,
+    "first_bridge_lead_years": 5
+   },
+   {
+    "topic": "droperidol",
+    "cut": 2012,
+    "similarity": 0.225,
+    "cross_lift": 0.247,
+    "shared_terms": [
+     "postoperative",
+     "vomiting",
+     "nausea",
+     "ondansetron"
+    ],
+    "sizes": [
+     116,
+     120
+    ],
+    "later_citing_both": 7,
+    "bridge_rate": 0.125,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "droperidol",
+    "cut": 2015,
+    "similarity": 0.422,
+    "cross_lift": 0.203,
+    "shared_terms": [
+     "fentanyl",
+     "dogs",
+     "anesthesia",
+     "cardiovascular"
+    ],
+    "sizes": [
+     113,
+     270
+    ],
+    "later_citing_both": 2,
+    "bridge_rate": 0.1818,
+    "first_bridge_lead_years": 3
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.521,
+    "cross_lift": 0.13,
+    "shared_terms": [
+     "support",
+     "shock",
+     "counterpulsation",
+     "myocardial"
+    ],
+    "sizes": [
+     386,
+     291
+    ],
+    "later_citing_both": 37,
+    "bridge_rate": 0.0658,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.271,
+    "cross_lift": 0.166,
+    "shared_terms": [
+     "counterpulsation",
+     "pump",
+     "myocardial",
+     "treatment"
+    ],
+    "sizes": [
+     386,
+     89
+    ],
+    "later_citing_both": 25,
+    "bridge_rate": 0.0444,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.225,
+    "cross_lift": 0.1,
+    "shared_terms": [
+     "coronary",
+     "acute",
+     "heart",
+     "failure"
+    ],
+    "sizes": [
+     386,
+     96
+    ],
+    "later_citing_both": 36,
+    "bridge_rate": 0.0612,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.212,
+    "cross_lift": 0.24,
+    "shared_terms": [
+     "infarction",
+     "acute",
+     "ventricular",
+     "myocardial"
+    ],
+    "sizes": [
+     386,
+     37
+    ],
+    "later_citing_both": 14,
+    "bridge_rate": 0.0253,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.352,
+    "cross_lift": 0.217,
+    "shared_terms": [
+     "support",
+     "percutaneous",
+     "assist",
+     "pump"
+    ],
+    "sizes": [
+     386,
+     109
+    ],
+    "later_citing_both": 22,
+    "bridge_rate": 0.0378,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.479,
+    "cross_lift": 0.224,
+    "shared_terms": [
+     "coronary",
+     "bypass",
+     "artery",
+     "surgery"
+    ],
+    "sizes": [
+     321,
+     147
+    ],
+    "later_citing_both": 16,
+    "bridge_rate": 0.051,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.243,
+    "cross_lift": 0.192,
+    "shared_terms": [
+     "ventricular",
+     "cardiac",
+     "support",
+     "left"
+    ],
+    "sizes": [
+     321,
+     51
+    ],
+    "later_citing_both": 16,
+    "bridge_rate": 0.0488,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.333,
+    "cross_lift": 0.188,
+    "shared_terms": [
+     "cardiac",
+     "counterpulsation",
+     "surgery",
+     "pump"
+    ],
+    "sizes": [
+     291,
+     89
+    ],
+    "later_citing_both": 7,
+    "bridge_rate": 0.0814,
+    "first_bridge_lead_years": 3
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.377,
+    "cross_lift": 0.031,
+    "shared_terms": [
+     "bypass",
+     "cardiac",
+     "surgery",
+     "artery"
+    ],
+    "sizes": [
+     291,
+     96
+    ],
+    "later_citing_both": 3,
+    "bridge_rate": 0.0238,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.505,
+    "cross_lift": 0.115,
+    "shared_terms": [
+     "ventricular",
+     "assist",
+     "failure",
+     "heart"
+    ],
+    "sizes": [
+     291,
+     51
+    ],
+    "later_citing_both": 2,
+    "bridge_rate": 0.0222,
+    "first_bridge_lead_years": 3
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.312,
+    "cross_lift": 0.087,
+    "shared_terms": [
+     "counterpulsation",
+     "surgery",
+     "myocardial",
+     "treatment"
+    ],
+    "sizes": [
+     89,
+     147
+    ],
+    "later_citing_both": 4,
+    "bridge_rate": 0.0635,
+    "first_bridge_lead_years": 3
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.372,
+    "cross_lift": 0.197,
+    "shared_terms": [
+     "pump",
+     "counterpulsation",
+     "cardiac",
+     "pumping"
+    ],
+    "sizes": [
+     89,
+     212
+    ],
+    "later_citing_both": 10,
+    "bridge_rate": 0.0541,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.252,
+    "cross_lift": 0.236,
+    "shared_terms": [
+     "pump",
+     "cardiac",
+     "pumping",
+     "cardiopulmonary"
+    ],
+    "sizes": [
+     89,
+     109
+    ],
+    "later_citing_both": 3,
+    "bridge_rate": 0.0316,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.203,
+    "cross_lift": 0.027,
+    "shared_terms": [
+     "cardiac",
+     "artery",
+     "surgery",
+     "risk"
+    ],
+    "sizes": [
+     96,
+     329
+    ],
+    "later_citing_both": 12,
+    "bridge_rate": 0.0526,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.382,
+    "cross_lift": 0.081,
+    "shared_terms": [
+     "coronary",
+     "bypass",
+     "artery",
+     "surgery"
+    ],
+    "sizes": [
+     96,
+     147
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.0098,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.203,
+    "cross_lift": 0.028,
+    "shared_terms": [
+     "cardiac",
+     "heart",
+     "coronary",
+     "artery"
+    ],
+    "sizes": [
+     96,
+     212
+    ],
+    "later_citing_both": 14,
+    "bridge_rate": 0.0645,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.271,
+    "cross_lift": 0.038,
+    "shared_terms": [
+     "coronary",
+     "cardiac",
+     "artery",
+     "heart"
+    ],
+    "sizes": [
+     96,
+     156
+    ],
+    "later_citing_both": 7,
+    "bridge_rate": 0.0335,
+    "first_bridge_lead_years": 3
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.301,
+    "cross_lift": 0.158,
+    "shared_terms": [
+     "infarction",
+     "rupture",
+     "acute",
+     "surgical"
+    ],
+    "sizes": [
+     37,
+     147
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.0217,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.327,
+    "cross_lift": 0.239,
+    "shared_terms": [
+     "pump",
+     "intraaortic",
+     "pumping",
+     "percutaneous"
+    ],
+    "sizes": [
+     329,
+     109
+    ],
+    "later_citing_both": 13,
+    "bridge_rate": 0.0628,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.353,
+    "cross_lift": 0.128,
+    "shared_terms": [
+     "counterpulsation",
+     "pumping",
+     "percutaneous",
+     "intraaortic"
+    ],
+    "sizes": [
+     147,
+     212
+    ],
+    "later_citing_both": 8,
+    "bridge_rate": 0.0465,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.293,
+    "cross_lift": 0.089,
+    "shared_terms": [
+     "pumping",
+     "percutaneous",
+     "intraaortic",
+     "heart"
+    ],
+    "sizes": [
+     147,
+     109
+    ],
+    "later_citing_both": 3,
+    "bridge_rate": 0.0375,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.334,
+    "cross_lift": 0.026,
+    "shared_terms": [
+     "device",
+     "assist",
+     "heart",
+     "failure"
+    ],
+    "sizes": [
+     212,
+     51
+    ],
+    "later_citing_both": 12,
+    "bridge_rate": 0.0659,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2012,
+    "similarity": 0.259,
+    "cross_lift": 0.144,
+    "shared_terms": [
+     "support",
+     "ventricular",
+     "cardiac",
+     "heart"
+    ],
+    "sizes": [
+     156,
+     51
+    ],
+    "later_citing_both": 9,
+    "bridge_rate": 0.0529,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.536,
+    "cross_lift": 0.116,
+    "shared_terms": [
+     "support",
+     "ventricular",
+     "assist",
+     "counterpulsation"
+    ],
+    "sizes": [
+     603,
+     285
+    ],
+    "later_citing_both": 30,
+    "bridge_rate": 0.0439,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.237,
+    "cross_lift": 0.159,
+    "shared_terms": [
+     "percutaneous",
+     "coronary",
+     "intervention",
+     "mechanical"
+    ],
+    "sizes": [
+     603,
+     42
+    ],
+    "later_citing_both": 10,
+    "bridge_rate": 0.0146,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.246,
+    "cross_lift": 0.029,
+    "shared_terms": [
+     "coronary",
+     "intervention",
+     "acute",
+     "percutaneous"
+    ],
+    "sizes": [
+     603,
+     72
+    ],
+    "later_citing_both": 9,
+    "bridge_rate": 0.0128,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.355,
+    "cross_lift": 0.153,
+    "shared_terms": [
+     "coronary",
+     "support",
+     "acute",
+     "percutaneous"
+    ],
+    "sizes": [
+     603,
+     94
+    ],
+    "later_citing_both": 23,
+    "bridge_rate": 0.0332,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.357,
+    "cross_lift": 0.113,
+    "shared_terms": [
+     "support",
+     "pump",
+     "assist",
+     "circulatory"
+    ],
+    "sizes": [
+     603,
+     100
+    ],
+    "later_citing_both": 15,
+    "bridge_rate": 0.0219,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.353,
+    "cross_lift": 0.18,
+    "shared_terms": [
+     "pump",
+     "counterpulsation",
+     "cardiogenic",
+     "shock"
+    ],
+    "sizes": [
+     603,
+     117
+    ],
+    "later_citing_both": 35,
+    "bridge_rate": 0.0513,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.451,
+    "cross_lift": 0.166,
+    "shared_terms": [
+     "coronary",
+     "artery",
+     "surgery",
+     "bypass"
+    ],
+    "sizes": [
+     400,
+     42
+    ],
+    "later_citing_both": 8,
+    "bridge_rate": 0.03,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.579,
+    "cross_lift": 0.248,
+    "shared_terms": [
+     "surgery",
+     "bypass",
+     "coronary",
+     "artery"
+    ],
+    "sizes": [
+     400,
+     72
+    ],
+    "later_citing_both": 6,
+    "bridge_rate": 0.0208,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.656,
+    "cross_lift": 0.215,
+    "shared_terms": [
+     "bypass",
+     "surgery",
+     "coronary",
+     "artery"
+    ],
+    "sizes": [
+     400,
+     94
+    ],
+    "later_citing_both": 16,
+    "bridge_rate": 0.0567,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.436,
+    "cross_lift": 0.171,
+    "shared_terms": [
+     "coronary",
+     "ventricular",
+     "bypass",
+     "artery"
+    ],
+    "sizes": [
+     400,
+     163
+    ],
+    "later_citing_both": 9,
+    "bridge_rate": 0.0345,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.227,
+    "cross_lift": 0.045,
+    "shared_terms": [
+     "bypass",
+     "cardiac",
+     "acute",
+     "surgery"
+    ],
+    "sizes": [
+     285,
+     72
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.349,
+    "cross_lift": 0.046,
+    "shared_terms": [
+     "cardiac",
+     "bypass",
+     "support",
+     "acute"
+    ],
+    "sizes": [
+     285,
+     94
+    ],
+    "later_citing_both": 4,
+    "bridge_rate": 0.0506,
+    "first_bridge_lead_years": 4
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.297,
+    "cross_lift": 0.145,
+    "shared_terms": [
+     "intraaortic",
+     "pump",
+     "pumping",
+     "counterpulsation"
+    ],
+    "sizes": [
+     285,
+     90
+    ],
+    "later_citing_both": 10,
+    "bridge_rate": 0.0746,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.521,
+    "cross_lift": 0.218,
+    "shared_terms": [
+     "pumping",
+     "heart",
+     "failure",
+     "support"
+    ],
+    "sizes": [
+     285,
+     100
+    ],
+    "later_citing_both": 8,
+    "bridge_rate": 0.1356,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.369,
+    "cross_lift": 0.186,
+    "shared_terms": [
+     "cardiac",
+     "counterpulsation",
+     "pump",
+     "pumping"
+    ],
+    "sizes": [
+     285,
+     117
+    ],
+    "later_citing_both": 5,
+    "bridge_rate": 0.0633,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.489,
+    "cross_lift": 0.0,
+    "shared_terms": [
+     "coronary",
+     "risk",
+     "artery",
+     "surgery"
+    ],
+    "sizes": [
+     42,
+     72
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.408,
+    "cross_lift": 0.079,
+    "shared_terms": [
+     "coronary",
+     "artery",
+     "surgery",
+     "bypass"
+    ],
+    "sizes": [
+     42,
+     94
+    ],
+    "later_citing_both": 2,
+    "bridge_rate": 0.0328,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.244,
+    "cross_lift": 0.0,
+    "shared_terms": [
+     "coronary",
+     "bypass",
+     "artery",
+     "surgery"
+    ],
+    "sizes": [
+     42,
+     163
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.0294,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.279,
+    "cross_lift": 0.152,
+    "shared_terms": [
+     "percutaneous",
+     "artery",
+     "surgery",
+     "cardiac"
+    ],
+    "sizes": [
+     42,
+     388
+    ],
+    "later_citing_both": 8,
+    "bridge_rate": 0.062,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.217,
+    "cross_lift": 0.082,
+    "shared_terms": [
+     "artery",
+     "percutaneous",
+     "aortic",
+     "intervention"
+    ],
+    "sizes": [
+     42,
+     90
+    ],
+    "later_citing_both": 3,
+    "bridge_rate": 0.0248,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.558,
+    "cross_lift": 0.046,
+    "shared_terms": [
+     "surgery",
+     "bypass",
+     "artery",
+     "coronary"
+    ],
+    "sizes": [
+     72,
+     94
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.0123,
+    "first_bridge_lead_years": 6
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.299,
+    "cross_lift": 0.053,
+    "shared_terms": [
+     "coronary",
+     "acute",
+     "bypass",
+     "artery"
+    ],
+    "sizes": [
+     72,
+     163
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.246,
+    "cross_lift": 0.033,
+    "shared_terms": [
+     "artery",
+     "surgery",
+     "cardiac",
+     "percutaneous"
+    ],
+    "sizes": [
+     72,
+     388
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.0065,
+    "first_bridge_lead_years": 6
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.351,
+    "cross_lift": 0.142,
+    "shared_terms": [
+     "coronary",
+     "bypass",
+     "artery",
+     "surgery"
+    ],
+    "sizes": [
+     94,
+     163
+    ],
+    "later_citing_both": 3,
+    "bridge_rate": 0.0545,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.259,
+    "cross_lift": 0.026,
+    "shared_terms": [
+     "artery",
+     "surgery",
+     "cardiac",
+     "percutaneous"
+    ],
+    "sizes": [
+     94,
+     388
+    ],
+    "later_citing_both": 4,
+    "bridge_rate": 0.0256,
+    "first_bridge_lead_years": 3
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.211,
+    "cross_lift": 0.073,
+    "shared_terms": [
+     "artery",
+     "coronary",
+     "percutaneous",
+     "fulminant"
+    ],
+    "sizes": [
+     94,
+     90
+    ],
+    "later_citing_both": 2,
+    "bridge_rate": 0.0138,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.239,
+    "cross_lift": 0.096,
+    "shared_terms": [
+     "coronary",
+     "cardiac",
+     "support",
+     "acute"
+    ],
+    "sizes": [
+     94,
+     311
+    ],
+    "later_citing_both": 6,
+    "bridge_rate": 0.0273,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.221,
+    "cross_lift": 0.066,
+    "shared_terms": [
+     "cardiac",
+     "support",
+     "adult",
+     "graft"
+    ],
+    "sizes": [
+     94,
+     100
+    ],
+    "later_citing_both": 0,
+    "bridge_rate": 0.0,
+    "first_bridge_lead_years": null
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.23,
+    "cross_lift": 0.028,
+    "shared_terms": [
+     "cardiac",
+     "surgery",
+     "membrane",
+     "oxygenation"
+    ],
+    "sizes": [
+     94,
+     117
+    ],
+    "later_citing_both": 4,
+    "bridge_rate": 0.0482,
+    "first_bridge_lead_years": 2
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.22,
+    "cross_lift": 0.021,
+    "shared_terms": [
+     "artery",
+     "pumping",
+     "counterpulsation",
+     "coronary"
+    ],
+    "sizes": [
+     163,
+     90
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.0085,
+    "first_bridge_lead_years": 5
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.258,
+    "cross_lift": 0.057,
+    "shared_terms": [
+     "treatment",
+     "pumping",
+     "heart",
+     "intraaortic"
+    ],
+    "sizes": [
+     163,
+     100
+    ],
+    "later_citing_both": 2,
+    "bridge_rate": 0.05,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.306,
+    "cross_lift": 0.065,
+    "shared_terms": [
+     "counterpulsation",
+     "cardiogenic",
+     "shock",
+     "treatment"
+    ],
+    "sizes": [
+     163,
+     117
+    ],
+    "later_citing_both": 1,
+    "bridge_rate": 0.0172,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.287,
+    "cross_lift": 0.248,
+    "shared_terms": [
+     "pumping",
+     "intraaortic",
+     "pump",
+     "cardiac"
+    ],
+    "sizes": [
+     388,
+     100
+    ],
+    "later_citing_both": 8,
+    "bridge_rate": 0.0588,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.212,
+    "cross_lift": 0.173,
+    "shared_terms": [
+     "intraaortic",
+     "pump",
+     "pumping",
+     "heart"
+    ],
+    "sizes": [
+     90,
+     100
+    ],
+    "later_citing_both": 8,
+    "bridge_rate": 0.065,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.226,
+    "cross_lift": 0.029,
+    "shared_terms": [
+     "pump",
+     "pumping",
+     "counterpulsation",
+     "severe"
+    ],
+    "sizes": [
+     90,
+     117
+    ],
+    "later_citing_both": 9,
+    "bridge_rate": 0.0647,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "intra-aortic balloon pump",
+    "cut": 2015,
+    "similarity": 0.234,
+    "cross_lift": 0.159,
+    "shared_terms": [
+     "pump",
+     "cardiac",
+     "treatment",
+     "pumping"
+    ],
+    "sizes": [
+     100,
+     117
+    ],
+    "later_citing_both": 2,
+    "bridge_rate": 0.029,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "vertebroplasty",
+    "cut": 2015,
+    "similarity": 0.212,
+    "cross_lift": 0.166,
+    "shared_terms": [
+     "fractures",
+     "augmentation",
+     "osteoporotic",
+     "kyphoplasty"
+    ],
+    "sizes": [
+     151,
+     101
+    ],
+    "later_citing_both": 74,
+    "bridge_rate": 0.106,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "vertebroplasty",
+    "cut": 2015,
+    "similarity": 0.342,
+    "cross_lift": 0.167,
+    "shared_terms": [
+     "fractures",
+     "treatment",
+     "kyphoplasty",
+     "balloon"
+    ],
+    "sizes": [
+     101,
+     437
+    ],
+    "later_citing_both": 138,
+    "bridge_rate": 0.1255,
+    "first_bridge_lead_years": 1
+   },
+   {
+    "topic": "vertebroplasty",
+    "cut": 2015,
+    "similarity": 0.254,
+    "cross_lift": 0.148,
+    "shared_terms": [
+     "treatment",
+     "spine",
+     "kyphoplasty",
+     "invasive"
+    ],
+    "sizes": [
+     101,
+     401
+    ],
+    "later_citing_both": 55,
+    "bridge_rate": 0.089,
+    "first_bridge_lead_years": 1
+   }
+  ]
+ },
+ "lines": {
+  "stalled": {
+   "lines": 4,
+   "rebuilt_share": 1.0,
+   "mean_rebuild_ratio": 0.2473,
+   "median_rebuild_ratio": 0.187,
+   "median_lead_years": 1.5,
+   "examples": [
+    {
+     "topic": "aprotinin",
+     "cut": 2012,
+     "line": "flow-6191764",
+     "expected": 13.0,
+     "in_window": 2,
+     "recent_citers": 20,
+     "later_primary_builders": 5,
+     "rebuild_ratio": 0.1923
+    },
+    {
+     "topic": "aprotinin",
+     "cut": 2015,
+     "line": "flow-2446091",
+     "expected": 18.0,
+     "in_window": 3,
+     "recent_citers": 43,
+     "later_primary_builders": 17,
+     "rebuild_ratio": 0.4722
+    },
+    {
+     "topic": "aprotinin",
+     "cut": 2015,
+     "line": "flow-309362",
+     "expected": 5.5,
+     "in_window": 0,
+     "recent_citers": 6,
+     "later_primary_builders": 2,
+     "rebuild_ratio": 0.1818
+    },
+    {
+     "topic": "rosiglitazone",
+     "cut": 2015,
+     "line": "flow-14962523",
+     "expected": 10.5,
+     "in_window": 1,
+     "recent_citers": 8,
+     "later_primary_builders": 3,
+     "rebuild_ratio": 0.1429
+    }
+   ]
+  },
+  "dormant": {
+   "lines": 0,
+   "rebuilt_share": null,
+   "mean_rebuild_ratio": null,
+   "median_rebuild_ratio": null,
+   "median_lead_years": null,
+   "examples": []
+  },
+  "active": {
+   "lines": 110,
+   "rebuilt_share": 1.0,
+   "mean_rebuild_ratio": 1.1609,
+   "median_rebuild_ratio": 0.7122,
+   "median_lead_years": 1.0,
+   "examples": []
+  }
+ }
+}
