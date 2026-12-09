@@ -10,6 +10,90 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-09
+
+Research-gap candidates and a seed-paper entry point, each measured before it
+was recommended. A chronicle can now start from 1–20 known papers instead of a
+topic: the population becomes the seeds and their most related papers by
+co-citation, shared references and direct citation (iCite), and the usual
+knowledge-flow structure is computed on it. Every structure gains a `gaps`
+section with three candidate kinds, each showing the counts it came from:
+research lines that share title vocabulary but rarely cite each other, lines
+whose primary studies slowed to a quarter of their earlier pace while recent
+papers still cite them, and gap sentences quoted verbatim from recent reviews.
+`check` gains two gap claims, and the evidence ledger's gap grid separates
+reviews from primary studies. A retrospective evaluation (R4), with its method
+fixed before it ran, rebuilt seven topics at 2015 and 2018 and followed them
+for seven years: 15 of 17 unbridged-line candidates were cited together later
+(most within a year), against half of equally weakly linked pairs without
+shared words. Stalled lines never appeared in those growing fields and stay
+marked unvalidated. Report: [research-gap candidates R4 (繁中)](docs/reports/research_gaps_r4_2026-12-09.md);
+design: [research gaps and seed expansion (繁中)](docs/design/RESEARCH_GAPS.md).
+
+**Upgrade note:** no MCP tool was added or removed (46).
+`build_research_chronicle` gains `seed_pmids` and `seed_limit`; stored
+revisions may now have `input_scope.mode == "seeds"`. Structures gain `gaps`
+(schema `research-gaps/v1`); revisions built before 0.18.0 have none until
+rebuilt. With PubMed available, a build also reads the abstracts of up to 20
+of the population's newest secondary papers (through the shared record cache)
+for stated gaps. Gap-grid cells in `evidence_ledger` gain `secondary` and
+`primary_estimate`, at one extra count query per non-empty cell.
+
+### Added
+
+- **Seed-paper expansion** (`application/chronicle/seeds.py`,
+  `build_research_chronicle(seed_pmids=..., seed_limit=...)`): one point per
+  co-citation with a seed (references of up to 600 newest citing papers), per
+  reference shared with a seed (citing lists of up to 400 seed references;
+  references cited more than 1,000 times are skipped as generic) and per
+  direct citation; papers scoring at least 2 are ranked and the top
+  `seed_limit` (default 300, up to 500) join the seeds. Entries are the seeds
+  and the highest-ranked papers; the structure, lines and gap candidates use
+  the whole neighbourhood. One remimazolam trial expanded to 1,814 qualifying
+  papers in under a second; a two-seed build took 6.9 s. Re-running the
+  chronicle re-expands the same seeds; `as_of_year` is refused in seed mode.
+- **Gap candidates** (`application/chronicle/gaps.py`, `structure.gaps`):
+  `unbridged_lines` (title TF-IDF similarity ≥ 0.2 with topic-restating and
+  study-form words removed, cross-citation lift ≤ 0.25, top 5 with shared
+  terms and each line's hubs), `stalled_lines` (primary studies in the last
+  3 years ≤ 25% of the pace of the 6 years before, at least 3 expected, still
+  cited by at least 3 papers of the window) and `stated` (sentences of the 20
+  newest secondary papers' abstracts that state a gap, verbatim with offsets
+  and the matched cue; "further/future studies" count only with a need word and
+  not after "no"/"not", and "lack of … data" only for evidence-quality data).
+  Each section carries its thresholds, limits and the R4 outcome per kind.
+- **Gap claims in `check`**: `never_cocited` (pmid, other, optional year: the
+  two papers' iCite citing lists do not intersect by that year or the
+  chronicle's cut) and `no_study_before` (terms, year, design
+  `any|rct|primary|secondary`: PubMed count of the chronicle's topic AND the
+  terms by that year; topic chronicles only; the query is returned and a query
+  PubMed did not run as written is `unverifiable`).
+- **Gap-grid split** in `evidence_ledger` purpose `gap`: each non-empty cell
+  is also counted for secondary literature, with `primary_estimate` and
+  `review_only_cells`.
+- **R4 retrospective evaluation** (`docs/reports/research-gaps-2026/`): script,
+  per-cut data and summaries for the pre-registered topics and an exploratory
+  set of six declining fields.
+
+### Changed
+
+- Secondary publication types live in the domain layer
+  (`domain/value_objects/publication_types.py`) so the chronicle and the ledger
+  count the same papers as secondary.
+- A seed-mode structure that hits `seed_limit` says to raise it, instead of
+  asking to narrow a topic.
+
+### Fixed
+
+- The Claude Code harness reads S11's CLEF qrels only when an S11 command is
+  built, so importing it or running other tasks no longer downloads them.
+- Guided harness arms are opt-in: the default arm matrix excludes them, and a
+  guided arm requested for a task without a guide is rejected before any paid
+  run.
+- Evidence-ledger screening asks the decision model, when one is configured,
+  if the learned classifier abstains (no shared terms with the labelled
+  records), instead of falling back to lexical priors without the model.
+
 ## [0.17.0] - 2026-12-09
 
 Several deciders now answer one decision point together, and every combination
@@ -3807,7 +3891,10 @@ get_citation_metrics(pmids="last", min_rcr=1.5, min_percentile=75)
 - [PyPI Package](https://pypi.org/project/pubmed-search-mcp/)
 - [Smithery](https://smithery.ai/server/pubmed-search-mcp)
 
-[Unreleased]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.17.0...v0.18.0
+[0.17.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.16.0...v0.17.0
+[0.16.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/u9401066/pubmed-search-mcp/compare/v0.12.0...v0.13.0

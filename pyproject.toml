@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pubmed-search-mcp"
-version = "0.17.0"
+version = "0.18.0"
 description = "MCP SDK v2 server for PubMed and multi-source biomedical literature research"
 readme = "README.md"
 license = "Apache-2.0"
@@ -351,7 +351,7 @@ skips = [
     "B603",   # subprocess without shell=True — scripts intentional
     "B311",   # pseudo-random — not crypto, used for jitter/test data
 ]
-exclude_dirs = ["tests", "scripts/_tmp", "docs/reports/decision-model-2026/scripts", "docs/reports/local-deciders-2026/scripts"]
+exclude_dirs = ["tests", "scripts/_tmp", "docs/reports/decision-model-2026/scripts", "docs/reports/local-deciders-2026/scripts", "docs/reports/research-gaps-2026/scripts"]
 
 # ─────────────────────────────────────────────────────────────
 # Deptry — dependency hygiene
