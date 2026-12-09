@@ -1,5 +1,22 @@
 # Decision Log
 
+## [2026-12-09] v0.17.0 local deciders and decision policies
+
+- Several deciders per decision point, combined by a declared policy
+  (`application/deciders/policies.py`), not by ad-hoc code paths. Screening:
+  priors until the learner can train, then the learner alone (fusing it with
+  BM25 measured worse, 0.627 vs 0.647). Study design: a cascade where each step
+  fills only what earlier steps left, and every label names its step.
+- Local learned deciders run in process (numpy only, deterministic, ~1.5 s at
+  4,000 records); weight-heavy models stay out of process behind
+  `DecisionModelPort`. Local deciders are on by default because they beat
+  insertion order and the zero-shot model on measurement; the external model
+  stays off by default and is not asked once the learner ranks.
+- The design classifier trains on the chronicle population's own indexed
+  records (newest 300 plus the timeline), abstains under 100 records, and
+  fills only at margin >= 0.3, which matched the text heuristic's precision.
+- Every policy outcome is a `decision.policy_applied` event for replay.
+
 ## [2026-12-09] v0.16.0 decision points and the decision model
 
 - Decisions are data on the existing plan (`PlanDecision`), not a new broker

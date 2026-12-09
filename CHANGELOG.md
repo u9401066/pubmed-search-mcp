@@ -10,6 +10,78 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-09
+
+Several deciders now answer one decision point together, and every combination
+was measured before it became a default. Evidence-ledger screening is ordered by
+local deciders that need no service: word overlap with the ledger question
+until the agents have recorded one include and one exclude, then a classifier
+retrained on those decisions. Chronicle study designs gain a local classifier,
+trained on the population's own PubMed-indexed records, between text patterns
+and the optional decision model. A new harness round (R3) compares Opus with
+and without this server on a research-history task and a full-set screening
+task. Report: [local deciders and R3 (繁中)](docs/reports/local_deciders_and_r3_2026-12-09.md);
+design: [query broker and decision points §4a (繁中)](docs/design/QUERY_BROKER_AND_DECISIONS.md).
+
+**Upgrade note:** no MCP tool was added or removed (46). `evidence_ledger`
+`next_batch` now orders screening batches by default (insertion order before);
+`PUBMED_SCREENING_DECIDERS=off` restores insertion order, or the decision
+model's order alone when one is configured. Screen items gain `priority_rank`;
+`model_priority.score` appears only while the decision model is one of the
+deciders, and the model is no longer asked once the classifier can rank.
+Chronicle revisions may label designs `[learned]`; `PUBMED_DESIGN_CLASSIFIER=false`
+turns that off. A chronicle build now reads the topic population before naming
+designs and, with PubMed available, fetches up to 300 of its newest records
+(through the shared record cache) to train the classifier. `numpy` is now a
+direct dependency (it was already installed through biopython).
+
+### Added
+
+- **Local screening deciders** (`application/deciders/screening.py`,
+  `PUBMED_SCREENING_DECIDERS`, default `lexical,learned`): BM25 of title and
+  abstract against the ledger question, fused by mean rank with the decision
+  model's scores when one is configured, until the ledger holds an include and
+  an exclude; from then on a TF-IDF logistic regression retrained on the
+  ledger's decisions (agreeing single reviews count before a record reaches
+  its required reviews; conflicts do not) ranks the queue alone. Up to 4,000
+  open records are ranked per call; about 1.5 s at that size in a worker thread.
+  Replayed on seven CLEF TAR 2017 reviews with batches of 15, WSS@95 rose from
+  −0.002 (insertion order) to 0.647, and the share of includes found in the
+  first 10% screened from 9% to 59%; with the zero-shot model as a prior, 0.693
+  and 68%.
+- **Local study-design classifier** (`application/deciders/study_design.py`,
+  `PUBMED_DESIGN_CLASSIFIER`, default on): one TF-IDF logistic regression per
+  design family, trained on the timeline's and up to 300 population records'
+  PubMed publication types. It names a design only for records indexing and
+  text patterns leave unclassified, only when the top family leads the
+  runner-up by 0.3 and at least 100 indexed records trained it, and marks the
+  label `[learned]` (basis `local_classifier`). On 373 indexed records the
+  text patterns could not classify (publication types hidden), it filled 30%
+  at 96% accuracy trained within the topic and 15% at 96% across topics. Each
+  revision records a `design_classifier` summary.
+- **Decision policies as data** (`application/deciders/policies.py`) and the
+  read-only resource `pubmed://decisions/policies`: each decision point's
+  deciders, their order, how they combine and which this configuration runs.
+- **`decision.policy_applied` events**: every screening order and design fill
+  records the policy version, the deciders that answered, label counts and a
+  hash of the outcome (with the first 50 ranked PMIDs, or the filled designs).
+- **R3 harness tasks**: `S10` (remimazolam research history with milestones
+  and "builds on" links, graded live against PubMed dates and iCite
+  references) and `S11` (screen 348 candidates of CLEF TAR topic CD010542,
+  F2 against pinned public qrels).
+
+### Changed
+
+- The study-design cascade is now PubMed indexing → text patterns
+  `[heuristic]` → local classifier `[learned]` → optional decision model
+  `[model]` → unknown; the model is asked only about what the classifier left.
+
+### Fixed
+
+- The chronicle package stays importable with the standard library alone (the
+  Mermaid CI fixture export runs with `python -S`): the design classifier
+  imports numpy when it predicts.
+
 ## [0.16.0] - 2026-12-09
 
 `unified_search` shows and lets the agent change every choice the server makes,

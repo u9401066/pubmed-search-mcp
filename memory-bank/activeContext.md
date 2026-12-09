@@ -1,5 +1,29 @@
 # Active Context
 
+## Release record — v0.17.0 Local deciders, decision policies, R3 (2026-12-09)
+
+`application/deciders/`: `text_models.py` (numpy-only tokenize, BM25, CSR
+TF-IDF uni+bigrams, balanced logistic regression by Nesterov GD, mean rank),
+`screening.py` (`rank_screening`: priors = BM25 vs ledger question [+ model
+scores] fused by mean rank until >=1 include and >=1 exclude, then the learner
+alone; `ScreeningDeciders` from `PUBMED_SCREENING_DECIDERS`, default
+`lexical,learned`), `study_design.py` (`predict_designs`: one-vs-rest LR per
+family >=5 records, >=100 training records, margin >=0.3; numpy imported
+lazily so chronicle imports with `python -S`), `policies.py` (declared
+policies, `effective_policies`, resource `pubmed://decisions/policies`).
+Ledger `next_batch`: `_screening_priority` -> `_ScreeningOrder`; up to 4,000
+open ranked, 4,000 decided trained; `priority_rank`, `prioritized_by`
+(policy, basis, deciders, labels); model not asked once the learner ranks;
+`decision.policy_applied` event per order (head 50 + sha256). Chronicle: knowledge
+flow first (returns population PMIDs), then `_with_learned_study_designs`
+(timeline indexed events + newest 300 population records via
+`design_records.fetch_details`), then the model; label `[learned]`, basis
+`local_classifier`, revision metadata `design_classifier`. Measured (report
+`docs/reports/local_deciders_and_r3_2026-12-09.md`): CLEF replay WSS@95
+insertion -0.002, default 0.647 (59% of includes in first 10%), with laya prior
+0.693; design in-topic 30% filled at 96.4%, across topics 14.7% at 96.4%.
+R3 tasks S10/S11 in `scripts/benchmark_claude_code_harness.py`.
+
 ## Release record — v0.16.0 Decision points, one source catalog, measured decision model (2026-12-09)
 
 `application/unified/decisions.py`: `PlanDecision(point, value, decided_by,

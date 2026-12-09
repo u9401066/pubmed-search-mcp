@@ -1,0 +1,493 @@
+{
+ "min_class": 5,
+ "settings": {
+  "in_topic_5fold": {
+   "n": 373,
+   "accuracy_all": 0.804,
+   "majority_baseline": 0.512,
+   "truth": {
+    "review": 191,
+    "trial": 54,
+    "case_report": 9,
+    "observational": 72,
+    "other": 26,
+    "commentary": 10,
+    "evidence_synthesis": 10,
+    "guidance": 1
+   },
+   "curves": {
+    "top": [
+     {
+      "threshold": 0.0,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.804
+     },
+     {
+      "threshold": 0.1,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.804
+     },
+     {
+      "threshold": 0.15,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.804
+     },
+     {
+      "threshold": 0.2,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.804
+     },
+     {
+      "threshold": 0.25,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.804
+     },
+     {
+      "threshold": 0.3,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.804
+     },
+     {
+      "threshold": 0.35,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.804
+     },
+     {
+      "threshold": 0.4,
+      "filled": 370,
+      "coverage": 0.992,
+      "accuracy": 0.808
+     },
+     {
+      "threshold": 0.5,
+      "filled": 319,
+      "coverage": 0.855,
+      "accuracy": 0.846
+     },
+     {
+      "threshold": 0.6,
+      "filled": 171,
+      "coverage": 0.458,
+      "accuracy": 0.924
+     },
+     {
+      "threshold": 0.7,
+      "filled": 31,
+      "coverage": 0.083,
+      "accuracy": 0.968
+     }
+    ],
+    "margin": [
+     {
+      "threshold": 0.0,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.804
+     },
+     {
+      "threshold": 0.1,
+      "filled": 310,
+      "coverage": 0.831,
+      "accuracy": 0.858
+     },
+     {
+      "threshold": 0.15,
+      "filled": 270,
+      "coverage": 0.724,
+      "accuracy": 0.874
+     },
+     {
+      "threshold": 0.2,
+      "filled": 220,
+      "coverage": 0.59,
+      "accuracy": 0.895
+     },
+     {
+      "threshold": 0.25,
+      "filled": 164,
+      "coverage": 0.44,
+      "accuracy": 0.939
+     },
+     {
+      "threshold": 0.3,
+      "filled": 112,
+      "coverage": 0.3,
+      "accuracy": 0.964
+     },
+     {
+      "threshold": 0.35,
+      "filled": 62,
+      "coverage": 0.166,
+      "accuracy": 0.952
+     },
+     {
+      "threshold": 0.4,
+      "filled": 31,
+      "coverage": 0.083,
+      "accuracy": 0.935
+     },
+     {
+      "threshold": 0.5,
+      "filled": 2,
+      "coverage": 0.005,
+      "accuracy": 1.0
+     },
+     {
+      "threshold": 0.6,
+      "filled": 0,
+      "coverage": 0.0,
+      "accuracy": null
+     },
+     {
+      "threshold": 0.7,
+      "filled": 0,
+      "coverage": 0.0,
+      "accuracy": null
+     }
+    ],
+    "share": [
+     {
+      "threshold": 0.0,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.804
+     },
+     {
+      "threshold": 0.1,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.804
+     },
+     {
+      "threshold": 0.15,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.804
+     },
+     {
+      "threshold": 0.2,
+      "filled": 369,
+      "coverage": 0.989,
+      "accuracy": 0.81
+     },
+     {
+      "threshold": 0.25,
+      "filled": 339,
+      "coverage": 0.909,
+      "accuracy": 0.823
+     },
+     {
+      "threshold": 0.3,
+      "filled": 273,
+      "coverage": 0.732,
+      "accuracy": 0.857
+     },
+     {
+      "threshold": 0.35,
+      "filled": 194,
+      "coverage": 0.52,
+      "accuracy": 0.887
+     },
+     {
+      "threshold": 0.4,
+      "filled": 96,
+      "coverage": 0.257,
+      "accuracy": 0.938
+     },
+     {
+      "threshold": 0.5,
+      "filled": 7,
+      "coverage": 0.019,
+      "accuracy": 1.0
+     },
+     {
+      "threshold": 0.6,
+      "filled": 0,
+      "coverage": 0.0,
+      "accuracy": null
+     },
+     {
+      "threshold": 0.7,
+      "filled": 0,
+      "coverage": 0.0,
+      "accuracy": null
+     }
+    ]
+   },
+   "top_errors_share_0.5": []
+  },
+  "leave_one_topic_out": {
+   "n": 373,
+   "accuracy_all": 0.668,
+   "majority_baseline": 0.512,
+   "truth": {
+    "review": 191,
+    "trial": 54,
+    "evidence_synthesis": 10,
+    "observational": 72,
+    "case_report": 9,
+    "commentary": 10,
+    "other": 26,
+    "guidance": 1
+   },
+   "curves": {
+    "top": [
+     {
+      "threshold": 0.0,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.668
+     },
+     {
+      "threshold": 0.1,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.668
+     },
+     {
+      "threshold": 0.15,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.668
+     },
+     {
+      "threshold": 0.2,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.668
+     },
+     {
+      "threshold": 0.25,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.668
+     },
+     {
+      "threshold": 0.3,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.668
+     },
+     {
+      "threshold": 0.35,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.668
+     },
+     {
+      "threshold": 0.4,
+      "filled": 349,
+      "coverage": 0.936,
+      "accuracy": 0.699
+     },
+     {
+      "threshold": 0.5,
+      "filled": 185,
+      "coverage": 0.496,
+      "accuracy": 0.876
+     },
+     {
+      "threshold": 0.6,
+      "filled": 54,
+      "coverage": 0.145,
+      "accuracy": 0.963
+     },
+     {
+      "threshold": 0.7,
+      "filled": 0,
+      "coverage": 0.0,
+      "accuracy": null
+     }
+    ],
+    "margin": [
+     {
+      "threshold": 0.0,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.668
+     },
+     {
+      "threshold": 0.1,
+      "filled": 234,
+      "coverage": 0.627,
+      "accuracy": 0.821
+     },
+     {
+      "threshold": 0.15,
+      "filled": 190,
+      "coverage": 0.509,
+      "accuracy": 0.889
+     },
+     {
+      "threshold": 0.2,
+      "filled": 144,
+      "coverage": 0.386,
+      "accuracy": 0.91
+     },
+     {
+      "threshold": 0.25,
+      "filled": 95,
+      "coverage": 0.255,
+      "accuracy": 0.937
+     },
+     {
+      "threshold": 0.3,
+      "filled": 55,
+      "coverage": 0.147,
+      "accuracy": 0.964
+     },
+     {
+      "threshold": 0.35,
+      "filled": 20,
+      "coverage": 0.054,
+      "accuracy": 1.0
+     },
+     {
+      "threshold": 0.4,
+      "filled": 6,
+      "coverage": 0.016,
+      "accuracy": 1.0
+     },
+     {
+      "threshold": 0.5,
+      "filled": 0,
+      "coverage": 0.0,
+      "accuracy": null
+     },
+     {
+      "threshold": 0.6,
+      "filled": 0,
+      "coverage": 0.0,
+      "accuracy": null
+     },
+     {
+      "threshold": 0.7,
+      "filled": 0,
+      "coverage": 0.0,
+      "accuracy": null
+     }
+    ],
+    "share": [
+     {
+      "threshold": 0.0,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.668
+     },
+     {
+      "threshold": 0.1,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.668
+     },
+     {
+      "threshold": 0.15,
+      "filled": 373,
+      "coverage": 1.0,
+      "accuracy": 0.668
+     },
+     {
+      "threshold": 0.2,
+      "filled": 362,
+      "coverage": 0.971,
+      "accuracy": 0.68
+     },
+     {
+      "threshold": 0.25,
+      "filled": 215,
+      "coverage": 0.576,
+      "accuracy": 0.8
+     },
+     {
+      "threshold": 0.3,
+      "filled": 99,
+      "coverage": 0.265,
+      "accuracy": 0.909
+     },
+     {
+      "threshold": 0.35,
+      "filled": 34,
+      "coverage": 0.091,
+      "accuracy": 1.0
+     },
+     {
+      "threshold": 0.4,
+      "filled": 2,
+      "coverage": 0.005,
+      "accuracy": 1.0
+     },
+     {
+      "threshold": 0.5,
+      "filled": 0,
+      "coverage": 0.0,
+      "accuracy": null
+     },
+     {
+      "threshold": 0.6,
+      "filled": 0,
+      "coverage": 0.0,
+      "accuracy": null
+     },
+     {
+      "threshold": 0.7,
+      "filled": 0,
+      "coverage": 0.0,
+      "accuracy": null
+     }
+    ]
+   },
+   "top_errors_share_0.5": []
+  }
+ },
+ "train_size_in_topic": [
+  {
+   "train_size": 40,
+   "accuracy_all": 0.716,
+   "margin_0.3_coverage": 0.005,
+   "margin_0.3_accuracy": 1.0
+  },
+  {
+   "train_size": 80,
+   "accuracy_all": 0.751,
+   "margin_0.3_coverage": 0.062,
+   "margin_0.3_accuracy": 0.913
+  },
+  {
+   "train_size": 150,
+   "accuracy_all": 0.783,
+   "margin_0.3_coverage": 0.223,
+   "margin_0.3_accuracy": 0.94
+  }
+ ],
+ "unindexed_fill": {
+  "remimazolam": {
+   "n": 41,
+   "filled_margin_0.3": 1,
+   "families": {
+    "trial": 1
+   }
+  },
+  "ketamine depression": {
+   "n": 56,
+   "filled_margin_0.3": 8,
+   "families": {
+    "review": 8
+   }
+  },
+  "sepsis biomarkers": {
+   "n": 95,
+   "filled_margin_0.3": 9,
+   "families": {
+    "review": 6,
+    "observational": 3
+   }
+  }
+ }
+}
