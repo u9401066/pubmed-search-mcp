@@ -141,5 +141,5 @@ bash docs/reports/local-deciders-2026/scripts/run_all.sh /path/to/work
 # 第 5 節（會呼叫 Claude API、PubMed 與 iCite，需付費）
 uv run python scripts/benchmark_claude_code_harness.py --output <dir> --models <model> \
   --tasks S10,S11 --arms A,P --repeats 5
-uv run python scripts/analyze_claude_code_harness.py <dir>
+uv run python scripts/analyze_claude_code_harness.py --run <dir> --output summary.json
 ```
