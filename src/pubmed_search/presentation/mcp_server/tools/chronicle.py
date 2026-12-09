@@ -45,11 +45,12 @@ from pubmed_search.application.chronicle.claims import MAX_CLAIMS, HistoricalCla
 from pubmed_search.application.chronicle.service import ChronicleNoEvidenceError
 from pubmed_search.application.timeline import LandmarkScorer, MilestoneDetector, TimelineBuilder
 from pubmed_search.application.timeline.timeline_builder import TimelineRetrievalError
+from pubmed_search.infrastructure.decision_model import decision_model_from_settings
 from pubmed_search.infrastructure.event_log import SQLiteEventLog
 from pubmed_search.presentation.mcp_server.tenancy import durable_storage_denied
 from pubmed_search.shared.exceptions import APIError, DataError
 from pubmed_search.shared.markdown import escape_markdown_code, escape_markdown_text
-from pubmed_search.shared.settings import DEFAULT_DATA_DIR
+from pubmed_search.shared.settings import DEFAULT_DATA_DIR, load_settings
 
 from ._common import InputNormalizer, ResponseFormatter, get_last_search_pmids, get_session_manager
 from .artifact_memory import artifact_markdown_note, artifact_persistence_enabled, persist_tool_artifact
@@ -787,7 +788,13 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
 
     def service() -> ChronicleService:
         # Resolved per call: the store and the event log are tenant-scoped, so they cannot be captured.
-        return ChronicleService(builder, _chronicle_store(), citation_source, SQLiteEventLog(_tenant_root()))
+        return ChronicleService(
+            builder,
+            _chronicle_store(),
+            citation_source,
+            SQLiteEventLog(_tenant_root()),
+            decision_model=decision_model_from_settings(load_settings()),
+        )
 
     @mcp.tool()
     async def build_research_chronicle(

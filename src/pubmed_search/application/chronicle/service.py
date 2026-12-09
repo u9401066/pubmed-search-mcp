@@ -11,17 +11,25 @@ faked in tests without touching chronicle logic.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
+from pubmed_search.application.decision_model import (
+    POINT_STUDY_DESIGN,
+    DecisionModelPort,
+    DecisionQuestion,
+    ask_decision_model,
+)
 from pubmed_search.application.event_log import EventLogError, integrity_observations, record_events, recorded_before
 from pubmed_search.domain.entities.chronicle import ChronicleInputScope, ChronicleSnapshot
+from pubmed_search.domain.services.study_design import MODEL_FAMILY_DESCRIPTIONS, classify_study_design
 from pubmed_search.domain.value_objects.domain_events import chronicle_revision_recorded, integrity_observed
 from pubmed_search.shared.exceptions import PubMedSearchError
 
 from .analytics import analyze_milestones, compare_chronicles
-from .assembler import assemble_chronicle, canonical_topic_key, derive_chronicle_id
+from .assembler import MODEL_STUDY_DESIGN_KEY, assemble_chronicle, canonical_topic_key, derive_chronicle_id
 from .audit import audit_chronicle
 from .citation_source import Population
 from .claims import verify_claims
@@ -92,6 +100,17 @@ _MAX_PMID_DIGITS = 20
 
 #: Timeline events considered when the caller does not specify a bound.
 DEFAULT_CHRONICLE_EVENTS = 30
+
+#: Lowest decision-model probability at which an unclassified record gets a design.
+MODEL_DESIGN_MIN_PROBABILITY = 0.5
+_MODEL_ABSTRACT_CHARS = 4_000
+
+_DESIGN_QUESTION = DecisionQuestion(
+    key="design",
+    kind="choice",
+    instructions="What is the study design of this article?",
+    criteria=MODEL_FAMILY_DESCRIPTIONS,
+)
 
 
 class ChronicleNoEvidenceError(ValueError):
@@ -189,6 +208,7 @@ class ChronicleService:
         store: ChronicleStore,
         citation_source: ChronicleCitationSource | None = None,
         events: EventLog | None = None,
+        decision_model: DecisionModelPort | None = None,
     ) -> None:
         """Wire the service to its retrieval ports and revision store.
 
@@ -200,11 +220,15 @@ class ChronicleService:
             events: Tenant event log. Builds record each revision and the
                 retractions they observe; reads report retractions other
                 contexts recorded that a revision does not reflect.
+            decision_model: Optional decision model. When configured for
+                ``study_design`` it names the design of records that neither
+                PubMed indexing nor text patterns classify, marked ``[model]``.
         """
         self._evidence = evidence_provider
         self._store = store
         self._citations = citation_source
         self._events = events
+        self._decision_model = decision_model
 
     async def build(
         self,
@@ -386,6 +410,7 @@ class ChronicleService:
             as_of_key = f"as_of:{as_of_year}" if as_of_year is not None else ""
             resolved_id = existing_ids[0] if existing_ids else derive_chronicle_id(resolved_topic, scope_key=as_of_key)
 
+        timeline, model_designs = await self._with_model_study_designs(timeline, resolved_id)
         knowledge_flow = await self._knowledge_flow(
             query=resolved_topic,
             pmids=normalized_pmids,
@@ -435,6 +460,8 @@ class ChronicleService:
                 entry_id_overrides=historical_entry_ids,
             )
             snapshot.metadata["mermaid_validation"] = render_chronicle_mermaid_result(snapshot).to_dict()
+            if model_designs is not None:
+                snapshot.metadata["decision_model"] = model_designs
             if knowledge_flow is not None:
                 snapshot.metadata["knowledge_flow"] = knowledge_flow
             if as_of_year is not None:
@@ -523,6 +550,74 @@ class ChronicleService:
             before = recorded_before(str(observation["recorded_at"]), snapshot.updated_at)
             learned.append({**observation, "when": "unknown" if before is None else "before" if before else "after"})
         return learned
+
+    async def _with_model_study_designs(
+        self, timeline: ResearchTimeline, chronicle_id: str
+    ) -> tuple[ResearchTimeline, dict[str, Any] | None]:
+        """Ask the decision model for designs nothing else classified.
+
+        Returns the timeline with suggestions in event metadata (a copy; the
+        retrieved events are not changed) and a summary for the revision, or the
+        timeline unchanged and ``None`` when no model is configured.
+        """
+        model = self._decision_model
+        if model is None or not model.enabled_for(POINT_STUDY_DESIGN):
+            return timeline, None
+        candidates = []
+        for event in timeline.events:
+            metadata = event.metadata if isinstance(event.metadata, dict) else {}
+            abstract = metadata.get("abstract")
+            if not event.pmid or not event.pmid.isdigit():
+                continue
+            design = classify_study_design(
+                metadata.get("publication_types"),
+                metadata.get("mesh_terms"),
+                title=event.title,
+                abstract=abstract if isinstance(abstract, str) else None,
+            )
+            if not design.classified:
+                candidates.append(event)
+        if not candidates:
+            return timeline, {"point": POINT_STUDY_DESIGN, "asked": 0, "filled": 0}
+        batch = await ask_decision_model(
+            model,
+            point=POINT_STUDY_DESIGN,
+            pmids=[event.pmid for event in candidates if event.pmid],
+            states=[
+                {
+                    "title": event.title or "",
+                    "abstract": str((event.metadata or {}).get("abstract") or "")[:_MODEL_ABSTRACT_CHARS],
+                }
+                for event in candidates
+            ],
+            questions=[_DESIGN_QUESTION],
+            events=self._events,
+            producer="chronicle",
+            context=chronicle_id,
+        )
+        filled: dict[int, dict[str, Any]] = {}
+        for event, answers in zip(candidates, batch.answers, strict=True):
+            answer = answers.get("design")
+            if answer is not None and answer.value and answer.probability >= MODEL_DESIGN_MIN_PROBABILITY:
+                filled[id(event)] = {"family": answer.value, "probability": round(answer.probability, 4)}
+        summary: dict[str, Any] = {
+            "point": POINT_STUDY_DESIGN,
+            "asked": len(candidates),
+            "answered": batch.answered,
+            "filled": len(filled),
+            "min_probability": MODEL_DESIGN_MIN_PROBABILITY,
+        }
+        if batch.info is not None:
+            summary["model"] = batch.info.to_dict()
+        if not filled:
+            return timeline, summary
+        events = [
+            dataclasses.replace(event, metadata={**(event.metadata or {}), MODEL_STUDY_DESIGN_KEY: filled[id(event)]})
+            if id(event) in filled
+            else event
+            for event in timeline.events
+        ]
+        return dataclasses.replace(timeline, events=events), summary
 
     async def _knowledge_flow(
         self,

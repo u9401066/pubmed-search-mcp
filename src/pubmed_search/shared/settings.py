@@ -171,6 +171,19 @@ class AppSettings(BaseSettings):
     record_cache: bool = Field(default=True, alias="PUBMED_RECORD_CACHE")
     record_cache_ttl_hours: float = Field(default=24.0, alias="PUBMED_RECORD_CACHE_TTL_HOURS", ge=0, le=8760)
 
+    # Optional decision model: a laya-serve compatible endpoint answering typed
+    # questions (screening priority, study design of unindexed records). Unset
+    # means off and every caller behaves as without a model. Loopback only
+    # unless PUBMED_DECISION_MODEL_ALLOW_REMOTE is set, since record text is sent.
+    decision_model_url: str | None = Field(default=None, alias="PUBMED_DECISION_MODEL_URL")
+    decision_model_name: str = Field(default="english", alias="PUBMED_DECISION_MODEL_NAME", min_length=1)
+    decision_model_points: str = Field(default="screening_priority,study_design", alias="PUBMED_DECISION_MODEL_POINTS")
+    decision_model_timeout_seconds: float = Field(
+        default=10.0, alias="PUBMED_DECISION_MODEL_TIMEOUT_SECONDS", gt=0, le=120
+    )
+    decision_model_allow_remote: bool = Field(default=False, alias="PUBMED_DECISION_MODEL_ALLOW_REMOTE")
+    decision_model_api_key: SecretStr | None = Field(default=None, alias="PUBMED_DECISION_MODEL_API_KEY")
+
     scheduler_enabled: bool = Field(default=True, alias="PUBMED_SCHEDULER_ENABLED")
     scheduler_timezone: str = Field(default="UTC", alias="PUBMED_SCHEDULER_TIMEZONE")
     scheduler_coalesce: bool = Field(default=True, alias="PUBMED_SCHEDULER_COALESCE")

@@ -4,7 +4,7 @@ A domain event records that the system observed something, and when. It is
 not a command and carries no instruction: a consumer decides what the fact
 means for its own state. Events are named in the past tense.
 
-Two events exist because two cross-context facts exist today:
+Three events exist because three cross-context facts exist today:
 
 - ``record.integrity_observed``: a PubMed record was seen retracted, partially
   retracted or under an expression of concern. The chronicle, the evidence
@@ -13,6 +13,11 @@ Two events exist because two cross-context facts exist today:
 - ``chronicle.revision_recorded``: a chronicle revision was persisted. It marks
   the revision's transaction time in the same sequence as every other fact,
   so "what was learned after this revision" is an exact read.
+- ``decision.model_answered``: an optional decision model answered a typed
+  question about a record (screening priority, study design) and the server
+  acted on it. It keeps the answer, the model revision and a hash of the input,
+  so a model-influenced result can be replayed and calibrated against what
+  agents and PubMed indexing later decided.
 
 An event's ``dedupe_key`` makes observing the same fact twice a no-op, so the
 first observation, the moment the system learned it, is the one kept.
@@ -31,6 +36,9 @@ INTEGRITY_OBSERVED = "record.integrity_observed"
 
 #: A chronicle revision was persisted.
 CHRONICLE_REVISION_RECORDED = "chronicle.revision_recorded"
+
+#: An optional decision model answered a question the server acted on.
+DECISION_MODEL_ANSWERED = "decision.model_answered"
 
 #: Integrity statuses that are worth telling other contexts about.
 NOTABLE_INTEGRITY = frozenset({"retracted", "partially_retracted", "expression_of_concern"})
@@ -114,6 +122,7 @@ def chronicle_revision_recorded(
 
 __all__ = [
     "CHRONICLE_REVISION_RECORDED",
+    "DECISION_MODEL_ANSWERED",
     "EVENT_SCHEMA",
     "INTEGRITY_OBSERVED",
     "NOTABLE_INTEGRITY",

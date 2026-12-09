@@ -31,6 +31,7 @@ from pubmed_search.domain.services.study_design import (
     BASIS_UNAVAILABLE,
     StudyDesign,
     classify_study_design,
+    with_model_design,
 )
 
 from .graph import build_chronicle_graph
@@ -44,6 +45,9 @@ from .highlights import (
 if TYPE_CHECKING:
     from pubmed_search.domain.entities.research_tree import ResearchBranch, ResearchTree
     from pubmed_search.domain.entities.timeline import ResearchTimeline, TimelineEvent
+
+#: Event metadata key holding the decision model's design for an unclassified record.
+MODEL_STUDY_DESIGN_KEY = "model_study_design"
 
 #: Milestone types that map onto a non-default chronicle entry type.
 _MILESTONE_TO_ENTRY_TYPE: dict[MilestoneType, ChronicleEntryType] = {
@@ -152,12 +156,19 @@ def _study_design_for(event: TimelineEvent) -> StudyDesign:
     """Classify the event's source article from its PubMed indexing."""
     metadata = _event_metadata(event)
     abstract = metadata.get("abstract")
-    return classify_study_design(
+    design = classify_study_design(
         metadata.get("publication_types"),
         metadata.get("mesh_terms"),
         title=event.title,
         abstract=abstract if isinstance(abstract, str) else None,
     )
+    suggestion = metadata.get(MODEL_STUDY_DESIGN_KEY)
+    if isinstance(suggestion, dict) and isinstance(suggestion.get("family"), str):
+        probability = suggestion.get("probability")
+        design = with_model_design(
+            design, suggestion["family"], float(probability) if isinstance(probability, int | float) else 0.0
+        )
+    return design
 
 
 def _detection_strategy(event: TimelineEvent) -> str | None:
@@ -185,6 +196,8 @@ def _entry_label(event: TimelineEvent, design: StudyDesign) -> tuple[str, str]:
         return design.display_label, f"study_design:{design.basis}"
     if text_milestone:
         return f"{event.milestone_label} [heuristic]", f"milestone_detection:{strategy}"
+    if design.model_derived:
+        return design.display_label, f"study_design:{design.basis}"
     if design.basis == BASIS_NOT_INDEXED:
         return design.display_label, f"study_design:{design.basis}"
     return event.milestone_label or event.title, f"milestone_detection:{strategy or 'unrecorded'}"
@@ -553,4 +566,4 @@ def assemble_chronicle(
     return snapshot
 
 
-__all__ = ["assemble_chronicle", "canonical_topic_key", "derive_chronicle_id"]
+__all__ = ["MODEL_STUDY_DESIGN_KEY", "assemble_chronicle", "canonical_topic_key", "derive_chronicle_id"]
