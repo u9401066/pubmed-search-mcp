@@ -144,6 +144,7 @@ docs/design/QUERY_BROKER_AND_DECISIONS.md,design-records,status-in-document,docs
 docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md,design-records,status-in-document,docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md
 docs/design/RESEARCH_CHRONICLE_REFACTOR_SPEC.md,design-records,status-in-document,docs/design/RESEARCH_CHRONICLE_REFACTOR_SPEC.md
 docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md,design-records,status-in-document,docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md
+docs/design/RESEARCH_GAPS.md,design-records,status-in-document,docs/design/RESEARCH_GAPS.md
 docs/development/COPILOT_HOOKS_PIPELINE_ENFORCEMENT.md,contributor-guides,current,docs/development/COPILOT_HOOKS_PIPELINE_ENFORCEMENT.md
 docs/development/DEVELOPER_GUIDE.md,contributor-guides,current,docs/development/DEVELOPER_GUIDE.md
 docs/development/DEVELOPER_GUIDE.zh-TW.md,contributor-guides,current,docs/development/DEVELOPER_GUIDE.zh-TW.md
@@ -207,7 +208,9 @@ docs/reports/repo-hardening-subagent-audit-2026-06-05.md,measurements-and-audits
 docs/reports/repo-import-surface-audit-2026-06-05.md,measurements-and-audits,dated-evidence,docs/reports/repo-import-surface-audit-2026-06-05.md
 docs/reports/repo-optimization-followup-2026-06-05.md,measurements-and-audits,dated-evidence,docs/reports/repo-optimization-followup-2026-06-05.md
 docs/reports/repository_publication_overhaul_2026-09-21.md,measurements-and-audits,dated-evidence,docs/reports/repository_publication_overhaul_2026-09-21.md
+docs/reports/research-gaps-2026/README.md,measurements-and-audits,dated-evidence,docs/reports/research-gaps-2026/README.md
 docs/reports/research_chronicle_remimazolam_evaluation_report.md,measurements-and-audits,dated-evidence,docs/reports/research_chronicle_remimazolam_evaluation_report.md
+docs/reports/research_gaps_r4_2026-12-09.md,measurements-and-audits,dated-evidence,docs/reports/research_gaps_r4_2026-12-09.md
 docs/reports/search_execution_2026-09-18.md,measurements-and-audits,dated-evidence,docs/reports/search_execution_2026-09-18.md
 docs/reports/search_payload_incident_2026-05-14.md,measurements-and-audits,dated-evidence,docs/reports/search_payload_incident_2026-05-14.md
 docs/research/ACADEMIC_RETRIEVAL_BENCHMARKS.md,research-and-evaluation,dated-evidence,docs/research/ACADEMIC_RETRIEVAL_BENCHMARKS.md

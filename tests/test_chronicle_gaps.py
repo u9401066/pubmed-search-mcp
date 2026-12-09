@@ -166,6 +166,14 @@ class TestStatedGaps:
     def test_abstracts_without_gap_wording_give_nothing(self):
         assert stated_gap_sentences("Remimazolam was effective. Hypotension was rare.") == []
 
+    def test_negated_calls_and_method_details_are_not_gaps(self) -> None:
+        # Sentences R4's sample matched before the cues were tightened.
+        assert stated_gap_sentences("Compared to the last update, no further sham comparison trials are needed.") == []
+        assert stated_gap_sentences("One RCT was excluded because of a lack of standard deviation data.") == []
+        assert [s["cue"] for s in stated_gap_sentences("There is a lack of published data in children.")] == [
+            "lack of published data"
+        ]
+
     def test_candidates_carry_the_paper(self):
         [first, second] = stated_gaps([{"pmid": "9", "year": 2024, "title": "Review", "abstract": ABSTRACT}])
 
@@ -332,6 +340,11 @@ class TestToolSurface:
         assert body["population"]["mode"] == "seeds"
         assert body["population"]["seeds"] == ["3"]
         assert body["gaps"]["schema"] == "research-gaps/v1"
+        # Each candidate kind carries its measured R4 outcome, so an agent weighs it accordingly.
+        evaluation = body["gaps"]["evaluation"]
+        assert evaluation["unbridged_lines"].startswith("Validated")
+        assert evaluation["stalled_lines"].startswith("Not validated")
+        assert evaluation["report"].endswith("research_gaps_r4_2026-12-09.md")
 
     @pytest.mark.parametrize(
         ("kwargs", "message"),

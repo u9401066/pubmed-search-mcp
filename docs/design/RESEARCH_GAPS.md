@@ -3,6 +3,8 @@
 狀態：0.18.0 實作。第 6 節的 R4 回溯評測方法與門檻在跑評測之前寫定；結果見
 [`docs/reports/research_gaps_r4_2026-12-09.md`](../reports/research_gaps_r4_2026-12-09.md)。
 
+R4 結果：斷開的研究線**已驗證**（17 對候選中 15 對在 7 年內被一起引用，比較組為一半；9 個結構中 6 個勝出），意義是「領域即將匯合」，不是「沒人填的洞」。停滯的研究線在 7 個成長中的領域都沒有出現，標為**未驗證**。作者陳述的缺口不評分；檢查樣本後排除了否定句與方法描述兩種誤判。每種候選的結果寫在 `structure.gaps.evaluation`。
+
 ## 0. 目標與邊界
 
 - **目標：** 讓 agent 能從紀錄中找到「可能的研究缺口」，每一則都附上算出它的計數與原文，並且可以用 `check` 查核缺口主張。
@@ -51,7 +53,7 @@
 
 候選條件：相似度 ≥ 0.2 且 `cross_lift` ≤ 0.25，依「相似度 ×（1 − lift）」排序，最多 5 對。附共用詞、觀察與預期的引用數。
 
-在 remimazolam 這種年輕、互相引用密集的領域，沒有任何一對符合條件（最低 lift 為 0.20，其相似度只有 0.02），這是正確的結果。
+在 remimazolam 這種年輕、互相引用密集的領域，36 對研究線沒有任何一對符合條件：lift ≤ 0.25 的只有兩對，相似度分別為 0.009 與 0.083。這是正確的結果。
 
 ### 3.2 停滯的研究線（`stalled_lines`）
 
@@ -66,6 +68,7 @@
 
 - 取母體中最近 3 年的次級文獻（回顧為主），最多 20 篇，讀 PubMed 摘要。
 - 句子若含缺口用語（例如 "further trials are needed"、"remains unclear"、"lack of data"、"has not been studied"、"few randomized trials"），逐字引用，附在摘要中的字元位置與命中的用語。
+- 「further/future … studies」只在同句有 needed、required、warranted 等需要用語，且前面不是 no 或 not 時才算；「lack of … data」只接受描述證據品質的修飾詞（例如 published、clinical、long-term），以排除方法描述。
 - 每篇最多 2 句，總共最多 12 句。讀不到摘要時記為 `null` 並註明原因，不影響建構。
 
 ## 4. `check` 的缺口主張

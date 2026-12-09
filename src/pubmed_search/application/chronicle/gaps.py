@@ -66,6 +66,22 @@ MAX_STALLED = 5
 #: topic and cannot tell lines apart.
 TOPIC_TERM_SHARE = 0.3
 
+#: What the retrospective evaluation (R4) showed for each candidate kind,
+#: reported with every gap section so an agent weighs candidates accordingly.
+EVALUATION: dict[str, str] = {
+    "report": "https://github.com/u9401066/pubmed-search-mcp/blob/master/docs/reports/research_gaps_r4_2026-12-09.md",
+    "unbridged_lines": (
+        "Validated (R4, 7 topics x 2 cuts): 15 of 17 such pairs were cited together within 7 years, most "
+        "within a year, against half of equally weakly linked pairs without shared words; a signal of "
+        "convergence the field was about to make, not of a hole nobody fills."
+    ),
+    "stalled_lines": (
+        "Not validated: R4 found none in seven growing fields; in six declining fields the four found "
+        "kept a fifth of their earlier pace, with no comparison group. Treat as a lead only."
+    ),
+    "stated": "Not scored: verbatim sentences to read, not a measured signal.",
+}
+
 #: Shared terms shown per unbridged pair.
 SHARED_TERMS_SHOWN = 6
 
@@ -227,17 +243,32 @@ _STOPWORDS = frozenset(
 
 _SENTENCE = re.compile(r"[^.!?]+(?:[.!?]+|$)")
 
-#: Cues of a stated gap; one hit makes the sentence a candidate.
-_GAP_CUES = re.compile(
-    r"\b(?:"
+#: "Further studies" and "future research" state a gap only when the sentence
+#: also says they are needed; otherwise they are often methods text ("reference
+#: lists were scanned for further studies").
+_CALL_CUES = re.compile(
+    r"(?<!\bno )(?<!\bnot )\b(?:"
     r"further (?:\w+[ -]){0,3}(?:research|studies|study|trials?|investigations?|evidence|work|data)"
     r"|future (?:\w+[ -]){0,2}(?:research|studies|trials?|investigations?|work)"
-    r"|(?:more|larger|additional|well-designed|high-quality|adequately powered|multicent(?:er|re)) "
+    r")\b",
+    re.IGNORECASE,
+)
+_NEED = re.compile(
+    r"\b(?:needed|required|warranted|necessary|necessitates?|should|must|need|merits?|deserves?|awaits?)\b",
+    re.IGNORECASE,
+)
+
+#: Cues that state a gap on their own; one hit makes the sentence a candidate.
+_GAP_CUES = re.compile(
+    r"\b(?:"
+    r"(?:more|larger|additional|well-designed|high-quality|adequately powered|multicent(?:er|re)) "
     r"(?:\w+[ -]){0,3}(?:studies|trials|research|data|evidence) (?:\w+ ){0,3}"
     r"(?:is|are) (?:still |urgently )?(?:needed|required|warranted|necessary|lacking)"
     r"|(?:remains?|remained|is still|are still) (?:largely |poorly |still )?"
     r"(?:unclear|unknown|uncertain|controversial|unexplored|understudied|to be (?:determined|established|elucidated|clarified))"
-    r"|(?:lack|paucity|scarcity|absence|dearth) of (?:\w+[ -]){0,3}(?:data|evidence|studies|trials|research)"
+    r"|(?:lack|paucity|scarcity|absence|dearth) of (?:\w+[ -]){0,3}(?:evidence|studies|trials|research)"
+    r"|(?:lack|paucity|scarcity|absence|dearth) of (?:(?:published|clinical|outcome|long-term|reliable|robust"
+    r"|sufficient|adequate|high-quality|quality|prospective|comparative|randomi[sz]ed) )?data"
     r"|(?:knowledge|evidence|research) gaps?"
     r"|(?:has|have) (?:not|rarely|seldom|not yet) (?:yet )?been (?:\w+ )?"
     r"(?:studied|investigated|evaluated|examined|established|explored|compared|addressed)"
@@ -435,6 +466,8 @@ def stated_gap_sentences(abstract: str) -> list[dict[str, Any]]:
         start = match.start() + (len(raw) - len(raw.lstrip()))
         sentence = raw.strip()
         cue = _GAP_CUES.search(sentence)
+        if cue is None and _NEED.search(sentence):
+            cue = _CALL_CUES.search(sentence)
         if cue is None:
             continue
         found.append(
@@ -499,6 +532,7 @@ def gap_section(
             "schema": GAPS_SCHEMA,
             "status": "insufficient",
             "reason": "Fewer than two research lines; no line can be compared.",
+            "evaluation": EVALUATION,
             "unbridged_lines": [],
             "stalled_lines": [],
             "stated": None,
@@ -519,6 +553,7 @@ def gap_section(
             "max_stall_share": MAX_STALL_SHARE,
             "min_recent_citers": MIN_RECENT_CITERS,
         },
+        "evaluation": EVALUATION,
         "lines_compared": len(members),
         "unbridged_lines": unbridged_lines(pairs),
         "stalled_lines": stalled_lines(activity),
@@ -528,6 +563,7 @@ def gap_section(
 
 
 __all__ = [
+    "EVALUATION",
     "GAPS_SCHEMA",
     "MAX_CROSS_LIFT",
     "MIN_LINE_SIMILARITY",
