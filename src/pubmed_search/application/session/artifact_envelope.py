@@ -15,6 +15,7 @@ from pubmed_search.application.unified.clinical_trials import (
     ClinicalTrialsResponseError,
     validate_clinical_trials_rows,
 )
+from pubmed_search.application.unified.decisions import decisions_payload
 from pubmed_search.application.unified.mesh_correction import compact_mesh_correction, correction_summary
 from pubmed_search.application.unified.tiering import (
     MECHANISM_MESH_CORRECTION,
@@ -73,6 +74,7 @@ class UnifiedSearchArtifactPlan:
     effective_min_year: int | None
     effective_max_year: int | None
     deep_strategies: list[Any] = field(default_factory=list)
+    decisions: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -148,6 +150,7 @@ def normalize_unified_search_artifact_input(
             effective_min_year=getattr(plan, "effective_min_year", None),
             effective_max_year=getattr(plan, "effective_max_year", None),
             deep_strategies=_list_attr(plan, "deep_strategies"),
+            decisions=decisions_payload(getattr(plan, "decisions", ())),
         )
 
     if isinstance(execution, UnifiedSearchArtifactExecution):
@@ -466,6 +469,7 @@ def build_unified_search_query_strategy(*, request: Any, plan: Any, execution: A
         "relaxation": _relaxation_payload(execution),
         "broadening": execution.broadening,
         "mesh_correction": execution.mesh_correction,
+        **({"decisions": list(plan.decisions)} if plan.decisions else {}),
     }
 
 

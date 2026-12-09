@@ -171,6 +171,25 @@ class AppSettings(BaseSettings):
     record_cache: bool = Field(default=True, alias="PUBMED_RECORD_CACHE")
     record_cache_ttl_hours: float = Field(default=24.0, alias="PUBMED_RECORD_CACHE_TTL_HOURS", ge=0, le=8760)
 
+    # Optional decision model: a laya-serve compatible endpoint answering typed
+    # questions (screening priority, study design of unindexed records). Unset
+    # means off and every caller behaves as without a model. Loopback only
+    # unless PUBMED_DECISION_MODEL_ALLOW_REMOTE is set, since record text is sent.
+    decision_model_url: str | None = Field(default=None, alias="PUBMED_DECISION_MODEL_URL")
+    decision_model_name: str = Field(default="english", alias="PUBMED_DECISION_MODEL_NAME", min_length=1)
+    # study_design is opt-in: zero-shot answers measured too inaccurate to fill designs by default.
+    decision_model_points: str = Field(default="screening_priority", alias="PUBMED_DECISION_MODEL_POINTS")
+    # Per request of 16 records; laya on a 4-vCPU CPU needs about 8-12 s for one.
+    decision_model_timeout_seconds: float = Field(
+        default=30.0, alias="PUBMED_DECISION_MODEL_TIMEOUT_SECONDS", gt=0, le=300
+    )
+    # A model-named study design is used only at or above this probability.
+    decision_model_design_min_probability: float = Field(
+        default=0.9, alias="PUBMED_DECISION_MODEL_DESIGN_MIN_PROBABILITY", gt=0, le=1
+    )
+    decision_model_allow_remote: bool = Field(default=False, alias="PUBMED_DECISION_MODEL_ALLOW_REMOTE")
+    decision_model_api_key: SecretStr | None = Field(default=None, alias="PUBMED_DECISION_MODEL_API_KEY")
+
     scheduler_enabled: bool = Field(default=True, alias="PUBMED_SCHEDULER_ENABLED")
     scheduler_timezone: str = Field(default="UTC", alias="PUBMED_SCHEDULER_TIMEZONE")
     scheduler_coalesce: bool = Field(default=True, alias="PUBMED_SCHEDULER_COALESCE")

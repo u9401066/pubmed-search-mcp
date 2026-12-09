@@ -213,11 +213,14 @@ async def _execute_pipeline_mode_outcome(
     # Execute
     from pubmed_search.infrastructure.pubtator.semantic_adapter import get_semantic_enhancer
     from pubmed_search.infrastructure.sources import search_alternate_source_adapter
+    from pubmed_search.infrastructure.sources.unified_broker import build_default_search_functions
 
     settings = load_settings()
     executor = PipelineExecutor(
         searcher=searcher,
         alternate_search_adapter=search_alternate_source_adapter,
+        # The same provider runners as a normal unified_search.
+        source_runners=build_default_search_functions(searcher),
         semantic_enhancer_factory=get_semantic_enhancer,
         execution_policy=PipelineExecutionPolicy(
             run_timeout_seconds=settings.pipeline_run_timeout_seconds,

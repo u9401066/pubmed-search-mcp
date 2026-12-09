@@ -16,6 +16,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from pubmed_search.application.unified.decisions import decisions_payload
+
 from .tool_session import get_session_manager
 
 if TYPE_CHECKING:
@@ -58,6 +60,7 @@ def _plan_snapshot(plan: Any) -> dict[str, Any]:
             }
             for strategy in list(getattr(plan, "deep_strategies", []) or [])
         ],
+        "decisions": decisions_payload(getattr(plan, "decisions", ())),
     }
 
 
@@ -338,6 +341,25 @@ class SearchRunJournal:
             except Exception as exc:
                 logger.warning("Search source-attempt persistence failed (%s)", type(exc).__name__)
                 self.warnings.append(f"Source history could not be persisted for {source}")
+
+    async def complete_dry_run(self) -> dict[str, Any] | None:
+        """Close a plan-only run: the plan and its decisions are kept, nothing was searched."""
+        if self.manager is None or self.run_id is None:
+            return None
+        if not self.persistence_available:
+            return self._history_unavailable("completed")
+        try:
+            return await asyncio.to_thread(
+                self.manager.complete_search_run,
+                self.run_id,
+                pmids=[],
+                result_count=0,
+                warnings=[*self.warnings, "Dry run: planned only; no source was searched"],
+                status="completed",
+            )
+        except Exception as exc:
+            logger.warning("Dry-run search-run completion failed (%s)", type(exc).__name__)
+            return await self._recover_terminal_write("completed")
 
     async def complete(
         self, execution: Any, *, artifact: dict[str, Any] | None, plan: Any = None

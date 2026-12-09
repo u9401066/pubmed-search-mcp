@@ -1,0 +1,187 @@
+{
+ "server_env": {
+  "LAYA_HOST": "127.0.0.1",
+  "LAYA_PORT": "8765",
+  "LAYA_MODELS": "english",
+  "LAYA_PRELOAD": "1",
+  "LAYA_DEFAULT_MODEL": "english",
+  "LAYA_THREADS": "4",
+  "LAYA_REVISION": "reviewed",
+  "LAYA_MAX_LOADED": "1"
+ },
+ "server_ready_seconds": 4.120804555999939,
+ "health_before": {
+  "method": "GET",
+  "path": "/health",
+  "response": {
+   "status": "ok",
+   "loaded": [
+    "english"
+   ],
+   "revisions": {
+    "english": "55cf4c4ebb4ebe31b2550e8bdf3bd21b99753851"
+   },
+   "device": "cpu",
+   "device_is_preference": false,
+   "checkpoint_devices": {
+    "english": "cpu"
+   },
+   "cpu_fallbacks": {
+    "english": {
+     "count": 0,
+     "last_reason": null
+    }
+   }
+  }
+ },
+ "noul": {
+  "method": "POST",
+  "path": "/v1/systemone",
+  "request": {
+   "model": "english",
+   "state": {
+    "title": "Use of nonmydriatic spectral-domain optical coherence tomography for diagnosing diabetic macular edema.",
+    "abstract": "PURPOSE: To evaluate the accuracy of 3 spectral-domain (SD) optical coherence tomography (OCT) devices (Topcon 3D-1000 [Topcon]; Cirrus HD [Carl Zeiss Meditec, Inc], and Spectralis OCT [Heidelberg Engineering]) before and after mydriasis for the diagnosis of diabetic macular edema. DESIGN: Cross-sectional study. METHODS: Sixty-two eyes of 62 consecutive patients with diabetes without recent loss of vision referred for retinal control were assessed. Two scans were performed for each SD OCT instrument. Central retinal thickness was measured before and after pupil dilation. Pupil dynamic was studied using pMetrics pupillometer (iVIS Technologies), and lens opacity was measured by Pentacam densitometry (Oculus). The diagnostic accuracy of SD OCT devices was assessed by sensitivity, specificity, and area under the receiver operating characteristic curve. Logistic regression analysis was used to assess the effect of pupil size and lens opacity on the reliability of SD OCT in the acquisition of adequate images. RESULTS: The area under the receiver operating characteristic curve for the Topcon 3D OCT device was 0.84, that for the Cirrus HD OCT device was 0.93, and that for the Spectralis OCT device was 0.91. Significant differences in area under the receiver operating characteristic curve before and after pupillary dilatation were not found. Sensitivity and specificity associated with the cutoff value for the best performance were 82% and 74% for the Topcon 3D OCT device, 90% and 87% for the Cirrus HD OCT device, and 90% and 84% for the Spectralis OCT device, respectively. The Topcon 3D OCT device had an 11.3% segmentation algorithm failure rate for the central millimeter of the fovea, and the nuclear lens density was significantly greater in these eyes than in those without failure (17.1 \u00b1 1.1 mm vs 10.4 \u00b1 0.2 mm; P < .05). CONCLUSIONS: SD OCT is a useful tool to detect and to measure diabetic macular edema without the need for pupil dilatation."
+   },
+   "questions": {
+    "inc": {
+     "type": "noul",
+     "instructions": "Should this record be included in a systematic review titled \"Optical coherence tomography (OCT) for detection of macular oedema in patients with diabetic retinopathy\"?"
+    }
+   }
+  },
+  "status": 200,
+  "response": {
+   "model": "laya-rl-agent",
+   "answers": {
+    "inc": {
+     "type": "noul",
+     "noul": 0.7769,
+     "confidence": 0.7769,
+     "answer_confidence": 0.7769,
+     "action": {
+      "act_probability": 1.0
+     }
+    }
+   },
+   "usage": {
+    "input_tokens": 512,
+    "output_tokens": 0,
+    "state_tokens": 463,
+    "state_tokens_dropped": 10,
+    "truncated": true,
+    "truncated_questions": [
+     "inc"
+    ]
+   },
+   "routing": {
+    "model": "english",
+    "repo": "convaiinnovations/laya",
+    "reason": "explicit model='english'",
+    "detection": null,
+    "workflow": null
+   }
+  },
+  "client_seconds": 0.7265690859999268,
+  "response_content_type": "application/json",
+  "source": {
+   "pmid": "21996307",
+   "topic": "CD008081",
+   "label": 1
+  }
+ },
+ "choice": {
+  "method": "POST",
+  "path": "/v1/systemone",
+  "request": {
+   "model": "english",
+   "state": {
+    "title": "Remimazolam: An Updated Review of a New Sedative and Anaesthetic.",
+    "abstract": "Remimazolam (CNS7056) is a novel benzodiazepine for intravenous sedation; it has an ultra-short duration of action and was recently approved for use in procedural sedation and general anaesthesia. It acts on \u03b3-aminobutyric acid type A receptors and is rapidly converted into an inactive metabolite by tissue esterase enzymes. Remimazolam has been successfully used in endoscopic inspection or surgery and general anaesthesia induction and maintenance with fast and predictable onset and recovery times, high procedure success rates, and minor respiratory and hemodynamic fluctuations and without serious drug-related adverse reactions. If needed, the effects of remimazolam can be reversed by flumazenil, which allows prompt termination of sedation. Although remimazolam has great potential for sedation in patients admitted to intensive care units, future studies are needed to evaluate its efficacy and safety in patients requiring sedation for a long period, and numerous studies are warranted to explore the optimal dose in different application scenarios. The review aimed to provide an introduction to the process of remimazolam synthesis and its current clinical uses and future clinical developments."
+   },
+   "questions": {
+    "design": {
+     "type": "choice",
+     "instructions": "What is the study design of this article?",
+     "criteria": {
+      "trial": "clinical trial reporting results, randomized or non-randomized intervention study",
+      "evidence_synthesis": "systematic review or meta-analysis pooling earlier studies",
+      "observational": "observational study: cohort, case-control or cross-sectional",
+      "review": "narrative or scoping review of the literature, not systematic",
+      "case_report": "case report or case series of individual patients",
+      "other": "other research: laboratory, animal, validation, comparative or pilot study"
+     }
+    }
+   }
+  },
+  "status": 200,
+  "response": {
+   "model": "laya-rl-agent",
+   "answers": {
+    "design": {
+     "type": "choice",
+     "choice": "evidence_synthesis",
+     "probabilities": {
+      "trial": 0.0706,
+      "evidence_synthesis": 0.6965,
+      "observational": 0.0236,
+      "review": 0.1732,
+      "case_report": 0.0109,
+      "other": 0.0251
+     },
+     "confidence": 0.4569,
+     "answer_confidence": 0.6965,
+     "action": {
+      "act_probability": 1.0
+     },
+     "x_jev_confidence": 0.6359
+    }
+   },
+   "usage": {
+    "input_tokens": 362,
+    "output_tokens": 0,
+    "state_tokens": 257,
+    "state_tokens_dropped": 0,
+    "truncated": false,
+    "truncated_questions": []
+   },
+   "routing": {
+    "model": "english",
+    "repo": "convaiinnovations/laya",
+    "reason": "explicit model='english'",
+    "detection": null,
+    "workflow": null
+   }
+  },
+  "client_seconds": 0.5831953239999166,
+  "response_content_type": "application/json",
+  "source": {
+   "pmid": "36411859"
+  }
+ },
+ "health_after": {
+  "method": "GET",
+  "path": "/health",
+  "status": 200,
+  "response": {
+   "status": "ok",
+   "loaded": [
+    "english"
+   ],
+   "revisions": {
+    "english": "55cf4c4ebb4ebe31b2550e8bdf3bd21b99753851"
+   },
+   "device": "cpu",
+   "device_is_preference": false,
+   "checkpoint_devices": {
+    "english": "cpu"
+   },
+   "cpu_fallbacks": {
+    "english": {
+     "count": 0,
+     "last_reason": null
+    }
+   }
+  }
+ }
+}

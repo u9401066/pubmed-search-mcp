@@ -1,4 +1,16 @@
-# Progress (Updated: 2026-12-08)
+# Progress (Updated: 2026-12-09)
+
+## 2026-12-09 — v0.16.0 decision points, one source catalog, measured decision model
+
+- Done: decision table and `dry_run` plan proposals in `unified_search`.
+- Done: optional laya-serve decision model (off by default) for ledger
+  screening order and opt-in study designs, every answer in the event log.
+- Done: pipeline search through the canonical source runners; tenant
+  `library` source for registered full text.
+- Done: decision model difference report (CLEF TAR screening, PubMed-indexed
+  study designs, ledger batching replay) and defaults set from it.
+- Next: learn screening order from ledger decisions (measured 0.673 WSS@95),
+  harness evaluation of `dry_run` amendments.
 
 ## 2026-12-08 — v0.15.0 Chronicle branches, claim checks and tenant event log
 

@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pubmed_search.application.evidence_ledger import EvidenceLedgerError, EvidenceLedgerService
 from pubmed_search.application.evidence_ledger.purposes import run_purpose
+from pubmed_search.infrastructure.decision_model import decision_model_from_settings
 from pubmed_search.infrastructure.event_log import SQLiteEventLog
 from pubmed_search.infrastructure.evidence_ledger import SQLiteEvidenceLedgerStore
 from pubmed_search.presentation.mcp_server.tenancy import durable_storage_denied
@@ -333,6 +334,7 @@ def register_evidence_ledger_tools(
             searcher,
             pipeline_pmids=_pipeline_pmids(pipeline_runtime),
             events=SQLiteEventLog(root),
+            decision_model=decision_model_from_settings(load_settings()),
         )
         try:
             return await _execute(service, searcher, request, load_settings().response_budget_chars or None)

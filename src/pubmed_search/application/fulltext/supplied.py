@@ -42,7 +42,7 @@ import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pubmed_search.domain.value_objects.article_identifiers import (
@@ -52,6 +52,9 @@ from pubmed_search.domain.value_objects.article_identifiers import (
     normalize_pmid,
 )
 from pubmed_search.shared.file_io import atomic_write_json, atomic_write_text
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 logger = logging.getLogger(__name__)
 
@@ -564,6 +567,17 @@ class SuppliedFulltextStore:
             if not found:
                 return None
             return found[max(found)]
+
+    def records(self) -> Iterator[SuppliedFulltextRecord]:
+        """Every readable registered record (bounded by the store's record quota)."""
+        try:
+            paths = sorted(self._records.glob("*.json"))
+        except OSError:
+            return
+        for path in paths:
+            record = self.load(path.stem)
+            if record is not None:
+                yield record
 
     def load(self, record_id: str) -> SuppliedFulltextRecord | None:
         try:

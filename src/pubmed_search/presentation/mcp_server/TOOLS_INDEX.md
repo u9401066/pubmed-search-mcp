@@ -230,6 +230,7 @@ mcp_server/
     ├── unified_formatting.py
     ├── unified_full_set.py
     ├── unified_pipeline.py
+    ├── unified_plan_preview.py
     ├── unified_purpose.py
     ├── unified_runner.py
     └── vision_search.py

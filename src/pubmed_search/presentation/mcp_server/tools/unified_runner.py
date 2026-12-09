@@ -14,6 +14,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pubmed_search.application.pipeline.full_set import full_set_handoff
+from pubmed_search.application.search.library_search import LIBRARY_SOURCE, library_runner
 from pubmed_search.application.search.query_analyzer import QueryAnalyzer
 from pubmed_search.application.session.artifact_envelope import build_unified_search_artifact_envelope
 from pubmed_search.application.unified.execution import execute_unified_search
@@ -34,7 +35,7 @@ from pubmed_search.shared.settings import load_settings
 
 from .agent_output import is_structured_output_format, serialize_structured_payload
 from .artifact_memory import artifact_markdown_note, artifact_persistence_enabled, persist_tool_artifact
-from .fulltext_runtime import prefetch_search_fulltext
+from .fulltext_runtime import prefetch_search_fulltext, supplied_fulltext_store
 from .search_run_journal import (
     SearchRunJournal,
     classify_search_run_status,
@@ -46,6 +47,7 @@ from .tool_runtime import safe_report_progress
 from .tool_session import get_mesh_correction_service
 from .unified_formatting import _format_as_json, _format_unified_results
 from .unified_pipeline import _execute_pipeline_mode_outcome
+from .unified_plan_preview import format_plan_preview
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -447,6 +449,8 @@ async def run_unified_search(
         source_broker = UnifiedSourceBroker(
             searcher=searcher,
             search_functions_override=search_functions,
+            # The tenant library is an internal source: it reads this tenant's registered full text.
+            internal_search_functions={LIBRARY_SOURCE: library_runner(supplied_fulltext_store)},
         )
         use_case = UnifiedSearchUseCase(
             planner=build_unified_search_plan,
@@ -456,7 +460,7 @@ async def run_unified_search(
             analyzer_factory=analyzer_factory,
             enhancer_factory=enhancer_factory,
             source_registry_factory=lambda: registry,
-            fulltext_prefetch=prefetch_search_fulltext if not dry_run else None,
+            fulltext_prefetch=prefetch_search_fulltext,
             mesh_correction=get_mesh_correction_service(),
         )
         plan_recorded = False
@@ -467,6 +471,17 @@ async def run_unified_search(
             plan_recorded = True
 
         try:
+            if dry_run:
+                # Propose the plan and its decisions; no source is searched.
+                proposed = await use_case.plan(request, progress=_progress)
+                await _record_plan(proposed)
+                completed_run = await journal.complete_dry_run()
+                await notify_session_resources_updated(ctx)
+                return format_plan_preview(
+                    proposed,
+                    output_format=output_format,
+                    search_run=compact_search_run_handoff(completed_run),
+                )
             outcome = await use_case.execute(
                 request,
                 progress=_progress,

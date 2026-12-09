@@ -1,5 +1,30 @@
 # Active Context
 
+## Release record — v0.16.0 Decision points, one source catalog, measured decision model (2026-12-09)
+
+`application/unified/decisions.py`: `PlanDecision(point, value, decided_by,
+basis, override)` on `UnifiedSearchPlan.decisions` (sources, year_range,
+semantic_enhancement, deep_search, broadening, mesh_correction, ranking,
+channel_weights); kept in the search-run journal and artifact query strategy.
+`unified_search(dry_run=true)` -> `UnifiedSearchUseCase.plan` ->
+`unified_plan_preview.py` (no source searched; journal `complete_dry_run`).
+`application/decision_model.py` (`DecisionModelPort`, `NullDecisionModel`,
+`ask_decision_model` records `decision.model_answered` events, reused by
+`recorded_probabilities`) + `infrastructure/decision_model.py`
+(`LayaDecisionModel`, `/v1/systemone/batch`, loopback only unless
+ALLOW_REMOTE). Points: `screening_priority` (ledger `next_batch`, window
+`max(64, 4*limit)`, `model_priority.score`, order only) default when URL set;
+`study_design` opt-in, threshold 0.9 (`[model]`, only unclassified records).
+Pipeline search steps use `source_runners` (same canonical runners; PubMed
+runner forwards only set filters). `library` source
+(`application/search/library_search.py`, registry tier `tenant`, bound per
+tenant via `UnifiedSourceBroker(internal_search_functions=...)`, opt-in, not in
+pipelines). Measured (report `docs/reports/decision_model_difference_2026-12-09.md`):
+screening WSS@95 seed −0.002, BM25 0.332, laya p1 0.339, TF-IDF LR from
+decisions 0.673; design on heuristic-abstain subset 27% (63% at ≥0.9).
+Next: learn screening order from ledger decisions; harness-measure dry_run
+amendments; local study-design classifier; more internal sources.
+
 ## Release record — v0.15.0 Chronicle branches, claim checks, event log (2026-12-08)
 
 `application/chronicle/flow_branches.py`: deterministic Louvain (resolution 1.0,

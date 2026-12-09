@@ -21,7 +21,8 @@ from pubmed_search.application.unified.use_case import SourceSelectionError as _
 from pubmed_search.shared.settings import load_settings
 
 SourceCategory = Literal["search", "enrichment", "fulltext", "preprint", "image", "structured"]
-SourceAccessTier = Literal["open", "commercial", "institutional"]
+# "tenant": data the tenant itself registered; searched locally, never sent out.
+SourceAccessTier = Literal["open", "commercial", "institutional", "tenant"]
 SourceSelectionMode = Literal["auto", "explicit", "all"]
 SourceSearchMode = Literal["relevance", "keyword", "semantic", "systematic", "enrichment"]
 SourcePagination = Literal["page", "offset", "cursor", "token", "none"]
@@ -551,6 +552,24 @@ def get_source_registry() -> SourceRegistry:
                     supports_provenance=True,
                 ),
                 description='bioRxiv biology preprint server. Use sources="biorxiv" or options="preprints".',
+            ),
+            SourceDefinition(
+                key="library",
+                label="Tenant library (registered full text)",
+                category="search",
+                access_tier="tenant",
+                selectable_in_unified=True,
+                supports_primary_search=True,
+                # In no automatic profile: a search reaches it only when the caller names it.
+                capabilities=SourceCapabilities(
+                    search_modes=("keyword",),
+                    supports_counts=True,
+                    supports_provenance=True,
+                ),
+                description=(
+                    "Full text the user or host agent registered with register_fulltext, searched locally. "
+                    'Use sources="auto,library" or sources="pubmed,library".'
+                ),
             ),
             SourceDefinition(key="unpaywall", label="Unpaywall", category="fulltext"),
             SourceDefinition(key="openurl", label="OpenURL", category="fulltext"),

@@ -27,6 +27,8 @@ BASIS_MESH = "mesh_study_design_descriptor"
 BASIS_TEXT = "text_pattern_heuristic"
 BASIS_NOT_INDEXED = "publication_type_without_design"
 BASIS_UNAVAILABLE = "no_indexing_metadata"
+#: Suggested by the optional decision model for a record nothing else classified.
+BASIS_MODEL = "decision_model"
 
 INDEXED_BASES = frozenset({BASIS_PUBLICATION_TYPE, BASIS_MESH})
 
@@ -96,7 +98,14 @@ class StudyDesign:
             label += " [RETRACTED]"
         if self.heuristic:
             label += " [heuristic]"
+        if self.model_derived:
+            label += " [model]"
         return label
+
+    @property
+    def model_derived(self) -> bool:
+        """Whether the optional decision model, not indexing or text, supplied the label."""
+        return self.basis == BASIS_MODEL
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for durable Chronicle provenance."""
@@ -113,6 +122,7 @@ class StudyDesign:
             "qualifiers": list(self.qualifiers),
             "flags": list(self.flags),
             "indexed_publication_types": list(self.indexed_publication_types),
+            **({"model_derived": True} if self.model_derived else {}),
         }
 
 
@@ -590,6 +600,56 @@ def classify_study_design(
     return design
 
 
+#: Families the decision model may name, with the labels its suggestions carry.
+MODEL_FAMILY_LABELS: dict[str, str] = {
+    FAMILY_TRIAL: "Clinical Trial",
+    FAMILY_SYNTHESIS: "Systematic Review or Meta-Analysis",
+    FAMILY_OBSERVATIONAL: "Observational Study",
+    FAMILY_REVIEW: "Review",
+    FAMILY_CASE_REPORT: "Case Report",
+    FAMILY_GUIDANCE: "Guideline",
+    FAMILY_PROTOCOL: "Protocol",
+    FAMILY_COMMENTARY: "Commentary",
+    FAMILY_NOTICE: "Publication Notice",
+    FAMILY_OTHER: "Other Research",
+}
+
+
+#: What each family means, in the words the decision model is asked with.
+MODEL_FAMILY_DESCRIPTIONS: dict[str, str] = {
+    FAMILY_TRIAL: "clinical trial reporting results, randomized or non-randomized intervention study",
+    FAMILY_SYNTHESIS: "systematic review or meta-analysis pooling earlier studies",
+    FAMILY_OBSERVATIONAL: "observational study: cohort, case-control or cross-sectional",
+    FAMILY_REVIEW: "narrative or scoping review of the literature, not systematic",
+    FAMILY_CASE_REPORT: "case report or case series of individual patients",
+    FAMILY_GUIDANCE: "clinical practice guideline or consensus statement",
+    FAMILY_PROTOCOL: "protocol of a planned trial or review, no results yet",
+    FAMILY_COMMENTARY: "editorial, comment, letter or news item",
+    FAMILY_NOTICE: "erratum, retraction or expression of concern",
+    FAMILY_OTHER: "other research: laboratory, animal, validation, comparative or pilot study",
+}
+
+
+def with_model_design(design: StudyDesign, family: str, probability: float) -> StudyDesign:
+    """Fill an unclassified design with the decision model's suggestion.
+
+    Indexed and text-pattern labels are kept: the model only names a design
+    nothing else recognized, and its label is marked ``[model]`` with the
+    probability it gave.
+    """
+    if design.classified or family not in MODEL_FAMILY_LABELS:
+        return design
+    return StudyDesign(
+        key=f"model_{family}",
+        label=MODEL_FAMILY_LABELS[family],
+        family=family,
+        basis=BASIS_MODEL,
+        matched=(f"p={probability:.2f}",),
+        flags=design.flags,
+        indexed_publication_types=design.indexed_publication_types,
+    )
+
+
 def indexed_design_family(publication_types: Any = None) -> str | None:
     """Return the design family PubMed publication types state, or ``None``.
 
@@ -607,6 +667,7 @@ __all__ = [
     "BASIS_MESH",
     "BASIS_NOT_INDEXED",
     "BASIS_PUBLICATION_TYPE",
+    "BASIS_MODEL",
     "BASIS_TEXT",
     "BASIS_UNAVAILABLE",
     "FAMILY_CASE_REPORT",
@@ -621,10 +682,13 @@ __all__ = [
     "FAMILY_TRIAL",
     "FAMILY_UNSPECIFIED",
     "INDEXED_BASES",
+    "MODEL_FAMILY_DESCRIPTIONS",
+    "MODEL_FAMILY_LABELS",
     "STUDY_DESIGN_SCHEMA_VERSION",
     "StudyDesign",
     "classify_study_design",
     "indexed_design_family",
     "is_background_mention",
     "negated_randomization",
+    "with_model_design",
 ]

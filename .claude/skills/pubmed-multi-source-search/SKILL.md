@@ -50,8 +50,13 @@ unified_search(
   - `arxiv`、`medrxiv`、`biorxiv`
 - Licensed、default-off primary search：`scopus`、`web_of_science`
 - Enrichment-only：`crossref`；它以已找到文章的 DOI/標題補 metadata，不是獨立 query leg，也不能作為唯一 primary source
+- 租戶內部來源：`library`，即本租戶以 `register_fulltext` 登錄的全文。只在指名時搜尋（`sources="pubmed,library"` 或 `"auto,library"`）；在本機做關鍵字比對，年份篩選無法套用。PubMed 也找到的論文會依 PMID／DOI 合併，並在來源中列出 `library`。結果帶 `registered_fulltext`（`record_id`、`origin`），沒有 PMID／DOI 的登錄全文靠 `record_id` 找回。儲存的 pipeline 不接受它
 
 如果不指定，系統會依 query profile、來源能力與可用設定自動選擇。選到 Crossref 時，它只在 primary results 之後做 enrichment。
+
+### 先看計畫再搜尋（`dry_run`）
+
+`unified_search(query=..., dry_run=true)` 不搜尋任何來源，只回傳來源、策略與 `decisions` 表。每一列寫出一個選擇（來源、年份、語意擴充、deep search、放寬、MeSH 修正、排序、通道權重）、由誰決定（`default`／`agent`）、理由，以及改變它的參數（`override`）。要改哪個決策，就帶上該參數、拿掉 `dry_run` 再呼叫一次。研究問題有明確要求時（例如 protocol 沒列某來源、需要高精確度不放寬）才需要這一步；一般搜尋直接呼叫即可。
 
 ---
 

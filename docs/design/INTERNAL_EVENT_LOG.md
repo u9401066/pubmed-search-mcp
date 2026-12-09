@@ -2,6 +2,7 @@
 
 > 狀態：2026-12-08，描述 0.15.0 已實作的行為。程式在 `domain/value_objects/domain_events.py`、`application/event_log.py` 與 `infrastructure/event_log.py`；架構適應度測試在 `tests/test_architecture_layers.py`。
 > 相關設計：[Chronicle 第一性原理](RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md)、[Chronicle 的時間與空間](RESEARCH_CHRONICLE_TIME_AND_SPACE.md)、[Evidence ledger](EVIDENCE_LEDGER_AND_HUB.md)。
+> 0.16.0 補充：事件紀錄也記錄選用決策模型的每個答案（`decision.model_answered`），見[查詢 broker 與決策點](QUERY_BROKER_AND_DECISIONS.md)。
 
 ## 結論先講
 

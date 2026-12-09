@@ -10,6 +10,107 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-09
+
+`unified_search` shows and lets the agent change every choice the server makes,
+pipeline search steps run through the same source runners as a normal search,
+and the tenant's registered full text is a source like any provider. An
+optional small decision model (laya-serve compatible, off by default) can order
+evidence-ledger screening work; its effect was measured before any default was
+set. Design: [query broker and decision points (繁中)](docs/design/QUERY_BROKER_AND_DECISIONS.md);
+measurement: [decision model difference report (繁中)](docs/reports/decision_model_difference_2026-12-09.md).
+
+**Upgrade note:** no MCP tool was added or removed (46). `dry_run=true` on a
+normal (non-pipeline) search used to run the search without full-text
+prefetch; it now returns the plan and searches nothing. The canonical PubMed
+runner no longer passes unset year filters (`min_year=None`) to the searcher; a
+custom `LiteratureSearcher` that required those keywords still receives every
+filter that is set. Pipelines now search through the injected source runners
+when the server provides them (the MCP server always does); embedders that
+construct `PipelineExecutor` without `source_runners` keep the previous path.
+
+### Added
+
+- **Decision table on every unified search** (`UnifiedSearchPlan.decisions`):
+  one row per choice (`sources`, `year_range`, `semantic_enhancement`,
+  `deep_search`, `broadening`, `mesh_correction`, `ranking`, `channel_weights`)
+  with its value, who made it (`default` or `agent`), the basis and the
+  argument that changes it. Kept in the search-run journal and the research
+  artifact's query strategy.
+- **`unified_search(dry_run=true)`**: returns the proposed plan (sources,
+  strategies, decisions) without searching any source; the agent amends one
+  argument and calls again. The journal records the dry run as planned only.
+- **`library` source**: full text registered with `register_fulltext`,
+  searched beside providers when named in `sources` (`"pubmed,library"`). It is
+  local and keyword-only, discloses that year filters cannot apply, and merges
+  with provider records by PMID/DOI so a merged record lists `library` among its
+  sources. Each such result carries `registered_fulltext` (`record_id`,
+  `origin`, `has_body`) in every output format, so a registered text without a
+  PMID or DOI can still be read back and supplied text is never mistaken for
+  provider-verified text. Saved pipelines do not accept it.
+- **Optional decision model** (`PUBMED_DECISION_MODEL_URL`, off by default):
+  `DecisionModelPort` with an HTTP adapter for laya-serve
+  (`/v1/systemone/batch`, loopback only unless
+  `PUBMED_DECISION_MODEL_ALLOW_REMOTE=true`). Two decision points:
+  - `screening_priority`: `evidence_ledger` `next_batch` hands out likely
+    includes first (`model_priority.score`, `prioritized_by`). Order only;
+    nothing is excluded. The score ranks records and is not a probability:
+    measured zero-shot scores averaged 0.62 where 2.5% of records were included. The model scores at least four times the batch size
+    per call, which the replay on CLEF TAR topics showed ranks as well as
+    scoring the whole queue.
+  - `study_design` (opt-in): names the design of chronicle papers that neither
+    PubMed indexing nor text patterns classify, marked `[model]`, only at
+    probability ≥ 0.9 (`PUBMED_DECISION_MODEL_DESIGN_MIN_PROBABILITY`).
+  Every answer is recorded once in the tenant event log
+  (`decision.model_answered`, input sha256, model revision) and reused. A slow
+  or failing model is skipped; the caller proceeds as without one. A screening
+  lease starts after scoring, so a slow model cannot hand out a batch whose
+  lease has already expired. Requests
+  carry 16 records each (timeout 30 s by default); when a later request fails,
+  the answers already received are kept and the rest are scored on a later
+  call.
+
+### Changed
+
+- Pipeline `search` steps call the same source runners as `unified_search`
+  (`PipelineExecutor(source_runners=...)`), so the same search sends the same
+  provider request on both paths. PRISMA-S records are unchanged (regression
+  test). Planning stays separate: pipelines do not inherit automatic
+  broadening or enrichment.
+- The canonical PubMed runner forwards only filters that are set.
+
+### Measured
+
+- Study design (705 PubMed-indexed records, three topics, indexing hidden):
+  the text-pattern heuristic labels 47% of records at 96.7% accuracy. On the
+  373 records it leaves unlabelled, which are the only ones a model would
+  fill, zero-shot laya was right 27% of the time overall and 63% at
+  probability ≥ 0.9; its most common error calls a narrative review a
+  systematic review. Hence `study_design` is opt-in with a 0.9 threshold.
+- Screening priority (seven CLEF TAR 2017 reviews, 3,584 records): ordering
+  by zero-shot laya raised WSS@95 from −0.002 (insertion order) to 0.339, on
+  all seven topics, but BM25 on the review title reached 0.332 (laya better on
+  3 of 7), and retraining a TF-IDF classifier on the decisions already made
+  reached 0.673. Replaying the ledger's batching showed a scoring window of 64
+  for batches of 50 lost 0.10 WSS@95, hence the window of at least four times
+  the batch. Scores averaged 0.62 where 2.5% of records were included, hence
+  `score` rather than `p_include`; laya's own temperature calibration only
+  lowered ECE from 0.60 to 0.51.
+- Cost (4-vCPU CPU): about 0.5 s per record (p95 0.74 s), 2 GB resident
+  memory, no gain from batching; BM25 ranks a 981-record topic in 0.05 s. A
+  64-record request therefore exceeded the first 10 s timeout every time, so
+  the model abstained silently; hence 16 records per request and 30 s.
+
+### Documentation
+
+- Query broker and decision points design (繁中); the unified search
+  architecture (both languages) now describes one source catalog for normal and
+  pipeline search, the decision table and internal sources.
+- Tool guides, multi-source, evidence-ledger and chronicle skills, Copilot and
+  Cline rules and server instructions describe `dry_run`, `library`,
+  `model_priority` and `[model]` designs; INTEGRATIONS lists the
+  `PUBMED_DECISION_MODEL_*` settings.
+
 ## [0.15.0] - 2026-12-08
 
 Research Chronicle finds a topic's research lines in its citation graph and

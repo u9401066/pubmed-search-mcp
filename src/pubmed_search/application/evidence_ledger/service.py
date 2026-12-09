@@ -41,6 +41,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Protocol
 
+from pubmed_search.application.decision_model import (
+    POINT_SCREENING_PRIORITY,
+    DecisionModelPort,
+    DecisionQuestion,
+    ask_decision_model,
+    recorded_probabilities,
+)
 from pubmed_search.application.event_log import EventLogError, integrity_observations, record_events
 from pubmed_search.application.evidence_check import EvidenceCheckService, EvidenceItem
 from pubmed_search.domain.services.publication_integrity import assess_integrity
@@ -65,6 +72,15 @@ MAX_CLAIMS = 20
 MAX_ITEMS_PER_RECORD_CALL = 200
 DEFAULT_LEASE_SECONDS = 900
 _FETCH_BATCH = 200
+#: Open records the decision model scores per next_batch call (the rest wait for later calls):
+#: at least this many, and at least SCREENING_WINDOW_PER_BATCH times the batch size. Replaying
+#: the policy on CLEF TAR topics, a window of 4x the batch ranked as well as scoring the whole
+#: queue at once; 2x lost WSS@95 (docs/reports/decision_model_difference_2026-12-09.md).
+SCREENING_SCORE_WINDOW = 64
+SCREENING_WINDOW_PER_BATCH = 4
+#: Abstract characters sent to the decision model; its encoder reads far fewer tokens.
+_MODEL_ABSTRACT_CHARS = 4_000
+_INCLUDE_KEY = "include"
 _LEDGER_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 _AGENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$")
 _CLAIM_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$")
@@ -369,12 +385,14 @@ class EvidenceLedgerService:
         clock: Callable[[], float] = time.time,
         pipeline_pmids: Callable[[str], list[str]] | None = None,
         events: EventLog | None = None,
+        decision_model: DecisionModelPort | None = None,
     ) -> None:
         self._store = store
         self._records = records
         self._clock = clock
         self._pipeline_pmids = pipeline_pmids
         self._events = events
+        self._decision_model = decision_model
 
     # -- helpers ---------------------------------------------------------------
 
@@ -584,17 +602,29 @@ class EvidenceLedgerService:
             raise EvidenceLedgerError(f"kind must be one of {', '.join((*KINDS, 'auto'))}")
         if not 1 <= limit <= MAX_BATCH:
             raise EvidenceLedgerError(f"limit must be between 1 and {MAX_BATCH}")
-        now = self._clock()
+        priority: dict[str, float] = {}
+        prioritized_by: dict[str, Any] | None = None
+        if kind in {"screen", "auto"}:
+            priority, prioritized_by = await self._screening_priority(ledger_id, agent, limit)
 
         def lease_items() -> tuple[LedgerState, str, list[str], float]:
             with self._write(ledger_id) as unit:
+                # Read the clock inside the transaction: model scoring above can
+                # outlast a short lease, and a stale "now" would hand out a batch
+                # that is already expired.
+                now = self._clock()
                 state = self._open_state(unit, now)
                 chosen_kind, items = kind, []
                 for candidate in KINDS if kind == "auto" else (kind,):
                     open_items = state.open_items(candidate, agent)
                     # Items this agent already holds come first, so a repeated call returns the same batch.
                     held = [item for item in state.held_by(candidate, agent) if item in open_items]
-                    items = (held + [item for item in open_items if item not in held])[:limit]
+                    rest = [item for item in open_items if item not in held]
+                    if candidate == "screen" and priority:
+                        # Order only: scored records by predicted inclusion, then the rest as inserted.
+                        position = {item: index for index, item in enumerate(rest)}
+                        rest.sort(key=lambda item: (item not in priority, -priority.get(item, 0.0), position[item]))
+                    items = (held + rest)[:limit]
                     if items:
                         chosen_kind = candidate
                         break
@@ -622,14 +652,89 @@ class EvidenceLedgerService:
         rows = await self._fetch(pmids)
         unread = {pmid: row for pmid, row in rows.items() if not state.record_by_pmid[pmid]["metadata"]}
         await asyncio.to_thread(self._store_metadata, ledger_id, unread)
-        return {
+        payload_items = [self._item_payload(state, chosen_kind, item, rows) for item in items]
+        response: dict[str, Any] = {
             "ledger": ledger_id,
             "agent": agent,
             "kind": chosen_kind,
             "lease_expires_at": _iso(expires),
-            "items": [self._item_payload(state, chosen_kind, item, rows) for item in items],
+            "items": payload_items,
             "progress": progress,
             "submit": self._submit_hint(ledger_id, agent, chosen_kind),
+        }
+        if chosen_kind == "screen" and prioritized_by is not None:
+            for item, payload in zip(items, payload_items, strict=True):
+                if item in priority:
+                    payload["model_priority"] = {"score": round(priority[item], 4)}
+            response["prioritized_by"] = prioritized_by
+        return response
+
+    async def _screening_priority(
+        self, ledger_id: str, agent: str, limit: int
+    ) -> tuple[dict[str, float], dict[str, Any] | None]:
+        """Predicted inclusion for open screening records, when a decision model is configured.
+
+        Scores the next window of unscored open records and reuses scores the
+        event log already holds, so a long queue is ranked a window at a time.
+        Only the order changes: every record still needs an agent's decision.
+        """
+        model = self._decision_model
+        if model is None or not model.enabled_for(POINT_SCREENING_PRIORITY) or self._records is None:
+            return {}, None
+        state = await asyncio.to_thread(self._snapshot, ledger_id)
+        open_items = state.open_items("screen", agent)
+        if len(open_items) <= limit:
+            return {}, None
+        known = recorded_probabilities(
+            self._events, point=POINT_SCREENING_PRIORITY, context=ledger_id, key=_INCLUDE_KEY, pmids=open_items
+        )
+        window_size = max(SCREENING_SCORE_WINDOW, SCREENING_WINDOW_PER_BATCH * limit)
+        window = [pmid for pmid in open_items if pmid not in known][:window_size]
+        info = None
+        if window:
+            rows = await self._fetch(window)
+            scorable = [pmid for pmid in window if pmid in rows]
+            question = DecisionQuestion(
+                key=_INCLUDE_KEY,
+                kind="noul",
+                instructions=(
+                    "Should this record be included in a systematic review answering this question: "
+                    f"{state.ledger['question']}"
+                ),
+            )
+            batch = await ask_decision_model(
+                model,
+                point=POINT_SCREENING_PRIORITY,
+                pmids=scorable,
+                states=[
+                    {
+                        "title": rows[pmid].get("title") or "",
+                        "abstract": str(rows[pmid].get("abstract") or "")[:_MODEL_ABSTRACT_CHARS],
+                    }
+                    for pmid in scorable
+                ],
+                questions=[question],
+                events=self._events,
+                producer="evidence_ledger",
+                context=ledger_id,
+            )
+            info = batch.info
+            for pmid, answer in zip(batch.subjects, batch.answers, strict=True):
+                if _INCLUDE_KEY in answer:
+                    known[pmid] = answer[_INCLUDE_KEY].probability
+        scores = {pmid: known[pmid] for pmid in open_items if pmid in known}
+        if not scores:
+            return {}, None
+        return scores, {
+            "point": POINT_SCREENING_PRIORITY,
+            **({"model": info.to_dict()} if info is not None else {}),
+            "scored": len(scores),
+            "open": len(open_items),
+            "note": (
+                "Records are ordered by the decision model's inclusion score (model_priority.score). "
+                "The score ranks records; it is not a probability of inclusion. "
+                "Order only: nothing was excluded and every record still needs your decision."
+            ),
         }
 
     @staticmethod

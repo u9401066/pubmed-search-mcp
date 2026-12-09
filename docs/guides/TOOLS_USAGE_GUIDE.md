@@ -244,6 +244,31 @@ policy with `options` instead of looking for provider-specific search tools:
 | Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | Deterministic, bounded provider execution: OpenAlex cursor and Semantic Scholar bulk. PubMed is keyword-only and is rejected in this mode; the refusal names `options="all"` for the same query. |
 | Hybrid (experimental) | `unified_search(query='"Delirium"[Mesh] AND dexmedetomidine', options="hybrid")` | Your query runs on PubMed as written (default precision-first tiers); a tag-free translation runs on Europe PMC full text and OpenAlex (semantic, keyword fallback). Records are ordered by reciprocal-rank fusion and list `found_by`; the `hybrid` block shows each channel's query and failures. `breadth_quota` reserves slots for records PubMed did not return. In a six-topic live pilot it did not improve recall over the default and the quota lowered it ([pilot](../reports/hybrid_search_pilot_2026-11-26.md)); use it to explore, not as the default. |
 
+**Review the plan before searching.** `unified_search(query=..., dry_run=true)`
+returns the plan without searching any source: the sources, the strategies and
+a `decisions` table. Each row names a choice (`sources`, `year_range`,
+`semantic_enhancement`, `deep_search`, `broadening`, `mesh_correction`,
+`ranking`, `channel_weights`), its value, who made it (`default` or `agent`),
+why, and the argument that changes it, for example `options="no_relax"` or
+`sources="auto,-semantic_scholar"`. Call again with that argument and without
+`dry_run` to run the amended plan. A normal search keeps the same table in its
+search-run journal and research artifact, so a reader can see which choices the
+server made. Validation, quotas, licensing and identifier merge rules are not
+decisions and cannot be changed this way.
+
+**Search your registered full text.** `sources="pubmed,library"` (or
+`"auto,library"`) also searches text registered with `register_fulltext` in
+this tenant. It is local and keyword-only: every query term must appear in the
+title, abstract or body; Boolean operators and field tags are ignored, and year
+filters cannot apply (records carry no publication year; the response says so).
+A registered paper PubMed also returned is merged by PMID/DOI and lists
+`library` among its sources: you already hold its full text. Every such result
+carries `registered_fulltext` (`record_id`, `origin`, `has_body`); the
+`record_id` is the only handle for a registered text without a PMID or DOI, and
+`origin` says the text was supplied by the user or an agent, not verified by a
+provider. `library` is never searched unless named, and saved pipelines do not
+accept it.
+
 For iterative searching, `unified_search(query="sepsis biomarkers", options="exclude_seen")`
 filters PMID or normalized DOI identities returned by earlier completed/partial
 searches in this session, before `limit` truncation. It reports the excluded
