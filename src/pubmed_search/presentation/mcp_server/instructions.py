@@ -167,7 +167,8 @@ unified_search(query="E11 treatment outcomes")  # 混合 ICD + 文字也可以
 ## 情境 8️⃣: 研究脈絡（可持久化、可版本比對）
 ───────────────────────────────────────────────────────────────────────────────
 觸發條件: "研究脈絡", "研究演變", "這個領域怎麼走到今天", "上次之後有什麼新的",
-          "幫我追蹤這個主題", "research chronicle", "研究編年史"
+          "幫我追蹤這個主題", "research chronicle", "研究編年史", "研究缺口",
+          "research gap", "從這幾篇論文出發"
 
 **build_research_chronicle 是研究演化的唯一入口**，也是可以持續回頭維護的
 研究脈絡。它會以遞增 revision 持久化儲存，所以之後重跑就能做版本比對。
@@ -204,6 +205,12 @@ read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-9f2
 
 # 交出研究史前，查核其中的歷史主張（先後、承襲、主路徑、根源、首例）
 read_research_chronicle(request={"action":"check","chronicle_id":"remimazolam-9f2b1c4d","claims":[{"kind":"precedes","pmid":"17585216","other":"22190555"}]})
+
+# 從 1–20 篇已知論文擴展出相關論文群（共被引、共用參考文獻、直接引用）
+build_research_chronicle(seed_pmids=["30292760","22190555"], topic="remimazolam seed map")
+
+# 研究缺口：讀 structure 的 gaps，再查核缺口主張
+read_research_chronicle(request={"action":"check","chronicle_id":"remimazolam-9f2b1c4d","claims":[{"kind":"no_study_before","terms":"children OR pediatric","year":2023,"design":"rct"}]})
 ```
 
 output 可選: summary（預設）, json, chronicle_map, timeline, tree, structure,
@@ -211,7 +218,10 @@ graph, evidence, milestones, mermaid, narrative。structure 在主題完整的 P
 集合上計算引用主路徑（全部文獻與原始研究）、query 外的根源、研究前沿與路徑上的
 撤稿論文；主路徑是引用流向，不代表認同或因果。branches 是引用社群：依 hubs 的
 標題替研究線命名，接點看 attachment，lexical_alignment 為 spread 的詞彙分支不是
-研究線。check 的判定不是 supported 時要改寫或刪除該主張。as_of_year 的條目依 PubMed
+研究線。check 的判定不是 supported 時要改寫或刪除該主張。structure 的 gaps 是候選，
+不是結論：unbridged_lines（用詞相近卻少互相引用的研究線，R4 驗證為「即將匯合」，
+不是「沒人研究」）、stalled_lines（未驗證，只當線索）、stated（近期回顧逐字原句）；
+用 check 的 never_cocited 與 no_study_before 查核，回答時附查詢與年份。as_of_year 的條目依 PubMed
 相關度挑選，不依後來的引用數，time_model.stance 標出哪些欄位是後見之明。啟用 durable
 artifact 且寫入成功時，會保存完整 snapshot、投影、證據表與 audit；artifact 失敗
 不會回滾已提交的 Chronicle revision，回應會明確警告。

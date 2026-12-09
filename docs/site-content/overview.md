@@ -18,7 +18,7 @@ The PubMed search code can be traced to November 25, 2025 in `med-paper-assistan
 
 | Choose a version | Start here |
 | --- | --- |
-| Published v0.17.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.17.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
+| Published v0.18.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.18.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
 | Development checkout | Build the plugin from this checkout with the command below to test local changes. |
 
 ```sh
@@ -29,7 +29,14 @@ Select the generated directory in your agent's plugin installer. Keep the checko
 
 Four blinded review cases tested whether MeSH previews improve search decisions. [Methods, screening costs and results](#/mesh-preflight)
 
-## What's new in v0.17.0
+## What's new in v0.18.0
+
+- **Start a research map from papers you already know**: `build_research_chronicle(seed_pmids=[...])` takes 1–20 papers and adds their most related papers by co-citation, shared references and direct citation (iCite), then computes the usual main paths, research lines and front on that neighbourhood. One remimazolam trial expanded to 1,814 related papers in under a second; a two-seed build took 6.9 s. [Design (繁中)](design/RESEARCH_GAPS.md)
+- **Research-gap candidates with the counts behind them**: every chronicle structure now has a `gaps` section: pairs of research lines that use the same words but rarely cite each other, lines whose primary studies slowed to a quarter of their earlier pace while still being cited, and gap sentences quoted verbatim from recent reviews. The server proposes; the agent judges and names. `check` gains `never_cocited` and `no_study_before`, and the `evidence_ledger` gap grid separates reviews from primary studies, so a cell full of reviews and no trials stands out.
+- **Measured before it was recommended (R4)**: seven topics were rebuilt as they stood in 2015 and 2018 and followed for seven years. 15 of 17 "unbridged" line pairs were cited together later, most within a year, against half of equally unlinked pairs without shared words; read them as where a field is about to converge, not as holes nobody fills. Stalled lines never appeared in those growing fields and are marked unvalidated. [Report (繁中)](reports/research_gaps_r4_2026-12-09.md)
+- **Fixes**: the harness no longer downloads S11 data unless S11 runs, guided arms must be requested and are checked before any paid run, and ledger screening asks the decision model, when one is configured, if the learned classifier abstains.
+
+v0.17.0 added local deciders and the R3 measurement:
 
 - **Screening order learned from your own decisions**: `evidence_ledger` `next_batch` now puts likely includes first without any service: word overlap with the ledger question until the agents have recorded one include and one exclude, then a classifier retrained on their decisions. Replayed on seven CLEF TAR reviews, the screening needed to find 95% of the includes fell by about two thirds (WSS@95 0.647; insertion order −0.002). Nothing is excluded, and `PUBMED_SCREENING_DECIDERS=off` restores insertion order. [Report (繁中)](reports/local_deciders_and_r3_2026-12-09.md)
 - **More chronicle study designs, labelled `[learned]`**: a classifier trained on the topic's own PubMed-indexed records names the design of papers that indexing and text patterns leave open, only when it is confident (96% correct on indexed papers with their types hidden). `pubmed://decisions/policies` shows which deciders answer each decision point and in what order.
@@ -41,12 +48,7 @@ v0.16.0 added a decision table for every search, one source catalog and a measur
 - **One source catalog**: pipeline search steps now call the same source runners as `unified_search`, and `sources="pubmed,library"` searches the full text you registered with `register_fulltext` beside PubMed, merged by PMID/DOI.
 - **An optional decision model, measured before it was switched on**: a local laya-serve endpoint can order `evidence_ledger` screening work (order only, nothing excluded). On seven CLEF TAR reviews it cut screening to 95% recall about as much as plain BM25 on the review title (WSS@95 0.339 vs 0.332, against −0.002 without ordering); learning from the agents' own decisions reached 0.673. Naming the design of papers whose design neither PubMed indexing nor text patterns give was right only 63% of the time even at confidence ≥ 0.9, so that point is opt-in. The model stays off by default. [Report (繁中)](reports/decision_model_difference_2026-12-09.md)
 
-v0.15.0 added citation-community research lines, checks of historical claims and a tenant event log:
-
-- **Research lines from citations, named by the agent**: `output="structure"` now lists the topic's citation communities as `branches`, each with its hub papers, how much more its papers cite each other than chance (`cohesion_lift`) and the main-path paper it builds on. For remimazolam the 1,480 linked papers fall into nine lines, from the 2007 development line that holds the first seven papers of the main path to an anaphylaxis line. Vocabulary branches that spread over several lines are marked `spread`, so a comparator drug is not mistaken for a line. [First principles §12 (繁中)](design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md)
-- **Historical claims can be checked**: `read_research_chronicle` `check` tests up to 25 claims (which came first, which built on which, what lies on the main path, roots, earliest paper) against a stored revision and returns `supported`, `contradicted`, `not_supported` or `unverifiable` with the record behind each.
-- **Contexts share facts through a tenant event log, not a broker**: a retraction seen by a chronicle build reaches an evidence ledger's summary, and one seen by a ledger `check` reaches the chronicle revisions that contain the paper, marked as learned before or after the revision. An architecture test now fails the build when a module crosses the DDD layers or the two contexts import each other. [Internal event log (繁中)](design/INTERNAL_EVENT_LOG.md)
-
+v0.15.0 added citation-community research lines (`branches`), `check` for historical claims, and a tenant event log through which chronicles and evidence ledgers share retraction facts. [First principles §12 (繁中)](design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md) · [internal event log (繁中)](design/INTERNAL_EVENT_LOG.md)
 v0.14.0 computed the chronicle's citation structure on the topic's whole PubMed set (main paths, roots outside the query, the research front and retracted papers on a path) and added two time axes, `as_of_year` and `recorded_on`. [Spike](reports/chronicle_knowledge_flow_spike_2026-12-03.md) · [time and space design (繁中)](design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)
 v0.13.0 added a local MeSH vocabulary (about 1 ms per lookup), phrase-level concept mapping, searches about four times faster, retraction and correction notices on every record, `evidence_check`, `evidence_ledger`, and an opt-in `core` tool profile. [Local MeSH](#/troubleshooting#local-mesh-vocabulary) · [performance round](reports/performance_round_2026-12-01.md)
 v0.12.0 added fulltext beyond PMC XML, `fulltext_plan`, `register_fulltext` and compact JSON search records (import `articles` wholesale with `options="full_records"`).

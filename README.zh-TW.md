@@ -12,7 +12,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.17.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.17.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.18.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.18.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -23,7 +23,14 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 
 四個回顧主題的盲測記錄了 agent 看過 MeSH 預查後的選擇、找回的已知納入篇目與新增待篩筆數。[方法與逐題結果](docs/reports/mesh-preflight-2017/README.md)
 
-## v0.17.0 新功能
+## v0.18.0 新功能
+
+- **從你已經知道的論文開始畫研究地圖**：`build_research_chronicle(seed_pmids=[...])` 接受 1–20 篇論文，依共被引、共用參考文獻與直接引用（iCite）加入最相關的論文，再對這個鄰域計算主路徑、研究線與前緣。一篇 remimazolam 試驗在一秒內擴展出 1,814 篇相關論文；兩篇種子的建構花 6.9 秒。[設計](docs/design/RESEARCH_GAPS.md)
+- **研究缺口候選，附算出它的計數**：每個編年史結構新增 `gaps` 段落：用詞相同卻很少互相引用的研究線、原始研究降到先前速度四分之一以下卻仍被引用的研究線，以及從近期回顧摘要逐字引用的缺口句子。伺服器提出候選，由 agent 判斷與命名。`check` 新增 `never_cocited` 與 `no_study_before`；`evidence_ledger` 的 gap 格子分開回顧與原始研究，「只有回顧、沒有試驗」的格子一眼可見。
+- **先量測、再建議（R4）**：把七個主題重建成 2015 與 2018 年的樣子，追蹤七年。17 對「斷開」的研究線中有 15 對之後被一起引用，多數在一年內；同樣沒有往來、但用詞不相似的線對只有一半。這代表領域即將匯合的地方，不代表沒人填的洞。停滯的研究線在這些成長中的領域都沒有出現，標為未驗證。[報告](docs/reports/research_gaps_r4_2026-12-09.md)
+- **修正**：harness 只在執行 S11 時才下載 S11 資料；guided 組必須明確指定，並在任何付費執行前檢查；有設定決策模型時，學習器棄權的篩選改問模型。
+
+v0.17.0 新增本機決策者與 R3 量測：
 
 - **篩選順序從你們自己的判定學來**：`evidence_ledger` 的 `next_batch` 不需要任何外部服務，就會把可能納入的紀錄排在前面：agent 記下第一筆納入與第一筆排除之前，依和 ledger 問題的字詞重疊排序；之後改由用這些判定重新訓練的分類器排序。在七個 CLEF TAR 回顧上重播，找到 95% 納入研究所需的篩選量少了約三分之二（WSS@95 0.647；依加入順序為 −0.002）。不排除任何紀錄；`PUBMED_SCREENING_DECIDERS=off` 可恢復加入順序。[報告](docs/reports/local_deciders_and_r3_2026-12-09.md)
 - **編年史補上更多研究設計，標 `[learned]`**：用主題本身已有 PubMed 標引的紀錄訓練分類器，替標引與文字樣式都判斷不了的論文命名設計，而且只在有把握時才命名（隱藏出版類型的已標引論文上 96% 正確）。`pubmed://decisions/policies` 列出每個決策點由哪些決策者、依什麼順序作答。
@@ -35,12 +42,7 @@ v0.16.0 新增每次搜尋的決策表、一份來源目錄，以及先量測再
 - **一份來源目錄**：pipeline 的搜尋步驟改呼叫 `unified_search` 的同一組來源 runner；`sources="pubmed,library"` 會在 PubMed 之外一併搜尋你以 `register_fulltext` 登錄的全文，依 PMID／DOI 合併。
 - **選用的決策模型，先量測再決定預設**：本機的 laya-serve 可以替 `evidence_ledger` 的篩選工作排序（只排序、不排除）。在七個 CLEF TAR 回顧上，它減少的篩選量（找到 95% 納入研究前）和只用回顧標題做 BM25 相當（WSS@95 0.339 對 0.332；不排序為 −0.002）；從 agent 自己的判定學習可達 0.673。替 PubMed 標引與文字樣式都判斷不了的論文命名研究設計，即使只採用信心 ≥ 0.9 的答案也只有 63% 正確，所以這個決策點需明確啟用。模型預設關閉。[檢測報告](docs/reports/decision_model_difference_2026-12-09.md)
 
-v0.15.0 新增引用社群研究線、歷史主張查核與租戶事件紀錄：
-
-- **研究線從引用網找出，由 agent 命名**：`output="structure"` 新增 `branches`，列出主題的引用社群，每條附樞紐論文、成員彼此引用高於隨機預期的程度（`cohesion_lift`），以及它承襲的主路徑論文。remimazolam 有引用連結的 1,480 篇分成九條線，從 2007 年起、包含主路徑前七篇的開發線，到過敏性休克線。散在多條線上的詞彙分支標為 `spread`，對照藥不會被誤認為研究線。[第一性原理第 12 節](docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md)
-- **歷史主張可以查核**：`read_research_chronicle` 的 `check` 對已存修訂查核最多 25 則主張（誰先發表、誰承襲誰、是否在主路徑上、根源、最早的論文），逐則回傳 `supported`、`contradicted`、`not_supported` 或 `unverifiable` 與依據。
-- **context 之間用租戶事件紀錄交換事實，不用 broker**：編年史 build 看到的撤稿會出現在 evidence ledger 的摘要；ledger `check` 看到的撤稿會出現在含有該論文的編年史修訂，並標明是修訂之前或之後得知。新增的架構測試會在模組跨越 DDD 分層、或兩個 context 互相 import 時失敗。[內部事件紀錄](docs/design/INTERNAL_EVENT_LOG.md)
-
+v0.15.0 新增引用社群研究線（`branches`）、歷史主張的 `check`，以及讓編年史與 evidence ledger 交換撤稿事實的租戶事件紀錄。[第一性原理第 12 節](docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md) · [內部事件紀錄](docs/design/INTERNAL_EVENT_LOG.md)
 v0.14.0 在主題完整的 PubMed 集合上計算編年史的引用結構（主路徑、query 之外的根源、研究前緣、位在路徑上的撤稿論文），並加入 `as_of_year` 與 `recorded_on` 兩個時間軸。[試驗報告](docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md) · [時間與空間設計](docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)
 v0.13.0 新增本地 MeSH 詞庫（每次查詢約 1 ms）、以詞組為單位的概念對應、約快四倍的搜尋、每筆紀錄的撤稿與勘誤通知、`evidence_check`、`evidence_ledger`，以及選用的 `core` 工具組。[本地 MeSH](docs/guides/INTEGRATIONS.md#local-mesh-vocabulary) · [效能報告](docs/reports/performance_round_2026-12-01.md)
 v0.12.0 新增 PMC XML 以外的全文、`fulltext_plan`、`register_fulltext` 與精簡的 JSON 搜尋紀錄（整批匯入 `articles` 時請加 `options="full_records"`）。

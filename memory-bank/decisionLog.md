@@ -1,5 +1,20 @@
 # Decision Log
 
+## [2026-12-09] v0.18.0 research-gap candidates
+
+- Gaps are candidates computed from absences the record shows (unlinked
+  similar lines, slowed lines still cited, authors' own sentences), each with
+  its counts; the server does not declare a gap and holds no model.
+- Seeds are a population mode of the chronicle, not a new tool; the structure
+  code is reused unchanged on the expanded neighbourhood.
+- Each candidate kind carries its R4 outcome in the output. Unbridged lines
+  are validated as a convergence signal, not as unfilled holes; stalled lines
+  stay unvalidated until a fixed comparison group on declining fields.
+- No Opus-native arm in R4: its training data contains the post-cut
+  literature. Agent-level value needs a prospective study (R5).
+- Registered-but-unpublished trials are out: registry-to-PubMed links are too
+  sparse to tell unpublished from unlinked.
+
 ## [2026-12-09] v0.17.0 local deciders and decision policies
 
 - Several deciders per decision point, combined by a declared policy
