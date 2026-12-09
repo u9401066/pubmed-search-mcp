@@ -61,6 +61,8 @@ ARMS: dict[str, dict[str, Any]] = {
     # measures that workflow even when the agent would not have chosen it.
     "P-guided": {"profile": "full", "skills": True, "guided": True},
 }
+# Guided arms run only when named: most tasks have no guide.
+DEFAULT_ARMS = tuple(arm for arm, spec in ARMS.items() if not spec.get("guided"))
 SYSTEM_NOTE = (
     "Answer only from evidence you retrieve in this session. Return the final answer in the required JSON structure."
 )
@@ -69,7 +71,9 @@ SYSTEM_NOTE = (
 @dataclass(frozen=True)
 class Task:
     task_id: str
-    prompt: str
+    # A callable is called only when the task runs (S11 reads pinned qrels),
+    # so importing the harness or running other tasks needs no download.
+    prompt: str | Callable[[], str]
     schema: dict[str, Any]
     grade: Callable[[dict[str, Any], httpx.Client], dict[str, Any]]
     tools: str = NATIVE_TOOLS
@@ -82,6 +86,9 @@ class Task:
     leak_markers: tuple[str, ...] = ()
     # Appended to the stage-1 prompt in guided arms only.
     guide: str | None = None
+
+    def first_prompt(self) -> str:
+        return self.prompt() if callable(self.prompt) else self.prompt
 
 
 # --------------------------------------------------------------------------
@@ -962,7 +969,7 @@ TASKS: dict[str, Task] = {
     ),
     "S11": Task(
         "S11",
-        _s11_prompt(),
+        _s11_prompt,
         S11_SCHEMA,
         grade_s11,
         leak_markers=(S11_TOPIC, "cochranelibrary.com", "25612182"),
@@ -991,7 +998,7 @@ def mcp_config(profile: str, state_dir: Path) -> dict[str, Any]:
 def build_command(task: Task, arm: str, model: str, workdir: Path, effort: str | None, *, stage: int = 1) -> list[str]:
     spec = ARMS[arm]
     allowed = task.tools
-    prompt, schema = (task.prompt, task.schema) if stage == 1 else (task.followup_prompt, task.followup_schema)
+    prompt, schema = (task.first_prompt(), task.schema) if stage == 1 else (task.followup_prompt, task.followup_schema)
     if prompt is None or schema is None:
         msg = f"{task.task_id} has no stage {stage}"
         raise ValueError(msg)
@@ -1199,7 +1206,11 @@ def main() -> None:
     parser.add_argument("--model", default="claude-haiku-5-5", help="one model (ignored when --models is given)")
     parser.add_argument("--models", help="comma-separated models; each gets the full task x arm x repeat matrix")
     parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"))
-    parser.add_argument("--arms", default=",".join(ARMS), help=f"comma-separated subset of {', '.join(ARMS)}")
+    parser.add_argument(
+        "--arms",
+        default=",".join(DEFAULT_ARMS),
+        help=f"comma-separated subset of {', '.join(ARMS)} (guided arms opt-in)",
+    )
     parser.add_argument("--tasks", default=",".join(TASKS), help=f"comma-separated subset of {', '.join(TASKS)}")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--max-cost-usd", type=float, default=1.0, help="stop once summed list-price cost reaches this")
@@ -1212,6 +1223,9 @@ def main() -> None:
     unknown = sorted(set(arms) - set(ARMS)) + sorted(set(tasks) - set(TASKS))
     if unknown:
         parser.error(f"unknown arms/tasks: {', '.join(unknown)}")
+    unguided = [f"{task}/{arm}" for task in tasks for arm in arms if ARMS[arm].get("guided") and not TASKS[task].guide]
+    if unguided:  # before any paid run, not when the matrix reaches the cell
+        parser.error(f"no guide for: {', '.join(unguided)}")
 
     # Repeat-major order: an interrupted matrix still covers every cell evenly.
     plan = [

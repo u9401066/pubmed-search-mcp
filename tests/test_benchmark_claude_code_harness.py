@@ -431,3 +431,41 @@ def test_analysis_counts_a_recall_run_without_an_answer_as_zero(tmp_path: Path) 
 
     summary = analysis.summarize(analysis.load_rows([(None, tmp_path)]))
     assert summary["recall"]["claude-haiku-5-5"]["S2a"]["P"]["recall_without_leaks"] == 0.25
+
+
+def test_s11_reads_its_qrels_only_when_its_command_is_built(tmp_path: Path, monkeypatch) -> None:
+    """PR #38 review: building TASKS downloaded the CLEF qrels at import."""
+    import scripts.benchmark_claude_code_harness as harness
+
+    assert callable(TASKS["S11"].prompt)  # importing the harness reads nothing
+    calls: list[str] = []
+    monkeypatch.setattr(harness, "s11_candidates", lambda: calls.append("read") or ["111", "222"])
+
+    build_command(TASKS["T2"], "A", "claude-haiku-5-5", tmp_path, None)
+    assert calls == []
+    command = build_command(TASKS["S11"], "A", "claude-haiku-5-5", tmp_path, None)
+    assert calls == ["read"]
+    assert command[2].endswith("111\n222")
+
+
+def test_guided_arms_are_opt_in_and_checked_before_any_run(tmp_path: Path, monkeypatch, capsys) -> None:
+    """PR #38 review: the default matrix included P-guided, which no T-task can run."""
+    import sys
+
+    import pytest
+    import scripts.benchmark_claude_code_harness as harness
+
+    assert "P-guided" in harness.ARMS and "P-guided" not in harness.DEFAULT_ARMS
+    monkeypatch.setattr(sys, "argv", ["harness", "--output", str(tmp_path), "--tasks", "T2", "--dry-run"])
+    harness.main()
+    assert "P-guided" not in capsys.readouterr().out
+
+    def no_run(*_args, **_kwargs):
+        raise AssertionError("a run started before the matrix was checked")
+
+    monkeypatch.setattr(harness, "run_one", no_run)
+    argv = ["harness", "--output", str(tmp_path), "--tasks", "S10,T2", "--arms", "A,P-guided"]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit):
+        harness.main()
+    assert "no guide for: T2/P-guided" in capsys.readouterr().err

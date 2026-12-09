@@ -9,7 +9,7 @@ the decision model is no longer asked once the learner can rank.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
 
@@ -288,3 +288,60 @@ async def test_the_model_is_not_asked_once_the_learner_can_rank(tmp_path: Path) 
     assert second["prioritized_by"]["basis"] == LEARNED
     assert len(model.asked) == asked
     assert all("model_priority" not in item for item in second["items"])
+
+
+ONE_WORD_TITLES = {"21": "alpha", "22": "bravo", "23": "charlie", "24": "delta", "25": "echo"}
+
+
+class OneWordRecords:
+    async def fetch_details(self, id_list: list[str], *, max_age_seconds: float | None = None) -> list[dict[str, Any]]:
+        return [{"pmid": pmid, "title": ONE_WORD_TITLES[pmid]} for pmid in id_list if pmid in ONE_WORD_TITLES]
+
+
+class TitleModel(CountingModel):
+    """Scores echo highest and charlie lowest."""
+
+    SCORES: ClassVar[dict[str, float]] = {"charlie": 0.1, "delta": 0.5, "echo": 0.9}
+
+    async def decide(
+        self, states: Sequence[Mapping[str, Any]], questions: Sequence[DecisionQuestion]
+    ) -> tuple[DecisionModelInfo, list[dict[str, DecisionAnswer]]]:
+        self.asked += [str(state["title"]) for state in states]
+        key = questions[0].key
+        info = DecisionModelInfo(provider="test", model="titles", revision="1")
+        return info, [
+            {key: DecisionAnswer(key=key, kind="noul", probability=self.SCORES.get(str(state["title"]), 0.3))}
+            for state in states
+        ]
+
+
+async def test_the_model_ranks_when_the_learner_has_no_shared_terms(tmp_path: Path) -> None:
+    """PR #38 review: an include and an exclude with no repeated term made the
+    learner abstain after the model had been skipped, so the queue fell back to
+    insertion order."""
+    model = TitleModel()
+    service = EvidenceLedgerService(
+        SQLiteEvidenceLedgerStore(tmp_path),
+        OneWordRecords(),
+        events=SQLiteEventLog(tmp_path),
+        decision_model=model,
+        screening_deciders=ScreeningDeciders.parse("lexical,learned"),
+    )
+    service.create("words", "Does zulu work?")
+    service.seed_pmids("words", list(ONE_WORD_TITLES), agent="planner")
+    await service.record(
+        "words",
+        agent="a",
+        dispositions=[
+            {"pmid": "21", "decision": "include", "reason": "x"},
+            {"pmid": "22", "decision": "exclude", "reason": "y"},
+        ],
+    )
+
+    batch = await service.next_batch("words", agent="a", kind="screen", limit=1)
+
+    assert sorted(model.asked) == ["charlie", "delta", "echo"]
+    assert _pmids(batch) == ["25"]
+    assert batch["prioritized_by"]["basis"] == "priors"
+    assert batch["prioritized_by"]["deciders"] == [MODEL]
+    assert batch["items"][0]["model_priority"] == {"score": 0.9}
