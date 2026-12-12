@@ -17,6 +17,7 @@ from pubmed_search.domain.services.mesh_phrase_matching import matches_for, term
 from pubmed_search.infrastructure.mesh.installation import MeshInstallation
 from pubmed_search.infrastructure.mesh.updater import MeshUpdater
 from pubmed_search.infrastructure.mesh.vocabulary import LocalMeshVocabulary
+from pubmed_search.shared.proxy_env import sanitize_no_proxy_env
 from pubmed_search.shared.settings import load_settings
 
 # Records every complete production year contains; a store missing one is not usable.
@@ -92,6 +93,7 @@ def lookup(installation: MeshInstallation, phrases: list[str]) -> dict[str, Any]
 
 
 def main(argv: list[str] | None = None) -> int:
+    sanitize_no_proxy_env()
     parser = argparse.ArgumentParser(prog="pubmed-search-mcp-mesh", description=__doc__)
     parser.add_argument("--dir", help="installation directory (default: PUBMED_MESH_DIR or <PUBMED_DATA_DIR>/mesh)")
     parser.add_argument("--json", action="store_true", help="print JSON")
