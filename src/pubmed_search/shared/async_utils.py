@@ -41,6 +41,7 @@ from .exceptions import (
     RateLimitError,
     is_retryable_error,
 )
+from .proxy_env import sanitize_no_proxy_env
 from .transient_errors import classify_transient_error, is_programming_error
 
 if TYPE_CHECKING:
@@ -490,6 +491,10 @@ def create_async_http_client(
     """Create a configured httpx.AsyncClient with consistent transport defaults."""
     import httpx
 
+    # Hosts may export bracketed IPv6 NO_PROXY entries that httpx rejects.
+    # Entry points sanitize too, but library callers can reach this factory
+    # without going through one.
+    sanitize_no_proxy_env()
     return httpx.AsyncClient(
         timeout=timeout,
         headers=headers or {},
