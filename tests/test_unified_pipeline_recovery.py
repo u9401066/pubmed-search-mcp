@@ -173,6 +173,22 @@ async def test_pipeline_public_refusal_reaches_the_agent() -> None:
 
 
 @pytest.mark.asyncio
+async def test_the_real_executor_names_a_mistyped_stop_at_step() -> None:
+    """Review finding: the executor's own refusals reached the agent as a generic error."""
+    outcome = await _execute_pipeline_mode_outcome(
+        PIPELINE_JSON,
+        "json",
+        MagicMock(),
+        pipeline_store=None,
+        dry_run=True,
+        stop_at="serch",
+    )
+
+    assert outcome.status == "failed"
+    assert "stop_at step 'serch' not found in pipeline" in json.loads(outcome.response)["error"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("step_result", "expected_status"),
     [

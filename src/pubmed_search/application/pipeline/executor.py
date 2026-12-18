@@ -80,6 +80,7 @@ from pubmed_search.domain.services.article_mapper import (
 )
 from pubmed_search.domain.value_objects.pubmed_filters import PUBMED_SCOPE_FILTER_KEYS
 from pubmed_search.shared.article_identity import canonical_article_key
+from pubmed_search.shared.exceptions import PublicRequestError
 from pubmed_search.shared.source_contracts import (
     SourceAdapterCall,
     SourceAdapterResult,
@@ -598,7 +599,7 @@ class PipelineExecutor:
         """
         errors = pipeline_config_errors(config, allow_variable_references=allow_variable_references)
         if errors:
-            raise ValueError(errors[0])
+            raise PublicRequestError(errors[0])
 
     @staticmethod
     def _validate_stop_at(config: PipelineConfig, stop_at: str | None) -> None:
@@ -606,7 +607,7 @@ class PipelineExecutor:
             return
         if stop_at not in {step.id for step in config.steps}:
             msg = f"stop_at step '{stop_at}' not found in pipeline"
-            raise ValueError(msg)
+            raise PublicRequestError(msg)
 
     @staticmethod
     def _steps_through_stop_at(steps: list[PipelineStep], stop_at: str | None) -> list[PipelineStep]:
@@ -655,7 +656,7 @@ class PipelineExecutor:
         executed_count = sum(len(b) for b in batches)
         if executed_count != len(steps):
             msg = "Pipeline contains a dependency cycle"
-            raise ValueError(msg)
+            raise PublicRequestError(msg)
 
         return batches
 
