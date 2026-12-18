@@ -48,7 +48,8 @@ def test_seen_article_identifiers_use_only_current_completed_and_partial_runs(tm
     current = manager.get_current_session()
     assert current is not None
     reloaded = SessionManager(data_dir=str(tmp_path))
-    reloaded.switch_session(current.session_id)
+    assert reloaded.get_session_info() is not None
+    assert reloaded.get_session_info()["session_id"] == current.session_id
     assert reloaded.seen_article_identifiers() == manager.seen_article_identifiers()
     manager.create_session("other topic")
     assert manager.seen_article_identifiers() == (frozenset(), frozenset(), 0)

@@ -1194,37 +1194,6 @@ class SessionManager:
             return []
         return _copy_json(session.search_history if limit is None else session.search_history[-limit:])
 
-    @synchronized
-    def switch_session(self, session_id: str) -> ResearchSession | None:
-        if session_id not in self._sessions:
-            return None
-        self._current_session_id = session_id
-        with self._locked_session(session_id) as session:
-            self._append_session_event(
-                session,
-                kind="session_switched",
-                message="Session activated",
-                details={"session_id": session_id},
-            )
-            session.touch()
-            self._save_session(session)
-            return self._snapshot_session(session)
-
-    @synchronized
-    def list_sessions(self) -> list[dict[str, Any]]:
-        return [
-            {
-                "session_id": session.session_id,
-                "topic": session.topic,
-                "created_at": session.created_at,
-                "updated_at": session.updated_at,
-                "article_count": len(self.get_session_cached_pmids(session=session)),
-                "search_count": len(session.search_history),
-                "is_current": session.session_id == self._current_session_id,
-            }
-            for session in self._sessions.values()
-        ]
-
     def _cache_articles(
         self, articles: list[dict[str, Any]], *, event_kind: str, event_message: str, save: bool = True
     ) -> int:
@@ -1307,13 +1276,6 @@ class SessionManager:
 
         cached_pmids = [pmid for pmid in self._session_related_pmids(active_session) if pmid in self.article_cache]
         return cached_pmids[:limit] if limit is not None else cached_pmids
-
-    @synchronized
-    def is_searched(self, pmid: str) -> bool:
-        session = self._current_session()
-        if session is None:
-            return False
-        return pmid in self._session_related_pmids(session)
 
     @staticmethod
     def _replay_request(query: str, request: dict[str, Any] | None) -> dict[str, Any]:
@@ -2061,38 +2023,6 @@ class SessionManager:
                 return results
 
         return None
-
-    @synchronized
-    def add_to_reading_list(self, pmid: str, priority: int = 3, notes: str = "") -> None:
-        with self._active_session_transaction() as session:
-            session.reading_list[pmid] = {
-                "priority": priority,
-                "status": "unread",
-                "added_at": _utcnow_iso(),
-                "notes": notes,
-            }
-            self._append_session_event(
-                session,
-                kind="reading_list_updated",
-                message="Article added to reading list",
-                details={"pmid": pmid, "priority": priority},
-            )
-            session.touch()
-            self._save_session(session)
-
-    @synchronized
-    def exclude_article(self, pmid: str) -> None:
-        with self._active_session_transaction() as session:
-            if pmid not in session.excluded_pmids:
-                session.excluded_pmids.append(pmid)
-                self._append_session_event(
-                    session,
-                    kind="article_excluded",
-                    message="Article excluded from the active session",
-                    details={"pmid": pmid},
-                )
-                session.touch()
-                self._save_session(session)
 
     @synchronized
     def get_session_summary(self, *, cached_pmid_limit: int = 20, history_limit: int = 0) -> dict[str, Any]:

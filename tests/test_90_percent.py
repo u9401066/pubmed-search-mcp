@@ -185,20 +185,6 @@ class TestFormatsMissingLines:
 class TestSessionMissingLines:
     """Target session.py remaining uncovered lines."""
 
-    async def test_session_manager_reading_list(self):
-        """Test manager add_to_reading_list."""
-        from pubmed_search.application.session import SessionManager
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            manager = SessionManager(data_dir=tmpdir)
-            manager.create_session("Test")
-
-            manager.add_to_reading_list("12345", priority=5, notes="Important")
-
-            # Check it was added to current session
-            session = manager.get_current_session()
-            assert "12345" in session.reading_list
-
     async def test_session_manager_get_summary(self):
         """Test manager get_session_summary."""
         from pubmed_search.application.session import SessionManager

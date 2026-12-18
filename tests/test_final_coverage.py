@@ -177,37 +177,6 @@ class TestSessionMoreCoverage:
 
             assert cache.get("123") is None
 
-    async def test_session_manager_list_sessions(self):
-        """Test listing sessions."""
-        from pubmed_search.application.session import SessionManager
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            manager = SessionManager(data_dir=tmpdir)
-
-            # Create a few sessions
-            manager.create_session("Topic 1")
-            manager.create_session("Topic 2")
-
-            sessions = manager.list_sessions()
-
-            assert len(sessions) == 2
-
-    async def test_session_manager_switch_session(self):
-        """Test switching sessions."""
-        from pubmed_search.application.session import SessionManager
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            manager = SessionManager(data_dir=tmpdir)
-
-            session1 = manager.create_session("Topic 1")
-            manager.create_session("Topic 2")
-
-            # Switch back to session 1
-            result = manager.switch_session(session1.session_id)
-
-            assert result is not None
-            assert manager.get_current_session().session_id == session1.session_id
-
     async def test_session_manager_get_from_cache(self):
         """Test getting from cache."""
         from pubmed_search.application.session import SessionManager
@@ -224,20 +193,6 @@ class TestSessionMoreCoverage:
 
             assert len(cached) == 1
             assert "999" in missing
-
-    async def test_session_manager_is_searched(self):
-        """Test is_searched check."""
-        from pubmed_search.application.session import SessionManager
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            manager = SessionManager(data_dir=tmpdir)
-            manager.get_or_create_session()
-
-            # Add to cache
-            manager.add_to_cache([{"pmid": "123", "title": "Test"}])
-
-            assert manager.is_searched("123") is True
-            assert manager.is_searched("999") is False
 
 
 class TestCommonModuleFinalCoverage:
