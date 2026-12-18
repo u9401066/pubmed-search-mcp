@@ -15,29 +15,36 @@ logger = logging.getLogger(__name__)
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
-def artifact_read_chars() -> int | None:
+def artifact_read_chars(budget_chars: int | None = None) -> int | None:
     """``max_chars`` for an emitted artifact read, sized to the response budget.
 
     ``read_session`` returns up to 200,000 characters per read by default,
     several times the response budget. Emitted read commands name a page that
     fits the budget (three quarters of it, leaving room for the envelope and
     JSON escaping); the reply's ``next_offset`` continues. ``None`` when the
-    budget is off, so the command keeps the default.
+    budget is off, so the command keeps the default. Pass ``budget_chars``
+    when settings were already loaded, so this does not read them again.
     """
     from pubmed_search.presentation.mcp_server.session_tools import DEFAULT_ARTIFACT_READ_MAX_CHARS
 
-    budget = load_settings().response_budget_chars
+    budget = load_settings().response_budget_chars if budget_chars is None else budget_chars
     if not budget:
         return None
     return max(1_000, min(DEFAULT_ARTIFACT_READ_MAX_CHARS, budget * 3 // 4))
 
 
-def artifact_read_command(kind: str, value: str, file_name: str | None = None) -> str:
+def artifact_read_command(
+    kind: str,
+    value: str,
+    file_name: str | None = None,
+    *,
+    budget_chars: int | None = None,
+) -> str:
     """The read_session call that reads one artifact file in a budget-sized page."""
     parts = [f'"action":"artifact","locator":{{"kind":"{kind}","value":"{value}"}}']
     if file_name:
         parts.append(f'"artifact_file":"{file_name}"')
-    max_chars = artifact_read_chars()
+    max_chars = artifact_read_chars(budget_chars)
     if max_chars is not None:
         parts.append(f'"max_chars":{max_chars}')
     return "read_session(request={" + ",".join(parts) + "})"
@@ -52,8 +59,13 @@ def artifact_locator(
     manifest: dict[str, Any] | None,
     *,
     include_local_paths: bool = False,
+    budget_chars: int | None = None,
 ) -> dict[str, Any] | None:
-    """Return the compact artifact locator suitable for tool responses."""
+    """Return the compact artifact locator suitable for tool responses.
+
+    ``budget_chars`` sizes the emitted read commands; when omitted, the
+    response budget is read from settings once.
+    """
     if not manifest:
         return None
 
@@ -91,11 +103,18 @@ def artifact_locator(
         if file not in read_order:
             read_order.append(file)
 
+    if budget_chars is None:
+        budget_chars = load_settings().response_budget_chars
+
     def _read_command(file_name: str) -> str:
-        return artifact_read_command("artifact_id", artifact_id, file_name) if artifact_id else ""
+        if not artifact_id:
+            return ""
+        return artifact_read_command("artifact_id", artifact_id, file_name, budget_chars=budget_chars)
 
     def _read_uri_command(file_name: str) -> str:
-        return artifact_read_command("artifact_uri", artifact_uri, file_name) if artifact_uri else ""
+        if not artifact_uri:
+            return ""
+        return artifact_read_command("artifact_uri", artifact_uri, file_name, budget_chars=budget_chars)
 
     read_files = {file_name: _read_command(file_name) for file_name in read_order if _read_command(file_name)}
     read_files_by_uri = {
@@ -159,7 +178,11 @@ async def persist_tool_artifact(
             metadata=metadata,
         )
         settings = await asyncio.to_thread(load_settings)
-        return artifact_locator(manifest, include_local_paths=settings.artifact_include_local_paths)
+        return artifact_locator(
+            manifest,
+            include_local_paths=settings.artifact_include_local_paths,
+            budget_chars=settings.response_budget_chars,
+        )
     except Exception as exc:
         logger.warning("Failed to persist %s artifact (%s)", tool, type(exc).__name__)
         return None
