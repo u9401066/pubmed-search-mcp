@@ -144,15 +144,16 @@ def _require_exact_fields(payload: dict[str, Any], expected: frozenset[str], *, 
 
 
 def _require_dict_list(value: Any, *, kind: str) -> list[dict[str, Any]]:
+    """Validate a list of objects and return it as is; callers own ``value``."""
     if not isinstance(value, list) or any(not isinstance(item, dict) for item in value):
         raise ValueError(f"Invalid {kind} payload")
-    return [copy.deepcopy(item) for item in value]
+    return value
 
 
 def _require_string_list(value: Any, *, kind: str) -> list[str]:
     if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
         raise ValueError(f"Invalid {kind} payload")
-    return list(value)
+    return value
 
 
 def _utcnow_iso() -> str:
@@ -161,6 +162,17 @@ def _utcnow_iso() -> str:
 
 def _redact_persisted_text(value: str) -> str:
     return redact_credential_assignments(value)
+
+
+def _copy_json(value: Any) -> Any:
+    """Detach a JSON-like tree; much cheaper than ``copy.deepcopy`` for plain data."""
+    if isinstance(value, dict):
+        return {key: _copy_json(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy_json(item) for item in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return copy.deepcopy(value)
 
 
 def _sanitize_persisted_value(value: Any) -> Any:
@@ -311,9 +323,13 @@ class SearchRun:
         """Return a detached, JSON-safe representation."""
         return _sanitize_persisted_value(asdict(self))
 
-    @classmethod
-    def from_dict(cls, payload: dict[str, Any]) -> SearchRun:
-        """Validate and read exactly one current-schema run envelope."""
+    @staticmethod
+    def validate_payload(payload: dict[str, Any]) -> dict[str, Any]:
+        """Validate exactly one current-schema run envelope and return it unchanged.
+
+        Persisted runs were sanitized when they were written, so loading only
+        checks their shape; it neither copies nor re-redacts them.
+        """
         _require_exact_fields(payload, _SEARCH_RUN_FIELDS, kind="search run")
         if payload.get("schema_version") != SEARCH_RUN_SCHEMA_VERSION:
             raise ValueError("Unsupported search run schema version")
@@ -342,8 +358,8 @@ class SearchRun:
         raw_replay_of = payload.get("replay_of")
         if not isinstance(raw_request, dict) or not isinstance(raw_plan, dict) or not isinstance(raw_result, dict):
             raise TypeError("Invalid search run payload")
-        source_attempts = _require_dict_list(raw_attempts, kind="search run")
-        warnings = _require_string_list(payload.get("warnings"), kind="search run")
+        _require_dict_list(raw_attempts, kind="search run")
+        _require_string_list(payload.get("warnings"), kind="search run")
         if raw_artifact is not None and not isinstance(raw_artifact, dict):
             raise ValueError("Invalid search run payload")
         if raw_failure is not None and not isinstance(raw_failure, dict):
@@ -352,23 +368,7 @@ class SearchRun:
             raise ValueError("Invalid search run payload")
         if not isinstance(payload.get("recoverable"), bool):
             raise TypeError("Invalid search run payload")
-        return cls(
-            run_id=run_id,
-            query=query,
-            status=status,
-            request=copy.deepcopy(raw_request),
-            created_at=created_at,
-            updated_at=updated_at,
-            schema_version=SEARCH_RUN_SCHEMA_VERSION,
-            plan=copy.deepcopy(raw_plan),
-            source_attempts=source_attempts,
-            result=copy.deepcopy(raw_result),
-            artifact=copy.deepcopy(raw_artifact),
-            failure=copy.deepcopy(raw_failure),
-            warnings=warnings,
-            replay_of=raw_replay_of,
-            recoverable=payload["recoverable"],
-        )
+        return payload
 
 
 @dataclass
@@ -399,7 +399,11 @@ class ResearchSession:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ResearchSession:
-        """Validate and read exactly one current-schema session aggregate."""
+        """Validate and read exactly one current-schema session aggregate.
+
+        The session takes ownership of ``data``'s containers: callers pass a
+        freshly parsed payload, so validation does not copy it again.
+        """
         _require_exact_fields(data, _RESEARCH_SESSION_FIELDS, kind="research session")
         if data.get("schema_version") != RESEARCH_SESSION_SCHEMA_VERSION:
             raise ValueError("Unsupported research session schema version")
@@ -418,7 +422,7 @@ class ResearchSession:
         cached_pmids = _require_string_list(data.get("cached_pmids"), kind="research session")
         search_history = _require_dict_list(data.get("search_history"), kind="research session")
         raw_search_runs = _require_dict_list(data.get("search_runs"), kind="research session")
-        search_runs = [SearchRun.from_dict(item).to_dict() for item in raw_search_runs]
+        search_runs = [SearchRun.validate_payload(item) for item in raw_search_runs]
         event_log = _require_dict_list(data.get("event_log"), kind="research session")
         excluded_pmids = _require_string_list(data.get("excluded_pmids"), kind="research session")
         artifacts = _require_dict_list(data.get("artifacts"), kind="research session")
@@ -444,9 +448,9 @@ class ResearchSession:
             search_history=search_history,
             search_runs=search_runs,
             event_log=event_log,
-            reading_list=copy.deepcopy(reading_list),
+            reading_list=reading_list,
             excluded_pmids=excluded_pmids,
-            notes=copy.deepcopy(notes),
+            notes=notes,
             artifacts=artifacts,
         )
 
@@ -871,6 +875,25 @@ class SessionManager:
         self._written_index = state
 
     @staticmethod
+    def _ordered_runs(session: ResearchSession, status: str | None = None) -> list[dict[str, Any]]:
+        """Return the session's own run dicts, oldest first, optionally of one status."""
+        runs = [run for run in session.search_runs if isinstance(run, dict)]
+        if status:
+            normalized = status.strip().lower()
+            runs = [run for run in runs if str(run.get("status") or "").lower() == normalized]
+        runs.sort(key=lambda run: (str(run.get("created_at") or ""), str(run.get("run_id") or "")))
+        return runs
+
+    @staticmethod
+    def _run_status_counts(session: ResearchSession) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for run in session.search_runs:
+            if isinstance(run, dict):
+                status = str(run.get("status") or "unknown")
+                counts[status] = counts.get(status, 0) + 1
+        return counts
+
+    @staticmethod
     def _find_search_run(session: ResearchSession, run_id: str) -> dict[str, Any] | None:
         for run in session.search_runs:
             if isinstance(run, dict) and run.get("run_id") == run_id:
@@ -1110,13 +1133,17 @@ class SessionManager:
         with self._locked_session(self._get_or_create_session(topic).session_id) as session:
             yield session
 
-    def _snapshot_session(self, session: ResearchSession | None) -> ResearchSession | None:
+    @staticmethod
+    def _detached(session: ResearchSession) -> ResearchSession:
         """Detach a coherent query result from mutable manager-owned state."""
-        return copy.deepcopy(session) if session is not None else None
+        return ResearchSession(**{name: _copy_json(value) for name, value in session.to_dict().items()})
+
+    def _snapshot_session(self, session: ResearchSession | None) -> ResearchSession | None:
+        return self._detached(session) if session is not None else None
 
     @synchronized
     def create_session(self, topic: str = "") -> ResearchSession:
-        return copy.deepcopy(self._create_session(topic))
+        return self._detached(self._create_session(topic))
 
     @synchronized
     def get_current_session(self) -> ResearchSession | None:
@@ -1129,7 +1156,43 @@ class SessionManager:
 
     @synchronized
     def get_or_create_session(self, topic: str = "default") -> ResearchSession:
-        return copy.deepcopy(self._get_or_create_session(topic))
+        return self._detached(self._get_or_create_session(topic))
+
+    @synchronized
+    def get_session_info(self, session_id: str | None = None) -> dict[str, Any] | None:
+        """Return a session's identity and sizes without copying its history.
+
+        ``session_id`` defaults to the active session; ``None`` means there is
+        no such session.  An unsafe identifier raises ``ValueError`` as
+        :meth:`get_session` does.
+        """
+        session = self._get_session_for_artifact_lookup(session_id)
+        if session is None:
+            return None
+        return {
+            "session_id": session.session_id,
+            "topic": session.topic,
+            "created_at": session.created_at,
+            "updated_at": session.updated_at,
+            "search_count": len(session.search_history),
+            "search_run_count": len(session.search_runs),
+            "event_count": len(session.event_log),
+            "event_kinds": sorted({str(event.get("kind", "")) for event in session.event_log if event}),
+        }
+
+    @synchronized
+    def get_search_history(self, *, limit: int | None = None) -> list[dict[str, Any]] | None:
+        """Return detached copies of the active session's newest search rows.
+
+        ``limit`` keeps the newest rows (all when ``None``); ``None`` is
+        returned when there is no active session.
+        """
+        session = self._current_session()
+        if session is None:
+            return None
+        if limit is not None and limit <= 0:
+            return []
+        return _copy_json(session.search_history if limit is None else session.search_history[-limit:])
 
     @synchronized
     def switch_session(self, session_id: str) -> ResearchSession | None:
@@ -1341,7 +1404,7 @@ class SessionManager:
             )
             self._persist_run_change(session, rollback)
             self._owned_run_ids.add(resolved_run_id)
-            return copy.deepcopy(run)
+            return _copy_json(run)
 
     @synchronized
     def plan_search_run(
@@ -1375,7 +1438,7 @@ class SessionManager:
                 details={"run_id": run_id, "sources": normalized_plan.get("sources", [])},
             )
             self._persist_run_change(session, rollback)
-            return copy.deepcopy(run)
+            return _copy_json(run)
 
     @synchronized
     def record_search_source_attempt(
@@ -1462,7 +1525,7 @@ class SessionManager:
                 details={"run_id": run_id, "source": source, "status": normalized_status},
             )
             self._persist_run_change(session, rollback)
-            return copy.deepcopy(run)
+            return _copy_json(run)
 
     @synchronized
     def attach_search_run_artifact(self, run_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
@@ -1482,7 +1545,7 @@ class SessionManager:
                 details={"run_id": run_id, "artifact_id": manifest.get("artifact_id")},
             )
             self._persist_run_change(session, rollback)
-            return copy.deepcopy(run)
+            return _copy_json(run)
 
     @synchronized
     def complete_search_run(
@@ -1594,7 +1657,7 @@ class SessionManager:
             )
             self._persist_run_change(session, rollback)
             self._owned_run_ids.discard(run_id)
-            return copy.deepcopy(run)
+            return _copy_json(run)
 
     @synchronized
     def fail_search_run(
@@ -1628,7 +1691,7 @@ class SessionManager:
             )
             self._persist_run_change(session, rollback)
             self._owned_run_ids.discard(run_id)
-            return copy.deepcopy(run)
+            return _copy_json(run)
 
     @synchronized
     def list_search_runs(
@@ -1642,12 +1705,7 @@ class SessionManager:
         session = self._get_session_for_artifact_lookup(session_id)
         if session is None or limit <= 0:
             return []
-        runs = [copy.deepcopy(run) for run in session.search_runs if isinstance(run, dict)]
-        if status:
-            normalized = status.strip().lower()
-            runs = [run for run in runs if str(run.get("status") or "").lower() == normalized]
-        runs.sort(key=lambda run: (str(run.get("created_at") or ""), str(run.get("run_id") or "")))
-        return runs[-limit:]
+        return _copy_json(self._ordered_runs(session, status)[-limit:])
 
     @synchronized
     def seen_article_identifiers(self) -> tuple[frozenset[str], frozenset[str], int]:
@@ -1676,13 +1734,7 @@ class SessionManager:
         session = self._get_session_for_artifact_lookup(session_id)
         if session is None:
             return {}
-        counts: dict[str, int] = {}
-        for run in session.search_runs:
-            if not isinstance(run, dict):
-                continue
-            status = str(run.get("status") or "unknown")
-            counts[status] = counts.get(status, 0) + 1
-        return counts
+        return self._run_status_counts(session)
 
     @synchronized
     def get_search_run(self, run_id: str, *, session_id: str | None = None) -> dict[str, Any] | None:
@@ -1692,7 +1744,7 @@ class SessionManager:
             return None
         run = self._find_search_run(session, run_id)
         if run is not None:
-            return copy.deepcopy(run)
+            return _copy_json(run)
         return None
 
     @synchronized
@@ -1807,7 +1859,7 @@ class SessionManager:
             )
             session.touch()
             self._save_session(session)
-            return copy.deepcopy(manifest)
+            return _copy_json(manifest)
 
     @synchronized
     def list_artifacts(
@@ -1830,7 +1882,7 @@ class SessionManager:
             artifacts = [artifact for artifact in artifacts if artifact.get("kind") == kind]
         if limit <= 0:
             return []
-        return copy.deepcopy(artifacts[-limit:])
+        return _copy_json(artifacts[-limit:])
 
     @synchronized
     def get_artifact_manifest(
@@ -1850,7 +1902,7 @@ class SessionManager:
         session = self._get_session_for_artifact_lookup(lookup_session_id)
         for manifest in reversed(session.artifacts if session is not None else []):
             if manifest.get("artifact_id") == lookup_artifact_id:
-                return copy.deepcopy(manifest)
+                return _copy_json(manifest)
         return None
 
     def _get_session_for_artifact_lookup(self, session_id: str | None = None) -> ResearchSession | None:
@@ -1970,7 +2022,7 @@ class SessionManager:
 
         if limit <= 0:
             return []
-        return copy.deepcopy(events[-limit:])
+        return _copy_json(events[-limit:])
 
     @synchronized
     def find_cached_search(self, query: str, limit: int | None = None) -> list[dict[str, Any]] | None:
@@ -2043,26 +2095,39 @@ class SessionManager:
                 self._save_session(session)
 
     @synchronized
-    def get_session_summary(self) -> dict[str, Any]:
+    def get_session_summary(self, *, cached_pmid_limit: int = 20, history_limit: int = 0) -> dict[str, Any]:
+        """Summarize the active session in one locked read.
+
+        The HTTP ``/api/session/summary`` route returns this dict as is; the
+        ``read_session`` summary action maps it onto its own field names.
+        ``cached_pmids`` keeps the first ``cached_pmid_limit`` cached PMIDs
+        and ``history_limit > 0`` adds the newest search rows with their
+        positions in the full history.
+        """
         session = self._current_session()
         if session is None:
             return {"status": "no_active_session"}
 
-        cached_pmids = self.get_session_cached_pmids(session=session, limit=20)
-        recent_runs = self.list_search_runs(limit=5)
-        status_counts = self.get_search_run_status_counts()
-        return {
+        cached_pmids = self.get_session_cached_pmids(session=session)
+        total_searches = len(session.search_history)
+        summary: dict[str, Any] = {
             "session_id": session.session_id,
             "topic": session.topic,
-            "cached_articles": len(self.get_session_cached_pmids(session=session)),
-            "searches_performed": len(session.search_history),
+            "created_at": session.created_at,
+            "updated_at": session.updated_at,
+            "cached_articles": len(cached_pmids),
+            "searches_performed": total_searches,
             "search_runs": len(session.search_runs),
-            "search_run_statuses": status_counts,
+            "search_run_statuses": self._run_status_counts(session),
             "event_entries": len(session.event_log),
             "reading_list_count": len(session.reading_list),
             "excluded_count": len(session.excluded_pmids),
             "recent_searches": [
-                {"query": search.get("query", ""), "count": search.get("result_count", 0)}
+                {
+                    "query": search.get("query", ""),
+                    "count": search.get("result_count", 0),
+                    "pmid_count": len(search.get("pmids", [])),
+                }
                 for search in session.search_history[-5:]
             ],
             "recent_search_runs": [
@@ -2073,7 +2138,7 @@ class SessionManager:
                     "result_count": (run.get("result") or {}).get("count", 0),
                     "artifact_uri": (run.get("artifact") or {}).get("artifact_uri"),
                 }
-                for run in recent_runs
+                for run in self._ordered_runs(session)[-5:]
             ],
             "recent_events": [
                 {
@@ -2083,7 +2148,22 @@ class SessionManager:
                 }
                 for event in session.event_log[-5:]
             ],
-            "cached_pmids": cached_pmids,
-            "reading_list": copy.deepcopy(session.reading_list),
+            "cached_pmids": cached_pmids[: max(cached_pmid_limit, 0)],
+            "reading_list": _copy_json(session.reading_list),
             "cache_stats": self.article_cache.stats(),
         }
+        if history_limit > 0:
+            start = max(total_searches - history_limit, 0)
+            summary["search_history"] = [
+                {
+                    "index": start + offset,
+                    "run_id": search.get("run_id"),
+                    "query": search.get("query", ""),
+                    "status": search.get("status", "completed"),
+                    "timestamp": search.get("timestamp", ""),
+                    "result_count": search.get("result_count", 0),
+                    "pmid_count": len(search.get("pmids", [])),
+                }
+                for offset, search in enumerate(session.search_history[start:])
+            ]
+        return summary
