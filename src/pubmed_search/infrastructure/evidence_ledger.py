@@ -267,20 +267,22 @@ class SQLiteEvidenceLedgerStore:
         """One transaction: ``BEGIN IMMEDIATE`` for writes, a consistent snapshot for reads."""
         if not write and not self._path.exists():
             # Reading a tenant that never wrote a ledger must not create its file.
-            with closing(sqlite3.connect(":memory:")) as empty:
-                empty.row_factory = sqlite3.Row
-                for statement in _SCHEMA:
-                    empty.execute(statement)
-                yield LedgerUnit(empty, ledger_id)
+            yield from self._empty_unit(ledger_id)
             return
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self._path, timeout=30, isolation_level=None)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA journal_mode=WAL")
+            if write:
+                # The schema commits on its own, so a command refused inside the
+                # first write never leaves a file without tables behind.
+                self._ensure_schema(db)
+            elif db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                # A file whose first write never committed holds no ledger yet.
+                yield from self._empty_unit(ledger_id)
+                return
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             try:
-                if write:
-                    self._ensure_schema(db)
                 yield LedgerUnit(db, ledger_id)
             except BaseException:
                 db.execute("ROLLBACK")
@@ -288,16 +290,29 @@ class SQLiteEvidenceLedgerStore:
             db.execute("COMMIT")
 
     @staticmethod
+    def _empty_unit(ledger_id: str | None) -> Iterator[LedgerUnit]:
+        with closing(sqlite3.connect(":memory:")) as empty:
+            empty.row_factory = sqlite3.Row
+            for statement in _SCHEMA:
+                empty.execute(statement)
+            yield LedgerUnit(empty, ledger_id)
+
+    @staticmethod
     def _ensure_schema(db: sqlite3.Connection) -> None:
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version == _SCHEMA_VERSION:
+        """Install the schema in its own committed transaction when the file has none."""
+        if db.execute("PRAGMA user_version").fetchone()[0] == _SCHEMA_VERSION:
             return
-        if version != 0:
+        with db:  # commits the schema, or rolls it back on any failure
+            db.execute("BEGIN IMMEDIATE")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0:
+                for statement in _SCHEMA:
+                    db.execute(statement)
+                db.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
+                version = _SCHEMA_VERSION
+        if version != _SCHEMA_VERSION:
             msg = f"Unsupported evidence ledger schema version {version}"
             raise sqlite3.DatabaseError(msg)
-        for statement in _SCHEMA:
-            db.execute(statement)
-        db.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
 
 
 __all__ = ["LedgerUnit", "SQLiteEvidenceLedgerStore"]

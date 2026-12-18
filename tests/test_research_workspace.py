@@ -138,3 +138,23 @@ def test_independent_processes_append_without_lost_or_interleaved_sequences(tmp_
         sequences = [sequence for writer in writers for sequence in writer.result(timeout=40)]
     assert sorted(sequences) == list(range(1, 17))
     assert workspace(tmp_path).read("shared")["record_count"] == 16
+
+
+async def test_tool_logs_the_storage_error_it_hides_from_the_caller(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from pubmed_search.presentation.mcp_server import create_server
+    from pubmed_search.shared.tenancy import TenantIdentity, bind_tenant
+
+    server = create_server(data_dir=str(tmp_path))
+    create = {"request": {"action": "create", "workspace_id": "review", "question": "Q?"}}
+    with bind_tenant(TenantIdentity.for_principal("reader", source="auth")):
+        assert not (await server.call_tool("research_workspace", create)).is_error
+        (database,) = tmp_path.rglob("research-workspaces.sqlite3")
+        database.write_bytes(b"not a database" * 100)
+        with caplog.at_level("WARNING"):
+            failed = await server.call_tool("research_workspace", create)
+
+    assert failed.is_error
+    assert "Could not access research workspace storage" in failed.content[0].text
+    assert "DatabaseError" in caplog.text and "not a database" in caplog.text
