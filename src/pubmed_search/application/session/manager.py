@@ -590,10 +590,11 @@ class ArticleCache:
         return self._store.cleanup_expired()
 
     def stats(self) -> dict[str, Any]:
+        total = len(self._store)
         snapshot = self._store.snapshot()
         return {
-            "total_cached": len(self._store),
-            "valid": len(self._store),
+            "total_cached": total,
+            "valid": total,
             "expired": snapshot["expirations"],
             "cache_dir": str(self.cache_dir) if self.cache_dir else "memory_only",
             **snapshot,
