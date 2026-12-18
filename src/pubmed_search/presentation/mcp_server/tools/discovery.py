@@ -577,6 +577,33 @@ def _plain_lookup(
     return lookup
 
 
+_REFERENCE_SOURCE_NOTES = {
+    "pubmed": "Reference list: PubMed/PMC reference links (references deposited in PMC).",
+    "icite": (
+        "Reference list: NIH iCite. PubMed has no PMC-deposited reference links for this article; "
+        "the records themselves come from PubMed."
+    ),
+}
+
+
+def _references_lookup(searcher: LiteratureSearcher) -> Callable[[str, int], Awaitable[_LinkedRecords]]:
+    """get_article_references lookup that says which source listed the references."""
+
+    async def lookup(pmid: str, limit: int) -> _LinkedRecords:
+        found = await searcher.get_article_references_with_source(pmid, limit)
+        return _LinkedRecords(
+            list(found.articles),
+            note=_REFERENCE_SOURCE_NOTES.get(found.source or "", ""),
+            no_result_note=(
+                "NIH iCite, which lists references PubMed lacks, could not be read; retry later"
+                if found.icite_unavailable
+                else ""
+            ),
+        )
+
+    return lookup
+
+
 def _format_linked_records(heading: str, records: _LinkedRecords, *, pmid: str) -> str:
     """Records within the response budget; the omitted tail is named as one fetch_article_details call."""
     articles = records.articles
@@ -778,6 +805,9 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
         Get the references (bibliography) of a PubMed article.
 
         Returns the list of articles that this paper cites in its bibliography.
+        The reference list comes from PubMed's reference links (references
+        deposited in PMC) or, when PubMed has none, from NIH iCite; the reply
+        names which source listed it.
         This is the OPPOSITE of find_citing_articles:
         - get_article_references: Papers THIS article cites (backward in time)
         - find_citing_articles: Papers that cite THIS article (forward in time)
@@ -823,14 +853,13 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
             pmid=pmid,
             limit=limit,
             maximum=100,
-            lookup=_plain_lookup(searcher.get_article_references),
+            lookup=_references_lookup(searcher),
             heading=(
                 "📚 **References of PMID {pmid}** ({count} found)\n\n"
                 "These are the papers cited BY this article (its bibliography):\n\n"
             ),
             no_result_suggestions=[
-                "Article may not be indexed in PMC",
-                "References may not be available for this article",
+                "Neither PubMed (references deposited in PMC) nor NIH iCite lists references for this article",
                 "Try find_citing_articles to see papers citing this article",
             ],
             failure="PubMed article-reference lookup failed",

@@ -9,6 +9,7 @@ import pytest
 import toons
 
 from pubmed_search.infrastructure.ncbi.base import NCBIInfrastructureError
+from pubmed_search.infrastructure.ncbi.citation import ArticleReferences
 from pubmed_search.infrastructure.ncbi.icite import ICiteMixin
 from pubmed_search.presentation.mcp_server.tools.discovery import (
     register_discovery_tools,
@@ -117,20 +118,34 @@ class TestGetArticleReferences:
 
     async def test_no_results(self, setup):
         tools, searcher = setup
-        searcher.get_article_references.return_value = []
+        searcher.get_article_references_with_source.return_value = ArticleReferences()
         result = await tools["get_article_references"](pmid="12345678")
-        assert "no" in result.lower()
+        assert "No results found" in result
+        assert "nor NIH iCite" in result
 
-    async def test_success(self, setup):
+    async def test_icite_outage_is_not_reported_as_an_article_without_references(self, setup):
         tools, searcher = setup
-        searcher.get_article_references.return_value = [{"pmid": "777", "title": "Reference Paper"}]
+        searcher.get_article_references_with_source.return_value = ArticleReferences(icite_unavailable=True)
         result = await tools["get_article_references"](pmid="12345678")
-        assert "Reference" in result
-        assert "bibliography" in result.lower() or "cited BY" in result
+        assert "could not be read; retry later" in result
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [("pubmed", "PubMed/PMC reference links"), ("icite", "Reference list: NIH iCite")],
+    )
+    async def test_success_names_the_source_of_the_reference_list(self, setup, source, expected):
+        tools, searcher = setup
+        searcher.get_article_references_with_source.return_value = ArticleReferences(
+            [{"pmid": "777", "title": "Reference Paper"}], source
+        )
+        result = await tools["get_article_references"](pmid="12345678")
+        assert "Reference Paper" in result
+        assert "cited BY" in result
+        assert expected in result
 
     async def test_exception(self, setup):
         tools, searcher = setup
-        searcher.get_article_references.side_effect = RuntimeError("api_key=private-references")
+        searcher.get_article_references_with_source.side_effect = RuntimeError("api_key=private-references")
         result = await tools["get_article_references"](pmid="12345678")
         assert "PubMed article-reference lookup failed" in result
         assert "private-references" not in result

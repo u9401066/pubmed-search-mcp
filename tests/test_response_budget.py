@@ -278,7 +278,7 @@ async def test_citation_metrics_of_1000_pmids_stay_within_the_budget(output_form
     ("tool", "method"),
     [
         ("find_citing_articles", "get_citing_articles"),
-        ("get_article_references", "get_article_references"),
+        ("get_article_references", "get_article_references_with_source"),
         ("find_related_articles", "get_related_articles"),
     ],
 )

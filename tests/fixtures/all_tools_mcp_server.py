@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.domain.entities.article import UnifiedArticle
 from pubmed_search.domain.entities.figure import ArticleFigure, ArticleFiguresResult
+from pubmed_search.infrastructure.ncbi.citation import ArticleReferences
 from pubmed_search.infrastructure.ncbi.icite import ICiteMixin
 from pubmed_search.infrastructure.sources import unified_broker
 from pubmed_search.presentation.mcp_server import create_server
@@ -263,6 +264,9 @@ class DeterministicSearcher(ICiteMixin):
             return [_article("333")][:limit]
         _require_fixture(limit == 1, f"direct reference limit was not forwarded exactly: {limit!r}")
         return [_article("45678901")][:limit]
+
+    async def get_article_references_with_source(self, pmid: str, limit: int) -> ArticleReferences:
+        return ArticleReferences(await self.get_article_references(pmid, limit), "pubmed")
 
     async def get_citation_metrics(
         self, pmids: list[str], fields: list[str] | None = None

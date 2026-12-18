@@ -9,6 +9,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from pubmed_search.infrastructure.ncbi.citation import ArticleReferences
+
 
 class TestSearchModule:
     """Tests for search.py SearchMixin."""
@@ -184,9 +186,9 @@ class TestDiscoveryToolsComplete:
         """Test get_article_references tool."""
         tools, searcher = registered_tools
 
-        searcher.get_article_references.return_value = [
-            {"pmid": "111", "title": "Reference Article", "authors": [], "year": "2020"}
-        ]
+        searcher.get_article_references_with_source.return_value = ArticleReferences(
+            [{"pmid": "111", "title": "Reference Article", "authors": [], "year": "2020"}], "pubmed"
+        )
 
         result = await tools["get_article_references"](pmid="123", limit=20)
 
@@ -196,7 +198,7 @@ class TestDiscoveryToolsComplete:
         """Test get_article_references with no results."""
         tools, searcher = registered_tools
 
-        searcher.get_article_references.return_value = []
+        searcher.get_article_references_with_source.return_value = ArticleReferences()
 
         result = await tools["get_article_references"](pmid="123", limit=20)
 
