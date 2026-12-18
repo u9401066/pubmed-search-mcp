@@ -158,13 +158,26 @@ class TestConfigureInstitutionalAccess:
 
     async def test_custom_url_rejects_query_credentials_without_echoing_them(self, tools):
         secret_url = "https://library.example/openurl?api_key=private-token"
+
+        result = tools["configure_institutional_access"](resolver_url=secret_url)
+
+        assert "private-token" not in result
+        assert "must not contain a query" in result
+
+    async def test_preset_that_needs_a_resolver_url_says_so(self, tools):
+        result = tools["configure_institutional_access"](preset="sfx")
+
+        assert "requires the base URL of your link resolver" in result
+        assert "resolver\\_url" in result or "resolver_url" in result
+        assert "could not be completed" not in result
+
+    async def test_unexpected_value_error_stays_generic(self, tools):
         with patch(
             "pubmed_search.presentation.mcp_server.tools.openurl.configure_openurl",
-            side_effect=ValueError("OpenURL resolver URL must not contain a query"),
-        ) as configure:
-            result = tools["configure_institutional_access"](resolver_url=secret_url)
+            side_effect=ValueError("api_key=private-token"),
+        ):
+            result = tools["configure_institutional_access"](resolver_url="https://mylib.edu/resolver")
 
-        configure.assert_called_once()
         assert "private-token" not in result
         assert "could not be completed" in result
 

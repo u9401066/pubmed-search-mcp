@@ -42,14 +42,14 @@ from pubmed_search.application.chronicle import (
     observed_max_citations,
 )
 from pubmed_search.application.chronicle.claims import MAX_CLAIM_TERMS_CHARS, MAX_CLAIMS, HistoricalClaim
-from pubmed_search.application.chronicle.seeds import MAX_SEED_LIMIT, MAX_SEEDS
-from pubmed_search.application.chronicle.service import ChronicleNoEvidenceError, ChronicleScopeError
+from pubmed_search.application.chronicle.seeds import MAX_SEED_LIMIT
+from pubmed_search.application.chronicle.service import ChronicleNoEvidenceError
 from pubmed_search.application.timeline import LandmarkScorer, MilestoneDetector, TimelineBuilder
 from pubmed_search.application.timeline.timeline_builder import TimelineRetrievalError
 from pubmed_search.infrastructure.decision_model import decision_model_from_settings
 from pubmed_search.infrastructure.event_log import SQLiteEventLog
 from pubmed_search.presentation.mcp_server.tenancy import durable_storage_denied
-from pubmed_search.shared.exceptions import APIError, DataError
+from pubmed_search.shared.exceptions import APIError, DataError, PublicRequestError
 from pubmed_search.shared.markdown import escape_markdown_code, escape_markdown_text
 from pubmed_search.shared.settings import DEFAULT_DATA_DIR, load_settings
 
@@ -318,16 +318,10 @@ def _historical_claim(claim: HistoricalClaimInput) -> HistoricalClaim:
 #: How many spine entries the default summary shows.
 _SPINE_LIMIT = 12
 
-#: Maximum explicit evidence set accepted in one request.
-_MAX_PMIDS = 500
-
 #: Machine-readable Chronicle projections. Errors for these modes remain JSON.
 _STRUCTURED_OUTPUTS = frozenset(
     {"json", "chronicle_map", "timeline", "tree", "graph", "evidence", "milestones", "structure"}
 )
-
-#: Permit ahead-of-print records dated one year beyond the server clock.
-_MAX_PUBLICATION_YEAR = datetime.now(timezone.utc).year + 1
 
 _SAFE_CHRONICLE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
@@ -408,20 +402,6 @@ def _read_response_format(request: ChronicleReadRequest) -> str:
     return "markdown"
 
 
-def _validate_year_range(min_year: int | None, max_year: int | None) -> str | None:
-    """Validate publication bounds without silently changing the requested scope."""
-    for label, year in (("min_year", min_year), ("max_year", max_year)):
-        if year is None:
-            continue
-        if isinstance(year, bool) or not isinstance(year, int):
-            return f"{label} must be an integer year"
-        if not 1000 <= year <= _MAX_PUBLICATION_YEAR:
-            return f"{label} must be between 1000 and {_MAX_PUBLICATION_YEAR}"
-    if min_year is not None and max_year is not None and min_year > max_year:
-        return "min_year cannot be later than max_year"
-    return None
-
-
 def _parse_recorded_on(value: str) -> datetime | None:
     """Parse a transaction-time bound; a bare date means the end of that day in UTC."""
     text = value.strip()
@@ -433,47 +413,6 @@ def _parse_recorded_on(value: str) -> datetime | None:
     except ValueError:
         return None
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
-
-
-def _validate_as_of_year(as_of_year: int | None, *, max_year: int | None, has_pmids: bool) -> str | None:
-    """Validate the valid-time cut against the rest of the build scope."""
-    if as_of_year is None:
-        return None
-    if isinstance(as_of_year, bool) or not isinstance(as_of_year, int):
-        return "as_of_year must be an integer year"
-    if not 1000 <= as_of_year <= _MAX_PUBLICATION_YEAR:
-        return f"as_of_year must be between 1000 and {_MAX_PUBLICATION_YEAR}"
-    if has_pmids:
-        return "as_of_year applies to topic chronicles; it cannot cut an explicit PMID or seed set"
-    if max_year is not None and max_year > as_of_year:
-        return "max_year cannot be later than as_of_year"
-    return None
-
-
-def _validate_seeds(
-    raw: object, seeds: list[str], *, has_pmids: bool, seed_limit: object, has_chronicle_id: bool = False
-) -> str | None:
-    """Validate seed-mode inputs before retrieval begins.
-
-    ``seed_limit`` alone is accepted with a ``chronicle_id``: the stored
-    chronicle may be a seed chronicle, and the service checks that once it has
-    loaded the stored scope.
-    """
-    if seed_limit is not None and (
-        isinstance(seed_limit, bool) or not isinstance(seed_limit, int) or not 1 <= seed_limit <= MAX_SEED_LIMIT
-    ):
-        return f"seed_limit must be an integer between 1 and {MAX_SEED_LIMIT}"
-    if not raw:
-        if seed_limit is not None and not has_chronicle_id:
-            return "seed_limit applies only with seed_pmids or the chronicle_id of a seed chronicle"
-        return None
-    if not seeds:
-        return "No usable seed PMIDs resolved"
-    if has_pmids:
-        return "Pass either pmids or seed_pmids, not both"
-    if len(seeds) > MAX_SEEDS:
-        return f"At most {MAX_SEEDS} seed PMIDs can be expanded at once"
-    return None
 
 
 def _validate_chronicle_id(chronicle_id: str | None) -> str | None:
@@ -1050,27 +989,11 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                 tool_name="build_research_chronicle",
                 output_format=response_format,
             )
-        year_error = _validate_year_range(min_year, max_year)
-        if year_error:
-            return ResponseFormatter.error(
-                error=year_error,
-                suggestion="Use a valid chronological range without reversing its bounds",
-                tool_name="build_research_chronicle",
-                output_format=response_format,
-            )
         id_error = _validate_chronicle_id(chronicle_id)
         if id_error:
             return ResponseFormatter.error(
                 error=id_error,
                 suggestion="Use the ID returned by build/list, or omit it to derive one safely",
-                tool_name="build_research_chronicle",
-                output_format=response_format,
-            )
-        as_of_error = _validate_as_of_year(as_of_year, max_year=max_year, has_pmids=bool(pmids or seed_pmids))
-        if as_of_error:
-            return ResponseFormatter.error(
-                error=as_of_error,
-                suggestion='Use as_of_year with a topic, e.g. topic="remimazolam", as_of_year=2019',
                 tool_name="build_research_chronicle",
                 output_format=response_format,
             )
@@ -1093,12 +1016,9 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                 tool_name="build_research_chronicle",
                 output_format=response_format,
             )
-        seed_error = _validate_seeds(
-            seed_pmids, seed_list, has_pmids=bool(pmids), seed_limit=seed_limit, has_chronicle_id=bool(chronicle_id)
-        )
-        if seed_error:
+        if seed_pmids and not seed_list:
             return ResponseFormatter.error(
-                error=seed_error,
+                error="No usable seed PMIDs resolved",
                 suggestion='Example: build_research_chronicle(seed_pmids="30292760,32417976", output="structure")',
                 tool_name="build_research_chronicle",
                 output_format=response_format,
@@ -1107,13 +1027,6 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
             return ResponseFormatter.error(
                 error="No usable PMIDs resolved",
                 suggestion='Run a search first, or pass explicit PMIDs like pmids="12345678,23456789"',
-                tool_name="build_research_chronicle",
-                output_format=response_format,
-            )
-        if len(pmid_list) > _MAX_PMIDS:
-            return ResponseFormatter.error(
-                error=f"At most {_MAX_PMIDS} unique PMIDs can be chronicled at once",
-                suggestion="Split the evidence set into narrower topics or smaller saved searches",
                 tool_name="build_research_chronicle",
                 output_format=response_format,
             )
@@ -1203,10 +1116,12 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                 tool_name="build_research_chronicle",
                 output_format=response_format,
             )
-        except ChronicleScopeError as exc:
+        except PublicRequestError as exc:
+            # Validation runs before retrieval, so a refused build saved nothing.
             return ResponseFormatter.error(
                 error=str(exc),
-                suggestion="Pass seed_limit only when building or rebuilding a seed chronicle",
+                suggestion="Change the named argument and build again; this build saved no revision",
+                example='read_research_chronicle(request={"action": "list"})',
                 tool_name="build_research_chronicle",
                 output_format=response_format,
             )
@@ -1425,6 +1340,13 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                         body = _dump_json(payload)
             return _markdown_response_body(body, output=request.output)
 
+        except PublicRequestError as exc:
+            return ResponseFormatter.error(
+                error=str(exc),
+                suggestion="Check the chronicle ID and revision numbers",
+                tool_name="read_research_chronicle",
+                output_format=response_format,
+            )
         except ValueError as exc:
             logger.warning("Chronicle read request failed (%s)", type(exc).__name__)
             return ResponseFormatter.error(

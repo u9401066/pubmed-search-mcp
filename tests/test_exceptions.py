@@ -245,3 +245,23 @@ class TestGetRetryDelay:
         # With jitter, not all delays should be identical
         # (statistically very unlikely, but possible)
         assert len(delays) >= 1
+
+
+class TestPublicRequestError:
+    def test_module_refusals_share_the_public_marker(self):
+        from pubmed_search.application.chronicle.service import ChronicleScopeError
+        from pubmed_search.application.evidence_ledger.service import EvidenceLedgerError
+        from pubmed_search.application.fulltext.supplied import SuppliedFulltextError
+        from pubmed_search.application.reference_verification.service import ReferenceVerificationInputError
+        from pubmed_search.shared.exceptions import PublicRequestError
+
+        for error_type in (
+            ChronicleScopeError,
+            EvidenceLedgerError,
+            SuppliedFulltextError,
+            ReferenceVerificationInputError,
+        ):
+            assert issubclass(error_type, PublicRequestError)
+        # Existing ``except ValueError`` handlers keep catching the refusals.
+        assert issubclass(PublicRequestError, ValueError)
+        assert is_retryable_error(PublicRequestError("max_year must be an integer")) is False

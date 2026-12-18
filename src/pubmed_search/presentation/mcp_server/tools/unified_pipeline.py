@@ -30,6 +30,7 @@ from pubmed_search.application.pipeline.executor import (
 )
 from pubmed_search.application.pipeline.report_generator import mesh_correction_warnings
 from pubmed_search.shared.credential_sanitizer import contains_credential_material
+from pubmed_search.shared.exceptions import PublicRequestError
 
 from ._common import ResponseFormatter, get_mesh_correction_service
 
@@ -251,6 +252,11 @@ async def _execute_pipeline_mode_outcome(
             articles, step_results = executor.dry_run(prepared_config, stop_at=stop_at_step)
         else:
             articles, step_results = await executor.execute(prepared_config, stop_at=stop_at_step)
+    except PublicRequestError as exc:
+        return _pipeline_failure(
+            f"Pipeline validation failed: {exc}",
+            output_format=output_format,
+        )
     except ValueError:
         return _pipeline_failure(
             "Pipeline validation failed",

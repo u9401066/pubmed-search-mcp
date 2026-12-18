@@ -1474,6 +1474,33 @@ class TestChronicleTools:
 
         assert "min\\_year cannot be later" in result
 
+    async def test_build_year_bound_follows_the_clock_of_the_request(self, monkeypatch, tmp_path):
+        """A server started last year still accepts next year's ahead-of-print bound."""
+        from datetime import datetime, timezone
+
+        from pubmed_search.application.chronicle import service as chronicle_service
+
+        later_year = datetime.now(timezone.utc).year + 3
+
+        class _LaterClock(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:  # type: ignore[override]
+                return datetime(later_year, 6, 1, tzinfo=tz or timezone.utc)
+
+        tools = self._register(monkeypatch, tmp_path, BASE_EVENTS)
+        monkeypatch.setattr(chronicle_service, "datetime", _LaterClock)
+
+        accepted = json.loads(
+            await tools["build_research_chronicle"](topic="drug X", max_year=later_year + 1, output="json")
+        )
+        refused = json.loads(
+            await tools["build_research_chronicle"](topic="drug X", max_year=later_year + 2, output="json")
+        )
+
+        assert accepted["revision"] == 1
+        assert refused["success"] is False
+        assert f"max_year must be an integer between 1000 and {later_year + 1}" in refused["error"]
+
     async def test_artifact_failure_is_visible_without_losing_saved_revision(self, monkeypatch, tmp_path):
         tools = self._register(monkeypatch, tmp_path, BASE_EVENTS, persistence_enabled=True)
 
@@ -1611,8 +1638,10 @@ class TestChronicleTools:
     async def test_build_with_unknown_chronicle_id_without_topic_fails(self, monkeypatch, tmp_path):
         tools = self._register(monkeypatch, tmp_path, BASE_EVENTS)
         result = await tools["build_research_chronicle"](chronicle_id="nonexistent-chronicle-id")
-        assert "Research Chronicle request could not be completed" in result
-        assert "nonexistent-chronicle-id" not in result
+        # The refusal names the ID the caller passed and how to start a new chronicle.
+        assert "Chronicle 'nonexistent-chronicle-id' not found" in result.replace("\\", "")
+        assert "Provide 'topic' or 'pmids'" in result
+        assert "could not be completed" not in result
 
     async def test_read_diff_unknown_revision_returns_safe_request_error(self, monkeypatch, tmp_path):
         tools = self._register(monkeypatch, tmp_path, BASE_EVENTS)
@@ -1626,8 +1655,9 @@ class TestChronicleTools:
             from_revision=99,
         )
 
-        assert "Research Chronicle read request could not be completed" in result
-        assert "Stored revisions" not in result
+        assert "Revision 99 not found for chronicle" in result
+        assert "Stored revisions: [1]" in result
+        assert "could not be completed" not in result
 
     async def test_build_generic_failure_does_not_expose_upstream_value(self, monkeypatch, tmp_path):
         tools = self._register(monkeypatch, tmp_path, BASE_EVENTS)

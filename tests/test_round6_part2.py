@@ -464,7 +464,7 @@ class TestOpenURLBuilderExtended:
         """Test from_preset with SFX missing base URL."""
         from pubmed_search.infrastructure.sources.openurl import OpenURLBuilder
 
-        with pytest.raises(ValueError, match="requires base_url"):
+        with pytest.raises(ValueError, match="requires the base URL of your link resolver"):
             OpenURLBuilder.from_preset("sfx")
 
     async def test_from_preset_unknown(self):

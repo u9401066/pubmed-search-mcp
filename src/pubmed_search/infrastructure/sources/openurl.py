@@ -35,6 +35,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
+from pubmed_search.shared.exceptions import PublicRequestError
 from pubmed_search.shared.settings import load_settings
 
 logger = logging.getLogger(__name__)
@@ -46,25 +47,25 @@ def _validate_resolver_base(value: str) -> str:
     """Validate an OpenURL resolver base before storing or rendering it."""
     candidate = value.strip()
     if not candidate or len(candidate) > _MAX_RESOLVER_URL_CHARS:
-        raise ValueError("OpenURL resolver URL is empty or too long")
+        raise PublicRequestError("OpenURL resolver URL is empty or too long")
     if any(ord(char) < 0x20 or char == "\x7f" for char in candidate):
-        raise ValueError("OpenURL resolver URL contains control characters")
+        raise PublicRequestError("OpenURL resolver URL contains control characters")
     try:
         parsed = urllib.parse.urlsplit(candidate)
         port = parsed.port
     except ValueError:
-        raise ValueError("OpenURL resolver URL is malformed") from None
+        raise PublicRequestError("OpenURL resolver URL is malformed") from None
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError("OpenURL resolver URL must use HTTP or HTTPS with a hostname")
+        raise PublicRequestError("OpenURL resolver URL must use HTTP or HTTPS with a hostname")
     if parsed.username or parsed.password:
-        raise ValueError("OpenURL resolver URL must not contain credentials")
+        raise PublicRequestError("OpenURL resolver URL must not contain credentials")
     if parsed.query:
-        raise ValueError("OpenURL resolver URL must not contain a query")
+        raise PublicRequestError("OpenURL resolver URL must not contain a query")
     if parsed.fragment:
-        raise ValueError("OpenURL resolver URL must not contain a fragment")
+        raise PublicRequestError("OpenURL resolver URL must not contain a fragment")
     expected_port = 443 if parsed.scheme == "https" else 80
     if port is not None and port != expected_port:
-        raise ValueError("OpenURL resolver URL must use the default HTTP(S) port")
+        raise PublicRequestError("OpenURL resolver URL must use the default HTTP(S) port")
     return candidate
 
 
@@ -149,11 +150,11 @@ class OpenURLBuilder:
         preset = RESOLVER_PRESETS.get(preset_name.lower())
         if not preset:
             available = ", ".join(RESOLVER_PRESETS.keys())
-            raise ValueError(f"Unknown preset '{preset_name}'. Available: {available}")
+            raise PublicRequestError(f"Unknown preset '{preset_name}'. Available: {available}")
 
         if "{base}" in preset:
             if not base_url:
-                raise ValueError(f"Preset '{preset_name}' requires base_url parameter")
+                raise PublicRequestError(f"Preset '{preset_name}' requires the base URL of your link resolver")
             preset = preset.replace("{base}", base_url.rstrip("/"))
 
         return cls(resolver_base=_validate_resolver_base(preset))

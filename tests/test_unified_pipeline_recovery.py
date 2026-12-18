@@ -154,6 +154,25 @@ async def test_pipeline_execution_exception_detail_is_not_returned(
 
 
 @pytest.mark.asyncio
+async def test_pipeline_public_refusal_reaches_the_agent() -> None:
+    from pubmed_search.shared.exceptions import PublicRequestError
+
+    refusal = "stop_at step 'serch' not found in pipeline"
+    with patch("pubmed_search.application.pipeline.executor.PipelineExecutor") as executor_cls:
+        executor_cls.return_value.execute = AsyncMock(side_effect=PublicRequestError(refusal))
+        outcome = await _execute_pipeline_mode_outcome(
+            PIPELINE_JSON,
+            "json",
+            MagicMock(),
+            pipeline_store=None,
+            stop_at="serch",
+        )
+
+    assert outcome.status == "failed"
+    assert refusal in json.loads(outcome.response)["error"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("step_result", "expected_status"),
     [

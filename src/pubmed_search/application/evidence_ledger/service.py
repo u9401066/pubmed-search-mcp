@@ -66,6 +66,7 @@ from pubmed_search.domain.value_objects.domain_events import (
     decision_policy_applied,
     integrity_observed,
 )
+from pubmed_search.shared.exceptions import PublicRequestError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -106,7 +107,7 @@ _SUBMISSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$")
 _PMID = re.compile(r"^[1-9][0-9]{0,9}$")
 
 
-class EvidenceLedgerError(ValueError):
+class EvidenceLedgerError(PublicRequestError):
     """A ledger request that cannot be applied; the message says what to change."""
 
 

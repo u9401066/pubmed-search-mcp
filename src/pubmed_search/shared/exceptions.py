@@ -20,6 +20,8 @@ Exception Hierarchy:
     │   ├── NotFoundError
     │   └── ParseError
     └── ConfigurationError
+
+    PublicRequestError (ValueError): a refusal written for the calling agent
 """
 
 from __future__ import annotations
@@ -383,6 +385,22 @@ class ConfigurationError(PubMedSearchError):
             category=ErrorCategory.CONFIGURATION,
             retryable=False,
         )
+
+
+# =============================================================================
+# Public Request Refusals
+# =============================================================================
+
+
+class PublicRequestError(ValueError):
+    """A request refusal whose message is written to be shown to the calling agent.
+
+    Raise it (or a subclass) where a service or validator refuses a request
+    because of the caller's own arguments, and the message names only those
+    arguments and how to fix them. Tool handlers show ``str(exc)`` for this
+    class and keep a generic message for any other ``ValueError``, whose text
+    may come from a library or carry upstream data.
+    """
 
 
 # =============================================================================
