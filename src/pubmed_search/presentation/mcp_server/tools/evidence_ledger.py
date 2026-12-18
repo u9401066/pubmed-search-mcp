@@ -26,6 +26,8 @@ from .tool_response import ResponseFormatter
 from .tool_session import get_session_registry
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from mcp.server.mcpserver import MCPServer
 
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
@@ -48,24 +50,31 @@ Pmid = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,9}$")]
 _PMID_TEXT = Annotated[str, Field(min_length=1, max_length=120_000)]
 
 
-def _pmid_list(maximum: int) -> Any:
-    """PMIDs as a list, or as one string separated by commas, semicolons or whitespace."""
-    items = TypeAdapter(Annotated[list[Pmid], Field(max_length=maximum)])
+def _pmid_list(maximum: int) -> Callable[[object], list[str]]:
+    """Validator for PMIDs as a list, or as one string separated by commas, semicolons or whitespace."""
+    items: TypeAdapter[list[str]] = TypeAdapter(Annotated[list[Pmid], Field(max_length=maximum)])
 
     def validate(value: object) -> list[str]:
         if isinstance(value, str):
             value = [item for item in re.split(r"[\s,;]+", value.strip()) if item]
         return list(dict.fromkeys(items.validate_python(value, strict=True)))
 
-    return Annotated[
-        list[str],
-        PlainValidator(validate, json_schema_input_type=_PMID_TEXT | Annotated[list[Pmid], Field(max_length=maximum)]),
-        Field(json_schema_extra={"x-pubmed-input": "pmid_batch"}),
-    ]
+    return validate
 
 
-SeedPmids = _pmid_list(10_000)
-FewPmids = _pmid_list(10)
+_PMID_BATCH = Field(json_schema_extra={"x-pubmed-input": "pmid_batch"})
+SeedPmids = Annotated[
+    list[str],
+    PlainValidator(
+        _pmid_list(10_000), json_schema_input_type=_PMID_TEXT | Annotated[list[Pmid], Field(max_length=10_000)]
+    ),
+    _PMID_BATCH,
+]
+FewPmids = Annotated[
+    list[str],
+    PlainValidator(_pmid_list(10), json_schema_input_type=_PMID_TEXT | Annotated[list[Pmid], Field(max_length=10)]),
+    _PMID_BATCH,
+]
 SubmissionId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$")]
 Text = Annotated[str, Field(min_length=1, max_length=1000)]
 
