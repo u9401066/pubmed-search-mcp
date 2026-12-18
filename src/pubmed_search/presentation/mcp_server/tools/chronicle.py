@@ -837,9 +837,12 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
         ctx: Context | None = None,
     ) -> str:
         """
-        Build a persisted, versioned, evidence-backed Research Chronicle.
+        Trace how a field developed from its citation record: who was first, what built on what, lines, gaps.
 
-        A chronicle is the durable record of how a research topic evolved, and
+        Use it for research history, "what changed since last time" and research
+        gaps: it computes over every record and citation of the topic, which a
+        list of search results cannot show, and saves the result as a
+        versioned, evidence-backed Research Chronicle. A chronicle is the durable record of how a research topic evolved, and
         the single entry point for research-evolution work (it replaces the older
         one-shot timeline tools). It is stored with a monotonic revision number,
         so re-running it later produces revision N+1 and you can diff revisions
@@ -1141,7 +1144,9 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
         ctx: Context | None = None,
     ) -> str:
         """
-        Read stored Research Chronicles: load, list, diff, narrate, analyze, compare, check.
+        Check claims about a field's history (who was first, who cited whom) and read stored chronicles.
+
+        Actions: load, list, diff, narrate, analyze, compare, check.
 
         This is the read facade over chronicles created by
         `build_research_chronicle`. Chronicles persist across sessions, so you
