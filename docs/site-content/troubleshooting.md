@@ -188,7 +188,7 @@ tenant data and exports require the same bearer principal as MCP:
 | `/health` | Liveness probe (open) |
 | `/ready` | Readiness probe: transport, whether auth is enforced, active tenant count (open) |
 | `/api/cached_article/{pmid}` | Read one cached article, optionally fetch on miss |
-| `/api/cached_articles?pmids=...` | Read multiple cached articles |
+| `/api/cached_articles?pmids=...` | Read multiple cached articles (at most 1,000 PMIDs; a malformed PMID or a larger batch returns 400) |
 | `/api/session/summary` | Read current session summary |
 | `/exports` | List opaque export ids belonging to the current local or authenticated tenant |
 | `/download/{export_id}` | Download one opaque export id belonging to that tenant |
