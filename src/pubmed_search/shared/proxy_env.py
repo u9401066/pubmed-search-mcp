@@ -10,9 +10,10 @@ Unwrapping the brackets preserves the entry. ``httpx`` accepts the
 bare IPv6 form, so ``[::1]`` becomes ``::1`` and ``[::1]:8080``
 becomes ``::1:8080``. Other entries are left unchanged.
 
-This module stays pure: process entry points (the MCP server, the HTTP CLI,
-the MeSH CLI, the browser broker and the Python SDK client) pass
-``os.environ`` in, because inner layers do not read the environment.
+This module stays pure: callers pass ``os.environ`` in, because inner layers
+do not read the environment. ``pubmed_search.infrastructure`` registers the
+cleanup with the shared HTTP client factory, so it runs before every client
+is created; process entry points also run it once at startup.
 """
 
 from __future__ import annotations

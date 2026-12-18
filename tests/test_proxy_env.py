@@ -72,6 +72,23 @@ def test_httpx_client_accepts_sanitized_no_proxy(monkeypatch: pytest.MonkeyPatch
     assert client is not None
 
 
+def test_every_client_from_the_shared_factory_tolerates_bracketed_no_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Codex review on #42: root exports such as get_europe_pmc_client() and
+    # scripts that call create_server() reach the factory without an entry
+    # point. Importing infrastructure registers the cleanup with the factory.
+    import pubmed_search.infrastructure.sources.europe_pmc  # noqa: F401
+
+    monkeypatch.setenv("NO_PROXY", "localhost,[::1]")
+    monkeypatch.setenv("no_proxy", "localhost,[::1]")
+
+    client = create_async_http_client()
+
+    assert client is not None
+    assert os.environ["no_proxy"] == "localhost,::1"
+
+
 def test_the_sdk_client_cleans_no_proxy_before_its_http_clients_exist(monkeypatch: pytest.MonkeyPatch) -> None:
     # The SDK is the library entry point; the shared factory stays free of
     # environment access (inner layers do not read os.environ).
