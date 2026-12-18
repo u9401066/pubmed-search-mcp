@@ -261,3 +261,37 @@ async def test_dry_run_is_planned_without_fabricated_execution_or_source_attempt
     journal = SearchRunJournal(manager=manager, run_id="offline")
     await journal.record_pipeline_outcome(outcome)
     manager.record_search_source_attempt.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_pipeline_json_articles_stay_within_the_response_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pipeline-mode JSON used to send every article in full (about 370k characters for 100)."""
+    from pubmed_search.domain.entities.article import UnifiedArticle
+
+    monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", "45000")
+    articles = [
+        UnifiedArticle.from_pubmed(
+            {
+                "pmid": str(37_000_000 + index),
+                "title": f"Remimazolam versus propofol for procedural sedation, trial {index}",
+                "authors": ["Smith J", "Wang L", "Chen Y"],
+                "journal": "British Journal of Anaesthesia",
+                "year": "2023",
+                "abstract": "Remimazolam is an ultra-short-acting benzodiazepine. " * 30,
+            }
+        )
+        for index in range(100)
+    ]
+    step = StepResult(step_id="search", action="search", articles=articles)
+    with patch("pubmed_search.application.pipeline.executor.PipelineExecutor") as executor_cls:
+        executor_cls.return_value.execute = AsyncMock(return_value=(articles, {"search": step}))
+        outcome = await _execute_pipeline_mode_outcome(PIPELINE_JSON, "json", MagicMock(), pipeline_store=None)
+
+    payload = json.loads(outcome.response)
+    shown = len(payload["articles"])
+    assert len(outcome.response) <= 45_000
+    assert 1 < shown < 100
+    assert payload["summary"]["article_count"] == 100
+    rest = payload["response_budget"]["rest"]
+    assert rest.startswith('fetch_article_details(pmids="') and articles[-1].pmid in rest
+    assert articles[shown - 1].pmid not in rest

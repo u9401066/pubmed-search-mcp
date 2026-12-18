@@ -53,7 +53,12 @@ from .agent_output import (
     sort_source_count_rows,
 )
 from .article_source import ArticleSource, PubmedSource, normalize_article_source
-from .artifact_memory import artifact_markdown_note, artifact_persistence_enabled, persist_tool_artifact
+from .artifact_memory import (
+    artifact_markdown_note,
+    artifact_persistence_enabled,
+    artifact_read_command,
+    persist_tool_artifact,
+)
 from .fulltext_runtime import (
     bind_cached_article_page_fetcher,
     bind_cached_fulltext_fetcher,
@@ -295,14 +300,8 @@ def _format_get_fulltext_json(
 
 def _artifact_read_hint(artifact: dict[str, Any] | None) -> str:
     if not artifact:
-        return 'read_session(request={"action":"artifact","locator":{"kind":"artifact_id","value":"artifact-123"}})'
-    return str(
-        artifact.get("read_via")
-        or (
-            'read_session(request={"action":"artifact","locator":'
-            f'{{"kind":"artifact_id","value":"{artifact.get("artifact_id", "")}"}}}})'
-        )
-    )
+        return artifact_read_command("artifact_id", "artifact-123")
+    return str(artifact.get("read_via") or artifact_read_command("artifact_id", str(artifact.get("artifact_id", ""))))
 
 
 def _truncate_inline_fulltext(text: str, max_chars: int, artifact: dict[str, Any] | None) -> str:

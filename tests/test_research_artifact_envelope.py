@@ -495,6 +495,40 @@ def test_artifact_locator_exposes_remote_safe_read_hints(tmp_path: Path):
     assert json.loads(full_page["content"])["status"] == "warn"
 
 
+@pytest.mark.parametrize(("budget", "expected"), [("8000", 6000), ("0", None)])
+def test_emitted_artifact_reads_fit_the_response_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, budget: str, expected: int | None
+) -> None:
+    """read_session reads 200,000 characters by default; emitted commands name a budget-sized page."""
+    from pydantic import TypeAdapter
+
+    from pubmed_search.presentation.mcp_server.session_tools import SessionReadRequest
+
+    monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", budget)
+    manager = SessionManager(data_dir=str(tmp_path))
+    manifest = manager.save_artifact(
+        tool="get_fulltext",
+        kind="fulltext",
+        files={"fulltext.json": {"content": "x" * 50_000}},
+        primary_file="fulltext.json",
+    )
+
+    locator = artifact_locator(manifest)
+
+    assert locator is not None
+    commands = [
+        locator["read_via"],
+        locator["read_via_uri"],
+        *locator["read_files"].values(),
+        *locator["read_files_by_uri"].values(),
+    ]
+    adapter = TypeAdapter(SessionReadRequest)
+    for command in commands:
+        request = adapter.validate_json(command.removeprefix("read_session(request=").removesuffix(")"))
+        assert request.max_chars == (expected or 200_000)
+        assert ('"max_chars"' in command) is (expected is not None)
+
+
 @pytest.mark.parametrize(
     "manifest",
     [

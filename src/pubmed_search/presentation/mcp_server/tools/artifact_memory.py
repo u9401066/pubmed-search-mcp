@@ -15,6 +15,34 @@ logger = logging.getLogger(__name__)
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
+def artifact_read_chars() -> int | None:
+    """``max_chars`` for an emitted artifact read, sized to the response budget.
+
+    ``read_session`` returns up to 200,000 characters per read by default,
+    several times the response budget. Emitted read commands name a page that
+    fits the budget (three quarters of it, leaving room for the envelope and
+    JSON escaping); the reply's ``next_offset`` continues. ``None`` when the
+    budget is off, so the command keeps the default.
+    """
+    from pubmed_search.presentation.mcp_server.session_tools import DEFAULT_ARTIFACT_READ_MAX_CHARS
+
+    budget = load_settings().response_budget_chars
+    if not budget:
+        return None
+    return max(1_000, min(DEFAULT_ARTIFACT_READ_MAX_CHARS, budget * 3 // 4))
+
+
+def artifact_read_command(kind: str, value: str, file_name: str | None = None) -> str:
+    """The read_session call that reads one artifact file in a budget-sized page."""
+    parts = [f'"action":"artifact","locator":{{"kind":"{kind}","value":"{value}"}}']
+    if file_name:
+        parts.append(f'"artifact_file":"{file_name}"')
+    max_chars = artifact_read_chars()
+    if max_chars is not None:
+        parts.append(f'"max_chars":{max_chars}')
+    return "read_session(request={" + ",".join(parts) + "})"
+
+
 def artifact_persistence_enabled() -> bool:
     """Return whether a session manager is available for artifact persistence."""
     return get_session_manager() is not None
@@ -64,20 +92,10 @@ def artifact_locator(
             read_order.append(file)
 
     def _read_command(file_name: str) -> str:
-        if not artifact_id:
-            return ""
-        return (
-            'read_session(request={"action":"artifact","locator":'
-            f'{{"kind":"artifact_id","value":"{artifact_id}"}},"artifact_file":"{file_name}"}})'
-        )
+        return artifact_read_command("artifact_id", artifact_id, file_name) if artifact_id else ""
 
     def _read_uri_command(file_name: str) -> str:
-        if not artifact_uri:
-            return ""
-        return (
-            'read_session(request={"action":"artifact","locator":'
-            f'{{"kind":"artifact_uri","value":"{artifact_uri}"}},"artifact_file":"{file_name}"}})'
-        )
+        return artifact_read_command("artifact_uri", artifact_uri, file_name) if artifact_uri else ""
 
     read_files = {file_name: _read_command(file_name) for file_name in read_order if _read_command(file_name)}
     read_files_by_uri = {
@@ -108,12 +126,7 @@ def artifact_locator(
             "read_via": _read_uri_command(primary_file) if primary_file else "",
         },
         "read_via_uri": _read_uri_command(primary_file) if primary_file else "",
-        "read_via": (
-            'read_session(request={"action":"artifact","locator":'
-            f'{{"kind":"artifact_id","value":"{artifact_id}"}},"artifact_file":"{primary_file}"}})'
-            if artifact_id and primary_file
-            else ""
-        ),
+        "read_via": _read_command(primary_file) if primary_file else "",
     }
     if include_local_paths:
         locator["local_path"] = manifest.get("local_path")
