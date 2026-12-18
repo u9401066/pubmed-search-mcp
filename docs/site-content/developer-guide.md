@@ -321,3 +321,6 @@ Before publishing or pushing integration-heavy changes:
 3. Inspect `git status --short` and stage only intentional files.
 4. Confirm generated files changed for source changes that require generation.
 5. Push and check GitHub Actions, especially the Pages workflow when docs changed.
+6. To release, merge a version bump (pyproject, `__version__`, CHANGELOG). When
+   master CI passes, `release-tag.yml` tags that commit and starts `publish.yml`
+   on the tag. Pushing the tag by hand still works; the workflow then skips it.

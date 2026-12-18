@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 from typing import Any
@@ -93,7 +94,7 @@ def lookup(installation: MeshInstallation, phrases: list[str]) -> dict[str, Any]
 
 
 def main(argv: list[str] | None = None) -> int:
-    sanitize_no_proxy_env()
+    sanitize_no_proxy_env(os.environ)
     parser = argparse.ArgumentParser(prog="pubmed-search-mcp-mesh", description=__doc__)
     parser.add_argument("--dir", help="installation directory (default: PUBMED_MESH_DIR or <PUBMED_DATA_DIR>/mesh)")
     parser.add_argument("--json", action="store_true", help="print JSON")

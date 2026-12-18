@@ -414,7 +414,7 @@ def main() -> None:
     from pubmed_search.shared.logging_utils import harden_http_client_logging
     from pubmed_search.shared.proxy_env import sanitize_no_proxy_env
 
-    sanitize_no_proxy_env()
+    sanitize_no_proxy_env(os.environ)
     parser = _build_parser()
     args = parser.parse_args()
     if not _is_loopback_host(args.host):

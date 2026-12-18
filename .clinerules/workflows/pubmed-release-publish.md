@@ -83,7 +83,14 @@ this run by SHA and event type.
 
 ## Step 7: Tag and publish
 
-Create the annotated tag on the verified master commit, then push it:
+`release-tag.yml` does this step automatically: when the push CI run for the
+merged version bump succeeds, it tags that commit and starts `publish.yml` on
+the tag. Wait for it, or approve the `pypi` environment if it asks. Tag by
+hand only when the automatic run failed or is disabled; the workflow then
+skips that version.
+
+To tag by hand, create the annotated tag on the verified master commit, then
+push it:
 
 <execute_command>
 <command>git tag -a vX.Y.Z VERIFIED_MASTER_SHA -m "Release vX.Y.Z"</command>

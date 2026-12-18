@@ -77,6 +77,33 @@ def test_push_gate_is_installed_and_cloud_does_not_duplicate_the_full_matrix() -
         assert "inputs.run_extended_checks" in condition
 
 
+def test_a_merged_version_bump_is_tagged_once_ci_passes_and_publishes_through_the_same_gates() -> None:
+    root = GATE.parents[1]
+    release = yaml.safe_load((root / ".github/workflows/release-tag.yml").read_text(encoding="utf-8"))
+    # PyYAML reads the bare key `on` as True.
+    trigger = release[True]["workflow_run"]
+    assert trigger == {"workflows": ["CI"], "types": ["completed"], "branches": ["master"]}
+    job = release["jobs"]["tag"]
+    assert "workflow_run.conclusion == 'success'" in job["if"]
+    assert "workflow_run.event == 'push'" in job["if"]
+    assert job["permissions"] == {"contents": "write", "actions": "write"}
+    commands = "\n".join(step.get("run", "") for step in job["steps"])
+    # An existing tag (pushed by hand or by an earlier run) is never moved, and
+    # only the newest master commit is tagged.
+    assert "git ls-remote --exit-code --tags origin" in commands
+    assert "git rev-parse origin/master" in commands
+    assert "gh workflow run publish.yml" in commands
+    tag_steps = [step for step in job["steps"] if "git tag -a" in step.get("run", "")]
+    assert len(tag_steps) == 1 and tag_steps[0]["if"] == "steps.release.outputs.create == 'true'"
+
+    publish = yaml.safe_load((root / ".github/workflows/publish.yml").read_text(encoding="utf-8"))
+    assert "workflow_dispatch" in publish[True]
+    assert publish[True]["push"] == {"tags": ["v*"]}
+    # A dispatch on a branch never reaches the upload.
+    assert publish["jobs"]["verify"]["if"] == "github.ref_type == 'tag'"
+    assert publish["jobs"]["publish"]["environment"] == "pypi"
+
+
 @pytest.mark.parametrize("dry_run", [False, True])
 def test_gate_stops_at_first_failed_child_or_only_previews_commands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dry_run: bool

@@ -41,7 +41,6 @@ from .exceptions import (
     RateLimitError,
     is_retryable_error,
 )
-from .proxy_env import sanitize_no_proxy_env
 from .transient_errors import classify_transient_error, is_programming_error
 
 if TYPE_CHECKING:
@@ -479,6 +478,18 @@ async def tenant_slot(limit: int, tenant_id: str | None = None) -> AsyncIterator
         yield resolved
 
 
+# Outer layers register what must happen to the process environment before
+# httpx reads it (for example the NO_PROXY cleanup in proxy_env). This layer
+# never reads os.environ itself; infrastructure registers the cleanup when it
+# is imported, and every outbound client is created through this factory.
+_HTTP_CLIENT_PREPARERS: dict[str, Callable[[], None]] = {}
+
+
+def register_http_client_preparer(name: str, prepare: Callable[[], None]) -> None:
+    """Run *prepare* before each client the factory creates; one per *name*."""
+    _HTTP_CLIENT_PREPARERS[name] = prepare
+
+
 def create_async_http_client(
     *,
     timeout: float = 30.0,
@@ -491,10 +502,10 @@ def create_async_http_client(
     """Create a configured httpx.AsyncClient with consistent transport defaults."""
     import httpx
 
-    # Hosts may export bracketed IPv6 NO_PROXY entries that httpx rejects.
-    # Entry points sanitize too, but library callers can reach this factory
-    # without going through one.
-    sanitize_no_proxy_env()
+    # Hosts may export bracketed IPv6 NO_PROXY entries that httpx rejects; the
+    # registered preparers clean them before httpx reads the environment.
+    for prepare in tuple(_HTTP_CLIENT_PREPARERS.values()):
+        prepare()
     return httpx.AsyncClient(
         timeout=timeout,
         headers=headers or {},

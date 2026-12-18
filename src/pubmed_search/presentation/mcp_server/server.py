@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import os
 import sys
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
@@ -454,7 +455,7 @@ def main():
     from pubmed_search.shared.logging_utils import harden_http_client_logging
     from pubmed_search.shared.proxy_env import sanitize_no_proxy_env
 
-    sanitize_no_proxy_env()
+    sanitize_no_proxy_env(os.environ)
 
     # Configure logging
     logging.basicConfig(

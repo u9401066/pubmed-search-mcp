@@ -1,0 +1,78 @@
+name: Tag release on merge
+
+# Merging a version bump is the release decision. When CI passes on a master
+# push whose pyproject.toml version has no tag yet, this workflow tags that
+# exact commit and starts publish.yml on the tag.
+#
+# A tag pushed with the workflow token does not start other workflows, but a
+# workflow_dispatch does. publish.yml therefore runs on the tag ref exactly as
+# it does after a maintainer pushes the tag by hand, with the same trusted
+# publisher, checks and `pypi` environment. Require a reviewer on that
+# environment to approve each upload. A tag pushed by hand still works and makes
+# this workflow skip that version.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag the verified version bump
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    env:
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Checkout the commit CI verified
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Decide whether this commit releases a new version
+        id: release
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          tag="v${version}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null; then
+            echo "${tag} already exists; nothing to release."
+            echo "create=false" >> "$GITHUB_OUTPUT"
+          elif [ "$(git rev-parse origin/master)" != "${HEAD_SHA}" ]; then
+            # A newer master commit has its own CI run, which tags the newest
+            # commit carrying this version.
+            echo "master moved past ${HEAD_SHA}; the newer CI run decides."
+            echo "create=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "create=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Tag the commit
+        if: steps.release.outputs.create == 'true'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" "${HEAD_SHA}" -m "${TAG}"
+          git push origin "refs/tags/${TAG}"
+
+      - name: Start publish.yml on the tag
+        if: steps.release.outputs.create == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref "${TAG}"

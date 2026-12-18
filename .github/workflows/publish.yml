@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - "v*"
+  # release-tag.yml dispatches this workflow on the tag it created, because a
+  # tag pushed with the workflow token does not start workflows by itself.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,6 +18,9 @@ env:
 jobs:
   verify:
     name: Verify tag, exact distributions, and container
+    # A dispatch must name a tag; the version check below then requires it to
+    # equal the package version.
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

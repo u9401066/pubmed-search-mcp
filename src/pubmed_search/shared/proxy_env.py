@@ -9,11 +9,15 @@ made every outbound search fail before any source was contacted.
 Unwrapping the brackets preserves the entry. ``httpx`` accepts the
 bare IPv6 form, so ``[::1]`` becomes ``::1`` and ``[::1]:8080``
 becomes ``::1:8080``. Other entries are left unchanged.
+
+This module stays pure: callers pass ``os.environ`` in, because inner layers
+do not read the environment. ``pubmed_search.infrastructure`` registers the
+cleanup with the shared HTTP client factory, so it runs before every client
+is created; process entry points also run it once at startup.
 """
 
 from __future__ import annotations
 
-import os
 import re
 from typing import TYPE_CHECKING
 
@@ -37,21 +41,20 @@ def sanitize_no_proxy_value(value: str) -> str:
     return ",".join(entries)
 
 
-def sanitize_no_proxy_env(env: MutableMapping[str, str] | None = None) -> None:
-    """Rewrite ``NO_PROXY`` and ``no_proxy`` in place when they need it.
+def sanitize_no_proxy_env(env: MutableMapping[str, str]) -> None:
+    """Rewrite ``NO_PROXY`` and ``no_proxy`` in ``env`` in place when they need it.
 
-    Call this at a process entry point, before any ``httpx`` client is
-    created. Values without bracketed entries are left byte for byte
+    Entry points call this with ``os.environ`` before any ``httpx`` client
+    is created. Values without bracketed entries are left byte for byte
     unchanged.
     """
-    target = os.environ if env is None else env
     for key in ("NO_PROXY", "no_proxy"):
-        value = target.get(key)
+        value = env.get(key)
         if not value or "[" not in value:
             continue
         sanitized = sanitize_no_proxy_value(value)
         if sanitized != value:
-            target[key] = sanitized
+            env[key] = sanitized
 
 
 __all__ = ["sanitize_no_proxy_env", "sanitize_no_proxy_value"]

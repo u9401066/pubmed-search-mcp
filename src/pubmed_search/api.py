@@ -7,12 +7,14 @@ artifacts. Runtime clients are created lazily and owned by this client.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from typing_extensions import Self
 
 from pubmed_search.application.search.source_models import SourceSearchPage
+from pubmed_search.shared.proxy_env import sanitize_no_proxy_env
 
 if TYPE_CHECKING:
     from pubmed_search.application.unified.planning import UnifiedSearchPlan
@@ -94,6 +96,8 @@ class PubMedSearchClient:
         searcher: Any | None = None,
         unified_search_use_case: UnifiedSearchUseCase | None = None,
     ) -> None:
+        # The SDK is an entry point: clean NO_PROXY before any client exists.
+        sanitize_no_proxy_env(os.environ)
         self.config = config or PubMedSearchConfig()
         self._searcher = searcher
         self._source_runtime: SourceRuntime | None = None
