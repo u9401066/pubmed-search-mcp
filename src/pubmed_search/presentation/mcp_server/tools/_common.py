@@ -12,7 +12,7 @@ Maintenance:
 from __future__ import annotations
 
 from .tool_input import InputNormalizer
-from .tool_response import ResponseFormatter, format_search_results
+from .tool_response import ResponseFormatter, format_search_results, public_source_failure
 from .tool_session import (
     _cache_results,
     _record_search_only,
@@ -39,6 +39,7 @@ __all__ = [
     "get_session_registry",
     "get_mesh_correction_service",
     "get_strategy_generator",
+    "public_source_failure",
     "set_session_manager",
     "set_session_registry",
     "set_strategy_generator",

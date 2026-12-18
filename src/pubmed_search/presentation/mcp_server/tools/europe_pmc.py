@@ -39,7 +39,7 @@ from pubmed_search.infrastructure.sources.runtime import get_source_runtime
 from pubmed_search.shared.markdown import escape_markdown_block, escape_markdown_text, markdown_link
 from pubmed_search.shared.settings import load_settings
 
-from ._common import ResponseFormatter
+from ._common import ResponseFormatter, public_source_failure
 from .agent_output import (
     OutputFormat,
     finalize_next_tools,
@@ -792,7 +792,11 @@ def register_europe_pmc_tools(mcp: MCPServer):
         except Exception as exc:
             logger.warning("Fulltext orchestration failed (%s)", type(exc).__name__)
             return ResponseFormatter.error(
-                error="Fulltext retrieval could not be completed because an upstream service was unavailable.",
+                error=public_source_failure(
+                    "Fulltext retrieval could not be completed because an upstream service was unavailable.",
+                    exc,
+                    operation="get_fulltext",
+                ),
                 suggestion="Retry later or use unified_search to confirm the article identifiers.",
                 tool_name="get_fulltext",
                 output_format=normalized_output_format,
@@ -1302,7 +1306,9 @@ def register_europe_pmc_tools(mcp: MCPServer):
         except Exception as e:
             logger.warning("Text-mined term lookup failed (%s)", type(e).__name__)
             return ResponseFormatter.error(
-                error="Europe PMC text-mining source unavailable.",
+                error=public_source_failure(
+                    "Europe PMC text-mining source unavailable.", e, operation="get_text_mined_terms"
+                ),
                 suggestion="Retry later after confirming the article identifier.",
                 tool_name="get_text_mined_terms",
                 output_format=normalized_output_format,

@@ -26,11 +26,11 @@ from pubmed_search.domain.services.publication_integrity import assess_integrity
 from pubmed_search.domain.value_objects import (
     IdentifierValidationError,
 )
-from pubmed_search.shared.exceptions import APIError, ErrorContext, PubMedSearchError, ServiceUnavailableError
+from pubmed_search.shared.exceptions import ErrorContext, ServiceUnavailableError
 from pubmed_search.shared.markdown import escape_markdown_text
 from pubmed_search.shared.settings import load_settings
 
-from ._common import InputNormalizer, ResponseFormatter, format_search_results
+from ._common import InputNormalizer, ResponseFormatter, format_search_results, public_source_failure
 from .agent_output import (
     OutputFormat,
     finalize_next_tools,
@@ -76,16 +76,6 @@ _CITATION_SORT_FIELDS = {
     "nih_percentile",
     "citations_per_year",
 }
-
-
-def _public_source_failure(message: str, error: PubMedSearchError, *, operation: str) -> APIError:
-    """Preserve typed retry metadata without exposing an upstream message."""
-    retry_after = error.context.retry_after
-    return APIError(
-        message,
-        context=ErrorContext(operation=operation, retry_after=retry_after),
-        retryable=error.retryable,
-    )
 
 
 def _normalize_public_pmid_batch(value: object, *, allow_last: bool = True) -> list[str]:
@@ -647,17 +637,10 @@ async def _citation_link_reply(
     logger.info("%s for one PMID", tool_name)
     try:
         records = await lookup(normalized_pmid, normalized_limit)
-    except PubMedSearchError as exc:
-        logger.warning("%s failed (%s)", tool_name, type(exc).__name__)
-        return ResponseFormatter.error(
-            error=_public_source_failure(failure, exc, operation=tool_name),
-            suggestion="Check PMID format and try again",
-            tool_name=tool_name,
-        )
     except Exception as exc:
         logger.warning("%s failed (%s)", tool_name, type(exc).__name__)
         return ResponseFormatter.error(
-            error=failure,
+            error=public_source_failure(failure, exc, operation=tool_name),
             suggestion="Check PMID format and try again",
             tool_name=tool_name,
         )
@@ -993,22 +976,12 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                 return _format_fetch_article_details_json(normalized_pmids, results, normalized_output_format)
 
             return _format_fetch_article_details_markdown(results)
-        except PubMedSearchError as exc:
-            logger.warning("Article-detail lookup failed (%s)", type(exc).__name__)
-            return ResponseFormatter.error(
-                error=_public_source_failure(
-                    "PubMed article-detail lookup failed",
-                    exc,
-                    operation="fetch_article_details",
-                ),
-                suggestion="Check PMID format and try again",
-                tool_name="fetch_article_details",
-                output_format=normalized_output_format,
-            )
         except Exception as exc:
             logger.warning("Article-detail lookup failed (%s)", type(exc).__name__)
             return ResponseFormatter.error(
-                error="PubMed article-detail lookup failed",
+                error=public_source_failure(
+                    "PubMed article-detail lookup failed", exc, operation="fetch_article_details"
+                ),
                 suggestion="Check PMID format and try again",
                 tool_name="fetch_article_details",
                 output_format=normalized_output_format,
@@ -1180,7 +1153,9 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
         except Exception as exc:
             logger.warning("Citation-metrics lookup failed (%s)", type(exc).__name__)
             return ResponseFormatter.error(
-                error="NIH iCite citation-metrics lookup failed",
+                error=public_source_failure(
+                    "NIH iCite citation-metrics lookup failed", exc, operation="get_citation_metrics"
+                ),
                 suggestion="Check PMID format and try again",
                 tool_name="get_citation_metrics",
                 output_format=normalized_output_format,

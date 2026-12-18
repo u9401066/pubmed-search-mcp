@@ -239,6 +239,13 @@ class TestGetRetryDelay:
         d = get_retry_delay(e, 0)
         assert d >= 5.0
 
+    def test_uses_transport_retry_after(self):
+        from pubmed_search.shared.async_utils import RetryableOperationError
+
+        error = RetryableOperationError("429", retry_after=7.0, status_code=429)
+        assert 7.0 <= get_retry_delay(error, 0) <= 7.7
+        assert get_retry_delay(RetryableOperationError("429", retry_after=float("nan")), 0) <= 1.1
+
     async def test_includes_jitter(self):
         e = RuntimeError("fail")
         delays = {get_retry_delay(e, 0) for _ in range(10)}
