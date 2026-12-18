@@ -9,6 +9,7 @@ contract of the new build parameters.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -248,6 +249,25 @@ class TestSeedRanking:
         assert expansion.provenance["seeds_without_icite"] == ["404"]
         assert expansion.provenance["generic_references_skipped"] == 1
         assert expansion.provenance["truncated"] is False
+
+    async def test_the_citing_papers_and_the_seed_references_are_read_concurrently(self):
+        class Rendezvous(FakeCitationSource):
+            """Each independent read waits until the other one has started."""
+
+            def __init__(self) -> None:
+                super().__init__(citation_world())
+                self.started: dict[bool, asyncio.Event] = {}
+
+            async def citation_links(self, pmids: list[str], *, with_cited_by: bool) -> dict[str, CitationLinks]:
+                if not with_cited_by:
+                    role = "4" in pmids  # the citers read holds "4"; the references read does not
+                    self.started.setdefault(role, asyncio.Event()).set()
+                    await asyncio.wait_for(self.started.setdefault(not role, asyncio.Event()).wait(), 2.0)
+                return await super().citation_links(pmids, with_cited_by=with_cited_by)
+
+        expansion = await expand_seeds(Rendezvous(), ["3"], limit=10)
+
+        assert expansion.related == ["4", "2"]
 
 
 # ── Service: seed mode and gap claims ───────────────────────────────────────

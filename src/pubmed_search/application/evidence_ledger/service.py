@@ -297,6 +297,10 @@ class LedgerState:
         for link in self.links:  # latest link per report wins
             parent[link["report_pmid"]] = link["study_pmid"]
         self._parent = parent
+        self._study_by_pmid = {row["pmid"]: self.study_of(row["pmid"]) for row in self.records}
+        self._reports_by_study: dict[str, list[str]] = {}
+        for row in self.records:  # record order within each study
+            self._reports_by_study.setdefault(self._study_by_pmid[row["pmid"]], []).append(row["pmid"])
         self.resolutions: dict[str, dict[str, Any]] = {}
         for row in self.adjudications:
             self.resolutions[row["conflict"]] = row
@@ -312,7 +316,7 @@ class LedgerState:
         return pmid
 
     def reports_of(self, study: str) -> list[str]:
-        return [row["pmid"] for row in self.records if self.study_of(row["pmid"]) == study]
+        return list(self._reports_by_study.get(study, ()))
 
     def _screen_positions(self) -> dict[str, _Position]:
         needed = int(self.ledger["reviews_per_record"])
@@ -335,7 +339,7 @@ class LedgerState:
         studies: dict[str, None] = {}
         for row in self.records:
             if self.screen[row["pmid"]].effective == "include":
-                studies.setdefault(self.study_of(row["pmid"]), None)
+                studies.setdefault(self._study_by_pmid[row["pmid"]], None)
         return list(studies)
 
     def _finding_positions(self) -> dict[tuple[str, str], _Position]:
@@ -756,7 +760,7 @@ class EvidenceLedgerService:
             response["prioritized_by"] = ordering.described
             # Stopping rules assume prioritized order; insertion order gets none.
             response["stopping"] = stop_signal(state.screening_sequence(), len(state.records)).describe()
-            self._record_ranking(ledger_id, ordering)
+            await asyncio.to_thread(self._record_ranking, ledger_id, ordering)
         return response
 
     async def _screening_priority(self, ledger_id: str, agent: str, limit: int) -> _ScreeningOrder:
@@ -826,8 +830,13 @@ class EvidenceLedgerService:
         self, state: LedgerState, ledger_id: str, open_items: list[str], limit: int
     ) -> tuple[dict[str, float], dict[str, Any] | None]:
         """Decision-model inclusion scores for open records: recorded ones plus the next window."""
-        known = recorded_probabilities(
-            self._events, point=POINT_SCREENING_PRIORITY, context=ledger_id, key=_INCLUDE_KEY, pmids=open_items
+        known = await asyncio.to_thread(
+            recorded_probabilities,
+            self._events,
+            point=POINT_SCREENING_PRIORITY,
+            context=ledger_id,
+            key=_INCLUDE_KEY,
+            pmids=open_items,
         )
         window_size = max(SCREENING_SCORE_WINDOW, SCREENING_WINDOW_PER_BATCH * limit)
         window = [pmid for pmid in open_items if pmid not in known][:window_size]

@@ -176,6 +176,10 @@ class CacheBackend(ABC):
     def delete(self, key: str) -> bool:
         raise NotImplementedError
 
+    def delete_many(self, keys: list[str]) -> int:
+        """Delete several entries, returning how many existed."""
+        return sum(1 for key in keys if self.delete(key))
+
     @abstractmethod
     def clear(self) -> int:
         raise NotImplementedError
@@ -288,7 +292,8 @@ class JsonFileCacheBackend(CacheBackend):
     def _save(self) -> None:
         payload = {key: entry.to_dict() for key, entry in self._entries.items()}
         try:
-            atomic_write_json(self._file_path, payload)
+            # Compact JSON: the whole file is rewritten on every change.
+            atomic_write_json(self._file_path, payload, indent=None)
         except (OSError, TypeError, ValueError) as exc:
             logger.warning("Failed to persist cache backend (%s)", type(exc).__name__)
 
@@ -339,6 +344,17 @@ class JsonFileCacheBackend(CacheBackend):
             del self._entries[key]
             self._save()
             return True
+
+    def delete_many(self, keys: list[str]) -> int:
+        """Delete several entries with one file rewrite."""
+        with self._lock:
+            removed = 0
+            for key in keys:
+                if self._entries.pop(key, None) is not None:
+                    removed += 1
+            if removed:
+                self._save()
+            return removed
 
     def clear(self) -> int:
         with self._lock:
@@ -410,15 +426,15 @@ class CacheStore(Generic[T]):
             metadata=metadata or {},
         )
 
-    def get(self, key: str) -> T | None:
-        nkey = self._normalize_key(key)
+    def _lookup(self, nkey: str, stale: list[str]) -> T | None:
+        """Read one entry; expired or unreadable keys are appended to *stale* for deletion."""
         entry = self._backend.get_entry(nkey)
         if entry is None:
             self._stats.misses += 1
             return None
 
         if entry.is_expired():
-            self._backend.delete(nkey)
+            stale.append(nkey)
             self._stats.misses += 1
             self._stats.expirations += 1
             return None
@@ -426,7 +442,7 @@ class CacheStore(Generic[T]):
         try:
             value = self._deserializer(entry.value)
         except (TypeError, ValueError) as exc:
-            self._backend.delete(nkey)
+            stale.append(nkey)
             self._stats.misses += 1
             self._stats.invalidations += 1
             logger.warning("Discarded invalid %s entry (%s)", self._name, type(exc).__name__)
@@ -435,17 +451,28 @@ class CacheStore(Generic[T]):
         self._stats.hits += 1
         return value
 
+    def get(self, key: str) -> T | None:
+        stale: list[str] = []
+        value = self._lookup(self._normalize_key(key), stale)
+        if stale:
+            self._backend.delete_many(stale)
+        return value
+
     def get_many(self, keys: list[str]) -> tuple[dict[str, T], list[str]]:
         cached: dict[str, T] = {}
         missing: list[str] = []
+        stale: list[str] = []
 
         for key in keys:
-            value = self.get(key)
+            value = self._lookup(self._normalize_key(key), stale)
             if value is None:
                 missing.append(key)
             else:
                 cached[key] = value
 
+        if stale:
+            # One backend write for the whole batch, not one per expired entry.
+            self._backend.delete_many(stale)
         return cached, missing
 
     def set(
@@ -495,11 +522,8 @@ class CacheStore(Generic[T]):
         return removed
 
     def cleanup_expired(self) -> int:
-        removed = 0
-        for key, entry in list(self._backend.items()):
-            if entry.is_expired() and self._backend.delete(key):
-                removed += 1
-
+        expired = [key for key, entry in self._backend.items() if entry.is_expired()]
+        removed = self._backend.delete_many(expired) if expired else 0
         if removed:
             self._stats.expirations += removed
         return removed

@@ -623,8 +623,9 @@ Structured response 會附 handoff，Markdown 則加入精簡 run note。
 
 因此成功、零結果、partial、planning/execution failure 與 cancelled invocation 都能
 被檢查。合法零結果的 journal status 是 `completed`，同時
-`search_status.state` 是 `empty`；server restart 時，未完成的 active run 只會被轉成
-`interrupted` 一次。非 dry-run saved pipeline 還會另外保存 PipelineStore report/run
+`search_status.state` 是 `empty`；未完成的 active run 在啟動它的 process 超過 15
+分鐘（lease）未更新後，才會被轉成 `interrupted` 一次，因此共用同一資料目錄的多個
+process 不會中斷彼此仍在進行的搜尋。非 dry-run saved pipeline 還會另外保存 PipelineStore report/run
 history；PipelineStore history 與 invocation journal 是互補關係。
 
 ```python

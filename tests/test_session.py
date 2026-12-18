@@ -48,7 +48,8 @@ def test_seen_article_identifiers_use_only_current_completed_and_partial_runs(tm
     current = manager.get_current_session()
     assert current is not None
     reloaded = SessionManager(data_dir=str(tmp_path))
-    reloaded.switch_session(current.session_id)
+    assert reloaded.get_session_info() is not None
+    assert reloaded.get_session_info()["session_id"] == current.session_id
     assert reloaded.seen_article_identifiers() == manager.seen_article_identifiers()
     manager.create_session("other topic")
     assert manager.seen_article_identifiers() == (frozenset(), frozenset(), 0)
@@ -412,6 +413,48 @@ class TestSessionManager:
         second = manager.get_current_session()
         assert second is not None
         assert second.search_history[0]["pmids"] == ["123"]
+
+    def test_targeted_session_reads_return_detached_rows(self, temp_dir):
+        manager = SessionManager(data_dir=str(temp_dir))
+        manager.get_or_create_session("detached")
+        manager.add_search_record("query", ["123"])
+
+        history = manager.get_search_history()
+        assert history is not None
+        history[0]["pmids"].append("caller-mutation")
+        summary = manager.get_session_summary(history_limit=1)
+        summary["reading_list"]["999"] = {}
+
+        assert manager.get_search_history(limit=1) == [
+            {**history[0], "pmids": ["123"]},
+        ]
+        assert manager.get_search_history(limit=0) == []
+        assert manager.get_session_summary()["reading_list"] == {}
+        assert summary["search_history"][0]["index"] == 0
+
+    def test_loading_a_session_neither_copies_nor_re_redacts_persisted_runs(self, temp_dir):
+        """Runs are sanitized when written; loading only validates their shape."""
+        writer = SessionManager(data_dir=str(temp_dir))
+        writer.get_or_create_session("load")
+        run = writer.start_search_run("aspirin", request={"query": "aspirin", "limit": 5})
+        writer.complete_search_run(run["run_id"], pmids=["1"], result_count=1)
+
+        with (
+            patch(
+                "pubmed_search.application.session.manager._sanitize_persisted_value",
+                side_effect=AssertionError("a load must not re-redact persisted runs"),
+            ),
+            patch(
+                "pubmed_search.application.session.manager.copy.deepcopy",
+                side_effect=AssertionError("a load must not deep-copy the parsed payload"),
+            ),
+        ):
+            reader = SessionManager(data_dir=str(temp_dir))
+
+        loaded = reader.get_search_run(run["run_id"])
+        assert loaded is not None
+        assert loaded["status"] == "completed"
+        assert loaded["request"]["query"] == "aspirin"
 
     def test_persistence_failure_is_reported_to_the_caller(self, temp_dir):
         manager = SessionManager(data_dir=str(temp_dir))

@@ -54,13 +54,23 @@ from .milestone_policy import (
 _MAX_ABSTRACT_METADATA_CHARS = 20_000
 _MAX_ABSTRACT_SECTIONS = 32
 
+#: Why the earliest article of a retrieval is flagged, and what that does not claim.
+EARLIEST_OBSERVED_SCOPE_NOTE = "Earliest dated article in the retrieved candidate scope; this does not establish the first publication in the field."
+
 __all__ = [
+    "EARLIEST_OBSERVED_SCOPE_NOTE",
     "TITLE_PATTERNS",
     "PUBTYPE_PATTERNS",
     "LANDMARK_CITATION_THRESHOLDS",
     "MilestoneDetector",
+    "earliest_observed_metadata",
     "get_milestone_patterns",
 ]
+
+
+def earliest_observed_metadata() -> dict[str, Any]:
+    """Event metadata marking the earliest dated article of the retrieved scope."""
+    return {"earliest_observed_in_scope": True, "earliest_observed_scope_note": EARLIEST_OBSERVED_SCOPE_NOTE}
 
 
 class MilestoneDetector:
@@ -168,15 +178,7 @@ class MilestoneDetector:
 
         if result is not None and is_first:
             metadata = dict(result.metadata)
-            metadata.update(
-                {
-                    "earliest_observed_in_scope": True,
-                    "earliest_observed_scope_note": (
-                        "Earliest dated article in the retrieved candidate scope; "
-                        "this does not establish the first publication in the field."
-                    ),
-                }
-            )
+            metadata.update(earliest_observed_metadata())
             result = replace(result, metadata=metadata)
         return result
 
@@ -233,7 +235,7 @@ class MilestoneDetector:
                 if pub_type.casefold() != policy.publication_type.casefold():
                     continue
                 if policy.confidence >= self.min_confidence:
-                    return self._create_event(
+                    return self.create_event(
                         article,
                         policy.milestone_type,
                         policy.label,
@@ -279,7 +281,7 @@ class MilestoneDetector:
                 continue
             match = pattern.search(text)
             if match and policy.confidence >= self.min_confidence:
-                return self._create_event(
+                return self.create_event(
                     article,
                     policy.milestone_type,
                     policy.label,
@@ -334,7 +336,7 @@ class MilestoneDetector:
             )
             if match is None:
                 continue
-            return self._create_event(
+            return self.create_event(
                 article,
                 policy.milestone_type,
                 policy.label,
@@ -376,7 +378,7 @@ class MilestoneDetector:
             if citation_count < policy.minimum_citations or not policy.emit_event:
                 continue
             if policy.confidence >= self.min_confidence:
-                return self._create_event(
+                return self.create_event(
                     article,
                     MilestoneType.LANDMARK_STUDY,
                     policy.label,
@@ -395,7 +397,7 @@ class MilestoneDetector:
 
         return None
 
-    def _create_event(
+    def create_event(
         self,
         article: dict[str, Any],
         milestone_type: MilestoneType,
@@ -403,7 +405,7 @@ class MilestoneDetector:
         confidence: float,
         metadata: dict[str, Any] | None = None,
     ) -> TimelineEvent:
-        """Create a TimelineEvent from article data."""
+        """Create a TimelineEvent from article data; *metadata* extends the article context."""
         pmid = str(article.get("pmid", ""))
 
         # Ensure year and month are int (BioPython may return StringElement)
@@ -435,7 +437,7 @@ class MilestoneDetector:
             milestone_type=milestone_type,
             title=str(article.get("title") or ""),
             milestone_label=label,
-            description=article.get("abstract", "")[:200] if article.get("abstract") else None,
+            description=str(article.get("abstract") or "")[:200] or None,
             evidence_level=evidence_level,
             citation_count=event_metadata["observed_citation_count"] or 0,
             journal=article.get("journal") or article.get("source"),

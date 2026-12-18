@@ -346,7 +346,8 @@ def register_evidence_ledger_tools(
             return await _execute(service, searcher, request, load_settings().response_budget_chars or None)
         except EvidenceLedgerError as exc:
             return ResponseFormatter.error(exc, tool_name="evidence_ledger", output_format="json")
-        except (OSError, sqlite3.Error):
+        except (OSError, sqlite3.Error) as exc:
+            logger.warning("Evidence ledger storage failure (%s): %s", type(exc).__name__, exc)
             return ResponseFormatter.error(
                 "Could not access evidence ledger storage",
                 suggestion="Check data directory availability and retry the same request; submissions are idempotent.",

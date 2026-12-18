@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sqlite3
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
@@ -21,6 +22,7 @@ from .tool_session import get_session_registry
 if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer
 
+logger = logging.getLogger(__name__)
 
 WorkspaceId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$", max_length=96)]
 PageSize = Annotated[int, Field(ge=1, le=100)]
@@ -150,7 +152,8 @@ def register_research_workspace_tools(mcp: MCPServer) -> None:
             return await asyncio.to_thread(_execute, root, request)
         except ValueError as exc:
             return ResponseFormatter.error(exc, tool_name="research_workspace", output_format="json")
-        except (OSError, sqlite3.Error):
+        except (OSError, sqlite3.Error) as exc:
+            logger.warning("Research workspace storage failure (%s): %s", type(exc).__name__, exc)
             return ResponseFormatter.error(
                 "Could not access research workspace storage",
                 suggestion="Check data directory availability and retry with the same workspace and record IDs.",

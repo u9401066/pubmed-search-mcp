@@ -260,33 +260,31 @@ def _read_session_pmids_impl(
     search_index: int = -1,
     query_filter: str | None = None,
 ) -> str:
-    session = session_manager.get_current_session()
-    if not session:
+    search_history = session_manager.get_search_history()
+    if search_history is None:
         return _json_error(error="No active session", hint="Run a search first to create a session")
 
-    if not session.search_history:
+    if not search_history:
         return _json_error(error="No search history", hint="Run unified_search first")
 
     if query_filter:
         matching = [
             (index, search)
-            for index, search in enumerate(session.search_history)
+            for index, search in enumerate(search_history)
             if query_filter.lower() in search.get("query", "").lower()
         ]
         if not matching:
             return _json_error(
                 error=f"No searches matching '{query_filter}'",
-                available_queries=[search.get("query", "")[:50] for search in session.search_history[-5:]],
+                available_queries=[search.get("query", "")[:50] for search in search_history[-5:]],
             )
         index, search = matching[-1]
     else:
         try:
-            search = session.search_history[search_index]
-            index = search_index if search_index >= 0 else len(session.search_history) + search_index
+            search = search_history[search_index]
+            index = search_index if search_index >= 0 else len(search_history) + search_index
         except IndexError:
-            return _json_error(
-                error=f"Invalid search_index: {search_index}", total_searches=len(session.search_history)
-            )
+            return _json_error(error=f"Invalid search_index: {search_index}", total_searches=len(search_history))
 
     pmids = search.get("pmids", [])
     return json.dumps(
@@ -307,8 +305,7 @@ def _read_session_pmids_impl(
 
 
 def _read_cached_article_impl(session_manager: SessionManager, *, pmid: str) -> str:
-    session = session_manager.get_current_session()
-    if not session:
+    if session_manager.get_session_info() is None:
         return _json_error(
             error="No active session",
             hint="Article not in cache, use fetch_article_details instead",
@@ -335,8 +332,13 @@ def _read_session_summary_impl(
     include_history: bool = False,
     history_limit: int = 10,
 ) -> str:
-    session = session_manager.get_current_session()
-    if not session:
+    if include_history:
+        history_limit = _positive_limit(history_limit, default=DEFAULT_SESSION_HISTORY_LIMIT)
+    summary = session_manager.get_session_summary(
+        cached_pmid_limit=100,
+        history_limit=history_limit if include_history else 0,
+    )
+    if summary.get("status") == "no_active_session":
         return json.dumps(
             {
                 "success": False,
@@ -346,49 +348,27 @@ def _read_session_summary_impl(
             ensure_ascii=False,
         )
 
-    recent_searches = [
-        {"query": search.get("query", "")[:60], "count": len(search.get("pmids", []))}
-        for search in session.search_history[-5:]
-    ]
-    recent_runs = session_manager.list_search_runs(limit=5)
-    status_counts = session_manager.get_search_run_status_counts()
-    run_statuses = status_counts if isinstance(status_counts, dict) else {}
-    cached_pmids = session_manager.get_session_cached_pmids(limit=100)
-
+    cached_pmids = summary["cached_pmids"]
     result: dict[str, Any] = {
         "success": True,
         "has_session": True,
-        "session_id": session.session_id,
-        "topic": session.topic,
-        "created_at": session.created_at,
+        "session_id": summary["session_id"],
+        "topic": summary["topic"],
+        "created_at": summary["created_at"],
         "stats": {
-            "cached_articles": len(session_manager.get_session_cached_pmids()),
-            "total_searches": len(session.search_history),
-            "total_search_runs": sum(run_statuses.values()),
-            "search_run_statuses": run_statuses,
-            "event_entries": len(getattr(session, "event_log", [])),
-            "reading_list_items": len(session.reading_list),
-            "excluded_articles": len(session.excluded_pmids),
+            "cached_articles": summary["cached_articles"],
+            "total_searches": summary["searches_performed"],
+            "total_search_runs": summary["search_runs"],
+            "search_run_statuses": summary["search_run_statuses"],
+            "event_entries": summary["event_entries"],
+            "reading_list_items": summary["reading_list_count"],
+            "excluded_articles": summary["excluded_count"],
         },
-        "recent_searches": recent_searches,
-        "recent_search_runs": [
-            {
-                "run_id": run.get("run_id"),
-                "query": str(run.get("query") or "")[:80],
-                "status": run.get("status"),
-                "result_count": (run.get("result") or {}).get("count", 0),
-                "artifact_uri": (run.get("artifact") or {}).get("artifact_uri"),
-            }
-            for run in recent_runs
+        "recent_searches": [
+            {"query": search["query"][:60], "count": search["pmid_count"]} for search in summary["recent_searches"]
         ],
-        "recent_events": [
-            {
-                "timestamp": event.get("timestamp", "")[:19],
-                "kind": event.get("kind", ""),
-                "message": event.get("message", ""),
-            }
-            for event in getattr(session, "event_log", [])[-5:]
-        ],
+        "recent_search_runs": summary["recent_search_runs"],
+        "recent_events": summary["recent_events"],
         "cached_pmids_sample": cached_pmids[:20],
         "all_cached_pmids_csv": ",".join(cached_pmids[:100]),
         "hints": [
@@ -401,24 +381,10 @@ def _read_session_summary_impl(
     }
 
     if include_history:
-        history_limit = _positive_limit(history_limit, default=DEFAULT_SESSION_HISTORY_LIMIT)
-        history = session.search_history[-history_limit:]
-        total = len(session.search_history)
-        formatted_history: list[dict[str, Any]] = []
-        for index, search in enumerate(history):
-            actual_index = max(total - history_limit, 0) + index
-            formatted_history.append(
-                {
-                    "index": actual_index,
-                    "run_id": search.get("run_id"),
-                    "query": search.get("query", "")[:80],
-                    "status": search.get("status", "completed"),
-                    "timestamp": search.get("timestamp", "")[:19],
-                    "result_count": search.get("result_count", 0),
-                    "pmid_count": len(search.get("pmids", [])),
-                }
-            )
-        result["search_history"] = formatted_history
+        result["search_history"] = [
+            {**row, "query": row["query"][:80], "timestamp": row["timestamp"][:19]}
+            for row in summary.get("search_history", [])
+        ]
         result["hints"].append('Use read_session(request={"action":"pmids","search_index":index}) for one search')
 
     return json.dumps(result, ensure_ascii=False, indent=2)
@@ -432,15 +398,15 @@ def _read_session_log_impl(
     include_history: bool = True,
     history_limit: int = 10,
 ) -> str:
-    session = session_manager.get_current_session()
-    if not session:
+    info = session_manager.get_session_info()
+    if info is None:
         return _json_error(error="No active session", hint="Run a search first to create a session")
 
     events = session_manager.get_session_event_log(limit=event_limit, kind=kind)
     history_rows: list[dict[str, Any]] = []
     if include_history:
         history_limit = _positive_limit(history_limit, default=DEFAULT_SESSION_HISTORY_LIMIT)
-        for search in session.search_history[-history_limit:]:
+        for search in session_manager.get_search_history(limit=history_limit) or []:
             history_rows.append(
                 {
                     "query": search.get("query", "")[:80],
@@ -452,16 +418,15 @@ def _read_session_log_impl(
                 }
             )
 
-    available_kinds = sorted({str(event.get("kind", "")) for event in getattr(session, "event_log", []) if event})
     return json.dumps(
         {
             "success": True,
-            "session_id": session.session_id,
-            "topic": session.topic,
-            "total_events": len(getattr(session, "event_log", [])),
+            "session_id": info["session_id"],
+            "topic": info["topic"],
+            "total_events": info["event_count"],
             "returned_events": len(events),
             "event_kind_filter": kind,
-            "available_event_kinds": available_kinds,
+            "available_event_kinds": info["event_kinds"],
             "events": events,
             "search_history": history_rows,
             "hint": "Use kind='<event_kind>' to filter debug events by type",
@@ -481,11 +446,11 @@ def _read_session_artifacts_impl(
     limit: int = 20,
 ) -> str:
     try:
-        session = session_manager.get_session(session_id) if session_id else session_manager.get_current_session()
+        info = session_manager.get_session_info(session_id or None)
     except ValueError as exc:
         logger.info("Rejected invalid session identifier: %s", type(exc).__name__)
         return _json_error(error="Unsafe or invalid session identifier")
-    if not session:
+    if info is None:
         return _json_error(error="No active session", hint="Run a tool that creates artifacts first")
 
     limit = _positive_limit(limit, default=20)
@@ -494,7 +459,7 @@ def _read_session_artifacts_impl(
     return json.dumps(
         {
             "success": True,
-            "session_id": session.session_id,
+            "session_id": info["session_id"],
             "total_artifacts": len(artifacts),
             "artifacts": [
                 artifact_locator(artifact, include_local_paths=include_local_paths) for artifact in artifacts
@@ -554,8 +519,8 @@ def _read_search_runs_impl(
     limit: int = 20,
 ) -> str:
     """List compact durable search-run envelopes for agent recovery."""
-    session = session_manager.get_session(session_id) if session_id else session_manager.get_current_session()
-    if session is None:
+    info = session_manager.get_session_info(session_id or None)
+    if info is None:
         return _json_error(error="No active session", hint="Run unified_search first")
     runs = session_manager.list_search_runs(
         session_id=session_id or None,
@@ -565,7 +530,7 @@ def _read_search_runs_impl(
     return json.dumps(
         {
             "success": True,
-            "session_id": session.session_id,
+            "session_id": info["session_id"],
             "status_filter": status or None,
             "returned_runs": len(runs),
             "runs": [
@@ -600,8 +565,8 @@ def _read_search_run_impl(
             error="run_id is required",
             hint='Use read_session(request={"action":"search_runs"}) first',
         )
-    session = session_manager.get_session(session_id) if session_id else session_manager.get_current_session()
-    if session is None:
+    info = session_manager.get_session_info(session_id or None)
+    if info is None:
         return _json_error(error="No active session", hint="Run unified_search first")
     run = session_manager.get_search_run(run_id, session_id=session_id or None)
     if run is None:
@@ -609,7 +574,7 @@ def _read_search_run_impl(
     return json.dumps(
         {
             "success": True,
-            "session_id": session.session_id,
+            "session_id": info["session_id"],
             "run": run,
             "replay_available": bool(run.get("request")),
             "next_step": (
@@ -634,8 +599,8 @@ def _read_search_replay_impl(
             error="run_id is required",
             hint='Use read_session(request={"action":"search_runs"}) first',
         )
-    session = session_manager.get_session(session_id) if session_id else session_manager.get_current_session()
-    if session is None:
+    info = session_manager.get_session_info(session_id or None)
+    if info is None:
         return _json_error(error="No active session", hint="Run unified_search first")
     replay = session_manager.get_search_run_replay(run_id, session_id=session_id or None)
     if replay is None:
@@ -791,11 +756,11 @@ def register_session_resources(
     )
     def get_last_search() -> str:
         """Latest search metadata and quick agent-facing summary."""
-        session = session_manager.get_current_session()
-        if not session or not session.search_history:
+        latest = session_manager.get_search_history(limit=1)
+        if not latest:
             return json.dumps({"active": False, "has_last_search": False})
 
-        last_search = session.search_history[-1]
+        last_search = latest[-1]
         pmids = last_search.get("pmids", [])
         return json.dumps(
             {
@@ -824,11 +789,11 @@ def register_session_resources(
     )
     def get_last_search_pmids() -> str:
         """PMIDs from the latest search for direct agent reuse."""
-        session = session_manager.get_current_session()
-        if not session or not session.search_history:
+        latest = session_manager.get_search_history(limit=1)
+        if not latest:
             return json.dumps({"active": False, "pmids": []})
 
-        last_search = session.search_history[-1]
+        last_search = latest[-1]
         pmids = last_search.get("pmids", [])
         return json.dumps(
             {
@@ -854,11 +819,11 @@ def register_session_resources(
     )
     def get_last_search_results() -> str:
         """Cached article payloads corresponding to the latest search PMIDs."""
-        session = session_manager.get_current_session()
-        if not session or not session.search_history:
+        latest = session_manager.get_search_history(limit=1)
+        if not latest:
             return json.dumps({"active": False, "results": []})
 
-        last_search = session.search_history[-1]
+        last_search = latest[-1]
         pmids = last_search.get("pmids", [])
         returned_pmids = pmids[:LAST_SEARCH_RESOURCE_ARTICLE_LIMIT]
         omitted_pmids = pmids[LAST_SEARCH_RESOURCE_ARTICLE_LIMIT:]
@@ -899,16 +864,16 @@ def register_session_resources(
     )
     def get_session_activity() -> str:
         """Recent session activity and search history for user-facing review/debug."""
-        session = session_manager.get_current_session()
-        if not session:
+        info = session_manager.get_session_info()
+        if info is None:
             return json.dumps({"active": False, "events": [], "search_history": []})
 
         return json.dumps(
             {
                 "active": True,
-                "session_id": session.session_id,
-                "topic": session.topic,
-                "event_count": len(getattr(session, "event_log", [])),
+                "session_id": info["session_id"],
+                "topic": info["topic"],
+                "event_count": info["event_count"],
                 "events": session_manager.get_session_event_log(limit=25),
                 "search_history": [
                     {
@@ -917,7 +882,7 @@ def register_session_resources(
                         "result_count": search.get("result_count", 0),
                         "pmid_count": len(search.get("pmids", [])),
                     }
-                    for search in session.search_history[-10:]
+                    for search in session_manager.get_search_history(limit=10) or []
                 ],
             },
             ensure_ascii=False,
@@ -939,17 +904,17 @@ def register_session_resources(
         """Internal: current session/cache context for debugging."""
         import json
 
-        session = session_manager.get_current_session()
-        if not session:
+        summary = session_manager.get_session_summary(cached_pmid_limit=50)
+        if summary.get("status") == "no_active_session":
             return json.dumps({"active": False})
 
         return json.dumps(
             {
                 "active": True,
-                "session_id": session.session_id,
-                "cached_articles": len(session_manager.get_session_cached_pmids()),
-                "searches": len(session.search_history),
-                "event_count": len(getattr(session, "event_log", [])),
-                "cached_pmids": session_manager.get_session_cached_pmids(limit=50),
+                "session_id": summary["session_id"],
+                "cached_articles": summary["cached_articles"],
+                "searches": summary["searches_performed"],
+                "event_count": summary["event_entries"],
+                "cached_pmids": summary["cached_pmids"],
             }
         )

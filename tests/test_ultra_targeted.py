@@ -9,35 +9,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
 
-class TestSessionReadingList:
-    """Test session reading list functions."""
-
-    async def test_add_to_reading_list(self):
-        """Test adding article to reading list."""
-        from pubmed_search.application.session import SessionManager
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            manager = SessionManager(data_dir=tmpdir)
-            manager.get_or_create_session()
-
-            manager.add_to_reading_list("12345", priority=1, notes="Important")
-
-            session = manager.get_current_session()
-            assert "12345" in session.reading_list
-            assert session.reading_list["12345"]["priority"] == 1
-
-    async def test_exclude_article(self):
-        """Test excluding article."""
-        from pubmed_search.application.session import SessionManager
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            manager = SessionManager(data_dir=tmpdir)
-            manager.get_or_create_session()
-
-            manager.exclude_article("99999")
-
-            session = manager.get_current_session()
-            assert "99999" in session.excluded_pmids
+class TestSessionSummary:
+    """Test the session summary."""
 
     async def test_get_session_summary(self):
         """Test getting session summary."""
@@ -50,7 +23,6 @@ class TestSessionReadingList:
             # Add some data
             manager.add_to_cache([{"pmid": "111", "title": "Test"}])
             manager.add_search_record("test query", ["111"])
-            manager.add_to_reading_list("111")
 
             summary = manager.get_session_summary()
 

@@ -35,12 +35,9 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     # Async utilities
     "RateLimiter": ("pubmed_search.shared.async_utils", "RateLimiter"),
     "get_rate_limiter": ("pubmed_search.shared.async_utils", "get_rate_limiter"),
-    "gather_with_errors": ("pubmed_search.shared.async_utils", "gather_with_errors"),
-    "batch_process": ("pubmed_search.shared.async_utils", "batch_process"),
     "CircuitBreaker": ("pubmed_search.shared.async_utils", "CircuitBreaker"),
     "get_shared_async_client": ("pubmed_search.shared.async_utils", "get_shared_async_client"),
     "close_shared_async_client": ("pubmed_search.shared.async_utils", "close_shared_async_client"),
-    "timeout_with_fallback": ("pubmed_search.shared.async_utils", "timeout_with_fallback"),
     # Article identity
     "canonical_article_key": ("pubmed_search.shared.article_identity", "canonical_article_key"),
     "normalize_article_doi": ("pubmed_search.shared.article_identity", "normalize_article_doi"),

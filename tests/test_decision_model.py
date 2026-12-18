@@ -7,6 +7,7 @@ PubMed are replaced.
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -335,6 +336,40 @@ async def test_scores_are_reused_from_the_event_log(tmp_path: Path) -> None:
     await service.next_batch("delirium", agent="b", kind="screen", limit=3)
 
     assert len(model.asked) == 10
+
+
+class OffLoopLog:
+    """An event log that notes which thread each call ran on."""
+
+    def __init__(self, inner: SQLiteEventLog) -> None:
+        self.inner = inner
+        self.threads: list[int] = []
+
+    def append(self, events: Any) -> Any:
+        self.threads.append(threading.get_ident())
+        return self.inner.append(events)
+
+    def read(self, **kwargs: Any) -> Any:
+        self.threads.append(threading.get_ident())
+        return self.inner.read(**kwargs)
+
+
+async def test_screening_priority_reads_and_writes_the_event_log_off_the_event_loop(tmp_path: Path) -> None:
+    log = OffLoopLog(SQLiteEventLog(tmp_path))
+    service = EvidenceLedgerService(
+        SQLiteEvidenceLedgerStore(tmp_path),
+        Records(),
+        events=log,
+        decision_model=ScriptedModel({f"Record {pmid}": pmid / 100 for pmid in range(1, 11)}),
+    )
+    service.create("delirium", "Does dexmedetomidine prevent delirium?")
+    service.seed_pmids("delirium", [str(pmid) for pmid in range(1, 11)], agent="planner")
+
+    batch = await service.next_batch("delirium", agent="a", kind="screen", limit=3)
+
+    assert "prioritized_by" in batch
+    assert len(log.threads) >= 3  # recorded scores read, answers written, ranking written
+    assert threading.get_ident() not in log.threads
 
 
 async def test_the_scoring_window_grows_with_the_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

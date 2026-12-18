@@ -125,19 +125,6 @@ class TestStrategyRemainingPaths:
 class TestSessionRemainingPaths:
     """Test remaining session paths."""
 
-    async def test_session_switch_invalid(self):
-        """Test switching to invalid session."""
-        from pubmed_search.application.session import SessionManager
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            manager = SessionManager(data_dir=tmpdir)
-            manager.create_session("Test")
-
-            # Try to switch to non-existent session
-            result = manager.switch_session("invalid_id_12345")
-
-            assert result is None
-
     async def test_session_load_from_disk(self):
         """Test loading sessions from disk."""
         from pubmed_search.application.session import SessionManager
