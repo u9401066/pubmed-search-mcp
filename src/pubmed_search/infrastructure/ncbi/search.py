@@ -16,6 +16,7 @@ from typing_extensions import Self
 
 from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.domain.services.publication_integrity import PUBMED_INTEGRITY_REFTYPES
+from pubmed_search.domain.value_objects.pubmed_filters import PUBMED_SCOPE_FILTERS
 from pubmed_search.infrastructure.provider_payload import has_provider_error_envelope
 
 from .base import (
@@ -48,67 +49,14 @@ MAX_PUBLICATION_YEAR = 2100
 
 
 # ============================================================================
-# PubMed Advanced Filters - Based on official PubMed Help documentation
-# https://pubmed.ncbi.nlm.nih.gov/help/
+# PubMed Advanced Filters: one vocabulary, owned by the domain
 # ============================================================================
 
-# Age Group Filters (MeSH-based)
-AGE_GROUP_FILTERS = {
-    "newborn": '"Infant, Newborn"[MeSH]',  # 0-1 month
-    "infant": '"Infant"[MeSH]',  # 1-23 months
-    "preschool": '"Child, Preschool"[MeSH]',  # 2-5 years
-    "child": '"Child"[MeSH]',  # 6-12 years
-    "adolescent": '"Adolescent"[MeSH]',  # 13-18 years
-    "young_adult": '"Young Adult"[MeSH]',  # 19-24 years
-    "adult": '"Adult"[MeSH]',  # 19+ years (general)
-    "middle_aged": '"Middle Aged"[MeSH]',  # 45-64 years
-    "aged": '"Aged"[MeSH]',  # 65+ years
-    "aged_80": '"Aged, 80 and over"[MeSH]',  # 80+ years
-}
-
-# Sex Filters (MeSH-based)
-SEX_FILTERS = {
-    "male": '"Male"[MeSH]',
-    "female": '"Female"[MeSH]',
-}
-
-# Species Filters
-SPECIES_FILTERS = {
-    "humans": '"Humans"[MeSH]',
-    "animals": '"Animals"[MeSH]',
-}
-
-# Language Filters (common languages)
-LANGUAGE_FILTERS = {
-    "english": "eng[la]",
-    "chinese": "chi[la]",
-    "japanese": "jpn[la]",
-    "german": "ger[la]",
-    "french": "fre[la]",
-    "spanish": "spa[la]",
-    "korean": "kor[la]",
-    "italian": "ita[la]",
-    "portuguese": "por[la]",
-    "russian": "rus[la]",
-}
-
-# Clinical Query Filters (validated PubMed search strategies)
-# Reference: https://www.ncbi.nlm.nih.gov/pubmed/clinical
-# Correct syntax: (Category/Scope[filter]) where Scope is Broad or Narrow
-CLINICAL_QUERY_FILTERS = {
-    # Broad = high sensitivity (more results, may include less relevant)
-    # Narrow = high specificity (fewer results, more precise)
-    "therapy": "(Therapy/Broad[filter])",
-    "therapy_narrow": "(Therapy/Narrow[filter])",
-    "diagnosis": "(Diagnosis/Broad[filter])",
-    "diagnosis_narrow": "(Diagnosis/Narrow[filter])",
-    "prognosis": "(Prognosis/Broad[filter])",
-    "prognosis_narrow": "(Prognosis/Narrow[filter])",
-    "etiology": "(Etiology/Broad[filter])",
-    "etiology_narrow": "(Etiology/Narrow[filter])",
-    "clinical_prediction": "(Clinical Prediction Guides/Broad[filter])",
-    "clinical_prediction_narrow": "(Clinical Prediction Guides/Narrow[filter])",
-}
+AGE_GROUP_FILTERS = PUBMED_SCOPE_FILTERS["age_group"].clauses
+SEX_FILTERS = PUBMED_SCOPE_FILTERS["sex"].clauses
+SPECIES_FILTERS = PUBMED_SCOPE_FILTERS["species"].clauses
+LANGUAGE_FILTERS = PUBMED_SCOPE_FILTERS["language"].clauses
+CLINICAL_QUERY_FILTERS = PUBMED_SCOPE_FILTERS["clinical_query"].clauses
 
 
 def scope_filter_clauses(
@@ -120,14 +68,18 @@ def scope_filter_clauses(
     clinical_query: str | None = None,
 ) -> list[str]:
     """The PubMed clauses the search applies for these scope filters (unknown values are skipped)."""
-    pairs = (
-        (age_group, AGE_GROUP_FILTERS),
-        (sex, SEX_FILTERS),
-        (species, SPECIES_FILTERS),
-        (language, LANGUAGE_FILTERS),
-        (clinical_query, CLINICAL_QUERY_FILTERS),
-    )
-    return [table[value] for value, table in pairs if value is not None and value in table]
+    values = {
+        "age_group": age_group,
+        "sex": sex,
+        "species": species,
+        "language": language,
+        "clinical_query": clinical_query,
+    }
+    return [
+        scope.clauses[value]
+        for key, scope in PUBMED_SCOPE_FILTERS.items()
+        if (value := values[key]) is not None and value in scope.clauses
+    ]
 
 
 # MeSH Subheadings (abbreviations for /subheading syntax)
@@ -369,16 +321,17 @@ class SearchMixin:
         if detail_level not in {"summary", "full"}:
             raise ValueError("detail_level must be one of: full, summary")
 
-        filters = (
-            ("age_group", age_group, AGE_GROUP_FILTERS),
-            ("sex", sex, SEX_FILTERS),
-            ("species", species, SPECIES_FILTERS),
-            ("language", language, LANGUAGE_FILTERS),
-            ("clinical_query", clinical_query, CLINICAL_QUERY_FILTERS),
-        )
-        for field_name, value, allowed in filters:
-            if value is not None and (not isinstance(value, str) or value not in allowed):
-                raise ValueError(f"{field_name} must be one of: {', '.join(sorted(allowed))}")
+        scope_values = {
+            "age_group": age_group,
+            "sex": sex,
+            "species": species,
+            "language": language,
+            "clinical_query": clinical_query,
+        }
+        for field_name, scope in PUBMED_SCOPE_FILTERS.items():
+            value = scope_values[field_name]
+            if value is not None and (not isinstance(value, str) or value not in scope.clauses):
+                raise ValueError(f"{field_name} must be one of: {', '.join(sorted(scope.clauses))}")
 
         sort_param = "pub_date" if strategy == SearchStrategy.RECENT.value else "relevance"
         has_filters = any(
@@ -391,16 +344,8 @@ class SearchMixin:
             full_query += f" AND {date_range}"
         if article_type is not None:
             full_query += f' AND "{article_type}"[pt]'
-        if age_group is not None:
-            full_query += f" AND {AGE_GROUP_FILTERS[age_group]}"
-        if sex is not None:
-            full_query += f" AND {SEX_FILTERS[sex]}"
-        if species is not None:
-            full_query += f" AND {SPECIES_FILTERS[species]}"
-        if language is not None:
-            full_query += f" AND {LANGUAGE_FILTERS[language]}"
-        if clinical_query is not None:
-            full_query += f" AND {CLINICAL_QUERY_FILTERS[clinical_query]}"
+        for clause in scope_filter_clauses(**scope_values):
+            full_query += f" AND {clause}"
 
         from pubmed_search.application.search.query_validator import validate_query
 

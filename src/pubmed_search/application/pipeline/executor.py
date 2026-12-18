@@ -77,6 +77,7 @@ from pubmed_search.domain.entities.pipeline import (
 from pubmed_search.domain.services.article_mapper import (
     article_from_pubmed,
 )
+from pubmed_search.domain.value_objects.pubmed_filters import PUBMED_SCOPE_FILTER_KEYS
 from pubmed_search.shared.article_identity import canonical_article_key
 from pubmed_search.shared.source_contracts import (
     SourceAdapterCall,
@@ -95,7 +96,6 @@ SourceRunner = Callable[
     Coroutine[Any, Any, SourceAdapterResult[UnifiedArticle]],
 ]
 #: PubMed-only filters a search step may carry.
-_PUBMED_STEP_FILTERS = ("age_group", "sex", "species", "language", "clinical_query")
 
 logger = logging.getLogger(__name__)
 _VARIABLE_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_.-]*)\}")
@@ -1156,7 +1156,7 @@ class PipelineExecutor:
         """Search one source through the canonical unified_search runner."""
         if source != "pubmed" and pubmed_field_tags(query):
             raise ValueError(f"Pipeline {source} search does not accept PubMed field syntax")
-        filters = {key: params[key] for key in _PUBMED_STEP_FILTERS if key in params} if source == "pubmed" else {}
+        filters = {key: params[key] for key in PUBMED_SCOPE_FILTER_KEYS if key in params} if source == "pubmed" else {}
         result = await self._source_runners[source](query, limit, min_year, max_year, filters)
         return cast(
             "SourceAdapterResult[UnifiedArticle]",
@@ -1889,19 +1889,10 @@ class PipelineExecutor:
     def _apply_ranking(
         articles: list[UnifiedArticle], config: PipelineConfig, query: str | None = None
     ) -> list[UnifiedArticle]:
-        from pubmed_search.application.search.result_aggregator import (
-            RankingConfig,
-            ResultAggregator,
-        )
+        from pubmed_search.application.search.result_aggregator import ResultAggregator
+        from pubmed_search.application.unified.helpers import ranking_config_for
 
-        preset_map = {
-            "balanced": RankingConfig.default,
-            "impact": RankingConfig.impact_focused,
-            "recency": RankingConfig.recency_focused,
-            "quality": RankingConfig.quality_focused,
-        }
-        factory = preset_map.get(config.output.ranking, RankingConfig.default)
-        return ResultAggregator().rank(articles, factory(), query=query)
+        return ResultAggregator().rank(articles, ranking_config_for(config.output.ranking), query=query)
 
 
 __all__ = [

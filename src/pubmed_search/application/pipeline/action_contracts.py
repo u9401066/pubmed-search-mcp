@@ -89,6 +89,8 @@ BlockAnalysisQueryLimit = Annotated[
 SearchElement = Literal["P", "I", "C", "O"]
 CombinedQueryMode = Literal["precision", "recall", "intervention_outcome", "comparison_outcome"]
 MergeMethod = Literal["union", "intersection", "rrf"]
+# Static aliases of the PubMed scope-filter vocabulary owned by
+# domain.value_objects.pubmed_filters.PUBMED_SCOPE_FILTERS; a test keeps them equal.
 AgeGroup = Literal[
     "newborn",
     "infant",
