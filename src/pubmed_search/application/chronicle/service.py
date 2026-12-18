@@ -909,40 +909,38 @@ class ChronicleService:
         source = self._citations
         if source is None:
             return None, []
+        # Publication types need only the query (topic mode) or the explicit
+        # PMIDs, so they are read while the citation records are.
+        flags_read = asyncio.ensure_future(
+            self._publication_flags(source, query, pmids=pmids, min_year=min_year, max_year=max_year)
+        )
         try:
-            if pmids:
-                population = Population(
-                    pmids=list(pmids),
-                    provenance=dict(population_provenance)
-                    if population_provenance is not None
-                    else {"mode": "pmids", "available": len(pmids), "retrieved": len(pmids), "truncated": False},
-                )
-            else:
-                population = await source.population(query, min_year=min_year, max_year=max_year)
-            records = await source.citation_records(population.pmids)
-            cut, dropped = cut_population(records, as_of_year)
-            # Roots must lie outside the whole query, not merely outside the
-            # papers that have iCite rows or survived the valid-time cut.
-            within = frozenset(population.pmids) | frozenset(records)
-            candidates = rank_roots(cut, within=within, limit=DEFAULT_ROOT_LIMIT + ROOT_LOOKAHEAD)
-            root_details = await source.citation_records([candidate.pmid for candidate in candidates])
-        except (PubMedSearchError, TimeoutError) as exc:
-            logger.warning("Chronicle knowledge-flow data unavailable (%s)", type(exc).__name__)
-            return unavailable_structure(
-                f"Citation data could not be retrieved ({type(exc).__name__}); retry the build later.",
-                as_of_year=as_of_year,
-            ), []
-
-        flags: PublicationFlags | None
-        try:
-            flags = (
-                await source.publication_flags_among(population.pmids)
-                if pmids
-                else await source.publication_flags(query, min_year=min_year, max_year=max_year)
-            )
-        except (PubMedSearchError, TimeoutError) as exc:
-            logger.warning("Chronicle publication-type lookup unavailable (%s)", type(exc).__name__)
-            flags = None
+            try:
+                if pmids:
+                    population = Population(
+                        pmids=list(pmids),
+                        provenance=dict(population_provenance)
+                        if population_provenance is not None
+                        else {"mode": "pmids", "available": len(pmids), "retrieved": len(pmids), "truncated": False},
+                    )
+                else:
+                    population = await source.population(query, min_year=min_year, max_year=max_year)
+                records = await source.citation_records(population.pmids)
+                cut, dropped = cut_population(records, as_of_year)
+                # Roots must lie outside the whole query, not merely outside the
+                # papers that have iCite rows or survived the valid-time cut.
+                within = frozenset(population.pmids) | frozenset(records)
+                candidates = rank_roots(cut, within=within, limit=DEFAULT_ROOT_LIMIT + ROOT_LOOKAHEAD)
+                root_details = await source.citation_records([candidate.pmid for candidate in candidates])
+            except (PubMedSearchError, TimeoutError) as exc:
+                logger.warning("Chronicle knowledge-flow data unavailable (%s)", type(exc).__name__)
+                return unavailable_structure(
+                    f"Citation data could not be retrieved ({type(exc).__name__}); retry the build later.",
+                    as_of_year=as_of_year,
+                ), []
+            flags = await flags_read
+        finally:
+            flags_read.cancel()  # no-op once it finished; stops it when the citation reads failed
 
         provenance = {**population.provenance, "with_citation_data": len(records)}
         structure = await asyncio.to_thread(
@@ -960,6 +958,24 @@ class ChronicleService:
         if isinstance(gaps, dict) and gaps.get("status") == "ok":
             gaps["stated"] = await self._stated_gaps(cut, flags)
         return structure, list(population.pmids)
+
+    @staticmethod
+    async def _publication_flags(
+        source: ChronicleCitationSource,
+        query: str,
+        *,
+        pmids: list[str],
+        min_year: int | None,
+        max_year: int | None,
+    ) -> PublicationFlags | None:
+        """Read publication types for the population; ``None`` when PubMed cannot be read."""
+        try:
+            if pmids:
+                return await source.publication_flags_among(list(pmids))
+            return await source.publication_flags(query, min_year=min_year, max_year=max_year)
+        except (PubMedSearchError, TimeoutError) as exc:
+            logger.warning("Chronicle publication-type lookup unavailable (%s)", type(exc).__name__)
+            return None
 
     async def _stated_gaps(
         self, records: Mapping[str, CitationRecord], flags: PublicationFlags | None
