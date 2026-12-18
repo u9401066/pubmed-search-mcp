@@ -733,7 +733,7 @@ class EvidenceLedgerService:
                 if item in ordering.model_scores:
                     payload["model_priority"] = {"score": round(ordering.model_scores[item], 4)}
             response["prioritized_by"] = ordering.described
-            self._record_ranking(ledger_id, ordering)
+            await asyncio.to_thread(self._record_ranking, ledger_id, ordering)
         return response
 
     async def _screening_priority(self, ledger_id: str, agent: str, limit: int) -> _ScreeningOrder:
@@ -803,8 +803,13 @@ class EvidenceLedgerService:
         self, state: LedgerState, ledger_id: str, open_items: list[str], limit: int
     ) -> tuple[dict[str, float], dict[str, Any] | None]:
         """Decision-model inclusion scores for open records: recorded ones plus the next window."""
-        known = recorded_probabilities(
-            self._events, point=POINT_SCREENING_PRIORITY, context=ledger_id, key=_INCLUDE_KEY, pmids=open_items
+        known = await asyncio.to_thread(
+            recorded_probabilities,
+            self._events,
+            point=POINT_SCREENING_PRIORITY,
+            context=ledger_id,
+            key=_INCLUDE_KEY,
+            pmids=open_items,
         )
         window_size = max(SCREENING_SCORE_WINDOW, SCREENING_WINDOW_PER_BATCH * limit)
         window = [pmid for pmid in open_items if pmid not in known][:window_size]

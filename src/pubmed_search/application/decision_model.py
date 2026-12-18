@@ -32,6 +32,7 @@ Contract:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -229,7 +230,8 @@ async def ask_decision_model(
                 dedupe_key=f"{DECISION_MODEL_ANSWERED}:{point}:{context}:{pmid}:{info.revision}:{fingerprint}",
             )
         )
-    record_events(events, recorded)
+    if recorded:
+        await asyncio.to_thread(record_events, events, recorded)
     return DecisionBatch(point=point, info=info, subjects=tuple(pmids), answers=tuple(answers))
 
 

@@ -9,6 +9,7 @@ optional model), abstention when training is too small or uncertain, the
 
 from __future__ import annotations
 
+import threading
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.chronicle.assembler import (
@@ -191,15 +192,27 @@ class DesignModel:
 
 async def test_the_classifier_fills_before_the_model_and_is_recorded(tmp_path: Path) -> None:
     records, model = PopulationRecords(), DesignModel()
+    log = SQLiteEventLog(tmp_path)
+    appended_on: list[int] = []
+
+    class OffLoopLog:
+        def append(self, events: Any) -> Any:
+            appended_on.append(threading.get_ident())
+            return log.append(events)
+
+        def read(self, **kwargs: Any) -> Any:
+            return log.read(**kwargs)
+
     service = ChronicleService(
         evidence_provider=None,  # type: ignore[arg-type]
         store=None,  # type: ignore[arg-type]
-        events=SQLiteEventLog(tmp_path),
+        events=OffLoopLog(),
         decision_model=model,
         design_records=records,
     )
 
     learned, summary = await service._with_learned_study_designs(_timeline(), POPULATION, "chronicle-1")
+    assert appended_on and threading.get_ident() not in appended_on  # the policy event is written off the loop
     final, model_summary = await service._with_model_study_designs(learned, "chronicle-1")
 
     assert summary is not None

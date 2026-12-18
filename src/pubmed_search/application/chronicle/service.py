@@ -757,7 +757,8 @@ class ChronicleService:
         summary = result.describe()
         if not result.predictions:
             return timeline, summary
-        record_events(
+        await asyncio.to_thread(
+            record_events,
             self._events,
             [
                 decision_policy_applied(
