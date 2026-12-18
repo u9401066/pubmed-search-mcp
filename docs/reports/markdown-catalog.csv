@@ -182,6 +182,7 @@ docs/reference-repositories/reports/08-opencitations-oc-meta.md,external-reposit
 docs/reference-repositories/reports/09-paper-qa.md,external-repository-research,dated-evidence,docs/reference-repositories/reports/09-paper-qa.md
 docs/reference-repositories/reports/10-local-citation-network.md,external-repository-research,dated-evidence,docs/reference-repositories/reports/10-local-citation-network.md
 docs/reports/README.md,measurements-and-audits,dated-evidence,docs/reports/README.md
+docs/reports/beyond_context_r5_2026-12-18.md,measurements-and-audits,dated-evidence,docs/reports/beyond_context_r5_2026-12-18.md
 docs/reports/chronicle_evidence_review_2026-11-20.md,measurements-and-audits,dated-evidence,docs/reports/chronicle_evidence_review_2026-11-20.md
 docs/reports/chronicle_historical_method_2026-11-20.md,measurements-and-audits,dated-evidence,docs/reports/chronicle_historical_method_2026-11-20.md
 docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md,measurements-and-audits,dated-evidence,docs/reports/chronicle_knowledge_flow_spike_2026-12-03.md
@@ -197,6 +198,7 @@ docs/reports/maintenance_audit_2026-09-15.md,measurements-and-audits,dated-evide
 docs/reports/mesh-preflight-2017/README.md,measurements-and-audits,dated-evidence,docs/reports/mesh-preflight-2017/README.md
 docs/reports/mesh-vocabulary-2026/README.md,measurements-and-audits,dated-evidence,docs/reports/mesh-vocabulary-2026/README.md
 docs/reports/performance_round_2026-12-01.md,measurements-and-audits,dated-evidence,docs/reports/performance_round_2026-12-01.md
+docs/reports/r5-2026/README.md,measurements-and-audits,dated-evidence,docs/reports/r5-2026/README.md
 docs/reports/release_v074_2026-09-18.md,measurements-and-audits,dated-evidence,docs/reports/release_v074_2026-09-18.md
 docs/reports/release_v075_2026-10-01.md,measurements-and-audits,dated-evidence,docs/reports/release_v075_2026-10-01.md
 docs/reports/release_v076_2026-10-01.md,measurements-and-audits,dated-evidence,docs/reports/release_v076_2026-10-01.md
@@ -256,6 +258,7 @@ docs/superpowers/specs/2026-06-05-research-artifact-envelope-design.md,planning-
 memory-bank/activeContext.md,maintenance-memory,current-and-history,memory-bank/activeContext.md
 memory-bank/architect.md,maintenance-memory,current-and-history,memory-bank/architect.md
 memory-bank/decisionLog.md,maintenance-memory,current-and-history,memory-bank/decisionLog.md
+memory-bank/frictionLog.md,maintenance-memory,current-and-history,memory-bank/frictionLog.md
 memory-bank/productContext.md,maintenance-memory,current-and-history,memory-bank/productContext.md
 memory-bank/progress.md,maintenance-memory,current-and-history,memory-bank/progress.md
 memory-bank/projectBrief.md,maintenance-memory,current-and-history,memory-bank/projectBrief.md
