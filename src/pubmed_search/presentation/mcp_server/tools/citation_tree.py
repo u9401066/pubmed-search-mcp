@@ -53,7 +53,6 @@ logger = logging.getLogger(__name__)
 
 # Constants
 MAX_DEPTH = 3  # Maximum allowed depth to prevent API overload
-DEFAULT_LIMIT_PER_LEVEL = 5
 MAX_TOTAL_NODES = 100  # Safety limit
 MAX_CONCURRENT_FETCHES = 6
 CITATION_TREE_TIMEOUT_SECONDS = 45.0

@@ -89,41 +89,6 @@ class ResponseFormatter:
     """Unified response formatter for consistent MCP tool outputs."""
 
     @staticmethod
-    def success(
-        data: Any,
-        message: str | None = None,
-        metadata: dict | None = None,
-        output_format: str = "markdown",
-    ) -> str:
-        import json
-
-        from .agent_output import is_structured_output_format, serialize_structured_payload
-
-        if is_structured_output_format(output_format):
-            result = {"success": True, "data": data}
-            if message:
-                result["message"] = message
-            if metadata:
-                result["metadata"] = metadata
-            return serialize_structured_payload(result, output_format)
-
-        parts = []
-        if message:
-            parts.append(f"✅ {message}\n")
-
-        if isinstance(data, str):
-            parts.append(data)
-        elif isinstance(data, (list, dict)):
-            parts.append(json.dumps(data, ensure_ascii=False, indent=2))
-        else:
-            parts.append(str(data))
-
-        if metadata:
-            parts.append(f"\n---\n*Metadata: {metadata}*")
-
-        return "\n".join(parts)
-
-    @staticmethod
     def error(
         error: Union[Exception, str],
         suggestion: str | None = None,
@@ -205,26 +170,6 @@ class ResponseFormatter:
             parts.append("\n\n🔧 **Alternative tools to try**:")
             for tool in alternative_tools:
                 parts.append(f"- `{tool}`")
-        return "\n".join(parts)
-
-    @staticmethod
-    def partial_success(successful: list[Any], failed: list[dict], message: str | None = None) -> str:
-        parts = []
-        if message:
-            parts.append(f"⚠️ {safe_markdown.escape_markdown_text(_safe_public_message(message))}")
-        else:
-            parts.append(f"⚠️ **Partial success**: {len(successful)} succeeded, {len(failed)} failed")
-
-        if failed:
-            parts.append("\n\n**Failed items**:")
-            for item in failed[:5]:
-                parts.append(
-                    f"- {safe_markdown.escape_markdown_text(item.get('id', 'unknown'))}: "
-                    f"{safe_markdown.escape_markdown_text(_safe_public_message(item.get('error', 'unknown error')))}"
-                )
-            if len(failed) > 5:
-                parts.append(f"- ... and {len(failed) - 5} more")
-
         return "\n".join(parts)
 
 

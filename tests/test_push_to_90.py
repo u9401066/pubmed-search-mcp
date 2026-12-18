@@ -114,34 +114,6 @@ class TestStrategyExpandSearch:
             assert result["topic"] == "cancer treatment"
 
 
-class TestCommonCachePaths:
-    """Test _common.py cache paths."""
-
-    async def test_cache_results_no_manager(self):
-        """Test caching when no session manager."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            _cache_results,
-            set_session_manager,
-        )
-
-        set_session_manager(None)
-
-        # Should not raise
-        _cache_results([{"pmid": "123"}], "query")
-
-    async def test_record_search_no_manager(self):
-        """Test recording search when no session manager."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            _record_search_only,
-            set_session_manager,
-        )
-
-        set_session_manager(None)
-
-        # Should not raise
-        _record_search_only([{"pmid": "123"}], "query")
-
-
 class TestExportHelperFunctions:
     """Test export helper functions."""
 

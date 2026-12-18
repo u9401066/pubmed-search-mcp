@@ -133,22 +133,6 @@ class TestInputNormalizer:
 class TestResponseFormatter:
     """Tests for response formatting."""
 
-    async def test_success_markdown(self):
-        from pubmed_search.presentation.mcp_server.tools._common import ResponseFormatter
-
-        result = ResponseFormatter.success("Test data", message="Success!")
-        assert "✅" in result
-        assert "Success!" in result
-        assert "Test data" in result
-
-    async def test_success_json(self):
-        from pubmed_search.presentation.mcp_server.tools._common import ResponseFormatter
-
-        result = ResponseFormatter.success({"key": "value"}, output_format="json")
-        parsed = json.loads(result)
-        assert parsed["success"] is True
-        assert parsed["data"]["key"] == "value"
-
     async def test_error_markdown(self):
         from pubmed_search.presentation.mcp_server.tools._common import ResponseFormatter
 

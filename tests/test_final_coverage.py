@@ -243,46 +243,6 @@ class TestSessionMoreCoverage:
 class TestCommonModuleFinalCoverage:
     """Final coverage for _common.py."""
 
-    async def test_cache_results_with_session(self):
-        """Test caching results with active session."""
-        from pubmed_search.application.session import SessionManager
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            _cache_results,
-            set_session_manager,
-        )
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            manager = SessionManager(data_dir=tmpdir)
-            set_session_manager(manager)
-
-            articles = [{"pmid": "123", "title": "Test"}]
-            _cache_results(articles, "test query")
-
-            # Verify cached
-            session = manager.get_current_session()
-            assert session is not None
-
-            # Cleanup
-            set_session_manager(None)
-
-    async def test_record_search_only_with_session(self):
-        """Test recording search without caching."""
-        from pubmed_search.application.session import SessionManager
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            _record_search_only,
-            set_session_manager,
-        )
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            manager = SessionManager(data_dir=tmpdir)
-            set_session_manager(manager)
-
-            articles = [{"pmid": "123", "title": "Test"}]
-            _record_search_only(articles, "test query")
-
-            # Cleanup
-            set_session_manager(None)
-
     async def test_get_last_search_pmids_no_history(self):
         """Test getting last search PMIDs with no history."""
         from pubmed_search.application.session import SessionManager

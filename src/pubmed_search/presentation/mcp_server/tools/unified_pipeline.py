@@ -495,35 +495,6 @@ def _article_to_json(article: Any) -> dict[str, Any]:
     }
 
 
-def _auto_save_pipeline_report(
-    config: Any,
-    articles: list,
-    report: str,
-    *,
-    pipeline_store: PipelineStore | None,
-    status: PipelineOutcomeStatus = "completed",
-    pipeline_name_override: str | None = None,
-    started_at: datetime | None = None,
-    step_results: dict[str, Any] | None = None,
-    saved_config: Any = None,
-) -> PipelineRun | None:
-    """Best-effort auto-save of pipeline report and run record.
-
-    Returns the persisted run for saved pipelines, otherwise ``None``.
-    """
-    return _persist_pipeline_run(
-        config,
-        articles,
-        report,
-        pipeline_store=pipeline_store,
-        status=status,
-        pipeline_name_override=pipeline_name_override,
-        started_at=started_at,
-        step_results=step_results,
-        saved_config=saved_config,
-    ).run
-
-
 def _persist_pipeline_run(
     config: Any,
     articles: list,

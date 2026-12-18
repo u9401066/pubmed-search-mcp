@@ -11,8 +11,8 @@ import pytest
 
 from pubmed_search.domain.entities.pipeline import PipelineConfig, PipelineStep, StepResult
 from pubmed_search.presentation.mcp_server.tools.unified_pipeline import (
-    _auto_save_pipeline_report,
     _execute_pipeline_mode_outcome,
+    _persist_pipeline_run,
 )
 
 if TYPE_CHECKING:
@@ -231,7 +231,7 @@ def test_pipeline_auto_save_persists_terminal_outcome(
         steps=[PipelineStep(id="search", action="search", params={"query": "remimazolam"})],
     )
 
-    _auto_save_pipeline_report(
+    _persist_pipeline_run(
         config,
         [],
         "report",

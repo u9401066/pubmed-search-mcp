@@ -288,30 +288,6 @@ class TestCommonModuleCoverage:
         assert "123" in result
         assert "456" in result
 
-    async def test_cache_results(self):
-        """Test _cache_results function."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            _cache_results,
-            set_session_manager,
-        )
-
-        # With no session manager
-        set_session_manager(None)
-        # Should not raise
-        _cache_results([{"pmid": "123"}], "test query")
-
-    async def test_record_search_only(self):
-        """Test _record_search_only function."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            _record_search_only,
-            set_session_manager,
-        )
-
-        # With no session manager
-        set_session_manager(None)
-        # Should not raise
-        _record_search_only([{"pmid": "123"}], "test query")
-
 
 class TestExportModuleCoverage:
     """Additional tests for exports/formats.py coverage."""

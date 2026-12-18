@@ -426,17 +426,6 @@ class TestExportTools:
         result = get_last_search_pmids()
         assert result == []
 
-    async def test_check_cache_no_session(self):
-        """Test check_cache with no session manager."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            check_cache,
-            set_session_manager,
-        )
-
-        set_session_manager(None)
-        result = check_cache("test query", 10)
-        assert result is None
-
     async def test_format_search_results_include_doi(self, mock_article_data):
         """Test format_search_results with DOI included."""
         from pubmed_search.presentation.mcp_server.tools._common import (

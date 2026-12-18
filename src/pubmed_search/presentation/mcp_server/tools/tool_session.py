@@ -145,50 +145,6 @@ def get_mesh_correction_service() -> MeshCorrectionService | None:
     return get_tool_session_runtime().mesh_correction
 
 
-def check_cache(query: str, limit: int | None = None) -> list[dict] | None:
-    session_manager = get_session_manager()
-    if not session_manager:
-        return None
-
-    try:
-        return session_manager.find_cached_search(query, limit)
-    except Exception as exc:
-        logger.warning("Cache lookup failed (%s)", type(exc).__name__)
-        return None
-
-
-def _cache_results(results: list, query: str | None = None):
-    session_manager = get_session_manager()
-    if session_manager and results:
-        try:
-            session_manager.add_to_cache(results, _skip_save=bool(query))
-            if query:
-                pmids = [r.get("pmid") for r in results if r.get("pmid")]
-                session_manager.add_search_record(query, pmids)
-            logger.debug("Cached %s articles", len(results))
-        except Exception as exc:
-            logger.warning("Failed to cache results (%s)", type(exc).__name__)
-
-
-def _record_search_only(results: list, query: str):
-    session_manager = get_session_manager()
-    if not session_manager or not results:
-        return
-
-    first = results[0]
-    if isinstance(first, dict):
-        pmids = [r.get("pmid") for r in results if r.get("pmid")]
-    else:
-        pmids = [getattr(r, "pmid", None) for r in results if getattr(r, "pmid", None)]
-
-    if pmids:
-        try:
-            session_manager.add_search_record(query, pmids)
-            logger.debug("Recorded search with %s PMIDs", len(pmids))
-        except Exception as exc:
-            logger.warning("Failed to record search (%s)", type(exc).__name__)
-
-
 NO_LAST_SEARCH_MESSAGE = "No previous search in this session for pmids='last'; run unified_search first or pass PMIDs"
 
 
@@ -238,9 +194,6 @@ def resolve_pmid_selection(pmids: list[str]) -> list[str]:
 
 
 __all__ = [
-    "_cache_results",
-    "_record_search_only",
-    "check_cache",
     "bind_tool_session_runtime",
     "get_last_search_pmids",
     "latest_search_record",
