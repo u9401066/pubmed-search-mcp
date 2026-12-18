@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -201,6 +202,24 @@ def test_a_live_run_survives_another_managers_writes_until_its_lease_expires(tmp
     assert expired.get_search_run(run_id)["status"] == "interrupted"
     with pytest.raises(ValueError, match="already terminal"):
         owner.complete_search_run(run_id, pmids=["1"])
+
+
+def test_a_read_recovers_a_run_whose_lease_expired_after_the_restart(tmp_path: Path):
+    crashed = SessionManager(data_dir=str(tmp_path))
+    run_id = str(crashed.start_search_run("abandoned search", request={"query": "abandoned search"})["run_id"])
+
+    restarted = SessionManager(data_dir=str(tmp_path), search_run_lease_seconds=60)
+    assert restarted.get_search_run(run_id)["status"] == "started"
+
+    class _TwoMinutesLater(datetime):
+        @classmethod
+        def now(cls, tz=None):  # type: ignore[override]
+            return datetime.now(tz) + timedelta(minutes=2)
+
+    # Nothing writes the session file: only the clock moves past the lease.
+    with patch("pubmed_search.application.session.manager.datetime", _TwoMinutesLater):
+        assert restarted.get_search_run(run_id)["status"] == "interrupted"
+    assert SessionManager(data_dir=str(tmp_path)).get_search_run(run_id)["status"] == "interrupted"
 
 
 def test_search_attempt_and_artifact_boundaries_redact_credentials(tmp_path: Path):

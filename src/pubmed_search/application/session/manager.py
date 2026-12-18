@@ -801,6 +801,22 @@ class SessionManager:
         self._sessions[session_id] = fresh
         return fresh
 
+    def _read_session(self, session_id: str) -> ResearchSession | None:
+        """The stored session for a read, with runs whose owner's lease has expired recovered.
+
+        A lease can expire while neither the file nor this process changes
+        (the owner crashed and nothing has written since), so reads check the
+        leases themselves instead of relying on a reload to notice.
+        """
+        session = self._refresh_session(session_id)
+        if session is None or self.data_dir is None or not self._has_expired_search_run(session):
+            return session
+        try:
+            with self._locked_session(session_id) as recovered:
+                return recovered
+        except KeyError:
+            return session
+
     @contextmanager
     def _locked_session(self, session_id: str) -> Iterator[ResearchSession]:
         """Yield the stored session under its lock, for one read-modify-write.
@@ -911,15 +927,23 @@ class SessionManager:
             heartbeat = heartbeat.replace(tzinfo=timezone.utc)
         return (now - heartbeat).total_seconds() >= self._search_run_lease_seconds
 
+    def _expired_search_runs(self, session: ResearchSession, now: datetime) -> list[dict[str, Any]]:
+        return [
+            run
+            for run in session.search_runs
+            if isinstance(run, dict)
+            and run.get("status") in SEARCH_RUN_ACTIVE_STATUSES
+            and self._search_run_lease_expired(run, now)
+        ]
+
+    def _has_expired_search_run(self, session: ResearchSession) -> bool:
+        return bool(self._expired_search_runs(session, datetime.now(tz=timezone.utc)))
+
     def _recover_interrupted_search_runs(self, session: ResearchSession) -> bool:
         """Mark in-flight runs interrupted once their owner's lease has expired."""
         changed = False
         now = datetime.now(tz=timezone.utc)
-        for run in session.search_runs:
-            if not isinstance(run, dict) or run.get("status") not in SEARCH_RUN_ACTIVE_STATUSES:
-                continue
-            if not self._search_run_lease_expired(run, now):
-                continue
+        for run in self._expired_search_runs(session, now):
             run["status"] = "interrupted"
             run["updated_at"] = now.isoformat()
             run["recoverable"] = True
@@ -1101,7 +1125,7 @@ class SessionManager:
     def _current_session(self) -> ResearchSession | None:
         if not self._current_session_id:
             return None
-        return self._refresh_session(self._current_session_id)
+        return self._read_session(self._current_session_id)
 
     def _get_or_create_session(self, topic: str = "default") -> ResearchSession:
         session = self._current_session()
@@ -1122,7 +1146,7 @@ class SessionManager:
             return None
         if session_id not in self._sessions:
             self._load_session(session_id)
-        session = self._refresh_session(session_id)
+        session = self._read_session(session_id)
         if session is not None:
             self._current_session_id = session_id
         return session
@@ -1878,7 +1902,7 @@ class SessionManager:
             recovered = self._load_session(session_id)
             if recovered:
                 self._save_sessions_index()
-        return self._refresh_session(session_id)
+        return self._read_session(session_id)
 
     @staticmethod
     def _parse_artifact_uri(artifact_uri: str | None) -> tuple[str | None, str | None]:

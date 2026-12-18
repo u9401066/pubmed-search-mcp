@@ -32,8 +32,8 @@ were silently dropped, and removed the legacy pipeline search path. Report:
 friction log: [memory-bank/frictionLog.md](memory-bank/frictionLog.md).
 
 **Upgrade note:** no MCP tool was added or removed (46). `evidence_ledger`
-`next_batch` replies gain a `stopping` block when the batch is prioritized
-(rules `screening-stop/1`). The block is advice: nothing is excluded or closed
+`next_batch` replies gain a `stopping` block while screening is prioritized,
+including the last batch, which needs no sorting (rules `screening-stop/1`). The block is advice: nothing is excluded or closed
 for the agent. `record` takes an optional `next_limit` (1–50); `seed.pmids`
 and `seed_pmids` accept comma-, semicolon- or whitespace-separated text as
 well as lists. `unified_search`'s JSON analysis no longer carries
@@ -96,7 +96,8 @@ indented files still load.
 
 - MCP processes that share a data directory no longer lose each other's
   session updates or interrupt each other's live searches; a run left by a
-  dead process is recovered after a 15-minute lease. Pipeline index and
+  dead process is recovered once its 15-minute lease has expired, on the next
+  read or write of the session. Pipeline index and
   schedule writes are serialized across processes.
 - A refused first evidence-ledger write no longer leaves a ledger file without
   tables.

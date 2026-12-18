@@ -539,7 +539,7 @@ search that seeded it.
   found 59% of includes in the first 10% screened, against 9% in insertion
   order. Order only: nothing is excluded. `PUBMED_SCREENING_DECIDERS=off`
   restores insertion order; `pubmed://decisions/policies` shows what runs.
-- **Stopping.** Prioritized batches carry `stopping` (rules
+- **Stopping.** Prioritized batches, and the last batch after them, carry `stopping` (rules
   `screening-stop/1`): `budget` (75% screened, or the gain curve's knee slope
   ratio reached 6 with at least 10 × candidates ÷ includes screened) and
   `consecutive_excludes` (the last 100 decisions excluded, after an include),

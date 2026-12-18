@@ -369,6 +369,21 @@ async def test_prioritized_batches_report_the_stopping_rules_in_decision_order(t
     assert second["stopping"]["unscreened"] == 5
 
 
+async def test_the_last_batch_keeps_the_stopping_signal(tmp_path: Path) -> None:
+    service = _ledger(tmp_path)
+    for _ in range(2):
+        batch = await service.next_batch("dex", agent="a", kind="screen", limit=3)
+        dispositions = [{"pmid": item["pmid"], "decision": "exclude", "reason": "off topic"} for item in batch["items"]]
+        dispositions[0]["decision"] = "include"
+        await service.record("dex", agent="a", dispositions=dispositions)
+    # Two records are left: they fit in one batch and need no sorting.
+    last = await service.next_batch("dex", agent="a", kind="screen", limit=3)
+    assert len(last["items"]) == 2
+    assert "prioritized_by" not in last
+    assert last["stopping"]["screened"] == 6
+    assert "budget" in last["stopping"]["met"]
+
+
 async def test_insertion_order_gets_no_stopping_signal(tmp_path: Path) -> None:
     batch = await _ledger(tmp_path, deciders="off").next_batch("dex", agent="a", kind="screen", limit=3)
     assert "prioritized_by" not in batch

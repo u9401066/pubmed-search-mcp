@@ -216,6 +216,8 @@ class _ScreeningOrder:
     ranking: ScreeningRanking | None = None
     model_scores: dict[str, float] = field(default_factory=dict)
     described: dict[str, Any] | None = None
+    # The deciders would order the queue, but what is left fits in one batch.
+    fits_in_batch: bool = False
 
 
 def _training_labels(state: LedgerState) -> dict[str, int]:
@@ -759,9 +761,11 @@ class EvidenceLedgerService:
                 if item in ordering.model_scores:
                     payload["model_priority"] = {"score": round(ordering.model_scores[item], 4)}
             response["prioritized_by"] = ordering.described
-            # Stopping rules assume prioritized order; insertion order gets none.
-            response["stopping"] = stop_signal(state.screening_sequence(), len(state.records)).describe()
             await asyncio.to_thread(self._record_ranking, ledger_id, ordering)
+        if chosen_kind == "screen" and (ordering.described is not None or ordering.fits_in_batch):
+            # Stopping rules assume prioritized order; insertion order gets none. The
+            # last records need no sorting, but the screening before them was ordered.
+            response["stopping"] = stop_signal(state.screening_sequence(), len(state.records)).describe()
         return response
 
     async def _screening_priority(self, ledger_id: str, agent: str, limit: int) -> _ScreeningOrder:
@@ -784,7 +788,7 @@ class EvidenceLedgerService:
         state = await asyncio.to_thread(self._snapshot, ledger_id)
         open_items = state.open_items("screen", agent)
         if len(open_items) <= limit:
-            return _ScreeningOrder()
+            return _ScreeningOrder(fits_in_batch=bool(open_items))
         labels = _training_labels(state)
         counts = Counter(labels.values())
         learner_ready = deciders.learned and counts[1] > 0 and counts[0] > 0
