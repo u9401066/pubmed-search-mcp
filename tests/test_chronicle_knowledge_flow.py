@@ -1016,4 +1016,4 @@ class TestToolSurface:
     async def test_as_of_year_is_rejected_for_explicit_pmids(self, structure_tools):
         body = await structure_tools["build_research_chronicle"](pmids="1,2", as_of_year=2019)
 
-        assert "explicit PMID or seed set" in body
+        assert "cannot cut an explicit PMID set" in body

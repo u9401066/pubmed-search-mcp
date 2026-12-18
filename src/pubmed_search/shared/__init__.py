@@ -29,6 +29,7 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "NotFoundError": ("pubmed_search.shared.exceptions", "NotFoundError"),
     "ParseError": ("pubmed_search.shared.exceptions", "ParseError"),
     "ConfigurationError": ("pubmed_search.shared.exceptions", "ConfigurationError"),
+    "PublicRequestError": ("pubmed_search.shared.exceptions", "PublicRequestError"),
     "create_error_group": ("pubmed_search.shared.exceptions", "create_error_group"),
     "is_retryable_error": ("pubmed_search.shared.exceptions", "is_retryable_error"),
     "get_retry_delay": ("pubmed_search.shared.exceptions", "get_retry_delay"),

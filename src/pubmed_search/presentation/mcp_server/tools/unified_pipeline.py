@@ -30,8 +30,11 @@ from pubmed_search.application.pipeline.executor import (
 )
 from pubmed_search.application.pipeline.report_generator import mesh_correction_warnings
 from pubmed_search.shared.credential_sanitizer import contains_credential_material
+from pubmed_search.shared.exceptions import PublicRequestError
+from pubmed_search.shared.settings import load_settings
 
 from ._common import ResponseFormatter, get_mesh_correction_service
+from .agent_output import MAX_HINT_PMIDS, fit_record_list_to_budget
 
 if TYPE_CHECKING:
     from pubmed_search.application.pipeline.store import PipelineStore
@@ -126,7 +129,6 @@ async def _execute_pipeline_mode_outcome(
     from pubmed_search.application.pipeline.templates import materialize_pipeline_config
     from pubmed_search.application.pipeline.validator import parse_and_validate_config
     from pubmed_search.domain.entities.pipeline import PipelineConfig, PipelineScope
-    from pubmed_search.shared.settings import load_settings
 
     pipeline_name_override: str | None = None
     saved_config: PipelineConfig | None = None
@@ -251,6 +253,11 @@ async def _execute_pipeline_mode_outcome(
             articles, step_results = executor.dry_run(prepared_config, stop_at=stop_at_step)
         else:
             articles, step_results = await executor.execute(prepared_config, stop_at=stop_at_step)
+    except PublicRequestError as exc:
+        return _pipeline_failure(
+            f"Pipeline validation failed: {exc}",
+            output_format=output_format,
+        )
     except ValueError:
         return _pipeline_failure(
             "Pipeline validation failed",
@@ -420,7 +427,38 @@ def _format_pipeline_json(
     warnings = [*([persistence_warning] if persistence_warning else []), *mesh_correction_warnings(step_results)]
     if warnings:
         data["warnings"] = warnings
-    return json.dumps(data, ensure_ascii=False, indent=2, default=str)
+    # Step metadata may hold dates; the budget fitter serializes plain JSON.
+    data = json.loads(json.dumps(data, ensure_ascii=False, default=str))
+    return fit_record_list_to_budget(
+        data,
+        key="articles",
+        output_format="json",
+        budget_chars=load_settings().response_budget_chars or None,
+        remainder_call=_pipeline_articles_rest_call,
+    )
+
+
+def _row_identifier(row: dict[str, Any], name: str) -> str:
+    """One identifier of a serialized pipeline article (UnifiedArticle rows nest them)."""
+    identifiers = row.get("identifiers")
+    value = identifiers.get(name) if isinstance(identifiers, dict) else None
+    return str(value or row.get(name) or "")
+
+
+def _pipeline_articles_rest_call(rest: list[dict[str, Any]]) -> str:
+    """The call that reads pipeline articles a budgeted reply left out."""
+    pmids = [pmid for row in rest if (pmid := _row_identifier(row, "pmid"))]
+    unlinked = [row for row in rest if not _row_identifier(row, "pmid")]
+    call = f'fetch_article_details(pmids="{",".join(pmids)}")' if pmids else ""
+    if not unlinked:
+        return call
+    dois = [doi for row in unlinked if (doi := _row_identifier(row, "doi"))][:MAX_HINT_PMIDS]
+    without = (
+        f"{len(unlinked)} records without a PMID were left out"
+        + (f" (DOIs include {', '.join(dois)})" if dois else "")
+        + "; a smaller output.limit lists them inline"
+    )
+    return f"{call}; {without}" if call else without
 
 
 def _article_to_json(article: Any) -> dict[str, Any]:
@@ -455,35 +493,6 @@ def _article_to_json(article: Any) -> dict[str, Any]:
         "relevance_score": getattr(article, "relevance_score", None),
         "quality_score": getattr(article, "quality_score", None),
     }
-
-
-def _auto_save_pipeline_report(
-    config: Any,
-    articles: list,
-    report: str,
-    *,
-    pipeline_store: PipelineStore | None,
-    status: PipelineOutcomeStatus = "completed",
-    pipeline_name_override: str | None = None,
-    started_at: datetime | None = None,
-    step_results: dict[str, Any] | None = None,
-    saved_config: Any = None,
-) -> PipelineRun | None:
-    """Best-effort auto-save of pipeline report and run record.
-
-    Returns the persisted run for saved pipelines, otherwise ``None``.
-    """
-    return _persist_pipeline_run(
-        config,
-        articles,
-        report,
-        pipeline_store=pipeline_store,
-        status=status,
-        pipeline_name_override=pipeline_name_override,
-        started_at=started_at,
-        step_results=step_results,
-        saved_config=saved_config,
-    ).run
 
 
 def _persist_pipeline_run(

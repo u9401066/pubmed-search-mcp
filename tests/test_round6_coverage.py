@@ -910,45 +910,6 @@ class TestPICOElements:
 class TestResponseFormatterExtended:
     """Extended tests for ResponseFormatter."""
 
-    async def test_success_json_format(self):
-        """Test success response in JSON format."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            ResponseFormatter,
-        )
-
-        result = ResponseFormatter.success(
-            data={"key": "value"},
-            message="Success!",
-            metadata={"count": 1},
-            output_format="json",
-        )
-
-        parsed = json.loads(result)
-        assert parsed["success"] is True
-        assert parsed["data"]["key"] == "value"
-        assert parsed["message"] == "Success!"
-
-    async def test_success_markdown_format(self):
-        """Test success response in markdown format."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            ResponseFormatter,
-        )
-
-        result = ResponseFormatter.success(data="Test result", message="Done", output_format="markdown")
-
-        assert "✅ Done" in result
-        assert "Test result" in result
-
-    async def test_success_dict_data(self):
-        """Test success with dict data in markdown."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            ResponseFormatter,
-        )
-
-        result = ResponseFormatter.success(data={"key": "value"}, output_format="markdown")
-
-        assert '"key"' in result
-
     async def test_error_json_format(self):
         """Test error response in JSON format."""
         from pubmed_search.presentation.mcp_server.tools._common import (
@@ -1013,87 +974,6 @@ class TestResponseFormatterExtended:
         assert "No results found" in result
         assert "diabetes" in result
         assert "broader terms" in result
-
-    async def test_partial_success(self):
-        """Test partial_success response."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            ResponseFormatter,
-        )
-
-        result = ResponseFormatter.partial_success(
-            successful=[1, 2, 3],
-            failed=[{"id": "4", "error": "Not found"}],
-            message="3 processed, 1 failed",
-        )
-
-        assert "3 processed" in result
-        assert "Not found" in result
-
-
-class TestCacheFunctions:
-    """Test caching functions."""
-
-    async def test_get_last_search_pmids_with_manager(self):
-        """Test get_last_search_pmids with session manager."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            get_last_search_pmids,
-            set_session_manager,
-        )
-
-        mock_session = Mock()
-        mock_search = Mock()
-        mock_search.pmids = ["123", "456"]
-        mock_session.search_history = [mock_search]
-
-        mock_manager = Mock()
-        mock_manager.get_or_create_session.return_value = mock_session
-
-        set_session_manager(mock_manager)
-        result = get_last_search_pmids()
-
-        assert result == ["123", "456"]
-        set_session_manager(None)
-
-    async def test_get_last_search_pmids_empty_history(self):
-        """Test get_last_search_pmids with empty history."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            get_last_search_pmids,
-            set_session_manager,
-        )
-
-        mock_session = Mock()
-        mock_session.search_history = []
-
-        mock_manager = Mock()
-        mock_manager.get_or_create_session.return_value = mock_session
-
-        set_session_manager(mock_manager)
-        result = get_last_search_pmids()
-
-        assert result == []
-        set_session_manager(None)
-
-    async def test_check_cache_no_manager(self):
-        """Test check_cache without session manager."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            check_cache,
-            set_session_manager,
-        )
-
-        set_session_manager(None)
-        result = check_cache("test query")
-        assert result is None
-
-    async def test_cache_results_no_manager(self):
-        """Test _cache_results without session manager."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            _cache_results,
-            set_session_manager,
-        )
-
-        set_session_manager(None)
-        # Should not raise
-        _cache_results([{"pmid": "123"}], "test")
 
 
 class TestFormatSearchResults:

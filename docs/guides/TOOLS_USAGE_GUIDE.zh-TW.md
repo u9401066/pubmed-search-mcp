@@ -317,6 +317,10 @@ Markdown 只對有通知的紀錄顯示 **Integrity** 行；摘要與精簡 JSON
 `fetch_article_details` 支援 Markdown、JSON、TOON。引用指標描述影響力；
 論文類型與期刊引用均值不能直接當成證據品質。明確設定零門檻時，缺少該指標的文章不會被當成零值通過。
 
+`get_article_references` 先讀 PubMed 的參考文獻連結，但這些連結只涵蓋存入 PMC 的參考文獻；
+PubMed 沒有時改由 NIH iCite 提供參考文獻 PMID，回覆會註明清單來源。探索類工具的回覆維持在
+`PUBMED_RESPONSE_BUDGET_CHARS` 之內，未列出的紀錄會以一個後續呼叫列出。
+
 ### 引用驗證
 
 ![引用驗證流程](../images/reference-verification-workflow.svg)

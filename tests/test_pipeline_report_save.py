@@ -3,7 +3,7 @@
 Coverage targets:
 - PipelineStore.save_report: workspace & global scope, directory creation
 - PipelineStore._reports_dir_for: scope resolution
-- _auto_save_pipeline_report: end-to-end auto-save from unified.py
+- _persist_pipeline_run: report and run persistence after a pipeline-mode search
 - Workspace directory auto-detection in tool_registry
 """
 
@@ -22,8 +22,8 @@ from pubmed_search.application.pipeline import (
 from pubmed_search.application.pipeline.store import PipelineStore
 from pubmed_search.domain.entities.pipeline import PipelineScope
 from pubmed_search.presentation.mcp_server.tools.unified_pipeline import (
-    _auto_save_pipeline_report,
     _execute_pipeline_mode_outcome,
+    _persist_pipeline_run,
 )
 
 if TYPE_CHECKING:
@@ -181,12 +181,12 @@ class TestReportsDirFor:
 
 
 # =========================================================================
-# _auto_save_pipeline_report
+# _persist_pipeline_run
 # =========================================================================
 
 
 class TestAutoSavePipelineReport:
-    """Tests for the auto-save function in unified.py."""
+    """Tests for report and run persistence after a pipeline-mode search."""
 
     def test_auto_save_with_named_pipeline(self, workspace_store: PipelineStore):
         """Auto-save should create report for named pipeline."""
@@ -201,7 +201,7 @@ class TestAutoSavePipelineReport:
         mock_article = MagicMock()
         mock_article.pmid = "12345678"
 
-        _auto_save_pipeline_report(
+        _persist_pipeline_run(
             config,
             [mock_article],
             "# Test Report",
@@ -218,7 +218,7 @@ class TestAutoSavePipelineReport:
         """Auto-save should work even for template-only configs (no saved pipeline)."""
         config = PipelineConfig(template="comprehensive", template_params={"query": "test"})
 
-        _auto_save_pipeline_report(config, [], "# Template Report", pipeline_store=global_store)
+        _persist_pipeline_run(config, [], "# Template Report", pipeline_store=global_store)
 
         # Should still save the report (under template name)
         reports_dir = global_store._reports_dir_for(PipelineScope.GLOBAL) / "comprehensive"
@@ -230,7 +230,7 @@ class TestAutoSavePipelineReport:
         config = PipelineConfig(template="pico", template_params={"P": "ICU", "I": "remimazolam"})
 
         # Should not raise
-        _auto_save_pipeline_report(config, [], "# Report", pipeline_store=None)
+        _persist_pipeline_run(config, [], "# Report", pipeline_store=None)
 
     def test_auto_save_records_run_for_saved_pipeline(self, workspace_store: PipelineStore):
         """Auto-save should also create a PipelineRun record if pipeline exists."""
@@ -244,7 +244,7 @@ class TestAutoSavePipelineReport:
         mock_article = MagicMock()
         mock_article.pmid = "99999999"
 
-        _auto_save_pipeline_report(
+        _persist_pipeline_run(
             config,
             [mock_article],
             "# Run Report",
@@ -270,7 +270,7 @@ class TestAutoSavePipelineReport:
         )
 
         # Should not raise
-        _auto_save_pipeline_report(config, [], "# Report", pipeline_store=broken_store)
+        _persist_pipeline_run(config, [], "# Report", pipeline_store=broken_store)
 
     async def test_execute_saved_template_pipeline_records_run_under_saved_name(self, workspace_store: PipelineStore):
         """saved:<name> should persist report/history using the saved pipeline name."""

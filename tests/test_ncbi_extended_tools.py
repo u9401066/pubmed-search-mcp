@@ -75,6 +75,45 @@ class TestSearchGeneTool:
         assert "/srv/private" not in result
         assert "No results" not in result
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("tool", "method", "kwargs"),
+        [
+            ("search_gene", "search_gene", {"query": "BRCA1"}),
+            ("search_compound", "search_compound", {"query": "aspirin"}),
+            ("search_clinvar", "search_clinvar", {"query": "BRCA1"}),
+        ],
+    )
+    async def test_rate_limited_upstream_stays_retryable_with_its_wait(self, tools, tool, method, kwargs):
+        from pubmed_search.shared.async_utils import RetryableOperationError
+
+        mock_client = AsyncMock()
+        getattr(mock_client, method).side_effect = RetryableOperationError(
+            "429 from https://eutils.example/?api_key=secret", retry_after=7.0, status_code=429
+        )
+        with patch(
+            "pubmed_search.infrastructure.sources.get_ncbi_extended_client",
+            return_value=mock_client,
+        ):
+            result = await tools[tool](**kwargs)
+
+        assert "could not be completed" in result
+        assert "Retryable: Wait 7." in result
+        assert "secret" not in result
+
+    @pytest.mark.asyncio
+    async def test_programming_error_is_not_marked_retryable(self, tools):
+        mock_client = AsyncMock()
+        mock_client.search_gene.side_effect = KeyError("symbol")
+        with patch(
+            "pubmed_search.infrastructure.sources.get_ncbi_extended_client",
+            return_value=mock_client,
+        ):
+            result = await tools["search_gene"](query="BRCA1")
+
+        assert "NCBI Gene search could not be completed" in result
+        assert "Retryable" not in result
+
 
 # ============================================================
 # get_gene_details

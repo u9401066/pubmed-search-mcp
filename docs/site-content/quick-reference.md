@@ -135,7 +135,7 @@ Reference verification, pre-delivery evidence checks and the shared evidence led
 | --- | --- |
 | `verify_reference_list` | Verify a plain-text reference list against PubMed evidence. |
 | `evidence_check` | Check an answer's cited records, quotes and numbers before delivering it. |
-| `evidence_ledger` | Shared evidence state for one research question, worked by one or several agents. |
+| `evidence_ledger` | Screen a candidate set of any size, or build an evidence table covering every study, for one questio |
 
 ## 圖表擷取
 

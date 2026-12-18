@@ -1398,23 +1398,36 @@ class TestChronicleTools:
         assert "Must provide either 'topic' or 'pmids'" in result
 
     async def test_build_resolves_last_pmids_from_session(self, monkeypatch, tmp_path):
-        from pubmed_search.presentation.mcp_server.tools import chronicle as chronicle_tools
+        from pubmed_search.application.session import SessionManager
+        from pubmed_search.presentation.mcp_server.tools.tool_session import (
+            ToolSessionRuntime,
+            bind_tool_session_runtime,
+        )
 
         tools = self._register(monkeypatch, tmp_path, EXTENDED_EVENTS)
-        monkeypatch.setattr(chronicle_tools, "get_last_search_pmids", lambda: ["1", "3"])
+        manager = SessionManager()
+        manager.add_search_record("selected", ["1", "3"])
 
-        result = await tools["build_research_chronicle"](pmids="last", topic="Selected")
+        with bind_tool_session_runtime(ToolSessionRuntime(session_manager=manager)):
+            result = await tools["build_research_chronicle"](pmids="last", topic="Selected")
         assert "# Research Chronicle: Selected" in result
         assert "Entries: 2" in result
 
     async def test_build_reports_when_last_search_is_empty(self, monkeypatch, tmp_path):
-        from pubmed_search.presentation.mcp_server.tools import chronicle as chronicle_tools
+        from pubmed_search.application.session import SessionManager
+        from pubmed_search.presentation.mcp_server.tools.tool_session import (
+            NO_LAST_SEARCH_MESSAGE,
+            ToolSessionRuntime,
+            bind_tool_session_runtime,
+        )
 
         tools = self._register(monkeypatch, tmp_path, BASE_EVENTS)
-        monkeypatch.setattr(chronicle_tools, "get_last_search_pmids", list)
+        manager = SessionManager()
 
-        result = await tools["build_research_chronicle"](pmids="last")
-        assert "No usable PMIDs resolved" in result
+        with bind_tool_session_runtime(ToolSessionRuntime(session_manager=manager)):
+            result = await tools["build_research_chronicle"](pmids="last")
+        assert NO_LAST_SEARCH_MESSAGE.replace("_", r"\_") in result
+        assert manager.get_current_session() is None
 
     @pytest.mark.parametrize("pmids", ["PMID: 1, 2 PMID:3", "pubmed:1;2;3", '["1","2","3"]', ["1", "2", "3"]])
     async def test_build_accepts_shared_pmid_formats(self, monkeypatch, tmp_path, pmids):
@@ -1504,6 +1517,33 @@ class TestChronicleTools:
         result = await tools["build_research_chronicle"](topic="drug X", min_year=2025, max_year=2020)
 
         assert "min\\_year cannot be later" in result
+
+    async def test_build_year_bound_follows_the_clock_of_the_request(self, monkeypatch, tmp_path):
+        """A server started last year still accepts next year's ahead-of-print bound."""
+        from datetime import datetime, timezone
+
+        from pubmed_search.application.chronicle import service as chronicle_service
+
+        later_year = datetime.now(timezone.utc).year + 3
+
+        class _LaterClock(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:  # type: ignore[override]
+                return datetime(later_year, 6, 1, tzinfo=tz or timezone.utc)
+
+        tools = self._register(monkeypatch, tmp_path, BASE_EVENTS)
+        monkeypatch.setattr(chronicle_service, "datetime", _LaterClock)
+
+        accepted = json.loads(
+            await tools["build_research_chronicle"](topic="drug X", max_year=later_year + 1, output="json")
+        )
+        refused = json.loads(
+            await tools["build_research_chronicle"](topic="drug X", max_year=later_year + 2, output="json")
+        )
+
+        assert accepted["revision"] == 1
+        assert refused["success"] is False
+        assert f"max_year must be an integer between 1000 and {later_year + 1}" in refused["error"]
 
     async def test_artifact_failure_is_visible_without_losing_saved_revision(self, monkeypatch, tmp_path):
         tools = self._register(monkeypatch, tmp_path, BASE_EVENTS, persistence_enabled=True)
@@ -1642,8 +1682,10 @@ class TestChronicleTools:
     async def test_build_with_unknown_chronicle_id_without_topic_fails(self, monkeypatch, tmp_path):
         tools = self._register(monkeypatch, tmp_path, BASE_EVENTS)
         result = await tools["build_research_chronicle"](chronicle_id="nonexistent-chronicle-id")
-        assert "Research Chronicle request could not be completed" in result
-        assert "nonexistent-chronicle-id" not in result
+        # The refusal names the ID the caller passed and how to start a new chronicle.
+        assert "Chronicle 'nonexistent-chronicle-id' not found" in result.replace("\\", "")
+        assert "Provide 'topic' or 'pmids'" in result
+        assert "could not be completed" not in result
 
     async def test_read_diff_unknown_revision_returns_safe_request_error(self, monkeypatch, tmp_path):
         tools = self._register(monkeypatch, tmp_path, BASE_EVENTS)
@@ -1657,8 +1699,9 @@ class TestChronicleTools:
             from_revision=99,
         )
 
-        assert "Research Chronicle read request could not be completed" in result
-        assert "Stored revisions" not in result
+        assert "Revision 99 not found for chronicle" in result
+        assert "Stored revisions: [1]" in result
+        assert "could not be completed" not in result
 
     async def test_build_generic_failure_does_not_expose_upstream_value(self, monkeypatch, tmp_path):
         tools = self._register(monkeypatch, tmp_path, BASE_EVENTS)

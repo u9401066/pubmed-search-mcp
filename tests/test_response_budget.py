@@ -194,3 +194,111 @@ def test_record_detail_follows_the_options_and_the_scan_size() -> None:
     assert (detail(limit=50, options="summary"), detail(limit=50, options="compact")) == ("summary", "compact")
     with pytest.raises(ValueError, match="mutually exclusive"):
         detail(limit=10, options="list,summary")
+
+
+def _discovery_tools(searcher: AsyncMock) -> dict:
+    from unittest.mock import MagicMock
+
+    from pubmed_search.infrastructure.ncbi.icite import ICiteMixin
+    from pubmed_search.presentation.mcp_server.tools.discovery import register_discovery_tools
+
+    tools: dict = {}
+    mcp = MagicMock()
+    mcp.tool = lambda: lambda func: (tools.__setitem__(func.__name__, func), func)[1]
+    searcher.filter_by_citations = ICiteMixin.filter_by_citations.__get__(searcher)
+    searcher.sort_by_citations = ICiteMixin.sort_by_citations.__get__(searcher)
+    register_discovery_tools(mcp, searcher)
+    return tools
+
+
+def _thousand_pmids() -> list[str]:
+    return [str(30_000_000 + index) for index in range(1_000)]
+
+
+async def test_fetch_article_details_of_1000_pmids_keeps_records_not_hints() -> None:
+    """Next-tool hints used to repeat all 1,000 PMIDs six times and leave one record."""
+    pmids = _thousand_pmids()
+    searcher = AsyncMock()
+    searcher.fetch_details.return_value = [
+        {"pmid": pmid, "title": "T" * 120, "abstract": "A" * 1_500, "journal": "J", "year": "2020"} for pmid in pmids
+    ]
+
+    raw = await _discovery_tools(searcher)["fetch_article_details"](pmids=",".join(pmids), output_format="json")
+    payload = json.loads(raw)
+
+    assert len(raw) <= BUDGET
+    assert len(payload["articles"]) > 1
+    assert payload["response_budget"]["omitted"] == 1_000 - len(payload["articles"])
+    for command in payload["next_commands"]:
+        assert pmids[20] not in command  # at most the first 20 PMIDs are spelled out
+    metrics_hint = next(tool for tool in payload["next_tools"] if tool["tool"] == "get_citation_metrics")
+    assert "first 20 of 1000 PMIDs" in metrics_hint["reason"] and "pmids_requested" in metrics_hint["reason"]
+
+
+@pytest.mark.parametrize("output_format", ["json", "markdown"])
+async def test_citation_metrics_of_1000_pmids_stay_within_the_budget(output_format: str) -> None:
+    pmids = _thousand_pmids()
+    searcher = AsyncMock()
+    searcher.get_citation_metrics.return_value = {
+        pmid: {
+            "pmid": pmid,
+            "title": "A trial of processed EEG guidance " * 4,
+            "journal": "Anesthesiology",
+            "year": 2020,
+            "citation_count": index,
+            "relative_citation_ratio": 1.5,
+            "nih_percentile": 60.0,
+            "citations_per_year": 2.0,
+            "apt": 0.25,
+        }
+        for index, pmid in enumerate(pmids)
+    }
+
+    raw = await _discovery_tools(searcher)["get_citation_metrics"](
+        pmids=",".join(pmids), sort_by="citation_count", min_citations=1, output_format=output_format
+    )
+
+    assert len(raw) <= BUDGET
+    if output_format == "json":
+        payload = json.loads(raw)
+        shown = len(payload["articles"])
+        assert 1 < shown < 999
+        rest = payload["response_budget"]["rest"]
+        assert rest.startswith('get_citation_metrics(pmids="') and 'sort_by="citation_count"' in rest
+        assert "min_citations=1" in rest and payload["articles"][-1]["pmid"] not in rest
+        assert all(pmids[200] not in command for command in payload["next_commands"])
+    else:
+        assert "**Response budget:**" in raw
+        rest = raw.rsplit('get_citation_metrics(pmids="', 1)[1].split('"', 1)[0].split(",")
+        assert pmids[1] in rest  # the lowest-cited rows are the tail
+        assert raw.count("📈 Citations") > 1
+
+
+@pytest.mark.parametrize(
+    ("tool", "method"),
+    [
+        ("find_citing_articles", "get_citing_articles"),
+        ("get_article_references", "get_article_references_with_source"),
+        ("find_related_articles", "get_related_articles"),
+    ],
+)
+async def test_citation_link_tools_name_the_records_left_out(
+    monkeypatch: pytest.MonkeyPatch, tool: str, method: str
+) -> None:
+    monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", "8000")
+    rows = _detail_rows(50)
+    searcher = AsyncMock()
+    lookup = getattr(searcher, method)
+    if method == "get_article_references_with_source":
+        from pubmed_search.infrastructure.ncbi.citation import ArticleReferences
+
+        lookup.return_value = ArticleReferences(articles=rows, source="pubmed")
+    else:
+        lookup.return_value = rows
+
+    text = await _discovery_tools(searcher)[tool](pmid="12345678", limit=50)
+
+    assert len(text) <= 8_000
+    assert "**Response budget:**" in text
+    rest = text.rsplit('fetch_article_details(pmids="', 1)[1].split('")', 1)[0].split(",")
+    assert rest[-1] == rows[-1]["pmid"] and rows[0]["pmid"] not in rest

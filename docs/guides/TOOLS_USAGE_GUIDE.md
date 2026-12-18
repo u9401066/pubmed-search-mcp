@@ -431,6 +431,12 @@ Use this path once you have one or more seed PMIDs. It covers `fetch_article_det
 impact; publication types and journal citation means do not establish evidence
 quality. Unknown metrics do not pass an explicitly requested zero threshold.
 
+`get_article_references` reads PubMed's reference links first; those exist only
+for references deposited in PMC. When PubMed has none, the reference PMIDs come
+from NIH iCite, and the reply names which source listed them. Discovery replies
+stay within `PUBMED_RESPONSE_BUDGET_CHARS` and name the records they left out as
+one follow-up call.
+
 ### Reference Verification
 
 ![Reference verification workflow](../images/reference-verification-workflow.svg)

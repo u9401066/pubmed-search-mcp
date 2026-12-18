@@ -132,6 +132,65 @@ def fit_record_list_to_budget(
     return best or text
 
 
+def fit_markdown_records_to_budget(
+    count: int,
+    render: Callable[[int], str],
+    *,
+    budget_chars: int | None,
+) -> str:
+    """Render the longest prefix of ``count`` records that fits ``budget_chars``.
+
+    ``render(shown)`` returns the whole reply with the first ``shown`` records,
+    including :func:`markdown_budget_note` when ``shown < count``. At least one
+    record is kept, as in :func:`fit_record_list_to_budget`.
+    """
+    text = render(count)
+    if not budget_chars or len(text) <= budget_chars or count <= 1:
+        return text
+    low, high, best = 1, count - 1, None
+    while low <= high:
+        middle = (low + high) // 2
+        rendered = render(middle)
+        if len(rendered) <= budget_chars or middle == 1:
+            best = rendered
+            low = middle + 1
+        else:
+            high = middle - 1
+    return best or text
+
+
+def markdown_budget_note(shown: int, total: int, budget_chars: int | None, rest_call: str) -> str:
+    """The Markdown line that names how many records a reply left out and the call that returns them."""
+    if shown >= total:
+        return ""
+    return (
+        f"\n\n> **Response budget:** {shown} of {total} records shown to stay within {budget_chars or 0:,} "
+        f"characters. The rest: `{rest_call}`"
+    )
+
+
+#: PMIDs a next-tool command spells out. A command, its ``example`` copy and
+#: ``next_commands`` each repeat it, so 1,000 PMIDs would crowd the records out
+#: of the response budget; longer sets are named by the field that lists them.
+MAX_HINT_PMIDS = 20
+
+
+def hint_pmids(pmids: Sequence[object], *, listed_in: str) -> tuple[str, str]:
+    """Comma-joined PMIDs for a next-tool command, and a note when some were left out.
+
+    Returns at most :data:`MAX_HINT_PMIDS` PMIDs. The note, empty when none
+    were left out, is a sentence for the suggestion's reason that names the
+    response field (``listed_in``) holding the whole set.
+    """
+    ids = [str(pmid) for pmid in pmids if pmid]
+    if len(ids) <= MAX_HINT_PMIDS:
+        return ",".join(ids), ""
+    return (
+        ",".join(ids[:MAX_HINT_PMIDS]),
+        f" The command names the first {MAX_HINT_PMIDS} of {len(ids)} PMIDs; `{listed_in}` lists them all.",
+    )
+
+
 def make_source_count_row(
     source: str,
     returned: int,

@@ -1066,6 +1066,29 @@ class TestGetFulltext:
         assert parsed.get("artifact") is None
 
     @pytest.mark.asyncio
+    async def test_limited_structured_fulltext_carries_the_text_once(self, tools, monkeypatch):
+        """content_sections used to repeat the whole inline preview next to content."""
+        monkeypatch.setenv("PUBMED_FULLTEXT_INLINE_MAX_CHARS", "2000")
+        set_session_manager(None)
+        sections = [{"title": f"Section {index}", "content": "body text " * 400} for index in range(3)]
+        mock_client = AsyncMock()
+        mock_client.get_fulltext_xml.return_value = "<xml/>"
+        mock_client.parse_fulltext_xml = MagicMock(return_value={"title": "Sections", "sections": sections})
+
+        with patch(
+            "pubmed_search.presentation.mcp_server.tools.europe_pmc.get_europe_pmc_client",
+            return_value=mock_client,
+        ):
+            result = await tools["get_fulltext"](
+                source=PMCIDSource(kind="pmcid", value="PMC7096777"), output_format="json"
+            )
+
+        parsed = json.loads(result)
+        assert result.count("body text body text") == parsed["content"].count("body text body text")
+        assert parsed["content_sections"] == [{"title": f"Section {index}", "chars": 4000} for index in range(3)]
+        assert len(result) < 2 * 2000 + 4000  # preview once, plus metadata
+
+    @pytest.mark.asyncio
     async def test_markdown_artifact_default_read_contains_untruncated_section_payload(self, tools, tmp_path):
         manager = SessionManager(data_dir=str(tmp_path))
         set_session_manager(manager)

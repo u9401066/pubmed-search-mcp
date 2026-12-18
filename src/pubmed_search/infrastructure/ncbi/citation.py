@@ -7,16 +7,40 @@ Provides functionality to explore citation networks (related, citing, references
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Any
+import logging
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Literal
 
 from Bio import Entrez
 
 from pubmed_search.domain.value_objects.article_identifiers import normalize_pmid, try_normalize_pmid
+from pubmed_search.shared.exceptions import PubMedSearchError
 
 from .base import NCBIProviderSchemaError, raise_ncbi_infrastructure_error
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
+
+logger = logging.getLogger(__name__)
+
+#: Who supplied an article's reference list.
+ReferenceSource = Literal["pubmed", "icite"]
+
+
+@dataclass(frozen=True, slots=True)
+class ArticleReferences:
+    """An article's references and the source of the reference list.
+
+    PubMed's ``pubmed_pubmed_refs`` links exist only for references deposited
+    in PMC, so many articles have none there; NIH iCite lists references for
+    far more. ``source`` is ``None`` when neither had any, and
+    ``icite_unavailable`` is set when PubMed had none and iCite could not be
+    read, so an outage is not mistaken for an article without references.
+    """
+
+    articles: list[dict[str, Any]] = field(default_factory=list)
+    source: ReferenceSource | None = None
+    icite_unavailable: bool = False
 
 
 async def _read_entrez_handle(handle: Any) -> Any:
@@ -25,6 +49,11 @@ async def _read_entrez_handle(handle: Any) -> Any:
         return await asyncio.to_thread(Entrez.read, handle)
     finally:
         handle.close()
+
+
+def _validate_link_limit(limit: object) -> None:
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= 10_000:
+        raise ValueError("limit must be an integer between 0 and 10000")
 
 
 class CitationMixin:
@@ -72,7 +101,10 @@ class CitationMixin:
 
     async def get_article_references(self, pmid: str, limit: int = 20) -> list[dict[str, Any]]:
         """
-        Get references (bibliography) of an article via PMC.
+        Get references (bibliography) of an article.
+
+        PubMed reference links (PMC deposits) first, then NIH iCite's reference
+        list when PubMed has none; see :meth:`get_article_references_with_source`.
 
         Args:
             pmid: PubMed ID.
@@ -81,26 +113,81 @@ class CitationMixin:
         Returns:
             List of referenced article details.
         """
-        return await self._get_linked_articles(pmid, limit, "pubmed_pubmed_refs", "article_references")
+        return (await self.get_article_references_with_source(pmid, limit)).articles
+
+    async def get_article_references_with_source(self, pmid: str, limit: int = 20) -> ArticleReferences:
+        """
+        Get an article's references and say which source listed them.
+
+        PubMed's ``pubmed_pubmed_refs`` links cover only references deposited
+        in PMC. When it has none, the reference PMIDs come from NIH iCite (when
+        the host has the iCite mixin) and their records from PubMed as usual.
+
+        Args:
+            pmid: PubMed ID.
+            limit: Maximum number of references to return.
+
+        Returns:
+            The referenced article details and the source of the list.
+        """
+        pmid = normalize_pmid(pmid)
+        _validate_link_limit(limit)
+        if limit == 0:
+            return ArticleReferences()
+        operation = "article_references"
+        try:
+            ids = await self._linked_ids(pmid, "pubmed_pubmed_refs", operation, exclude_self=False)
+            if ids:
+                return ArticleReferences(await self.fetch_details(ids[:limit]), "pubmed")
+        except Exception as exc:
+            raise_ncbi_infrastructure_error(operation, exc)
+
+        icite_ids, icite_unavailable = await self._icite_reference_ids(pmid)
+        if not icite_ids:
+            return ArticleReferences(icite_unavailable=icite_unavailable)
+        try:
+            return ArticleReferences(await self.fetch_details(icite_ids[:limit]), "icite")
+        except Exception as exc:
+            raise_ncbi_infrastructure_error(operation, exc)
+
+    async def _icite_reference_ids(self, pmid: str) -> tuple[list[str], bool]:
+        """Reference PMIDs NIH iCite lists for *pmid*, and whether iCite could not be read."""
+        get_metrics = getattr(self, "get_citation_metrics", None)
+        if get_metrics is None:  # a host without the iCite mixin keeps PubMed-only references
+            return [], False
+        try:
+            rows = await get_metrics([pmid], fields=["pmid", "references"])
+        except PubMedSearchError as exc:
+            logger.warning("iCite reference fallback failed (%s)", type(exc).__name__)
+            return [], True
+        row = rows.get(pmid) if isinstance(rows, dict) else None
+        raw = row.get("references") if isinstance(row, dict) else None
+        ids: dict[str, None] = {}
+        for item in raw if isinstance(raw, list) else []:
+            reference = try_normalize_pmid(str(item)) if isinstance(item, (int, str)) else None
+            if reference is not None and reference != pmid:
+                ids[reference] = None
+        return list(ids), False
 
     async def _get_linked_articles(
         self, pmid: str, limit: int, linkname: str, operation: str, *, exclude_self: bool = False
     ) -> list[dict[str, Any]]:
         """Share ELink parsing while preserving direction, order and error provenance."""
         pmid = normalize_pmid(pmid)
-        if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= 10_000:
-            raise ValueError("limit must be an integer between 0 and 10000")
+        _validate_link_limit(limit)
         if limit == 0:
             return []
         try:
-            handle = await self._rate_limited_call(
-                Entrez.elink, dbfrom="pubmed", db="pubmed", id=pmid, linkname=linkname
-            )
-            record = await _read_entrez_handle(handle)
-            ids = self._parse_linked_ids(record, pmid, linkname, operation, exclude_self=exclude_self)
-            return await self.fetch_details(list(ids)[:limit]) if ids else []
+            ids = await self._linked_ids(pmid, linkname, operation, exclude_self=exclude_self)
+            return await self.fetch_details(ids[:limit]) if ids else []
         except Exception as exc:
             raise_ncbi_infrastructure_error(operation, exc)
+
+    async def _linked_ids(self, pmid: str, linkname: str, operation: str, *, exclude_self: bool) -> list[str]:
+        """Linked PMIDs in provider order, first occurrence kept."""
+        handle = await self._rate_limited_call(Entrez.elink, dbfrom="pubmed", db="pubmed", id=pmid, linkname=linkname)
+        record = await _read_entrez_handle(handle)
+        return list(self._parse_linked_ids(record, pmid, linkname, operation, exclude_self=exclude_self))
 
     @staticmethod
     def _parse_linked_ids(

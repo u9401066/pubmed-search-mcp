@@ -452,7 +452,7 @@ class TestToolSurface:
         ("kwargs", "message"),
         [
             ({"seed_pmids": "3", "pmids": "1"}, "either pmids or seed_pmids"),
-            ({"topic": "drug X", "seed_limit": 10}, "only with seed_pmids"),
+            ({"topic": "drug X", "seed_limit": 10}, "only to seed chronicles"),
             ({"seed_pmids": ",".join(str(n) for n in range(1, 22))}, "At most 20 seed"),
             ({"seed_pmids": "3", "as_of_year": 2020}, "as_of_year applies to topic chronicles"),
         ],

@@ -14,7 +14,6 @@ from pubmed_search.infrastructure.http.safe_outbound import SafeFetchResult
 from pubmed_search.presentation.mcp_server.tools.vision_search import (
     InlineImageSource,
     fetch_image_as_base64,
-    is_base64_image,
     is_valid_url,
     parse_data_uri,
     register_vision_tools,
@@ -40,28 +39,6 @@ class TestURLValidation:
         assert is_valid_url("") is False
 
 
-class TestBase64Detection:
-    """Tests for base64 image detection."""
-
-    async def test_data_uri(self):
-        data_uri = "data:image/png;base64,iVBORw0KGgo="
-        assert is_base64_image(data_uri) is True
-
-    async def test_raw_base64_long(self):
-        raw = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"x" * 100).decode()
-        assert is_base64_image(raw) is True
-
-    async def test_non_image_base64_is_rejected(self):
-        raw = base64.b64encode(b"x" * 100).decode()
-        assert is_base64_image(raw) is False
-
-    async def test_short_string(self):
-        assert is_base64_image("abc") is False
-
-    async def test_invalid_base64(self):
-        assert is_base64_image("!@#$%^&*()") is False
-
-
 class TestDataURIParsing:
     """Tests for data URI parsing."""
 
@@ -80,6 +57,11 @@ class TestDataURIParsing:
     async def test_invalid_format(self):
         with pytest.raises(ValueError):
             parse_data_uri("not-a-data-uri")
+
+    async def test_non_image_payload_is_rejected(self):
+        payload = base64.b64encode(b"x" * 100).decode()
+        with pytest.raises(ValueError):
+            parse_data_uri(f"data:image/png;base64,{payload}")
 
 
 class TestFetchImage:

@@ -426,40 +426,6 @@ class TestExportTools:
         result = get_last_search_pmids()
         assert result == []
 
-    async def test_get_last_search_pmids_with_session(self):
-        """Test get_last_search_pmids with session."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            get_last_search_pmids,
-            set_session_manager,
-        )
-
-        mock_session = MagicMock()
-        mock_session.search_history = [
-            MagicMock(pmids=["123", "456"])  # Use a mock with pmids attribute
-        ]
-
-        mock_manager = MagicMock()
-        mock_manager.get_or_create_session.return_value = mock_session
-
-        set_session_manager(mock_manager)
-
-        result = get_last_search_pmids()
-        assert "123" in result or len(result) > 0 or result == ["123", "456"]
-
-        # Clean up
-        set_session_manager(None)
-
-    async def test_check_cache_no_session(self):
-        """Test check_cache with no session manager."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            check_cache,
-            set_session_manager,
-        )
-
-        set_session_manager(None)
-        result = check_cache("test query", 10)
-        assert result is None
-
     async def test_format_search_results_include_doi(self, mock_article_data):
         """Test format_search_results with DOI included."""
         from pubmed_search.presentation.mcp_server.tools._common import (

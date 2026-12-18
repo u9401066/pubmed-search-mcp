@@ -21,6 +21,7 @@ from pubmed_search.domain.services.publication_integrity import assess_integrity
 from pubmed_search.shared import PubMedSearchError, get_retry_delay, is_retryable_error
 from pubmed_search.shared import markdown as safe_markdown
 from pubmed_search.shared.credential_sanitizer import redact_credential_assignments
+from pubmed_search.shared.exceptions import APIError, ErrorContext, retry_after_seconds
 
 _URL_RE = re.compile(r"https?://[^\s<>()\[\]{}]+", re.IGNORECASE)
 _UNIX_PATH_RE = re.compile(r"(?<![\w:/])/(?:[^/\s]+/)*[^/\s]+")
@@ -66,43 +67,26 @@ def _safe_public_message(value: object) -> str:
     return text or "Unknown error"
 
 
+def public_source_failure(message: str, error: BaseException, *, operation: str | None = None) -> APIError:
+    """A public source-failure error that keeps the failure's retry facts, not its text.
+
+    Tool handlers report an upstream failure with their own wording, because an
+    upstream message may carry URLs, credentials or query text. Passing that
+    wording as a plain string also dropped ``retryable`` and ``retry_after``;
+    this keeps both, so an agent can tell a transient outage from a dead end.
+    """
+    retryable = error.retryable if isinstance(error, PubMedSearchError) else False
+    if not retryable and isinstance(error, Exception):
+        retryable = is_retryable_error(error)
+    return APIError(
+        message,
+        context=ErrorContext(operation=operation, retry_after=retry_after_seconds(error)),
+        retryable=retryable,
+    )
+
+
 class ResponseFormatter:
     """Unified response formatter for consistent MCP tool outputs."""
-
-    @staticmethod
-    def success(
-        data: Any,
-        message: str | None = None,
-        metadata: dict | None = None,
-        output_format: str = "markdown",
-    ) -> str:
-        import json
-
-        from .agent_output import is_structured_output_format, serialize_structured_payload
-
-        if is_structured_output_format(output_format):
-            result = {"success": True, "data": data}
-            if message:
-                result["message"] = message
-            if metadata:
-                result["metadata"] = metadata
-            return serialize_structured_payload(result, output_format)
-
-        parts = []
-        if message:
-            parts.append(f"✅ {message}\n")
-
-        if isinstance(data, str):
-            parts.append(data)
-        elif isinstance(data, (list, dict)):
-            parts.append(json.dumps(data, ensure_ascii=False, indent=2))
-        else:
-            parts.append(str(data))
-
-        if metadata:
-            parts.append(f"\n---\n*Metadata: {metadata}*")
-
-        return "\n".join(parts)
 
     @staticmethod
     def error(
@@ -188,26 +172,6 @@ class ResponseFormatter:
                 parts.append(f"- `{tool}`")
         return "\n".join(parts)
 
-    @staticmethod
-    def partial_success(successful: list[Any], failed: list[dict], message: str | None = None) -> str:
-        parts = []
-        if message:
-            parts.append(f"⚠️ {safe_markdown.escape_markdown_text(_safe_public_message(message))}")
-        else:
-            parts.append(f"⚠️ **Partial success**: {len(successful)} succeeded, {len(failed)} failed")
-
-        if failed:
-            parts.append("\n\n**Failed items**:")
-            for item in failed[:5]:
-                parts.append(
-                    f"- {safe_markdown.escape_markdown_text(item.get('id', 'unknown'))}: "
-                    f"{safe_markdown.escape_markdown_text(_safe_public_message(item.get('error', 'unknown error')))}"
-                )
-            if len(failed) > 5:
-                parts.append(f"- ... and {len(failed) - 5} more")
-
-        return "\n".join(parts)
-
 
 def format_search_results(results: list, include_doi: bool = True) -> str:
     if not results:
@@ -257,4 +221,5 @@ def format_search_results(results: list, include_doi: bool = True) -> str:
 __all__ = [
     "ResponseFormatter",
     "format_search_results",
+    "public_source_failure",
 ]

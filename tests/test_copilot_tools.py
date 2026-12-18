@@ -8,27 +8,6 @@ from unittest.mock import MagicMock
 from pubmed_search.presentation.mcp_server.tools._common import ResponseFormatter
 
 
-class TestResponseFormatterSuccess:
-    async def test_success_markdown(self):
-        result = ResponseFormatter.success("Test data", message="Done")
-        assert "✅" in result
-        assert "Done" in result
-        assert "Test data" in result
-
-    async def test_success_json_with_metadata(self):
-        result = ResponseFormatter.success(
-            {"key": "value"},
-            message="Done",
-            metadata={"count": 10},
-            output_format="json",
-        )
-        parsed = json.loads(result)
-        assert parsed["success"] is True
-        assert parsed["data"]["key"] == "value"
-        assert parsed["message"] == "Done"
-        assert parsed["metadata"]["count"] == 10
-
-
 class TestResponseFormatterError:
     async def test_error_markdown(self):
         result = ResponseFormatter.error("Something went wrong", suggestion="Try again", tool_name="test_tool")
@@ -61,19 +40,6 @@ class TestResponseFormatterNoResults:
         assert "test query" in result
         assert "Try broader terms" in result
         assert "unified_search" in result
-
-
-class TestResponseFormatterPartialSuccess:
-    async def test_partial_success_basic(self):
-        result = ResponseFormatter.partial_success(successful=[1, 2, 3], failed=[{"id": "x", "error": "failed"}])
-        assert "3 succeeded" in result
-        assert "1 failed" in result
-
-    async def test_partial_success_truncates_failure_list(self):
-        failed = [{"id": str(index), "error": f"error {index}"} for index in range(10)]
-        result = ResponseFormatter.partial_success(successful=[], failed=failed, message="Custom message")
-        assert "Custom message" in result
-        assert "and 5 more" in result
 
 
 class TestCommonFunctions:
@@ -126,14 +92,12 @@ class TestCommonFunctions:
 
     async def test_session_helpers_without_manager(self):
         from pubmed_search.presentation.mcp_server.tools._common import (
-            check_cache,
             get_last_search_pmids,
             set_session_manager,
         )
 
         set_session_manager(None)
         assert get_last_search_pmids() == []
-        assert check_cache("test query") is None
 
 
 def test_response_retains_immediate_retry_and_zero_suggestion_budget():

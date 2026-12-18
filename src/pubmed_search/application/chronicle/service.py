@@ -36,7 +36,7 @@ from pubmed_search.domain.value_objects.domain_events import (
     decision_policy_applied,
     integrity_observed,
 )
-from pubmed_search.shared.exceptions import PubMedSearchError
+from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
 
 from .analytics import analyze_milestones, compare_chronicles
 from .assembler import (
@@ -153,11 +153,12 @@ class ChronicleNoEvidenceError(ValueError):
     """The retrieval completed without article evidence for a new revision."""
 
 
-class ChronicleScopeError(ValueError):
-    """A build argument does not fit the stored chronicle it continues.
+class ChronicleScopeError(PublicRequestError):
+    """A chronicle request is refused because of its own arguments.
 
-    Only known after the stored scope is loaded, so the tool cannot check it
-    up front; the message names the arguments only and is safe to show.
+    Out-of-range or conflicting arguments, and arguments that do not fit the
+    stored chronicle or revision they name; the message names the arguments
+    only and is safe to show.
     """
 
 
@@ -391,37 +392,37 @@ class ChronicleService:
             ValueError: If no topic, PMIDs, or stored chronicle can be resolved.
         """
         if topic is not None and not isinstance(topic, str):
-            raise ValueError("topic must be a string")
+            raise ChronicleScopeError("topic must be a string")
         if chronicle_id is not None and not isinstance(chronicle_id, str):
-            raise ValueError("chronicle_id must be a string")
+            raise ChronicleScopeError("chronicle_id must be a string")
         provided_topic = topic.strip() if topic and topic.strip() else None
         if provided_topic is not None and len(provided_topic) > _MAX_TOPIC_CHARS:
-            raise ValueError(f"topic must contain at most {_MAX_TOPIC_CHARS} characters")
+            raise ChronicleScopeError(f"topic must contain at most {_MAX_TOPIC_CHARS} characters")
         if max_events is not None and (
             isinstance(max_events, bool)
             or not isinstance(max_events, int)
             or not 1 <= max_events <= _MAX_CHRONICLE_EVENTS
         ):
-            raise ValueError(f"max_events must be an integer between 1 and {_MAX_CHRONICLE_EVENTS}")
+            raise ChronicleScopeError(f"max_events must be an integer between 1 and {_MAX_CHRONICLE_EVENTS}")
         latest_year = datetime.now(timezone.utc).year + 1
         for label, year in (("min_year", min_year), ("max_year", max_year), ("as_of_year", as_of_year)):
             if year is not None and (
                 isinstance(year, bool) or not isinstance(year, int) or not 1000 <= year <= latest_year
             ):
-                raise ValueError(f"{label} must be an integer between 1000 and {latest_year}")
+                raise ChronicleScopeError(f"{label} must be an integer between 1000 and {latest_year}")
 
         normalized_pmids = sorted(set(_validated_pmids(pmids, field="pmids")))
         if len(normalized_pmids) > _MAX_CHRONICLE_PMIDS:
-            raise ValueError(f"At most {_MAX_CHRONICLE_PMIDS} unique PMIDs can be chronicled at once")
+            raise ChronicleScopeError(f"At most {_MAX_CHRONICLE_PMIDS} unique PMIDs can be chronicled at once")
         normalized_seeds = list(dict.fromkeys(_validated_pmids(seed_pmids, field="seed_pmids")))
         if len(normalized_seeds) > MAX_SEEDS:
-            raise ValueError(f"At most {MAX_SEEDS} seed PMIDs can be expanded at once")
+            raise ChronicleScopeError(f"At most {MAX_SEEDS} seed PMIDs can be expanded at once")
         if normalized_seeds and normalized_pmids:
-            raise ValueError("Pass either pmids or seed_pmids, not both")
+            raise ChronicleScopeError("Pass either pmids or seed_pmids, not both")
         if seed_limit is not None and (
             isinstance(seed_limit, bool) or not isinstance(seed_limit, int) or not 1 <= seed_limit <= MAX_SEED_LIMIT
         ):
-            raise ValueError(f"seed_limit must be an integer between 1 and {MAX_SEED_LIMIT}")
+            raise ChronicleScopeError(f"seed_limit must be an integer between 1 and {MAX_SEED_LIMIT}")
 
         existing_hint = await asyncio.to_thread(self._store.load, chronicle_id) if chronicle_id else None
         inherited: dict[str, Any] = {}
@@ -431,7 +432,7 @@ class ChronicleService:
                     msg = f"Chronicle '{chronicle_id}' not found. Provide 'topic' or 'pmids' to create a new chronicle."
                 else:
                     msg = "Provide either 'topic', 'pmids', or an existing 'chronicle_id' to build a chronicle."
-                raise ValueError(msg)
+                raise ChronicleScopeError(msg)
             if existing_hint.input_scope.mode == "pmids" and existing_hint.input_scope.pmids:
                 normalized_pmids = sorted(set(existing_hint.input_scope.pmids))
                 resolved_topic = existing_hint.topic
@@ -459,17 +460,17 @@ class ChronicleService:
         if normalized_seeds and seed_limit is None:
             seed_limit = DEFAULT_SEED_LIMIT
         if normalized_seeds and as_of_year is not None:
-            raise ValueError(
+            raise ChronicleScopeError(
                 "as_of_year applies to topic chronicles; a seed neighbourhood is read from today's citations"
             )
         if as_of_year is not None:
             if normalized_pmids:
-                raise ValueError("as_of_year applies to topic chronicles; it cannot cut an explicit PMID set")
+                raise ChronicleScopeError("as_of_year applies to topic chronicles; it cannot cut an explicit PMID set")
             if max_year is not None and max_year > as_of_year:
-                raise ValueError("max_year cannot be later than as_of_year")
+                raise ChronicleScopeError("max_year cannot be later than as_of_year")
             max_year = as_of_year if max_year is None else max_year
         if min_year is not None and max_year is not None and min_year > max_year:
-            raise ValueError("min_year cannot be later than max_year")
+            raise ChronicleScopeError("min_year cannot be later than max_year")
 
         expansion = None
         if normalized_seeds:
@@ -556,7 +557,7 @@ class ChronicleService:
                     f"Multiple stored chronicles match topic {resolved_topic!r}: {', '.join(existing_ids)}. "
                     "Pass chronicle_id explicitly to choose which history to continue."
                 )
-                raise ValueError(msg)
+                raise ChronicleScopeError(msg)
             as_of_key = f"as_of:{as_of_year}" if as_of_year is not None else ""
             resolved_id = existing_ids[0] if existing_ids else derive_chronicle_id(resolved_topic, scope_key=as_of_key)
 
@@ -581,14 +582,14 @@ class ChronicleService:
                     f"Chronicle {resolved_id} belongs to topic {previous.topic!r}; "
                     f"it cannot be continued as {resolved_topic!r}."
                 )
-                raise ValueError(msg)
+                raise ChronicleScopeError(msg)
             previous_as_of = previous.input_scope.filters.get("as_of_year") if previous is not None else None
             if previous is not None and previous_as_of != as_of_year:
                 msg = (
                     f"Chronicle {resolved_id} records valid-time cut {previous_as_of!r}; "
                     f"a revision with as_of_year={as_of_year!r} belongs to a separate chronicle."
                 )
-                raise ValueError(msg)
+                raise ChronicleScopeError(msg)
 
             stable_topic = previous.topic if previous is not None else resolved_topic
             historical_entry_ids: dict[str, str] = {}
@@ -1184,7 +1185,7 @@ class ChronicleService:
             stored = self._store.list_revisions(chronicle_id)
             available = f"Stored revisions: {stored}" if stored else "No revisions are stored yet"
             msg = f"Revision {' and '.join(missing)} not found for chronicle {chronicle_id}. {available}."
-            raise ValueError(msg)
+            raise ChronicleScopeError(msg)
         return diff_chronicles(before, after)
 
     def changes_since_previous(self, snapshot: ChronicleSnapshot) -> dict[str, Any] | None:

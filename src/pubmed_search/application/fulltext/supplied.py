@@ -51,6 +51,7 @@ from pubmed_search.domain.value_objects.article_identifiers import (
     normalize_pmcid,
     normalize_pmid,
 )
+from pubmed_search.shared.exceptions import PublicRequestError
 from pubmed_search.shared.file_io import atomic_write_json, atomic_write_text
 
 if TYPE_CHECKING:
@@ -122,7 +123,7 @@ def _redact_url(url: str) -> str:
     return urlunsplit((parts.scheme, netloc, parts.path, query, ""))
 
 
-class SuppliedFulltextError(ValueError):
+class SuppliedFulltextError(PublicRequestError):
     """A supplied-fulltext request or record violates the intake contract."""
 
     def __init__(self, code: str, message: str) -> None:

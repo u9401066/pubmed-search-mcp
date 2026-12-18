@@ -21,6 +21,7 @@ from pubmed_search.infrastructure.sources.openurl import (
     get_openurl_config,
     list_presets,
 )
+from pubmed_search.shared.exceptions import PublicRequestError
 from pubmed_search.shared.markdown import escape_markdown_code, escape_markdown_text
 from pubmed_search.shared.tenancy import current_tenant
 
@@ -271,6 +272,16 @@ To configure, call:
     configure_institutional_access(resolver_url="https://your.library.edu/openurl")
 """
 
+        except PublicRequestError as exc:
+            return ResponseFormatter.error(
+                str(exc),
+                suggestion=(
+                    "Presets sfx, 360link and primo also need resolver_url; a custom resolver_url must be a "
+                    "public HTTP(S) URL without credentials, query or fragment"
+                ),
+                example='configure_institutional_access(preset="sfx", resolver_url="https://sfx.library.edu")',
+                tool_name="configure_institutional_access",
+            )
         except Exception as exc:
             logger.warning("Institutional access configuration failed (%s)", type(exc).__name__)
             return ResponseFormatter.error(

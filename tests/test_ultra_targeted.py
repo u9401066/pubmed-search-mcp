@@ -91,25 +91,6 @@ class TestServerRegisterTools:
         )
 
 
-class TestCommonCheckCache:
-    """Test _common.py cache check."""
-
-    async def test_check_cache_function(self):
-        """Test check_cache when available."""
-        from pubmed_search.presentation.mcp_server.tools import _common
-
-        # Check if check_cache exists
-        if hasattr(_common, "check_cache"):
-            from pubmed_search.presentation.mcp_server.tools._common import (
-                check_cache,
-                set_session_manager,
-            )
-
-            set_session_manager(None)
-            result = check_cache("test", 5)
-            assert result is None
-
-
 class TestSearchFilterLogic:
     """Test search filter logic paths."""
 

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 from pubmed_search import __version__
 from pubmed_search.application.export import list_export_artifacts, resolve_export_artifact, tenant_export_root
 from pubmed_search.application.session.registry import SessionManagerRegistry
+from pubmed_search.domain.value_objects import IdentifierValidationError, normalize_pmid, normalize_pmid_batch
 from pubmed_search.presentation.mcp_server.auth import build_auth
 from pubmed_search.presentation.mcp_server.http_compat import wrap_copilot_compatibility
 from pubmed_search.presentation.mcp_server.http_security import AuxiliaryApiGuard, TransportSecurityASGIMiddleware
@@ -227,7 +228,10 @@ def _mount_auxiliary_routes(
             return JSONResponse({"detail": outcome.detail}, status_code=outcome.status_code)
         session_manager = guard.session_manager_for(outcome.identity)
 
-        pmid = str(request.path_params["pmid"])
+        try:
+            pmid = normalize_pmid(request.path_params["pmid"])
+        except IdentifierValidationError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
         fetch_if_missing = request.query_params.get("fetch_if_missing", "true").lower() == "true"
 
         cached_article = session_manager.get_cached_article(pmid)
@@ -260,7 +264,10 @@ def _mount_auxiliary_routes(
             return JSONResponse({"detail": outcome.detail}, status_code=outcome.status_code)
         session_manager = guard.session_manager_for(outcome.identity)
 
-        pmid_list = [pmid.strip() for pmid in request.query_params.get("pmids", "").split(",") if pmid.strip()]
+        try:
+            pmid_list = normalize_pmid_batch(request.query_params.get("pmids", ""), allow_last=False)
+        except IdentifierValidationError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
         fetch_if_missing = request.query_params.get("fetch_if_missing", "false").lower() == "true"
         if not pmid_list:
             return JSONResponse({"error": "No PMIDs provided"}, status_code=400)
