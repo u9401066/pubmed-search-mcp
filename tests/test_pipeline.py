@@ -364,7 +364,7 @@ class TestExecutorValidation:
             PipelineStep(id=f"s{i}", action="search", params={"query": "test"}) for i in range(MAX_PIPELINE_STEPS + 1)
         ]
         cfg = PipelineConfig(steps=steps)
-        with pytest.raises(ValueError, match="exceeds maximum"):
+        with pytest.raises(ValueError, match="maximum is"):
             await executor.execute(cfg)
 
     async def test_duplicate_step_id(self, mock_searcher):
@@ -385,7 +385,7 @@ class TestExecutorValidation:
                 PipelineStep(id="s1", action="nope"),
             ]
         )
-        with pytest.raises(ValueError, match="Unknown action"):
+        with pytest.raises(ValueError, match="unknown action"):
             await executor.execute(cfg)
 
     async def test_unknown_input_ref(self, mock_searcher):
@@ -395,7 +395,7 @@ class TestExecutorValidation:
                 PipelineStep(id="s1", action="merge", inputs=["nonexistent"]),
             ]
         )
-        with pytest.raises(ValueError, match="unknown input"):
+        with pytest.raises(ValueError, match="references unknown step"):
             await executor.execute(cfg)
 
 

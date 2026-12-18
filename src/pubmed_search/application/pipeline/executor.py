@@ -25,7 +25,6 @@ from pubmed_search.application.pipeline.action_contracts import (
     PIPELINE_SEARCH_SOURCES,
     allowed_pipeline_action_param_keys,
     canonical_article_type_values,
-    validate_pipeline_action_contracts,
     validate_pipeline_details_pmids,
     validate_pipeline_discovery_pmid,
 )
@@ -42,7 +41,6 @@ from pubmed_search.application.pipeline.budgets import (
     PipelineRunBudget,
     action_limit,
     validate_bounded_limit,
-    validate_pipeline_budgets,
 )
 from pubmed_search.application.pipeline.exhaustive import (
     ExhaustiveCapExceededError,
@@ -67,12 +65,11 @@ from pubmed_search.application.pipeline.record_lineage import (
     record_lineage,
 )
 from pubmed_search.application.pipeline.scheduling import run_ready_steps
+from pubmed_search.application.pipeline.validator import pipeline_config_errors
 from pubmed_search.application.search.query_validator import pubmed_field_tags
 from pubmed_search.domain.entities.article import CitationMetrics, UnifiedArticle
 from pubmed_search.domain.entities.pipeline import (
     ANALYSIS_ACTIONS,
-    MAX_PIPELINE_STEPS,
-    VALID_ACTIONS,
     PipelineConfig,
     PipelineStep,
     StepResult,
@@ -520,7 +517,7 @@ class PipelineExecutor:
 
     def prepare_config(self, config: PipelineConfig) -> PipelineConfig:
         """Apply globals and variable substitution to step parameters."""
-        validate_pipeline_action_contracts(config, allow_variable_references=True)
+        self._validate(config, allow_variable_references=True)
         variables = dict(config.variables or {})
         resolved_globals = self._resolve_value(dict(config.globals or {}), variables)
         variable_scope = {**variables, **resolved_globals}
@@ -585,40 +582,16 @@ class PipelineExecutor:
     # Validation
     # =====================================================================
 
-    def _validate(self, config: PipelineConfig) -> None:
-        if not config.steps:
-            msg = "Pipeline must have at least one step"
-            raise ValueError(msg)
-        if len(config.steps) > MAX_PIPELINE_STEPS:
-            msg = f"Pipeline exceeds maximum of {MAX_PIPELINE_STEPS} steps"
-            raise ValueError(msg)
-        validate_pipeline_budgets(config)
-        validate_pipeline_action_contracts(config)
-        if config.output.format not in {"markdown", "json"}:
-            raise ValueError("Pipeline output format must be markdown or json")
-        if config.output.ranking not in {"balanced", "impact", "recency", "quality"}:
-            raise ValueError("Unknown pipeline output ranking")
+    @staticmethod
+    def _validate(config: PipelineConfig, *, allow_variable_references: bool = False) -> None:
+        """Raise the first error the store's validator would report for ``config``.
 
-        seen_ids: set[str] = set()
-        for step in config.steps:
-            if step.on_error not in {"skip", "abort"}:
-                raise ValueError("Pipeline on_error must be skip or abort")
-            if not step.id:
-                msg = "Every step must have a non-empty 'id'"
-                raise ValueError(msg)
-            if step.id in seen_ids:
-                msg = f"Duplicate step id: '{step.id}'"
-                raise ValueError(msg)
-            seen_ids.add(step.id)
-
-            if step.action not in VALID_ACTIONS:
-                msg = f"Unknown action '{step.action}' in step '{step.id}'. Valid actions: {sorted(VALID_ACTIONS)}"
-                raise ValueError(msg)
-
-            for inp in step.inputs:
-                if inp == step.id or inp not in seen_ids:
-                    msg = f"Step '{step.id}' references unknown input '{inp}'. Inputs must reference earlier steps."
-                    raise ValueError(msg)
+        Checked once before variables are resolved and once after, when no
+        ``${variable}`` reference may remain.
+        """
+        errors = pipeline_config_errors(config, allow_variable_references=allow_variable_references)
+        if errors:
+            raise ValueError(errors[0])
 
     @staticmethod
     def _validate_stop_at(config: PipelineConfig, stop_at: str | None) -> None:
