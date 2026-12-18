@@ -53,7 +53,7 @@ from pubmed_search.shared.exceptions import APIError, DataError, PublicRequestEr
 from pubmed_search.shared.markdown import escape_markdown_code, escape_markdown_text
 from pubmed_search.shared.settings import DEFAULT_DATA_DIR, load_settings
 
-from ._common import InputNormalizer, ResponseFormatter, get_last_search_pmids, get_session_manager
+from ._common import InputNormalizer, ResponseFormatter, get_session_manager, resolve_pmid_selection
 from .artifact_memory import (
     artifact_inline_reference,
     artifact_markdown_note,
@@ -371,14 +371,7 @@ def _resolve_pmids(pmids: PMIDBatchInput | None) -> list[str]:
     """
     if pmids is None:
         return []
-
-    normalized = InputNormalizer.normalize_pmids(pmids)
-    if normalized == ["last"]:
-        resolved = get_last_search_pmids()
-        if not resolved:
-            return []
-        return InputNormalizer.normalize_pmids(resolved, allow_last=False)
-    return normalized
+    return resolve_pmid_selection(InputNormalizer.normalize_pmids(pmids))
 
 
 def _build_response_format(output: str) -> str:

@@ -1033,46 +1033,6 @@ class TestResponseFormatterExtended:
 class TestCacheFunctions:
     """Test caching functions."""
 
-    async def test_get_last_search_pmids_with_manager(self):
-        """Test get_last_search_pmids with session manager."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            get_last_search_pmids,
-            set_session_manager,
-        )
-
-        mock_session = Mock()
-        mock_search = Mock()
-        mock_search.pmids = ["123", "456"]
-        mock_session.search_history = [mock_search]
-
-        mock_manager = Mock()
-        mock_manager.get_or_create_session.return_value = mock_session
-
-        set_session_manager(mock_manager)
-        result = get_last_search_pmids()
-
-        assert result == ["123", "456"]
-        set_session_manager(None)
-
-    async def test_get_last_search_pmids_empty_history(self):
-        """Test get_last_search_pmids with empty history."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            get_last_search_pmids,
-            set_session_manager,
-        )
-
-        mock_session = Mock()
-        mock_session.search_history = []
-
-        mock_manager = Mock()
-        mock_manager.get_or_create_session.return_value = mock_session
-
-        set_session_manager(mock_manager)
-        result = get_last_search_pmids()
-
-        assert result == []
-        set_session_manager(None)
-
     async def test_check_cache_no_manager(self):
         """Test check_cache without session manager."""
         from pubmed_search.presentation.mcp_server.tools._common import (

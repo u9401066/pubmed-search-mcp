@@ -121,60 +121,6 @@ class TestSearchMixinEdgeCases:
 class TestExportToolsFunctions:
     """Tests for export tool functions."""
 
-    async def test_resolve_pmids_last(self):
-        """Test resolving 'last' to get previous search PMIDs."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            set_session_manager,
-        )
-        from pubmed_search.presentation.mcp_server.tools.export import _resolve_pmids
-
-        # Mock session manager with search history
-        mock_session = Mock()
-        mock_session.search_history = [{"pmids": ["111", "222", "333"]}]
-
-        mock_manager = Mock()
-        mock_manager.get_or_create_session.return_value = mock_session
-
-        set_session_manager(mock_manager)
-
-        result = _resolve_pmids("last")
-
-        assert result == ["111", "222", "333"]
-
-        # Cleanup
-        set_session_manager(None)
-
-    async def test_resolve_pmids_last_no_history(self):
-        """Test resolving 'last' with no search history."""
-        from pubmed_search.presentation.mcp_server.tools._common import (
-            set_session_manager,
-        )
-        from pubmed_search.presentation.mcp_server.tools.export import _resolve_pmids
-
-        # Mock session manager with empty history
-        mock_session = Mock()
-        mock_session.search_history = []
-
-        mock_manager = Mock()
-        mock_manager.get_or_create_session.return_value = mock_session
-
-        set_session_manager(mock_manager)
-
-        result = _resolve_pmids("last")
-
-        assert result == []
-
-        # Cleanup
-        set_session_manager(None)
-
-    async def test_resolve_pmids_comma_separated(self):
-        """Test resolving comma-separated PMIDs."""
-        from pubmed_search.presentation.mcp_server.tools.export import _resolve_pmids
-
-        result = _resolve_pmids("123, 456, 789")
-
-        assert result == ["123", "456", "789"]
-
     async def test_save_export_file(self):
         """Test saving export file."""
         from pubmed_search.presentation.mcp_server.tools.export import _save_export_file

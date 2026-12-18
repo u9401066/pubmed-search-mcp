@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import toons
@@ -230,15 +230,6 @@ class TestGetCitationMetrics:
         tools, _ = setup
         result = await tools["get_citation_metrics"](pmids="")
         assert "error" in result.lower()
-
-    async def test_last_no_session(self, setup):
-        tools, searcher = setup
-        with patch(
-            "pubmed_search.presentation.mcp_server.tools._common.get_last_search_pmids",
-            return_value=[],
-        ):
-            result = await tools["get_citation_metrics"](pmids="last")
-        assert "error" in result.lower() or "no" in result.lower()
 
     async def test_no_metrics(self, setup):
         tools, searcher = setup

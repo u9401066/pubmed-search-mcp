@@ -145,17 +145,6 @@ class TestCommonCachePaths:
 class TestExportHelperFunctions:
     """Test export helper functions."""
 
-    async def test_resolve_pmids_with_large_list(self):
-        """Test resolving large PMID list truncation."""
-        from pubmed_search.presentation.mcp_server.tools.export import _resolve_pmids
-
-        # Create large list > 100
-        large_pmid_list = [str(i) for i in range(1, 151)]
-
-        result = _resolve_pmids(",".join(large_pmid_list))
-
-        assert len(result) == 150  # Comma-separated don't get truncated
-
     async def test_get_file_extension_unknown(self):
         """Test file extension for unknown format."""
         from pubmed_search.presentation.mcp_server.tools.export import (

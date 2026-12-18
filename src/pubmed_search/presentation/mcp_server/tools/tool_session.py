@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.citation_network import CitationTaskSupervisor
 from pubmed_search.application.fulltext.cache import FulltextCache
+from pubmed_search.domain.value_objects.article_identifiers import normalize_pmid_batch
+from pubmed_search.shared.exceptions import PublicRequestError
 
 from .tool_runtime import HostCallbackRuntime
 
@@ -187,22 +189,52 @@ def _record_search_only(results: list, query: str):
             logger.warning("Failed to record search (%s)", type(exc).__name__)
 
 
-def get_last_search_pmids() -> list[str]:
+NO_LAST_SEARCH_MESSAGE = "No previous search in this session for pmids='last'; run unified_search first or pass PMIDs"
+
+
+class LastSearchUnavailableError(PublicRequestError):
+    """``pmids='last'`` was passed, but this session has no recorded search."""
+
+
+def latest_search_record() -> dict[str, Any] | None:
+    """Return the active session's latest search record without creating a session."""
     session_manager = get_session_manager()
     if not session_manager:
-        return []
-
+        return None
     try:
-        session = session_manager.get_or_create_session()
-        if session.search_history:
-            last_search = session.search_history[-1]
-            if isinstance(last_search, dict):
-                return last_search.get("pmids", [])
-            return last_search.pmids
-        return []
+        session = session_manager.get_current_session()
     except Exception as exc:
-        logger.warning("Failed to get last search PMIDs (%s)", type(exc).__name__)
-        return []
+        logger.warning("Failed to read the current session (%s)", type(exc).__name__)
+        return None
+    if session is None or not session.search_history:
+        return None
+    latest = session.search_history[-1]
+    return latest if isinstance(latest, dict) else None
+
+
+def get_last_search_pmids() -> list[str]:
+    """Return the PMIDs of the latest search, or ``[]`` when none is recorded."""
+    record = latest_search_record()
+    pmids = record.get("pmids") if record else None
+    return list(pmids) if isinstance(pmids, list) else []
+
+
+def resolve_pmid_selection(pmids: list[str]) -> list[str]:
+    """Replace the normalized ``["last"]`` sentinel with the latest search's PMIDs.
+
+    Explicit PMID lists pass through unchanged.  Resolving ``last`` only reads
+    the active session; it never creates one.
+
+    Raises:
+        LastSearchUnavailableError: ``last`` was asked for and no search is recorded.
+        IdentifierValidationError: the recorded PMIDs do not form a valid batch.
+    """
+    if pmids != ["last"]:
+        return pmids
+    recorded = get_last_search_pmids()
+    if not recorded:
+        raise LastSearchUnavailableError(NO_LAST_SEARCH_MESSAGE)
+    return normalize_pmid_batch(recorded, allow_last=False)
 
 
 __all__ = [
@@ -211,6 +243,10 @@ __all__ = [
     "check_cache",
     "bind_tool_session_runtime",
     "get_last_search_pmids",
+    "latest_search_record",
+    "LastSearchUnavailableError",
+    "NO_LAST_SEARCH_MESSAGE",
+    "resolve_pmid_selection",
     "get_session_manager",
     "get_session_registry",
     "get_strategy_generator",

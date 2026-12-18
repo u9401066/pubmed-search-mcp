@@ -30,7 +30,14 @@ from pubmed_search.shared.exceptions import ErrorContext, ServiceUnavailableErro
 from pubmed_search.shared.markdown import escape_markdown_text
 from pubmed_search.shared.settings import load_settings
 
-from ._common import InputNormalizer, ResponseFormatter, format_search_results, public_source_failure
+from ._common import (
+    InputNormalizer,
+    LastSearchUnavailableError,
+    ResponseFormatter,
+    format_search_results,
+    public_source_failure,
+    resolve_pmid_selection,
+)
 from .agent_output import (
     OutputFormat,
     finalize_next_tools,
@@ -1040,6 +1047,14 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                 min_rcr=min_rcr,
                 min_percentile=min_percentile,
             )
+            pmid_list = resolve_pmid_selection(normalized_pmids)
+        except LastSearchUnavailableError as exc:
+            return ResponseFormatter.error(
+                error=str(exc),
+                example='get_citation_metrics(pmids="12345678,87654321")',
+                tool_name="get_citation_metrics",
+                output_format=normalized_output_format,
+            )
         except (IdentifierValidationError, ValueError) as exc:
             return ResponseFormatter.error(
                 error=exc,
@@ -1051,23 +1066,6 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
 
         try:
             logger.info("Getting citation metrics for %d PMID values", len(normalized_pmids))
-
-            # Handle "last" keyword
-            if normalized_pmids == ["last"]:
-                from ._common import get_last_search_pmids
-
-                last_pmids = get_last_search_pmids()
-                if not last_pmids:
-                    return ResponseFormatter.error(
-                        error="No previous search results found",
-                        suggestion="Search first or provide PMIDs directly",
-                        example='get_citation_metrics(pmids="12345678,87654321")',
-                        tool_name="get_citation_metrics",
-                        output_format=normalized_output_format,
-                    )
-                pmid_list = InputNormalizer.normalize_pmids(last_pmids, allow_last=False)
-            else:
-                pmid_list = normalized_pmids
 
             if not pmid_list:
                 return ResponseFormatter.error(

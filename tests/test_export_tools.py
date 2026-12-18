@@ -19,7 +19,6 @@ from pubmed_search.presentation.mcp_server.tools.export import (
     _format_export_response,
     _get_file_extension,
     _redact_tenant_note_paths,
-    _resolve_pmids,
     register_export_tools,
 )
 from pubmed_search.shared.tenancy import TenantIdentity, bind_tenant
@@ -75,31 +74,55 @@ class TestFormatExportResponse:
         assert "file_path" in parsed
 
 
-class TestResolvePmids:
-    async def test_comma_separated(self):
-        result = _resolve_pmids("111,222,333")
-        assert result == ["111", "222", "333"]
+class TestLastSearchSelection:
+    """``pmids='last'`` resolves through one session read shared by every tool."""
 
-    async def test_last_no_session(self):
-        with patch(
-            "pubmed_search.presentation.mcp_server.tools.export.get_session_manager",
-            return_value=None,
-        ):
-            result = _resolve_pmids("last")
-        assert result == []
+    async def test_last_without_a_search_is_refused_alike_and_creates_no_session(self):
+        from pubmed_search.application.session import SessionManager
+        from pubmed_search.presentation.mcp_server.tools.discovery import register_discovery_tools
+        from pubmed_search.presentation.mcp_server.tools.tool_session import (
+            NO_LAST_SEARCH_MESSAGE,
+            ToolSessionRuntime,
+            bind_tool_session_runtime,
+        )
 
-    async def test_last_with_session(self):
-        mock_sm = MagicMock()
-        session = MagicMock()
-        session.search_history = [{"pmids": ["111", "222"]}]
-        mock_sm.get_or_create_session.return_value = session
+        manager = SessionManager()
+        export_tools = _capture_tools(MagicMock(), AsyncMock())
+        discovery_tools: dict = {}
+        discovery_mcp = MagicMock()
+        discovery_mcp.tool = lambda: lambda func: (discovery_tools.__setitem__(func.__name__, func), func)[1]
+        register_discovery_tools(discovery_mcp, AsyncMock())
 
-        with patch(
-            "pubmed_search.presentation.mcp_server.tools.export.get_session_manager",
-            return_value=mock_sm,
-        ):
-            result = _resolve_pmids("last")
-        assert result == ["111", "222"]
+        with bind_tool_session_runtime(ToolSessionRuntime(session_manager=manager)):
+            replies = [
+                json.loads(await export_tools["prepare_export"](pmids="last", format="ris"))["error"],
+                await export_tools["save_literature_notes"](pmids="last"),
+                json.loads(await discovery_tools["get_citation_metrics"](pmids="last", output_format="json"))["error"],
+            ]
+
+        export_error, notes_markdown, metrics_error = replies
+        assert export_error == metrics_error == NO_LAST_SEARCH_MESSAGE
+        assert NO_LAST_SEARCH_MESSAGE.replace("_", r"\_") in notes_markdown
+        assert manager.get_current_session() is None
+
+    async def test_last_resolves_the_whole_latest_search(self):
+        from pubmed_search.application.session import SessionManager
+        from pubmed_search.presentation.mcp_server.tools.tool_session import (
+            ToolSessionRuntime,
+            bind_tool_session_runtime,
+            get_last_search_pmids,
+            resolve_pmid_selection,
+        )
+
+        manager = SessionManager()
+        latest = [str(i) for i in range(1, 151)]
+        manager.add_search_record("earlier", ["999"])
+        manager.add_search_record("latest", latest)
+
+        with bind_tool_session_runtime(ToolSessionRuntime(session_manager=manager)):
+            assert get_last_search_pmids() == latest
+            assert resolve_pmid_selection(["last"]) == latest
+            assert resolve_pmid_selection(["7", "8"]) == ["7", "8"]
 
 
 # ============================================================
@@ -691,14 +714,6 @@ def test_medpaper_duplicate_ids_keep_distinct_note_and_csl_targets(tmp_path):
     payload = json.loads(Path(result["csl_file"]["path"]).read_text())
     assert len({row["id"] for row in payload}) == 2
     assert all(Path(row["path"]).read_text().find(row["title"]) >= 0 for row in result["files"])
-
-
-async def test_export_last_does_not_silently_truncate_at_one_hundred():
-    manager = MagicMock()
-    pmids = [str(i) for i in range(1, 151)]
-    manager.get_or_create_session.return_value.search_history = [{"pmids": pmids}]
-    with patch("pubmed_search.presentation.mcp_server.tools.export.get_session_manager", return_value=manager):
-        assert _resolve_pmids("last") == pmids
 
 
 async def test_official_export_refuses_unsupported_abstract_suppression():

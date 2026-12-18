@@ -306,18 +306,6 @@ class TestDiscoveryToolsComplete:
         # Should only show high citation article
         assert "100" in result or "High" in result
 
-    async def test_get_citation_metrics_last_keyword(self, registered_tools):
-        """Test get_citation_metrics with 'last' keyword."""
-        tools, searcher = registered_tools
-
-        with patch(
-            "pubmed_search.presentation.mcp_server.tools._common.get_last_search_pmids",
-            return_value=[],
-        ):
-            result = await tools["get_citation_metrics"](pmids="last")
-
-            assert "No previous search" in result
-
 
 class TestExportToolsFunctions:
     """Tests for export tools functions."""
@@ -350,16 +338,8 @@ class TestExportToolsFunctions:
         """Test prepare_export with empty PMIDs."""
         tools, searcher = registered_export_tools
 
-        with patch(
-            "pubmed_search.presentation.mcp_server.tools.export._resolve_pmids",
-            return_value=[],
-        ):
-            result = await tools["prepare_export"](pmids="", format="ris")
+        result = await tools["prepare_export"](pmids="", format="ris")
 
-            # Result could be JSON or plain text error message
-            try:
-                parsed = json.loads(result)
-                assert parsed.get("status") == "error" or "error" in str(parsed).lower()
-            except json.JSONDecodeError:
-                # Plain text error message
-                assert "error" in result.lower() or "no" in result.lower()
+        parsed = json.loads(result)
+        assert parsed["success"] is False
+        assert parsed["error"] == "Provide complete PMID strings using positive ASCII digits or official URLs"

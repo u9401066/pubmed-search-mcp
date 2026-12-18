@@ -27,13 +27,18 @@ from pubmed_search.application.export import (
     write_export_artifact,
     write_literature_notes,
 )
-from pubmed_search.domain.value_objects import (
-    IdentifierValidationError,
-    normalize_pmid_batch,
-)
+from pubmed_search.domain.value_objects import IdentifierValidationError
 from pubmed_search.shared.tenancy import current_tenant
 
-from ._common import InputNormalizer, ResponseFormatter, get_session_manager, get_session_registry
+from ._common import (
+    InputNormalizer,
+    LastSearchUnavailableError,
+    ResponseFormatter,
+    get_session_manager,
+    get_session_registry,
+    latest_search_record,
+    resolve_pmid_selection,
+)
 from .tool_input import PMIDBatchInput  # noqa: TC001 - runtime MCP schema annotations
 
 if TYPE_CHECKING:
@@ -224,7 +229,14 @@ def register_export_tools(
             )
         try:
             normalized_pmids = InputNormalizer.normalize_pmids(pmids)
-            pmid_list = _resolve_pmids("last") if normalized_pmids == ["last"] else normalized_pmids
+            pmid_list = resolve_pmid_selection(normalized_pmids)
+        except LastSearchUnavailableError as exc:
+            return ResponseFormatter.error(
+                error=str(exc),
+                example='prepare_export(pmids="12345678,87654321", format="ris")',
+                tool_name="prepare_export",
+                output_format="json",
+            )
         except IdentifierValidationError as exc:
             return ResponseFormatter.error(
                 error=exc,
@@ -377,7 +389,13 @@ def register_export_tools(
         """
         try:
             normalized_pmids = InputNormalizer.normalize_pmids(pmids)
-            pmid_list = _resolve_pmids("last") if normalized_pmids == ["last"] else normalized_pmids
+            pmid_list = resolve_pmid_selection(normalized_pmids)
+        except LastSearchUnavailableError as exc:
+            return ResponseFormatter.error(
+                error=str(exc),
+                example='save_literature_notes(pmids="12345678,87654321")',
+                tool_name="save_literature_notes",
+            )
         except IdentifierValidationError as exc:
             return ResponseFormatter.error(
                 error=exc,
@@ -591,27 +609,6 @@ async def _export_pipeline_run(
     return json.dumps(response, ensure_ascii=False)
 
 
-def _resolve_pmids(pmids: str) -> list[str]:
-    """Resolve PMID string to list. Supports 'last' for last search results."""
-    if pmids.lower() == "last":
-        # Get from session manager
-        session_manager = get_session_manager()
-        if session_manager:
-            session = session_manager.get_or_create_session()
-            if session.search_history:
-                last_search = session.search_history[-1]
-                # search_history is List[Dict], each dict has 'pmids' key
-                if isinstance(last_search, dict):
-                    return normalize_pmid_batch(last_search.get("pmids", []), allow_last=False)
-                # Fallback for SearchRecord dataclass
-                if hasattr(last_search, "pmids"):
-                    return normalize_pmid_batch(last_search.pmids, allow_last=False)
-        return []
-
-    # Parse comma-separated list
-    return normalize_pmid_batch(pmids, allow_last=False)
-
-
 def _save_export_file(content: str, format: str) -> str:
     """Save a local stdio export to the temporary export directory."""
     _export_id, file_path = write_export_artifact(
@@ -711,15 +708,9 @@ async def _get_articles_for_note_export(
 
 def _get_last_search_context() -> dict | None:
     """Return metadata for the latest session search, when available."""
-    session_manager = get_session_manager()
-    if not session_manager:
+    latest = latest_search_record()
+    if latest is None:
         return None
-
-    session = session_manager.get_current_session()
-    if not session or not session.search_history:
-        return None
-
-    latest = session.search_history[-1]
     return {
         "query": latest.get("query", ""),
         "timestamp": latest.get("timestamp", ""),

@@ -1367,23 +1367,36 @@ class TestChronicleTools:
         assert "Must provide either 'topic' or 'pmids'" in result
 
     async def test_build_resolves_last_pmids_from_session(self, monkeypatch, tmp_path):
-        from pubmed_search.presentation.mcp_server.tools import chronicle as chronicle_tools
+        from pubmed_search.application.session import SessionManager
+        from pubmed_search.presentation.mcp_server.tools.tool_session import (
+            ToolSessionRuntime,
+            bind_tool_session_runtime,
+        )
 
         tools = self._register(monkeypatch, tmp_path, EXTENDED_EVENTS)
-        monkeypatch.setattr(chronicle_tools, "get_last_search_pmids", lambda: ["1", "3"])
+        manager = SessionManager()
+        manager.add_search_record("selected", ["1", "3"])
 
-        result = await tools["build_research_chronicle"](pmids="last", topic="Selected")
+        with bind_tool_session_runtime(ToolSessionRuntime(session_manager=manager)):
+            result = await tools["build_research_chronicle"](pmids="last", topic="Selected")
         assert "# Research Chronicle: Selected" in result
         assert "Entries: 2" in result
 
     async def test_build_reports_when_last_search_is_empty(self, monkeypatch, tmp_path):
-        from pubmed_search.presentation.mcp_server.tools import chronicle as chronicle_tools
+        from pubmed_search.application.session import SessionManager
+        from pubmed_search.presentation.mcp_server.tools.tool_session import (
+            NO_LAST_SEARCH_MESSAGE,
+            ToolSessionRuntime,
+            bind_tool_session_runtime,
+        )
 
         tools = self._register(monkeypatch, tmp_path, BASE_EVENTS)
-        monkeypatch.setattr(chronicle_tools, "get_last_search_pmids", list)
+        manager = SessionManager()
 
-        result = await tools["build_research_chronicle"](pmids="last")
-        assert "No usable PMIDs resolved" in result
+        with bind_tool_session_runtime(ToolSessionRuntime(session_manager=manager)):
+            result = await tools["build_research_chronicle"](pmids="last")
+        assert NO_LAST_SEARCH_MESSAGE.replace("_", r"\_") in result
+        assert manager.get_current_session() is None
 
     @pytest.mark.parametrize("pmids", ["PMID: 1, 2 PMID:3", "pubmed:1;2;3", '["1","2","3"]', ["1", "2", "3"]])
     async def test_build_accepts_shared_pmid_formats(self, monkeypatch, tmp_path, pmids):
