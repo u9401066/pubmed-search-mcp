@@ -345,3 +345,31 @@ async def test_the_model_ranks_when_the_learner_has_no_shared_terms(tmp_path: Pa
     assert batch["prioritized_by"]["basis"] == "priors"
     assert batch["prioritized_by"]["deciders"] == [MODEL]
     assert batch["items"][0]["model_priority"] == {"score": 0.9}
+
+
+async def test_prioritized_batches_report_the_stopping_rules_in_decision_order(tmp_path: Path) -> None:
+    service = _ledger(tmp_path)
+    first = await service.next_batch("dex", agent="a", kind="screen", limit=3)
+    assert first["stopping"]["met"] == []
+    assert first["stopping"]["screened"] == 0
+    assert first["stopping"]["candidates"] == 8
+    await service.record(
+        "dex",
+        agent="a",
+        dispositions=[
+            {"pmid": "13", "decision": "include", "reason": "trial"},
+            {"pmid": "15", "decision": "include", "reason": "trial"},
+            {"pmid": "11", "decision": "exclude", "reason": "registry"},
+        ],
+    )
+    second = await service.next_batch("dex", agent="a", kind="screen", limit=3)
+    assert second["stopping"]["screened"] == 3
+    assert second["stopping"]["includes"] == 2
+    assert second["stopping"]["since_last_include"] == 1
+    assert second["stopping"]["unscreened"] == 5
+
+
+async def test_insertion_order_gets_no_stopping_signal(tmp_path: Path) -> None:
+    batch = await _ledger(tmp_path, deciders="off").next_batch("dex", agent="a", kind="screen", limit=3)
+    assert "prioritized_by" not in batch
+    assert "stopping" not in batch

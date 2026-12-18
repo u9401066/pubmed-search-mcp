@@ -49,6 +49,7 @@ from pubmed_search.application.deciders.screening import (
     ScreeningRanking,
     rank_screening,
 )
+from pubmed_search.application.deciders.stopping import stop_signal
 from pubmed_search.application.decision_model import (
     POINT_SCREENING_PRIORITY,
     DecisionModelPort,
@@ -415,6 +416,26 @@ class LedgerState:
             "active_leases": len(self.leases),
         }
 
+    def screening_sequence(self) -> list[int]:
+        """Screening decisions in the order records were first decided: 1 include, 0 exclude.
+
+        A record counts once, at its first review. Its value is its effective
+        decision; before it has one, 1 if any review included it, so an open
+        disagreement delays a stopping rule rather than hastening it.
+        """
+        order: dict[str, None] = {}
+        for row in self.dispositions:
+            if row["pmid"] in self.screen:
+                order.setdefault(row["pmid"], None)
+        sequence = []
+        for pmid in order:
+            position = self.screen[pmid]
+            if position.effective is not None:
+                sequence.append(1 if position.effective == "include" else 0)
+            else:
+                sequence.append(int(any(row["decision"] == "include" for row in position.by_agent.values())))
+        return sequence
+
     def blockers(self) -> dict[str, list[str]]:
         return {
             "undecided_records": [
@@ -733,6 +754,8 @@ class EvidenceLedgerService:
                 if item in ordering.model_scores:
                     payload["model_priority"] = {"score": round(ordering.model_scores[item], 4)}
             response["prioritized_by"] = ordering.described
+            # Stopping rules assume prioritized order; insertion order gets none.
+            response["stopping"] = stop_signal(state.screening_sequence(), len(state.records)).describe()
             self._record_ranking(ledger_id, ordering)
         return response
 
