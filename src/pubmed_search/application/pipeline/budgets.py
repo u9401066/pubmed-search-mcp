@@ -78,6 +78,11 @@ PIPELINE_TEMPLATE_LIMITS: Mapping[str, LimitBudget] = MappingProxyType(
     }
 )
 
+# Longest one provider search inside a pipeline search step may take (the same
+# bound unified_search gives each source). A slow provider then fails alone as
+# a timeout instead of holding the step until the run deadline cancels it.
+PIPELINE_SOURCE_SEARCH_TIMEOUT_SECONDS = 25.0
+
 PipelineBudgetReason = Literal[
     "deadline_exhausted",
     "external_call_quota_exhausted",

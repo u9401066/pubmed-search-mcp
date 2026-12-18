@@ -163,3 +163,36 @@ async def test_two_pipeline_instances_share_the_upstream_concurrency_budget():
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def test_a_stalled_source_fails_alone_and_keeps_the_other_sources_page(monkeypatch):
+    """One provider that never answers must not cost the step its finished PubMed page."""
+    from pubmed_search.application.pipeline import executor as executor_module
+    from pubmed_search.application.pipeline.budgets import PipelineExecutionPolicy
+    from pubmed_search.domain.entities.article import UnifiedArticle
+    from pubmed_search.shared.source_contracts import SourceAdapterResult
+
+    monkeypatch.setattr(executor_module, "PIPELINE_SOURCE_SEARCH_TIMEOUT_SECONDS", 0.05)
+
+    async def pubmed(query, limit, min_year, max_year, filters):
+        article = UnifiedArticle(title=query, primary_source="pubmed", pmid="12345678")
+        return SourceAdapterResult(source="pubmed", operation="search", items=[article], total_count=1)
+
+    async def core(query, limit, min_year, max_year, filters):
+        await asyncio.Event().wait()
+
+    config = PipelineConfig(
+        steps=[PipelineStep("search", "search", {"query": "sepsis", "sources": ["pubmed", "core"]})]
+    )
+    executor = PipelineExecutor(
+        source_runners={"pubmed": pubmed, "core": core},
+        execution_policy=PipelineExecutionPolicy(run_timeout_seconds=5),
+    )
+    articles, results = await asyncio.wait_for(executor.execute(config), timeout=2)
+
+    result = results["search"]
+    assert result.ok
+    assert [article.pmid for article in articles] == ["12345678"]
+    assert result.metadata["source_api_counts"] == {"pubmed": 1, "core": 0}
+    assert [(error["source"], error["kind"]) for error in result.metadata["source_errors"]] == [("core", "timeout")]
+    assert result.metadata["run_budget"]["exhausted_reason"] is None

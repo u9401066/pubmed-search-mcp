@@ -10,7 +10,6 @@ Executes a PipelineConfig by:
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import math
 import re
@@ -36,6 +35,7 @@ from pubmed_search.application.pipeline.budgets import (
     PIPELINE_EXHAUSTIVE_PAGE_SIZE,
     PIPELINE_EXHAUSTIVE_RECORD_LIMIT,
     PIPELINE_SEED_LIMIT,
+    PIPELINE_SOURCE_SEARCH_TIMEOUT_SECONDS,
     PipelineBudgetExceededError,
     PipelineExecutionPolicy,
     PipelineRunBudget,
@@ -88,7 +88,9 @@ from pubmed_search.domain.services.article_mapper import (
 )
 from pubmed_search.shared.article_identity import canonical_article_key
 from pubmed_search.shared.source_contracts import (
+    SourceAdapterCall,
     SourceAdapterResult,
+    gather_source_adapter_calls,
     normalize_source_adapter_error,
     validate_source_adapter_mapping_result,
     validate_source_adapter_result,
@@ -807,91 +809,66 @@ class PipelineExecutor:
                 },
             )
 
-        min_year = step.params.get("min_year")
-        max_year = step.params.get("max_year")
-        executed_at = _utc_now_iso()
-
-        all_articles: list[UnifiedArticle] = []
-        coros: list[Any] = []
-        source_order: list[str] = []
-
-        source_queries = {source: self._resolve_query(step, inputs, source=source) for source in source_list}
-        for source in source_list:
-            source_query = source_queries[source]
-            if source in self._source_runners:
-                coros.append(self._search_with_runner(source, source_query, limit, min_year, max_year, step.params))
-                source_order.append(source)
-                continue
-            if source == "pubmed" and self._searcher:
-                coros.append(self._search_pubmed(source_query, limit, min_year, max_year, step.params))
-                source_order.append("pubmed")
-                continue
-
-            if source in _PIPELINE_ALTERNATE_SOURCES and self._alternate_search_adapter:
-                coros.append(self._search_alternate(source, source_query, limit, min_year, max_year))
-                source_order.append(source)
-
-        # Track per-source API return counts
-        source_api_counts: dict[str, int] = {}
-        source_errors: list[dict[str, Any]] = []
-        source_results: dict[str, dict[str, Any]] = {}
-        failed_sources: set[str] = set()
-        if not coros:
+        if not source_list:
             return StepResult(
                 step_id=step.id,
                 action="search",
                 error="No runnable search sources were selected",
                 metadata={"source_api_counts": {}, "source_errors": []},
             )
-        outcomes = await asyncio.gather(*coros, return_exceptions=True)
-        for i, outcome in enumerate(outcomes):
-            src = source_order[i] if i < len(source_order) else "unknown"
-            if isinstance(outcome, BaseException):
-                if not isinstance(outcome, Exception):
-                    raise outcome
-                if isinstance(outcome, PipelineBudgetExceededError):
-                    source_api_counts[src] = 0
-                    failed_sources.add(src)
-                    source_errors.append(
-                        {
-                            "source": src,
-                            "operation": "pipeline_search",
-                            "message": str(outcome),
-                            "kind": "budget",
-                            "retryable": True,
-                            "status_code": None,
-                            "status": "budget_exhausted",
-                            "terminal_reason": outcome.reason,
-                        }
-                    )
-                    continue
-                normalized_error = normalize_source_adapter_error(src, "pipeline_search", outcome)
-                safe_message = (
-                    f"Unexpected upstream error ({type(outcome).__name__})"
-                    if normalized_error.kind == "unexpected"
-                    else normalized_error.message
-                )
-                logger.warning("Pipeline source %s failed (%s)", src, type(outcome).__name__)
-                source_api_counts[src] = 0
-                failed_sources.add(src)
+
+        min_year = step.params.get("min_year")
+        max_year = step.params.get("max_year")
+        executed_at = _utc_now_iso()
+
+        all_articles: list[UnifiedArticle] = []
+        source_queries = {source: self._resolve_query(step, inputs, source=source) for source in source_list}
+        source_api_counts: dict[str, int] = {}
+        source_errors: list[dict[str, Any]] = []
+        source_results: dict[str, dict[str, Any]] = {}
+        failed_sources: set[str] = set()
+
+        # Reserve every provider operation before any starts, so a run that
+        # cannot afford a source reports it without leaving work in flight.
+        calls: list[SourceAdapterCall[UnifiedArticle]] = []
+        for source in source_list:
+            try:
+                await self._reserve_external_call()
+            except PipelineBudgetExceededError as exc:
+                source_api_counts[source] = 0
+                failed_sources.add(source)
                 source_errors.append(
                     {
-                        "source": src,
-                        "operation": normalized_error.operation,
-                        "message": safe_message,
-                        "kind": normalized_error.kind,
-                        "retryable": normalized_error.retryable,
-                        "status_code": normalized_error.status_code,
-                        "status": "rate_limited" if normalized_error.status_code == 429 else "error",
+                        "source": source,
+                        "operation": "pipeline_search",
+                        "message": str(exc),
+                        "kind": "budget",
+                        "retryable": True,
+                        "status_code": None,
+                        "status": "budget_exhausted",
+                        "terminal_reason": exc.reason,
                     }
                 )
                 continue
-
-            adapter_result = validate_source_adapter_result(
-                outcome,
-                expected_source=src,
-                expected_operation="search",
+            calls.append(
+                SourceAdapterCall(
+                    source=source,
+                    operation="search",
+                    execute=self._source_search(source, source_queries[source], limit, min_year, max_year, step.params),
+                )
             )
+
+        # Each provider gets its own bounded wait inside the run deadline: a
+        # stalled source fails alone and never costs another source's page.
+        budget = self._run_budget.get()
+        per_call_timeout = (
+            PIPELINE_SOURCE_SEARCH_TIMEOUT_SECONDS
+            if budget is None
+            else min(PIPELINE_SOURCE_SEARCH_TIMEOUT_SECONDS, budget.remaining_seconds())
+        )
+        outcomes = await gather_source_adapter_calls(calls, per_call_timeout=per_call_timeout)
+        for call, adapter_result in zip(calls, outcomes):
+            src = call.source
             all_articles.extend(adapter_result.items)
             source_api_counts[src] = len(adapter_result.items)
             source_results[src] = {
@@ -927,7 +904,7 @@ class PipelineExecutor:
             all_articles, _ = aggregator.aggregate([all_articles])
 
         pmids = [a.pmid for a in all_articles if a.pmid]
-        all_sources_failed = bool(source_order) and len(failed_sources) == len(source_order)
+        all_sources_failed = bool(source_list) and len(failed_sources) == len(source_list)
         metadata: dict[str, Any] = {
             "query": query,
             "source_queries": source_queries,
@@ -1213,6 +1190,22 @@ class PipelineExecutor:
             "provider_warnings": dict(snapshot.get("provider_warnings") or {}),
         }
 
+    def _source_search(
+        self,
+        source: str,
+        query: str,
+        limit: int,
+        min_year: int | None,
+        max_year: int | None,
+        params: dict[str, Any],
+    ) -> Callable[[], Coroutine[Any, Any, SourceAdapterResult[UnifiedArticle]]]:
+        """Bind one source search whose provider operation is already reserved."""
+        if source in self._source_runners:
+            return lambda: self._search_with_runner(source, query, limit, min_year, max_year, params)
+        if source == "pubmed":
+            return lambda: self._search_pubmed(query, limit, min_year, max_year, params)
+        return lambda: self._search_alternate(source, query, limit, min_year, max_year)
+
     async def _search_with_runner(
         self,
         source: str,
@@ -1226,7 +1219,6 @@ class PipelineExecutor:
         if source != "pubmed" and pubmed_field_tags(query):
             raise ValueError(f"Pipeline {source} search does not accept PubMed field syntax")
         filters = {key: params[key] for key in _PUBMED_STEP_FILTERS if key in params} if source == "pubmed" else {}
-        await self._reserve_external_call()
         result = await self._source_runners[source](query, limit, min_year, max_year, filters)
         return cast(
             "SourceAdapterResult[UnifiedArticle]",
@@ -1251,7 +1243,6 @@ class PipelineExecutor:
                 kwargs[key] = params[key]
 
         assert self._searcher is not None  # noqa: S101
-        await self._reserve_external_call()
         page = await self._searcher.search_page(query=query, limit=limit, **kwargs)
         if not isinstance(page, SourceSearchPage) or page.source != "pubmed":
             raise TypeError("PubMed search must return a pubmed SourceSearchPage")
@@ -1309,7 +1300,6 @@ class PipelineExecutor:
         }
         if self._alternate_search_adapter is None:
             return SourceAdapterResult.empty(source=source, operation="search")
-        await self._reserve_external_call()
         raw_result = validate_source_adapter_mapping_result(
             await self._alternate_search_adapter(**kwargs),
             expected_source=source,
