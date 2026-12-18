@@ -161,6 +161,32 @@ class ChronicleScopeError(ValueError):
     """
 
 
+def _validated_pmids(values: object, *, field: str) -> list[str]:
+    """Return *values* as stripped PMIDs without leading zeros, in input order.
+
+    Raises:
+        ChronicleScopeError: If *values* is not a list of positive ASCII-digit
+            PubMed IDs; the message previews at most five invalid values.
+    """
+    if values is None:
+        return []
+    if not isinstance(values, list):
+        raise ChronicleScopeError(f"{field} must be a list of PubMed ID strings")
+    invalid = [
+        pmid
+        for pmid in values
+        if not isinstance(pmid, str)
+        or not pmid.strip().isascii()
+        or not pmid.strip().isdigit()
+        or len(pmid.strip()) > _MAX_PMID_DIGITS
+        or not pmid.strip().lstrip("0")
+    ]
+    if invalid:
+        preview = ", ".join(repr(value) for value in invalid[:5])
+        raise ChronicleScopeError(f"{field} must contain positive ASCII-digit PubMed IDs; invalid values: {preview}")
+    return [pmid.strip().lstrip("0") for pmid in values]
+
+
 def _inherit_filter(requested: int | None, stored: Any, low: int, high: int) -> int | None:
     """Resolve one retrieval filter, keeping a stored value only if still in range.
 
@@ -384,39 +410,10 @@ class ChronicleService:
             ):
                 raise ValueError(f"{label} must be an integer between 1000 and {latest_year}")
 
-        if pmids is not None and not isinstance(pmids, list):
-            raise ValueError("pmids must be a list of PubMed ID strings")
-        raw_pmids = list(pmids or [])
-        invalid_pmids = [
-            pmid
-            for pmid in raw_pmids
-            if not isinstance(pmid, str)
-            or not pmid.strip().isascii()
-            or not pmid.strip().isdigit()
-            or len(pmid.strip()) > _MAX_PMID_DIGITS
-            or not pmid.strip().lstrip("0")
-        ]
-        if invalid_pmids:
-            preview = ", ".join(repr(value) for value in invalid_pmids[:5])
-            raise ValueError(f"pmids must contain positive ASCII-digit PubMed IDs; invalid values: {preview}")
-        normalized_pmids = sorted({pmid.strip().lstrip("0") for pmid in raw_pmids})
+        normalized_pmids = sorted(set(_validated_pmids(pmids, field="pmids")))
         if len(normalized_pmids) > _MAX_CHRONICLE_PMIDS:
             raise ValueError(f"At most {_MAX_CHRONICLE_PMIDS} unique PMIDs can be chronicled at once")
-        if seed_pmids is not None and not isinstance(seed_pmids, list):
-            raise ValueError("seed_pmids must be a list of PubMed ID strings")
-        invalid_seeds = [
-            pmid
-            for pmid in seed_pmids or []
-            if not isinstance(pmid, str)
-            or not pmid.strip().isascii()
-            or not pmid.strip().isdigit()
-            or len(pmid.strip()) > _MAX_PMID_DIGITS
-            or not pmid.strip().lstrip("0")
-        ]
-        if invalid_seeds:
-            preview = ", ".join(repr(value) for value in invalid_seeds[:5])
-            raise ValueError(f"seed_pmids must contain positive ASCII-digit PubMed IDs; invalid values: {preview}")
-        normalized_seeds = list(dict.fromkeys(pmid.strip().lstrip("0") for pmid in seed_pmids or []))
+        normalized_seeds = list(dict.fromkeys(_validated_pmids(seed_pmids, field="seed_pmids")))
         if len(normalized_seeds) > MAX_SEEDS:
             raise ValueError(f"At most {MAX_SEEDS} seed PMIDs can be expanded at once")
         if normalized_seeds and normalized_pmids:
@@ -617,7 +614,8 @@ class ChronicleService:
                 created_at=previous.created_at if previous else None,
                 entry_id_overrides=historical_entry_ids,
             )
-            snapshot.metadata["mermaid_validation"] = render_chronicle_mermaid_result(snapshot).to_dict()
+            mermaid = render_chronicle_mermaid_result(snapshot)
+            snapshot.metadata["mermaid_validation"] = mermaid.to_dict()
             if learned_designs is not None:
                 snapshot.metadata["design_classifier"] = learned_designs
             if model_designs is not None:
@@ -643,14 +641,13 @@ class ChronicleService:
                         "build time and PubMed indexing reflects today."
                     ),
                 }
-            # Audit the actual payload builder, not a self-declared constant.
-            # The manifest is created by the session artifact store; every
-            # other required name must be present in this concrete projection.
-            snapshot.audit = audit_chronicle(snapshot)
-            prepared_files = self.build_artifact_files(snapshot)
+            # Audit the names the payload builder produces, not a self-declared
+            # constant. The manifest is created by the session artifact store;
+            # every other required name must be present in this projection.
             snapshot.audit = audit_chronicle(
                 snapshot,
-                artifact_files=["manifest.json", *prepared_files],
+                artifact_files=["manifest.json", *self.artifact_file_names_for(snapshot)],
+                mermaid=mermaid,
             )
             return snapshot
 
@@ -1221,7 +1218,19 @@ class ChronicleService:
         return ["manifest.json", *CHRONICLE_ARTIFACT_FILES]
 
     @staticmethod
-    def build_artifact_files(snapshot: ChronicleSnapshot, *, narrative: str | None = None) -> dict[str, Any]:
+    def artifact_file_names_for(snapshot: ChronicleSnapshot) -> list[str]:
+        """Return the payload names :meth:`build_artifact_files` writes for *snapshot*.
+
+        Pure: it builds no payload. The manifest and an optional
+        ``narrative.md`` are not included.
+        """
+        names = list(CHRONICLE_ARTIFACT_FILES)
+        if isinstance(snapshot.metadata.get("knowledge_flow"), dict):
+            names.append("knowledge_flow.json")
+        return names
+
+    @classmethod
+    def build_artifact_files(cls, snapshot: ChronicleSnapshot, *, narrative: str | None = None) -> dict[str, Any]:
         """Build the artifact payload for one chronicle revision.
 
         Args:
@@ -1229,23 +1238,24 @@ class ChronicleService:
             narrative: Optional narrative Markdown to include as ``narrative.md``.
 
         Returns:
-            A mapping of file name to content, ready for the artifact store.
+            A mapping of file name to content, ready for the artifact store,
+            with exactly the names :meth:`artifact_file_names_for` lists.
         """
         mermaid_result = render_chronicle_mermaid_result(snapshot)
-        files: dict[str, Any] = {
-            "snapshot.json": snapshot.to_dict(),
-            "chronicle_map.json": project_chronicle_map(snapshot),
-            "chronicle.mmd": mermaid_result.source,
-            "mermaid_validation.json": mermaid_result.to_dict(),
-            "timeline.json": project_timeline(snapshot),
-            "lineage_tree.json": project_lineage_tree(snapshot),
-            "graph.json": project_graph(snapshot),
-            "evidence.json": project_evidence(snapshot),
-            "milestones.json": analyze_milestones(snapshot),
-            "audit.json": snapshot.audit.to_dict(),
+        builders: dict[str, Callable[[], Any]] = {
+            "snapshot.json": snapshot.to_dict,
+            "chronicle_map.json": lambda: project_chronicle_map(snapshot),
+            "chronicle.mmd": lambda: mermaid_result.source,
+            "mermaid_validation.json": mermaid_result.to_dict,
+            "timeline.json": lambda: project_timeline(snapshot),
+            "lineage_tree.json": lambda: project_lineage_tree(snapshot),
+            "graph.json": lambda: project_graph(snapshot),
+            "evidence.json": lambda: project_evidence(snapshot),
+            "milestones.json": lambda: analyze_milestones(snapshot),
+            "audit.json": snapshot.audit.to_dict,
+            "knowledge_flow.json": lambda: project_structure(snapshot),
         }
-        if isinstance(snapshot.metadata.get("knowledge_flow"), dict):
-            files["knowledge_flow.json"] = project_structure(snapshot)
+        files: dict[str, Any] = {name: builders[name]() for name in cls.artifact_file_names_for(snapshot)}
         if narrative:
             files["narrative.md"] = narrative
         return files

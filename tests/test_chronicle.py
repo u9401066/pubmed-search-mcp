@@ -1104,19 +1104,50 @@ class TestChronicleService:
         assert files["mermaid_validation.json"] == snapshot.metadata["mermaid_validation"]
 
     async def test_service_audits_the_actual_artifact_payload_keys(self, store, monkeypatch):
-        original_builder = ChronicleService.build_artifact_files
+        original_names = ChronicleService.artifact_file_names_for
 
-        def incomplete_builder(snapshot, *, narrative=None):
-            files = original_builder(snapshot, narrative=narrative)
-            files.pop("graph.json")
-            return files
+        def incomplete_names(snapshot):
+            return [name for name in original_names(snapshot) if name != "graph.json"]
 
-        monkeypatch.setattr(ChronicleService, "build_artifact_files", staticmethod(incomplete_builder))
+        monkeypatch.setattr(ChronicleService, "artifact_file_names_for", staticmethod(incomplete_names))
         snapshot = await ChronicleService(FakeEvidenceProvider(BASE_EVENTS), store).build(topic="drug X")
         finding = next(f for f in snapshot.audit.findings if f.check == "artifact_bundle_preflight")
 
         assert finding.status == "fail"
         assert finding.details["missing"] == ["graph.json"]
+        assert "graph.json" not in ChronicleService.build_artifact_files(snapshot)
+
+    async def test_artifact_names_are_the_built_payload_keys_and_build_renders_and_audits_once(
+        self, store, monkeypatch
+    ):
+        from pubmed_search.application.chronicle import projectors
+        from pubmed_search.application.chronicle import service as service_module
+
+        calls = {"mermaid": 0, "audit": 0}
+        render, audit = projectors.render_chronicle_mermaid_result, service_module.audit_chronicle
+
+        def counting_render(snapshot):
+            calls["mermaid"] += 1
+            return render(snapshot)
+
+        def counting_audit(snapshot, **kwargs):
+            calls["audit"] += 1
+            return audit(snapshot, **kwargs)
+
+        monkeypatch.setattr(projectors, "render_chronicle_mermaid_result", counting_render)
+        monkeypatch.setattr(service_module, "render_chronicle_mermaid_result", counting_render)
+        monkeypatch.setattr(service_module, "audit_chronicle", counting_audit)
+        snapshot = await ChronicleService(FakeEvidenceProvider(BASE_EVENTS), store).build(topic="drug X")
+
+        assert calls == {"mermaid": 1, "audit": 1}
+        finding = next(f for f in snapshot.audit.findings if f.check == "artifact_bundle_preflight")
+        assert finding.details["present"] == ["manifest.json", *ChronicleService.artifact_file_names_for(snapshot)]
+        assert list(ChronicleService.build_artifact_files(snapshot)) == ChronicleService.artifact_file_names_for(
+            snapshot
+        )
+        snapshot.metadata["knowledge_flow"] = {"status": "unavailable"}
+        assert list(ChronicleService.build_artifact_files(snapshot))[-1] == "knowledge_flow.json"
+        assert ChronicleService.artifact_file_names_for(snapshot)[-1] == "knowledge_flow.json"
 
     async def test_render_supports_every_documented_format(self, store):
         snapshot = await ChronicleService(FakeEvidenceProvider(EXTENDED_EVENTS), store).build(topic="drug X")
