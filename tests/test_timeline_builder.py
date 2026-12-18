@@ -522,6 +522,26 @@ class TestCreateGenericEvent:
         assert [event.pmid for event in timeline.events] == ["1", "2"]
         assert timeline.year_range == (2020, 2020)
 
+    async def test_generic_and_milestone_events_share_description_and_scope_note(self, builder):
+        from pubmed_search.application.timeline.milestone_detector import EARLIEST_OBSERVED_SCOPE_NOTE
+
+        abstract = "word " * 100
+        background = {"pmid": "1", "title": "Background", "year": "2001", "abstract": abstract}
+        trial = {**background, "pmid": "2", "publication_types": ["Randomized Controlled Trial"]}
+
+        generic = builder._create_generic_event(background, earliest_observed_in_scope=True)
+        milestone = builder.detector.detect_milestone(trial, is_first=True)
+
+        assert milestone is not None and milestone.milestone_type != MilestoneType.OTHER
+        assert generic.description == milestone.description == abstract[:200]
+        assert (
+            generic.metadata["earliest_observed_scope_note"]
+            == milestone.metadata["earliest_observed_scope_note"]
+            == EARLIEST_OBSERVED_SCOPE_NOTE
+        )
+        assert generic.metadata["background_event"] is True
+        assert (generic.milestone_label, generic.confidence_score) == ("Study", 0.0)
+
     async def test_source_field(self, builder):
         article = {
             "pmid": "1",
