@@ -439,7 +439,7 @@ def test_s11_reads_its_qrels_only_when_its_command_is_built(tmp_path: Path, monk
 
     assert callable(TASKS["S11"].prompt)  # importing the harness reads nothing
     calls: list[str] = []
-    monkeypatch.setattr(harness, "s11_candidates", lambda: calls.append("read") or ["111", "222"])
+    monkeypatch.setattr(harness, "screening_candidates", lambda _topic: calls.append("read") or ["111", "222"])
 
     build_command(TASKS["T2"], "A", "claude-haiku-5-5", tmp_path, None)
     assert calls == []
