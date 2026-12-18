@@ -465,15 +465,17 @@ def _limit_fulltext_payload_for_response(
     if len(content) + section_chars <= max_chars:
         return payload_kwargs
 
-    preview_source = content
-    if not preview_source:
-        preview_source = "\n\n".join(
-            str(section.get("content", "")) for section in payload_kwargs.get("content_sections", [])
-        )
+    sections = payload_kwargs.get("content_sections", [])
+    preview_source = content or "\n\n".join(str(section.get("content", "")) for section in sections)
     preview = _truncate_inline_fulltext(preview_source, max_chars, artifact)
     limited = dict(payload_kwargs)
     limited["fulltext_content"] = preview
-    limited["content_sections"] = [{"title": "Inline Preview", "content": preview}] if preview else []
+    # The preview is the text once; the sections only map it (title and size),
+    # so a limited reply does not carry the same text twice.
+    limited["content_sections"] = [
+        {"title": section.get("title") or "Untitled Section", "chars": len(str(section.get("content", "")))}
+        for section in sections
+    ]
     return limited
 
 
