@@ -24,7 +24,7 @@ from pubmed_search.application.search.channel_fusion import DEFAULT_CHANNEL_WEIG
 from pubmed_search.application.search.query_analyzer import AnalyzedQuery, QueryAnalyzer
 from pubmed_search.application.search.query_dialect import neutralize_pubmed_query
 from pubmed_search.application.search.query_validator import pubmed_field_tags
-from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan
+from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan, SemanticEnhancer
 
 from .decisions import EnhancementDecision, PlanDecision, SourceChoice, plan_decisions
 from .helpers import DispatchStrategy, detect_and_expand_icd_codes, expand_icd_matches, ranking_config_for
@@ -76,6 +76,11 @@ class UnifiedSearchPlan:
     def broker_strategies(self) -> list[SearchPlan]:
         """The planned strategies the tiered deep search runs."""
         return deep_tier_strategies(self.request, self.deep_strategies)
+
+    @property
+    def enriches_open_access(self) -> bool:
+        """Whether execution adds Unpaywall open-access links to the results."""
+        return self.request.include_oa_links and DispatchStrategy.should_enrich_with_unpaywall(self.analysis)
 
     async def resolve_enhancement(self) -> DeferredEnhancement | None:
         """Wait for deferred entity resolution and fold it into this plan.
@@ -611,6 +616,50 @@ async def build_unified_search_plan(
     )
 
 
+class _OfflineEnhancer:
+    """Plans the entity-independent exact tier and resolves no entities.
+
+    The PubTator3 enhancer resolves entities over the network; a preview that
+    must not search uses this stand-in, so planning takes the same branches
+    (deferred enhancement, deep tiers) without any provider request.
+    """
+
+    exact_strategies = staticmethod(SemanticEnhancer.exact_strategies)
+
+    async def enhance(self, _query: str) -> EnhancedQuery | None:
+        return None
+
+
+async def _no_progress(_current: float, _total: float, _message: str) -> None:
+    return None
+
+
+async def plan_unified_search_offline(
+    request: UnifiedSearchRequest,
+    *,
+    source_registry_factory: Callable[[], Any],
+    analyzer_factory: Callable[[], QueryAnalyzer] = QueryAnalyzer,
+) -> UnifiedSearchPlan:
+    """The plan ``request`` would run, built without any network request.
+
+    Sources, ranking and every decision come from the same planner a search
+    uses; only entity resolution is left out, so entity-derived fill tiers are
+    absent from ``deep_strategies``.
+    """
+    plan = await build_unified_search_plan(
+        request,
+        progress=_no_progress,
+        analyzer_factory=analyzer_factory,
+        enhancer_factory=_OfflineEnhancer,
+        source_registry_factory=source_registry_factory,
+    )
+    try:
+        await plan.resolve_enhancement()
+    finally:
+        plan.cancel_pending_enhancement()
+    return plan
+
+
 def _hybrid_channel_weights(dispatch_sources: list[str]) -> dict[str, float]:
     """The fusion weight each dispatched hybrid channel receives."""
     return {
@@ -681,5 +730,6 @@ __all__ = [
     "_validate_query_dialect",
     "build_unified_search_plan",
     "deep_tier_strategies",
+    "plan_unified_search_offline",
     "ProgressReporter",
 ]

@@ -1771,6 +1771,17 @@ def _build_search_status(
     }
 
 
+# The query analyzer suggests sources and strategies of its own; the planner
+# decides what runs (the response's source counts and plan decisions say so),
+# so the analyzer's suggestions are not reported as if they had run.
+_ANALYZER_SUGGESTION_KEYS = frozenset({"recommended_sources", "recommended_strategies"})
+
+
+def _analysis_payload(analysis: AnalyzedQuery) -> dict[str, Any]:
+    """The query analysis without the analyzer's own source and strategy suggestions."""
+    return {key: value for key, value in analysis.to_dict().items() if key not in _ANALYZER_SUGGESTION_KEYS}
+
+
 def _format_as_json(
     articles: list[UnifiedArticle],
     analysis: AnalyzedQuery,
@@ -1923,7 +1934,7 @@ def _format_as_json(
     if exclude_seen_message is not None:
         result["exclude_seen_message"] = exclude_seen_message
     if include_analysis:
-        result["analysis"] = analysis.to_dict()
+        result["analysis"] = _analysis_payload(analysis)
     if include_next_tools:
         result["next_tools"] = next_tools
         result["next_commands"] = next_commands

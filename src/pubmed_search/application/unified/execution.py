@@ -43,7 +43,6 @@ from .clinical_trials import (
     clinical_trials_error_payload,
     validate_clinical_trials_rows,
 )
-from .helpers import DispatchStrategy, RelaxationResult, SearchDepthMetrics
 from .mesh_agreement import concept_agreement
 from .mesh_correction import MESH_CORRECTED_SUFFIX, PubMedMeshCorrector, diagnostics_from_metadata
 from .policies import enrich_with_rank_percentiles, exclude_seen_articles, is_preprint, is_seen_article
@@ -63,6 +62,7 @@ if TYPE_CHECKING:
     from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan
     from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
 
+    from .helpers import RelaxationResult, SearchDepthMetrics
     from .planning import ProgressReporter, UnifiedSearchPlan
     from .request import UnifiedSearchRequest
     from .use_case import EnrichmentPort, SearchRunner, SourceBrokerPort
@@ -730,7 +730,7 @@ async def execute_unified_search(
         await progress(6, 10, "Enriching results...")
         include_crossref = "crossref" in plan.dispatch_sources
         include_journal_metrics = "openalex" in plan.dispatch_sources
-        include_unpaywall = request.include_oa_links and DispatchStrategy.should_enrich_with_unpaywall(analysis)
+        include_unpaywall = plan.enriches_open_access
         enrichment_requested = include_crossref or include_journal_metrics or include_unpaywall
         enrichment_candidates = (
             _rank_articles_deterministically(
