@@ -514,3 +514,29 @@ async def test_a_closed_ledger_takes_no_new_claims_but_replays_its_own(service: 
     assert replay["claims_added"] == []
     with pytest.raises(EvidenceLedgerError, match="takes no new claims"):
         service.create("delirium", "Does dexmedetomidine prevent delirium?", ["It shortens ICU stay"])
+
+
+def test_reports_of_groups_linked_reports_in_record_order_without_rescanning_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pubmed_search.application.evidence_ledger.service import LedgerState
+
+    calls: list[str] = []
+    study_of = LedgerState.study_of
+
+    def counting_study_of(self: LedgerState, pmid: str) -> str:
+        calls.append(pmid)
+        return study_of(self, pmid)
+
+    monkeypatch.setattr(LedgerState, "study_of", counting_study_of)
+    records = [{"pmid": str(pmid)} for pmid in range(1, 7)]
+    links = [{"report_pmid": "5", "study_pmid": "2"}, {"report_pmid": "3", "study_pmid": "5"}]
+    state = LedgerState({"reviews_per_record": 1}, [], records, [], [], links, [], [], [])
+    built_with = len(calls)
+
+    reports = {study: state.reports_of(study) for study in ("1", "2", "4", "6", "unknown")}
+
+    assert reports == {"1": ["1"], "2": ["2", "3", "5"], "4": ["4"], "6": ["6"], "unknown": []}
+    assert len(calls) == built_with <= len(records) * 2
+    state.reports_of("2").append("mutated")
+    assert state.reports_of("2") == ["2", "3", "5"]

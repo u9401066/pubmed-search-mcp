@@ -296,6 +296,10 @@ class LedgerState:
         for link in self.links:  # latest link per report wins
             parent[link["report_pmid"]] = link["study_pmid"]
         self._parent = parent
+        self._study_by_pmid = {row["pmid"]: self.study_of(row["pmid"]) for row in self.records}
+        self._reports_by_study: dict[str, list[str]] = {}
+        for row in self.records:  # record order within each study
+            self._reports_by_study.setdefault(self._study_by_pmid[row["pmid"]], []).append(row["pmid"])
         self.resolutions: dict[str, dict[str, Any]] = {}
         for row in self.adjudications:
             self.resolutions[row["conflict"]] = row
@@ -311,7 +315,7 @@ class LedgerState:
         return pmid
 
     def reports_of(self, study: str) -> list[str]:
-        return [row["pmid"] for row in self.records if self.study_of(row["pmid"]) == study]
+        return list(self._reports_by_study.get(study, ()))
 
     def _screen_positions(self) -> dict[str, _Position]:
         needed = int(self.ledger["reviews_per_record"])
@@ -334,7 +338,7 @@ class LedgerState:
         studies: dict[str, None] = {}
         for row in self.records:
             if self.screen[row["pmid"]].effective == "include":
-                studies.setdefault(self.study_of(row["pmid"]), None)
+                studies.setdefault(self._study_by_pmid[row["pmid"]], None)
         return list(studies)
 
     def _finding_positions(self) -> dict[tuple[str, str], _Position]:
