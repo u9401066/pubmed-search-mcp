@@ -52,6 +52,7 @@ from pubmed_search.domain.services.article_mapper import (
     article_from_semantic_scholar,
     article_from_web_of_science,
 )
+from pubmed_search.domain.value_objects.pubmed_filters import unapplied_filters_warning
 from pubmed_search.infrastructure.sources import (
     get_openalex_client,
     get_semantic_scholar_client,
@@ -989,8 +990,9 @@ def _page_adapter_result(
 
     articles = [mapper(provider_dto) for provider_dto in page.items]
     warnings = list(page.warnings)
-    if unsupported_filters:
-        warnings.append(f"{source} does not apply PubMed-only filter(s): {', '.join(sorted(unsupported_filters))}")
+    filter_warning = unapplied_filters_warning(source, unsupported_filters or ())
+    if filter_warning:
+        warnings.append(filter_warning)
     metadata: dict[str, Any] = {
         "total_available": page.total,
         "requested_mode": requested_mode,
@@ -1056,8 +1058,9 @@ def _mapping_adapter_result_to_articles(
         expected_operation="search",
     )
     warnings = list(raw.metadata.get("warnings") or [])
-    if unsupported_filters:
-        warnings.append(f"{source} does not apply PubMed-only filter(s): {', '.join(sorted(unsupported_filters))}")
+    filter_warning = unapplied_filters_warning(source, unsupported_filters or ())
+    if filter_warning:
+        warnings.append(filter_warning)
     provenance_execution = raw.provenance.get("query_executed")
     query_executed = provenance_execution if isinstance(provenance_execution, bool) else raw.status != "error"
     physical_query = raw.provenance.get("physical_query")
@@ -1419,13 +1422,17 @@ async def _search_preprint_source_adapter(
         },
         "warnings": [],
     }
+    # Preprint servers have no PubMed filter clauses; every outcome says so.
+    filter_warning = unapplied_filters_warning(source, advanced_filters)
+    if filter_warning:
+        metadata["warnings"].append(filter_warning)
     if source != "arxiv":
         try:
             compile_rxiv_local_terms(query)
         except ValueError:
-            metadata["warnings"] = [
+            metadata["warnings"].append(
                 "medRxiv/bioRxiv date-feed filtering accepts plain terms only; Boolean or grouped syntax was not executed."
-            ]
+            )
             return SourceAdapterResult.failure(
                 source=source,
                 operation="search",
@@ -1465,9 +1472,9 @@ async def _search_preprint_source_adapter(
             "excluded_unknown_year": year_filter.excluded_unknown_year_count,
             "eligible": len(articles),
         }
-        metadata["warnings"] = [
+        metadata["warnings"].append(
             "Preprint corpus total is unavailable; coverage is bounded by the provider window and result limit."
-        ]
+        )
         if year_filter.excluded_unknown_year_count:
             metadata["warnings"].append(
                 "Preprints with unknown publication year were excluded because an explicit year range was requested."

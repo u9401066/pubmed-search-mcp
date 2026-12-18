@@ -15,8 +15,9 @@ Contract:
 - Keyword match: every query term must occur in the title, abstract or body;
   boolean operators and PubMed field tags are ignored. Title matches rank
   above abstract matches above body matches.
-- Registered records carry no publication year, so year filters cannot be
-  applied; a filtered search says so instead of silently dropping records.
+- Registered records carry no publication year or PubMed indexing, so year
+  and PubMed-only filters cannot be applied; a filtered search says so
+  instead of silently dropping records.
 - Supplied text is never presented as provider-verified: each result names
   its origin (``user_supplied`` / ``agent_supplied``) and record id.
 """
@@ -28,6 +29,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.domain.entities.article import RegisteredFulltext, SourceMetadata, UnifiedArticle
+from pubmed_search.domain.value_objects.pubmed_filters import unapplied_filters_warning
 from pubmed_search.shared.source_contracts import SourceAdapterResult
 
 if TYPE_CHECKING:
@@ -135,17 +137,24 @@ def library_runner(
     """A broker runner over the store *store* returns for the current tenant (``None`` = no library)."""
 
     async def run(
-        query: str, limit: int, min_year: int | None, max_year: int | None, _options: dict[str, Any]
+        query: str, limit: int, min_year: int | None, max_year: int | None, options: dict[str, Any]
     ) -> SourceAdapterResult[UnifiedArticle]:
         resolved = store()
+        result: SourceAdapterResult[UnifiedArticle]
         if resolved is None:
-            return SourceAdapterResult.empty(
+            result = SourceAdapterResult.empty(
                 source=LIBRARY_SOURCE,
                 operation="search",
                 metadata={"warnings": ["No tenant library is available on this server"], "local": True},
             )
-        records = await asyncio.to_thread(lambda: list(resolved.records()))
-        return search_library(records, query, limit=limit, min_year=min_year, max_year=max_year)
+        else:
+            records = await asyncio.to_thread(lambda: list(resolved.records()))
+            result = search_library(records, query, limit=limit, min_year=min_year, max_year=max_year)
+        # Registered records carry no PubMed indexing to filter on.
+        filter_warning = unapplied_filters_warning(LIBRARY_SOURCE, options)
+        if filter_warning:
+            result.metadata.setdefault("warnings", []).append(filter_warning)
+        return result
 
     return run
 

@@ -227,11 +227,6 @@ async def _search_single_source(
         outcome.metadata.setdefault("physical_query", query)
         outcome.metadata.setdefault("provider_mode", runner_options.get("_retrieval_mode", "auto"))
     outcome.metadata.setdefault("requested_mode", plan.request.retrieval_mode)
-    if source != "pubmed" and plan.request.advanced_filters:
-        warnings = outcome.metadata.setdefault("warnings", [])
-        warning = f"{source} does not apply PubMed-only filter(s): {', '.join(sorted(plan.request.advanced_filters))}"
-        if isinstance(warnings, list) and warning not in warnings:
-            warnings.append(warning)
     return outcome
 
 
@@ -600,14 +595,6 @@ async def execute_unified_search(
                 else:
                     attempt_metadata.setdefault("provider_mode", request.retrieval_mode)
                 attempt_metadata.setdefault("requested_mode", request.retrieval_mode)
-                if result.source != "pubmed" and request.advanced_filters:
-                    warnings = attempt_metadata.setdefault("warnings", [])
-                    warning = (
-                        f"{result.source} does not apply PubMed-only filter(s): "
-                        f"{', '.join(sorted(request.advanced_filters))}"
-                    )
-                    if isinstance(warnings, list) and warning not in warnings:
-                        warnings.append(warning)
 
                 for error in result.errors:
                     log_method = logger.warning if error.retryable else logger.error
