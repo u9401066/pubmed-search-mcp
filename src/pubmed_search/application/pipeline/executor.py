@@ -101,6 +101,12 @@ logger = logging.getLogger(__name__)
 _VARIABLE_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_.-]*)\}")
 _FULL_VARIABLE_PATTERN = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_.-]*)\}$")
 PipelineOutcomeStatus = Literal["completed", "partial", "failed"]
+# The PubMed operation behind each link action, and its query-safe limit error.
+_LINK_OPERATIONS: dict[str, tuple[str, str]] = {
+    "related": ("get_related_articles", "Invalid pipeline related-article limit"),
+    "citing": ("get_citing_articles", "Invalid pipeline citing-article limit"),
+    "references": ("get_article_references", "Invalid pipeline reference limit"),
+}
 
 
 @dataclass
@@ -662,9 +668,9 @@ class PipelineExecutor:
             "pico": self._action_pico,
             "expand": self._action_expand,
             "details": self._action_details,
-            "related": self._action_related,
-            "citing": self._action_citing,
-            "references": self._action_references,
+            "related": self._action_link,
+            "citing": self._action_link,
+            "references": self._action_link,
             "metrics": self._action_metrics,
             "merge": self._action_merge,
             "filter": self._action_filter,
@@ -1336,87 +1342,28 @@ class PipelineExecutor:
             pmids=[a.pmid for a in articles if a.pmid],
         )
 
-    async def _action_related(self, step: PipelineStep, inputs: dict[str, StepResult]) -> StepResult:
+    async def _action_link(self, step: PipelineStep, inputs: dict[str, StepResult]) -> StepResult:
+        """Follow one PubMed link (related, citing or references) from a PMID or upstream seeds."""
         if "seed_limit" in step.params:
             return await self._action_snowball(step, inputs)
+        action = step.action
+        operation, limit_error = _LINK_OPERATIONS[action]
         raw_pmid = step.params.get("pmid")
-        pmid = validate_pipeline_discovery_pmid(raw_pmid, action="related") if raw_pmid is not None else ""
+        pmid = validate_pipeline_discovery_pmid(raw_pmid, action=action) if raw_pmid is not None else ""
         try:
-            limit = action_limit("related", step.params.get("limit"))
+            limit = action_limit(action, step.params.get("limit"))
         except ValueError as exc:
-            message, metadata = _query_safe_action_failure(
-                "related",
-                exc,
-                unexpected_message="Invalid pipeline related-article limit",
-            )
-            return StepResult(step_id=step.id, action="related", error=message, metadata=metadata)
+            message, metadata = _query_safe_action_failure(action, exc, unexpected_message=limit_error)
+            return StepResult(step_id=step.id, action=action, error=message, metadata=metadata)
         if not pmid or not self._searcher:
-            return StepResult(step_id=step.id, action="related", error="No PMID or searcher")
+            return StepResult(step_id=step.id, action=action, error="No PMID or searcher")
 
         await self._reserve_external_call()
-        raw = await self._searcher.get_related_articles(pmid, limit)
-        articles = [
-            article_from_pubmed(row) for row in self._require_pubmed_rows(raw, operation="get_related_articles")
-        ]
+        raw = await getattr(self._searcher, operation)(pmid, limit)
+        articles = [article_from_pubmed(row) for row in self._require_pubmed_rows(raw, operation=operation)]
         return StepResult(
             step_id=step.id,
-            action="related",
-            articles=articles,
-            pmids=[a.pmid for a in articles if a.pmid],
-        )
-
-    async def _action_citing(self, step: PipelineStep, inputs: dict[str, StepResult]) -> StepResult:
-        if "seed_limit" in step.params:
-            return await self._action_snowball(step, inputs)
-        raw_pmid = step.params.get("pmid")
-        pmid = validate_pipeline_discovery_pmid(raw_pmid, action="citing") if raw_pmid is not None else ""
-        try:
-            limit = action_limit("citing", step.params.get("limit"))
-        except ValueError as exc:
-            message, metadata = _query_safe_action_failure(
-                "citing",
-                exc,
-                unexpected_message="Invalid pipeline citing-article limit",
-            )
-            return StepResult(step_id=step.id, action="citing", error=message, metadata=metadata)
-        if not pmid or not self._searcher:
-            return StepResult(step_id=step.id, action="citing", error="No PMID or searcher")
-
-        await self._reserve_external_call()
-        raw = await self._searcher.get_citing_articles(pmid, limit)
-        articles = [article_from_pubmed(row) for row in self._require_pubmed_rows(raw, operation="get_citing_articles")]
-        return StepResult(
-            step_id=step.id,
-            action="citing",
-            articles=articles,
-            pmids=[a.pmid for a in articles if a.pmid],
-        )
-
-    async def _action_references(self, step: PipelineStep, inputs: dict[str, StepResult]) -> StepResult:
-        if "seed_limit" in step.params:
-            return await self._action_snowball(step, inputs)
-        raw_pmid = step.params.get("pmid")
-        pmid = validate_pipeline_discovery_pmid(raw_pmid, action="references") if raw_pmid is not None else ""
-        try:
-            limit = action_limit("references", step.params.get("limit"))
-        except ValueError as exc:
-            message, metadata = _query_safe_action_failure(
-                "references",
-                exc,
-                unexpected_message="Invalid pipeline reference limit",
-            )
-            return StepResult(step_id=step.id, action="references", error=message, metadata=metadata)
-        if not pmid or not self._searcher:
-            return StepResult(step_id=step.id, action="references", error="No PMID or searcher")
-
-        await self._reserve_external_call()
-        raw = await self._searcher.get_article_references(pmid, limit)
-        articles = [
-            article_from_pubmed(row) for row in self._require_pubmed_rows(raw, operation="get_article_references")
-        ]
-        return StepResult(
-            step_id=step.id,
-            action="references",
+            action=action,
             articles=articles,
             pmids=[a.pmid for a in articles if a.pmid],
         )
@@ -1455,11 +1402,7 @@ class PipelineExecutor:
         if not self._searcher:
             return StepResult(step_id=step.id, action=step.action, error="No PMID or searcher")
 
-        operation = {
-            "related": "get_related_articles",
-            "citing": "get_citing_articles",
-            "references": "get_article_references",
-        }[step.action]
+        operation, _limit_error = _LINK_OPERATIONS[step.action]
         articles: dict[str, UnifiedArticle] = {}
         candidates = 0
         for pmid in seeds:

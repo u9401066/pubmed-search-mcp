@@ -128,7 +128,7 @@ async def test_discovery_snowball_orders_seeds_and_bounds_union(mock_searcher, a
     }
     executor = PipelineExecutor(searcher=mock_searcher)
 
-    result = await getattr(executor, f"_action_{action}")(step, inputs)
+    result = await executor._action_link(step, inputs)
 
     assert result.ok
     assert discovery.await_args_list == [(("101", 2),), (("202", 2),)]
@@ -143,7 +143,7 @@ async def test_discovery_snowball_empty_seeds_do_not_call_searcher(mock_searcher
     step = PipelineStep(id="expand", action=action, inputs=["search"], params={"seed_limit": 2})
     upstream = StepResult(step_id="search", action="search", pmids=["", "token=PRIVATE_SENTINEL", "0"])
 
-    result = await getattr(PipelineExecutor(searcher=mock_searcher), f"_action_{action}")(step, {"search": upstream})
+    result = await PipelineExecutor(searcher=mock_searcher)._action_link(step, {"search": upstream})
 
     assert result.error == "No valid seed PMIDs in pipeline inputs"
     assert mock_searcher.mock_calls == []
@@ -155,7 +155,7 @@ async def test_discovery_snowball_rejects_out_of_contract_seed_limit_at_runtime(
     step = PipelineStep(id="expand", action="citing", inputs=["search"], params={"seed_limit": seed_limit})
     upstream = StepResult(step_id="search", action="search", pmids=["101"])
 
-    result = await PipelineExecutor(searcher=mock_searcher)._action_citing(step, {"search": upstream})
+    result = await PipelineExecutor(searcher=mock_searcher)._action_link(step, {"search": upstream})
 
     assert result.error == "Invalid pipeline snowball limit"
     assert result.metadata["error_type"] == "ValueError"
@@ -209,7 +209,7 @@ async def test_discovery_snowball_provider_failures_match_single_pmid(
     discovery = getattr(mock_searcher, method)
     executor = PipelineExecutor(searcher=mock_searcher)
     upstream = StepResult(step_id="search", action="search", pmids=["101", "202"])
-    handler = getattr(executor, f"_action_{action}")
+    handler = executor._action_link
     error_type = RuntimeError if isinstance(failure, Exception) else TypeError
     errors = []
     for params in [{"pmid": "202"}, {"seed_limit": 2}]:
