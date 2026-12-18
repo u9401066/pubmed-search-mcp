@@ -90,8 +90,13 @@ def plan_decisions(
     enhancement_basis: str,
     ranking_mode: str,
     channel_weights: dict[str, float] | None,
+    single_pass_basis: str | None = None,
 ) -> tuple[PlanDecision, ...]:
-    """Describe the choices a finished plan made, in :data:`DECISION_POINTS` order."""
+    """Describe the choices a finished plan made, in :data:`DECISION_POINTS` order.
+
+    ``single_pass_basis`` is the planner's reason when a request that allows
+    deep search still runs one pass per source (``plan.runs_deep`` is false).
+    """
     decisions = [
         _sources_decision(request, analysis, dispatch_sources, source_choice),
     ]
@@ -106,7 +111,7 @@ def plan_decisions(
             basis=enhancement_basis,
         )
     )
-    decisions.append(_deep_search_decision(request))
+    decisions.append(_deep_search_decision(request, single_pass_basis))
     decisions.append(_broadening_decision(request))
     if "pubmed" in dispatch_sources:
         decisions.append(_mesh_correction_decision(request))
@@ -186,7 +191,9 @@ def _year_decision(request: UnifiedSearchRequest, analysis: AnalyzedQuery) -> Pl
     )
 
 
-def _deep_search_decision(request: UnifiedSearchRequest) -> PlanDecision:
+def _deep_search_decision(request: UnifiedSearchRequest, single_pass_basis: str | None) -> PlanDecision:
+    if request.deep_search and single_pass_basis is not None:
+        return PlanDecision(point="deep_search", value="off", decided_by="default", basis=single_pass_basis)
     if request.deep_search:
         return PlanDecision(
             point="deep_search",

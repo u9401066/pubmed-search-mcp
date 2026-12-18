@@ -129,7 +129,7 @@ flowchart TD
 
 ### 決策會被記錄、也可以被修改
 
-normal planner 做的每個選擇，都是 `UnifiedSearchPlan.decisions` 裡的一列 `PlanDecision`（`application/unified/decisions.py`）：`point`（sources、year_range、semantic_enhancement、deep_search、broadening、mesh_correction、ranking、channel_weights）、`value`、`decided_by`（`default`、`agent`、`config`、`model`）、`basis`，以及改變它的參數（`override`）。這些列會存進 search-run journal 與 research artifact。`dry_run=true` 只回傳建議計畫，不搜尋任何來源；agent 改一個參數再呼叫一次即可。不變式（輸入驗證、配額、授權、識別碼合併規則、輸出上限）不是決策，留在程式裡。
+normal planner 做的每個選擇，都是 `UnifiedSearchPlan.decisions` 裡的一列 `PlanDecision`（`application/unified/decisions.py`）：`point`（sources、year_range、semantic_enhancement、deep_search、broadening、mesh_correction、ranking、channel_weights）、`value`、`decided_by`（`default`、`agent`、`config`、`model`）、`basis`，以及改變它的參數（`override`）。這些列會存進 search-run journal 與 research artifact。`dry_run=true` 只回傳建議計畫，不搜尋任何來源；agent 改一個參數再呼叫一次即可。不變式（輸入驗證、配額、授權、識別碼合併規則、輸出上限）不是決策，留在程式裡。planner 也會在 hybrid PubMed 過濾之後一次設定 `UnifiedSearchPlan.runs_deep`；execution 直接讀它，允許 deep search 的請求若只跑單輪（simple 與 lookup 查詢不做 enhancement，因此沒有補足 tier），`deep_search` 列會回報 `off` 與原因。
 
 ### 內部來源
 

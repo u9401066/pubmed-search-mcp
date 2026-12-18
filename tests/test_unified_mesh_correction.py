@@ -319,6 +319,7 @@ def _deep_plan(query: str) -> UnifiedSearchPlan:
         ranking_config=RankingConfig.default(),
         effective_min_year=None,
         effective_max_year=None,
+        runs_deep=True,
     )
 
 

@@ -68,6 +68,14 @@ class UnifiedSearchPlan:
     pending_enhancement: asyncio.Task[DeferredEnhancement | None] | None = None
     # Every choice the planner made, who made it and the argument that changes it.
     decisions: tuple[PlanDecision, ...] = ()
+    # Whether execution runs the tiered deep search; decided once by the
+    # planner so the ``deep_search`` decision describes what actually runs.
+    runs_deep: bool = False
+
+    @property
+    def broker_strategies(self) -> list[SearchPlan]:
+        """The planned strategies the tiered deep search runs."""
+        return deep_tier_strategies(self.request, self.deep_strategies)
 
     async def resolve_enhancement(self) -> DeferredEnhancement | None:
         """Wait for deferred entity resolution and fold it into this plan.
@@ -115,6 +123,35 @@ class DeferredEnhancement:
 
 
 ENHANCEMENT_TIMEOUT_SECONDS = 3.0
+
+
+def deep_tier_strategies(request: UnifiedSearchRequest, strategies: list[SearchPlan]) -> list[SearchPlan]:
+    """Strategies the tiered deep search runs for this request.
+
+    Hybrid search keeps the precision-first PubMed retrieval (exact query
+    first, disclosed fill tiers) as its primary channel and runs the
+    provider-neutral channels beside it, one ranked request each.
+    """
+    if request.hybrid:
+        return [strategy for strategy in strategies if strategy.source == "pubmed"]
+    return list(strategies)
+
+
+def _single_pass_basis(
+    request: UnifiedSearchRequest,
+    *,
+    enhancement: EnhancementDecision,
+    enhancement_basis: str,
+    enhanced_query: EnhancedQuery | None,
+) -> str | None:
+    """Why a request that allows deep search still runs a single pass, if it does."""
+    if not request.deep_search:
+        return None
+    if enhancement == "skipped":
+        return f"{enhancement_basis}; each source runs the query once"
+    if enhanced_query is None:
+        return "semantic enhancement returned no strategies; each source runs the query once"
+    return "hybrid search without PubMed runs each channel once"
 
 
 def _build_provider_neutral_icd_query(
@@ -516,6 +553,10 @@ async def build_unified_search_plan(
             registry=registry,
         )
 
+    runs_deep = bool(
+        request.deep_search and enhanced_query is not None and deep_tier_strategies(request, deep_strategies)
+    )
+
     await progress(3, 10, f"Sources: {', '.join(dispatch_sources)}")
     logger.info("Selected sources: %s", dispatch_sources)
 
@@ -542,6 +583,7 @@ async def build_unified_search_plan(
         pending_enhancement=pending_enhancement,
         hybrid_semantic_query=hybrid_semantic_query,
         hybrid_dropped_clauses=hybrid_dropped_clauses,
+        runs_deep=runs_deep,
         decisions=plan_decisions(
             request=request,
             analysis=analysis,
@@ -555,6 +597,14 @@ async def build_unified_search_plan(
             ),
             enhancement=enhancement,
             enhancement_basis=enhancement_basis,
+            single_pass_basis=None
+            if runs_deep
+            else _single_pass_basis(
+                request,
+                enhancement=enhancement,
+                enhancement_basis=enhancement_basis,
+                enhanced_query=enhanced_query,
+            ),
             ranking_mode=ranking_mode,
             channel_weights=_hybrid_channel_weights(dispatch_sources) if request.hybrid else None,
         ),
@@ -630,5 +680,6 @@ __all__ = [
     "_build_deep_strategies",
     "_validate_query_dialect",
     "build_unified_search_plan",
+    "deep_tier_strategies",
     "ProgressReporter",
 ]

@@ -376,21 +376,18 @@ async def execute_unified_search(
                 source_errors.append(error_payload)
             logger.debug("Clinical trials adjunct startup failed (%s)", type(exc).__name__)
 
-    # Hybrid search keeps the default precision-first PubMed retrieval (exact
-    # query first, disclosed fill tiers) as its primary channel and runs the
-    # provider-neutral channels beside it, one ranked request each.
-    deep_strategies = (
-        [strategy for strategy in plan.deep_strategies if strategy.source == "pubmed"]
-        if request.hybrid
-        else plan.deep_strategies
-    )
-    use_deep = bool(request.deep_search and plan.enhanced_query and deep_strategies)
+    # The planner decided once whether the tiered deep search runs.
+    use_deep = plan.runs_deep
+    deep_strategies = plan.broker_strategies
     # A hybrid channel is retrieved deeper than the requested limit so fusion
     # has ranks to compare; every per-source field reports this depth.
     channel_limit = hybrid_channel_limit(request.limit) if request.hybrid else request.limit
     try:
         if use_deep:
             enhanced_query = plan.enhanced_query
+            if enhanced_query is None:  # pragma: no cover - runs_deep requires a planned query
+                msg = "A deep-search plan must carry its enhanced query"
+                raise RuntimeError(msg)
             await progress(4, 10, f"Deep search: {len(plan.deep_strategies)} strategies...")
             logger.info("Executing DEEP SEARCH with %s strategies", len(plan.deep_strategies))
             # Passed only when entity resolution is still running, so brokers

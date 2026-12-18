@@ -205,3 +205,28 @@ async def test_ranking_mode_names_the_configuration_planning_uses(intent: QueryI
     assert ranking_config_for(DispatchStrategy.get_ranking_mode(analysis)) == DispatchStrategy.get_ranking_config(
         analysis
     )
+
+
+@pytest.mark.parametrize("query", ["propofol", "PMID 31000001"])
+async def test_deep_search_decision_reports_off_when_the_plan_runs_a_single_pass(query: str) -> None:
+    """Simple and lookup queries skip enhancement, so no fill tier exists and deep search cannot run."""
+    plan = await build_unified_search_plan(
+        normalize_unified_search_request(query=query),
+        progress=_ignore_progress,
+        enhancer_factory=lambda: SemanticEnhancer(entity_resolver=_NoEntities()),
+        source_registry_factory=get_source_registry,
+    )
+    decision = _by_point(plan)["deep_search"]
+
+    assert plan.request.deep_search is True
+    assert plan.runs_deep is False
+    assert decision.value == "off"
+    assert decision.decided_by == "default"
+    assert "runs the query once" in decision.basis
+
+
+async def test_deep_search_decision_reports_on_when_the_plan_runs_tiers() -> None:
+    plan = await _plan()
+
+    assert plan.runs_deep is True
+    assert _by_point(plan)["deep_search"].value == "on"
