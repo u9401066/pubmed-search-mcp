@@ -29,6 +29,9 @@ _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _REVISION_FILE_RE = re.compile(r"^revision-(\d+)\.json$")
 _LOCK_FILE_NAME = ".revision.lock"
 _LOCK_TIMEOUT_SECONDS = 30.0
+# Bump when the index record's shape changes so older caches are rebuilt.
+_INDEX_SCHEMA_KEY = "index_schema"
+_INDEX_SCHEMA = "chronicle-index/v1"
 
 SnapshotFactory = Callable[[int, ChronicleSnapshot | None], ChronicleSnapshot]
 logger = logging.getLogger(__name__)
@@ -289,10 +292,28 @@ class ChronicleStore:
         """Return the revision-derived record and best-effort refresh its cache.
 
         The caller must hold ``_revision_lock(chronicle_dir)``. All failures
-        after a durable revision commit are deliberately contained here.
+        after a durable revision commit are deliberately contained here. A
+        current cache (same schema, chronicle and highest revision file) is
+        returned without parsing the revision: revisions are immutable.
         """
         try:
-            record, snapshot = self._authoritative_index_record(chronicle_dir)
+            latest = self._latest_revision_in_dir(chronicle_dir)
+        except OSError as exc:
+            logger.warning("Unable to list Chronicle revisions (%s)", type(exc).__name__)
+            return None
+        if latest is None:
+            return None
+        cached = self._read_index_cache(chronicle_dir)
+        if (
+            cached is not None
+            and cached.pop(_INDEX_SCHEMA_KEY, None) == _INDEX_SCHEMA
+            and cached.get("chronicle_id") == chronicle_dir.name
+            and type(cached.get("latest_revision")) is int
+            and cached["latest_revision"] == latest
+        ):
+            return cached
+        try:
+            record, snapshot = self._authoritative_index_record(chronicle_dir, latest)
         except Exception as exc:
             logger.warning(
                 "Unable to derive Chronicle index from revisions (%s)",
@@ -303,9 +324,7 @@ class ChronicleStore:
             return None
 
         try:
-            cached = self._read_index_cache(chronicle_dir)
-            if cached != record:
-                self._write_index_atomic(chronicle_dir, snapshot)
+            self._write_index_atomic(chronicle_dir, snapshot)
         except Exception as exc:
             logger.warning(
                 "Chronicle revision is durable but index cache refresh failed (%s)",
@@ -317,11 +336,9 @@ class ChronicleStore:
     def _authoritative_index_record(
         cls,
         chronicle_dir: Path,
+        latest: int,
     ) -> tuple[dict[str, Any] | None, ChronicleSnapshot | None]:
         """Derive the latest index record solely from immutable revisions."""
-        latest = cls._latest_revision_in_dir(chronicle_dir)
-        if latest is None:
-            return None, None
         snapshot = cls._load_from_dir(chronicle_dir, latest)
         if snapshot is None:
             return None, None
@@ -361,7 +378,9 @@ class ChronicleStore:
     @classmethod
     def _write_index_atomic(cls, chronicle_dir: Path, snapshot: ChronicleSnapshot) -> None:
         """Atomically refresh ``index.json`` from the highest stored revision."""
-        payload = json.dumps(cls._index_record(snapshot), ensure_ascii=False, indent=2)
+        payload = json.dumps(
+            {**cls._index_record(snapshot), _INDEX_SCHEMA_KEY: _INDEX_SCHEMA}, ensure_ascii=False, indent=2
+        )
         index_path = chronicle_dir / "index.json"
         temp_path = cls._write_temp_file(chronicle_dir, ".index-", payload)
         try:

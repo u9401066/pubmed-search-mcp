@@ -237,6 +237,37 @@ def test_list_and_find_rebuild_index_cache_from_revision_source_of_truth(
     assert json.loads(index_path.read_text(encoding="utf-8"))["latest_revision"] == 2
 
 
+def test_a_current_index_cache_answers_list_and_find_without_parsing_revisions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = ChronicleStore(tmp_path / "chronicles")
+    for number in range(3):
+        store.save(_snapshot(f"topic-alpha-cached-{number}", 1))
+        store.save(_snapshot(f"topic-alpha-cached-{number}", 2))
+    expected = store.list_chronicles(limit=10)
+
+    def no_parse(*_args: Any) -> ChronicleSnapshot | None:
+        raise AssertionError("a current index cache must not re-parse a revision")
+
+    monkeypatch.setattr(ChronicleStore, "_load_from_dir", staticmethod(no_parse))
+    assert store.list_chronicles(limit=10) == expected
+    assert all("index_schema" not in record for record in expected)
+    assert len(store.find_chronicle_ids_by_topic("Topic Alpha")) == 3
+
+
+def test_an_index_cache_written_before_the_schema_key_is_rebuilt(tmp_path: Path) -> None:
+    store = ChronicleStore(tmp_path / "chronicles")
+    chronicle_id = "topic-alpha-old-index"
+    store.save(_snapshot(chronicle_id, 1))
+    index_path = store.root_dir / chronicle_id / "index.json"
+    old = json.loads(index_path.read_text(encoding="utf-8"))
+    old.pop("index_schema")
+    index_path.write_text(json.dumps({**old, "topic": "Older Record Shape"}), encoding="utf-8")
+
+    assert store.find_chronicle_ids_by_topic("Topic Alpha") == [chronicle_id]
+    assert json.loads(index_path.read_text(encoding="utf-8"))["index_schema"] == "chronicle-index/v1"
+
+
 def test_threaded_append_allocates_unique_complete_revisions(tmp_path: Path) -> None:
     store = ChronicleStore(tmp_path / "chronicles")
     chronicle_id = "topic-alpha-00000003"
