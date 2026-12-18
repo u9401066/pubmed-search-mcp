@@ -301,7 +301,6 @@ def build_pipeline_runtime(
     from pubmed_search.application.pipeline.store import PipelineStore
     from pubmed_search.infrastructure.pubtator.semantic_adapter import get_semantic_enhancer
     from pubmed_search.infrastructure.scheduling import APSPipelineScheduler
-    from pubmed_search.infrastructure.sources import search_alternate_source_adapter
     from pubmed_search.infrastructure.sources.runtime import bind_source_runtime
     from pubmed_search.infrastructure.sources.unified_broker import build_default_search_functions
     from pubmed_search.shared.async_utils import bind_shared_async_client_runtime
@@ -322,13 +321,6 @@ def build_pipeline_runtime(
         workspace_dir=effective_workspace_dir,
     )
 
-    async def _runtime_bound_source_search(*args: Any, **kwargs: Any) -> Any:
-        with (
-            bind_source_runtime(source_runtime),
-            bind_shared_async_client_runtime(source_runtime.shared_http),
-        ):
-            return await search_alternate_source_adapter(*args, **kwargs)
-
     @contextmanager
     def _bind_pipeline_execution_runtime():
         with (
@@ -341,7 +333,6 @@ def build_pipeline_runtime(
         store=pipeline_store,
         run_observer=screening_run_observer(pipeline_store),
         searcher=searcher,
-        alternate_search_adapter=_runtime_bound_source_search,
         # The same provider runners as a normal unified_search.
         source_runners=build_default_search_functions(searcher),
         semantic_enhancer_factory=get_semantic_enhancer,

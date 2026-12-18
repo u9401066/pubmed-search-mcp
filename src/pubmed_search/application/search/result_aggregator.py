@@ -1066,17 +1066,3 @@ class ResultAggregator:
         if match_ratio >= 0.5:
             return 0.5 + match_ratio * 0.3
         return 0.3 + match_ratio * 0.4
-
-    # =========================================================================
-    # Utility Methods
-    # =========================================================================
-
-    @staticmethod
-    def _normalize_doi(doi: str) -> str:
-        """Normalize DOI for comparison."""
-        return normalize_article_doi(doi)
-
-    @staticmethod
-    def _normalize_title(title: str) -> str:
-        """Normalize title for comparison."""
-        return normalize_article_title(title)

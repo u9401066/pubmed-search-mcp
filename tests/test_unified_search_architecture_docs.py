@@ -96,7 +96,7 @@ REQUIRED_RUNTIME_SYMBOLS = (
     "validate_pipeline_discovery_pmid",
     "PipelineExecutor",
     "PipelineExecutor.execute",
-    "alternate_search_adapter",
+    "source_runners",
     "generate_pipeline_report",
 )
 
@@ -109,6 +109,10 @@ REMOVED_RUNTIME_SYMBOLS = (
     "_coerce_source_adapter_outcome",
     "_map_legacy_normalized_items",
     "alternate_search_fn",
+    "alternate_search_adapter",
+    "AlternateSearchAdapterFn",
+    "`_search_alternate`",
+    "`_map_provider_items`",
     "`_parse_filters`",
     "`_parse_options`",
     "`_search_europe_pmc`",
@@ -175,7 +179,8 @@ def test_bilingual_pages_inventory_the_reachable_runtime_and_boundaries() -> Non
         assert "`validate_source_adapter_result`" in source_contract_row
 
         pipeline_executor_row = next(line for line in content.splitlines() if "[`pipeline/executor.py`]" in line)
-        assert "`alternate_search_adapter`" in pipeline_executor_row
+        assert "`source_runners`" in pipeline_executor_row
+        assert "`_search_pubmed`" not in pipeline_executor_row
         assert "SourceAdapterResult" in pipeline_executor_row
 
         unified_tool_row = next(line for line in content.splitlines() if "[`unified.py`]" in line)

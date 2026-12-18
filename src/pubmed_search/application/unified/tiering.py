@@ -79,13 +79,10 @@ SKIP_LIMIT_FILLED = "limit_filled"
 SKIP_BROADENING_DISABLED = "broadening_disabled"
 SKIP_EXACT_TIER_FAILED = "exact_tier_failed"
 SKIP_NARROWS_EXACT_QUERY = "narrows_exact_query"
-SKIP_DUPLICATE_OF_EXACT_QUERY = "duplicate_of_exact_query"
 SKIP_DEADLINE_EXHAUSTED = "deadline_exhausted"
 BLOCKED_NO_BROADER_STRATEGY = "no_broader_strategy"
 # Skips that are intended by the precision-first policy (not coverage gaps).
-POLICY_SKIP_REASONS = frozenset(
-    {SKIP_LIMIT_FILLED, SKIP_BROADENING_DISABLED, SKIP_NARROWS_EXACT_QUERY, SKIP_DUPLICATE_OF_EXACT_QUERY}
-)
+POLICY_SKIP_REASONS = frozenset({SKIP_LIMIT_FILLED, SKIP_BROADENING_DISABLED, SKIP_NARROWS_EXACT_QUERY})
 
 _SOURCE_LABELS = {
     "pubmed": "PubMed",

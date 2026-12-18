@@ -14,6 +14,7 @@ from pubmed_search.domain.entities.pipeline import PipelineConfig, PipelineStep
 from pubmed_search.infrastructure.ncbi.base import execute_entrez_operation
 from pubmed_search.infrastructure.sources.base_client import BaseAPIClient
 from pubmed_search.shared.async_utils import RequestExecutionPolicy, RetryPolicy, get_transport_kernel
+from tests.fixtures.pipeline_runners import pipeline_executor
 
 
 @pytest.mark.parametrize("provider,capacity", [("ncbi", 1), ("rest", 2)])
@@ -88,7 +89,7 @@ async def test_ready_descendant_runs_while_unrelated_root_is_waiting(reverse_roo
         steps=[*roots, search_step("child", ["fast"]), PipelineStep("merged", "merge", inputs=["slow", "child"])]
     )
     articles, results = await asyncio.wait_for(
-        PipelineExecutor(searcher=SimpleNamespace(search_page=search_page)).execute(config), timeout=1
+        pipeline_executor(SimpleNamespace(search_page=search_page)).execute(config), timeout=1
     )
     assert child_finished.is_set()
     assert len(calls) == 3
@@ -117,9 +118,7 @@ async def test_abort_cancels_other_branches_before_launching_descendants():
         steps=[search_step("fail", on_error="abort"), search_step("slow"), search_step("child", ["fail"])]
     )
     with pytest.raises(RuntimeError, match="aborted"):
-        await asyncio.wait_for(
-            PipelineExecutor(searcher=SimpleNamespace(search_page=search_page)).execute(config), timeout=1
-        )
+        await asyncio.wait_for(pipeline_executor(SimpleNamespace(search_page=search_page)).execute(config), timeout=1)
     assert slow_cancelled.is_set()
     assert sorted(calls) == ["fail", "slow"]
 
@@ -149,7 +148,7 @@ async def test_two_pipeline_instances_share_the_upstream_concurrency_budget():
 
     config = PipelineConfig(steps=[search_step("first"), search_step("second")])
     tasks = [
-        asyncio.create_task(PipelineExecutor(searcher=SimpleNamespace(search_page=search_page)).execute(config))
+        asyncio.create_task(pipeline_executor(SimpleNamespace(search_page=search_page)).execute(config))
         for _ in range(2)
     ]
     try:

@@ -18,6 +18,7 @@ from collections.abc import Callable, Coroutine, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any, Literal, cast
 
 from pubmed_search.application.pipeline.action_contracts import (
@@ -67,7 +68,6 @@ from pubmed_search.application.pipeline.record_lineage import (
 )
 from pubmed_search.application.pipeline.scheduling import run_ready_steps
 from pubmed_search.application.search.query_validator import pubmed_field_tags
-from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.domain.entities.article import CitationMetrics, UnifiedArticle
 from pubmed_search.domain.entities.pipeline import (
     ANALYSIS_ACTIONS,
@@ -78,13 +78,7 @@ from pubmed_search.domain.entities.pipeline import (
     StepResult,
 )
 from pubmed_search.domain.services.article_mapper import (
-    article_from_core,
-    article_from_europe_pmc,
-    article_from_openalex,
     article_from_pubmed,
-    article_from_scopus,
-    article_from_semantic_scholar,
-    article_from_web_of_science,
 )
 from pubmed_search.shared.article_identity import canonical_article_key
 from pubmed_search.shared.source_contracts import (
@@ -92,23 +86,13 @@ from pubmed_search.shared.source_contracts import (
     SourceAdapterResult,
     gather_source_adapter_calls,
     normalize_source_adapter_error,
-    validate_source_adapter_mapping_result,
     validate_source_adapter_result,
 )
 
-# Dependency-injection contracts for alternate-source search.
-#
-# ``AlternateSearchAdapterFn`` is the sole contract: items are provider DTOs and
-# are mapped exactly once below.
-AlternateSearchAdapterFn = Callable[
-    ...,
-    Coroutine[Any, Any, SourceAdapterResult[dict[str, Any]]],
-]
-
 # The canonical source runners of unified_search's broker:
 # ``runner(query, limit, min_year, max_year, filters)`` returns mapped articles.
-# When the composition root injects them, pipeline search steps run through the
-# same provider code, mapping and provenance as a normal unified_search.
+# They are the only route a pipeline search step takes to a provider, so a saved
+# strategy and a normal unified_search share provider code, mapping and provenance.
 SourceRunner = Callable[
     [str, int, "int | None", "int | None", dict[str, Any]],
     Coroutine[Any, Any, SourceAdapterResult[UnifiedArticle]],
@@ -119,7 +103,6 @@ _PUBMED_STEP_FILTERS = ("age_group", "sex", "species", "language", "clinical_que
 logger = logging.getLogger(__name__)
 _VARIABLE_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_.-]*)\}")
 _FULL_VARIABLE_PATTERN = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_.-]*)\}$")
-_PIPELINE_ALTERNATE_SOURCES = frozenset(PIPELINE_SEARCH_SOURCES - {"pubmed"})
 PipelineOutcomeStatus = Literal["completed", "partial", "failed"]
 
 
@@ -225,7 +208,6 @@ class PipelineExecutor:
     def __init__(
         self,
         searcher: Any = None,
-        alternate_search_adapter: AlternateSearchAdapterFn | None = None,
         execution_policy: PipelineExecutionPolicy | None = None,
         semantic_enhancer_factory: Callable[[], Any] | None = None,
         *,
@@ -240,17 +222,16 @@ class PipelineExecutor:
         corrections for MeSH clauses PubMed reports as not found; saved
         strategies are never rewritten.
 
-        ``source_runners`` are the canonical unified_search runners. The MCP
-        server always injects them, so a pipeline search step and a normal
-        search reach a provider through the same code; ``searcher`` and
-        ``alternate_search_adapter`` remain for embedders that run the
-        executor without the broker.
+        ``source_runners`` are the canonical unified_search runners and the
+        only route a bounded search step takes to a provider; a source without
+        a runner is reported unavailable. ``searcher`` serves the PubMed
+        operations that are not searches (exhaustive retrieval, details,
+        related, citing, references, metrics, block analysis).
         """
 
         self._searcher = searcher
         self._source_runners = dict(source_runners or {})
         self._mesh_correction = mesh_correction
-        self._alternate_search_adapter = alternate_search_adapter
         self._execution_policy = execution_policy or PipelineExecutionPolicy()
         self._semantic_enhancer_factory = semantic_enhancer_factory
         if exhaustive_page_size < 1 or exhaustive_metadata_batch_size < 1:
@@ -788,15 +769,7 @@ class PipelineExecutor:
                 },
             )
 
-        unavailable_sources = [
-            source
-            for source in source_list
-            if source not in self._source_runners
-            and (
-                (source == "pubmed" and self._searcher is None)
-                or (source in _PIPELINE_ALTERNATE_SOURCES and self._alternate_search_adapter is None)
-            )
-        ]
+        unavailable_sources = [source for source in source_list if source not in self._source_runners]
         if unavailable_sources:
             return StepResult(
                 step_id=step.id,
@@ -854,7 +827,9 @@ class PipelineExecutor:
                 SourceAdapterCall(
                     source=source,
                     operation="search",
-                    execute=self._source_search(source, source_queries[source], limit, min_year, max_year, step.params),
+                    execute=partial(
+                        self._search_with_runner, source, source_queries[source], limit, min_year, max_year, step.params
+                    ),
                 )
             )
 
@@ -1190,22 +1165,6 @@ class PipelineExecutor:
             "provider_warnings": dict(snapshot.get("provider_warnings") or {}),
         }
 
-    def _source_search(
-        self,
-        source: str,
-        query: str,
-        limit: int,
-        min_year: int | None,
-        max_year: int | None,
-        params: dict[str, Any],
-    ) -> Callable[[], Coroutine[Any, Any, SourceAdapterResult[UnifiedArticle]]]:
-        """Bind one source search whose provider operation is already reserved."""
-        if source in self._source_runners:
-            return lambda: self._search_with_runner(source, query, limit, min_year, max_year, params)
-        if source == "pubmed":
-            return lambda: self._search_pubmed(query, limit, min_year, max_year, params)
-        return lambda: self._search_alternate(source, query, limit, min_year, max_year)
-
     async def _search_with_runner(
         self,
         source: str,
@@ -1224,129 +1183,6 @@ class PipelineExecutor:
             "SourceAdapterResult[UnifiedArticle]",
             validate_source_adapter_result(result, expected_source=source, expected_operation="search"),
         )
-
-    async def _search_pubmed(
-        self,
-        query: str,
-        limit: int,
-        min_year: int | None,
-        max_year: int | None,
-        params: dict[str, Any],
-    ) -> SourceAdapterResult[UnifiedArticle]:
-        kwargs: dict[str, Any] = {}
-        if min_year is not None:
-            kwargs["min_year"] = min_year
-        if max_year is not None:
-            kwargs["max_year"] = max_year
-        for key in _PUBMED_STEP_FILTERS:
-            if key in params:
-                kwargs[key] = params[key]
-
-        assert self._searcher is not None  # noqa: S101
-        page = await self._searcher.search_page(query=query, limit=limit, **kwargs)
-        if not isinstance(page, SourceSearchPage) or page.source != "pubmed":
-            raise TypeError("PubMed search must return a pubmed SourceSearchPage")
-        if any(not isinstance(item, dict) or not str(item.get("pmid") or "").strip() for item in page.items):
-            raise TypeError("PubMed search page contains an invalid article")
-        if page.total is not None and (
-            not isinstance(page.total, int) or isinstance(page.total, bool) or page.total < len(page.items)
-        ):
-            raise TypeError("PubMed search page contains an invalid total")
-        articles = [article_from_pubmed(record) for record in page.items]
-        physical_query = page.metadata.get("physical_query") or page.query
-        return SourceAdapterResult(
-            source="pubmed",
-            operation="search",
-            items=articles,
-            total_count=page.total if page.total is not None else len(articles),
-            status="ok" if articles else "empty",
-            metadata={
-                "total_available": page.total,
-                "provider_mode": page.mode,
-                "logical_query": query,
-                "physical_query": physical_query,
-                "query_executed": True,
-                "provider_metadata": dict(page.metadata),
-                "warnings": list(page.warnings),
-            },
-            next_token=page.next_token,
-            cursor=page.cursor,
-            cost=page.cost,
-            provenance={
-                "logical_query": query,
-                "physical_query": physical_query,
-                "provider_mode": page.mode,
-                "query_executed": True,
-                "provider_metadata": dict(page.metadata),
-            },
-        )
-
-    async def _search_alternate(
-        self,
-        source: str,
-        query: str,
-        limit: int,
-        min_year: int | None,
-        max_year: int | None,
-    ) -> SourceAdapterResult[UnifiedArticle]:
-        if pubmed_field_tags(query):
-            raise ValueError(f"Pipeline {source} search does not accept PubMed field syntax")
-        kwargs = {
-            "query": query,
-            "source": source,
-            "limit": limit,
-            "min_year": min_year,
-            "max_year": max_year,
-        }
-        if self._alternate_search_adapter is None:
-            return SourceAdapterResult.empty(source=source, operation="search")
-        raw_result = validate_source_adapter_mapping_result(
-            await self._alternate_search_adapter(**kwargs),
-            expected_source=source,
-            expected_operation="search",
-        )
-        mapped_items = self._map_provider_items(source, raw_result.items)
-        mapped = SourceAdapterResult(
-            source=raw_result.source,
-            operation=raw_result.operation,
-            items=mapped_items,
-            total_count=raw_result.total_count,
-            status=raw_result.status,
-            errors=list(raw_result.errors),
-            metadata=dict(raw_result.metadata),
-            next_token=raw_result.next_token,
-            cursor=raw_result.cursor,
-            cost=raw_result.cost,
-            provenance=dict(raw_result.provenance),
-        )
-        return cast(
-            "SourceAdapterResult[UnifiedArticle]",
-            validate_source_adapter_result(
-                mapped,
-                expected_source=source,
-                expected_operation="search",
-            ),
-        )
-
-    @staticmethod
-    def _map_provider_items(source: str, raw: list[dict[str, Any]]) -> list[UnifiedArticle]:
-        """Map provider DTOs from the validated adapter seam exactly once."""
-
-        if source == "openalex":
-            return [article_from_openalex(r) for r in raw]
-        if source == "semantic_scholar":
-            return [article_from_semantic_scholar(r) for r in raw]
-        if source == "scopus":
-            return [article_from_scopus(r) for r in raw]
-        if source == "web_of_science":
-            return [article_from_web_of_science(r) for r in raw]
-        if source == "core":
-            return [article_from_core(r) for r in raw]
-
-        if source == "europe_pmc":
-            return [article_from_europe_pmc(r) for r in raw]
-
-        return [article_from_pubmed(r) for r in raw]
 
     # =====================================================================
     # Actions — Intelligence (PICO, Expand)
@@ -2154,7 +1990,6 @@ class PipelineExecutor:
 
 __all__ = [
     "FINAL_STEP_METADATA_KEY",
-    "AlternateSearchAdapterFn",
     "PipelineExecutor",
     "PipelineOutcomeStatus",
     "classify_pipeline_outcome",

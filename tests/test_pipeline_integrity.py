@@ -33,6 +33,7 @@ from pubmed_search.presentation.mcp_server.tools.pipeline_tools import (
     register_pipeline_tools,
 )
 from pubmed_search.shared.tenancy import TenantIdentity, bind_tenant
+from tests.fixtures.pipeline_runners import pipeline_executor
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -238,8 +239,8 @@ class TestAggregatePipelineExecutionBudget:
                 query="first query",
             )
         )
-        executor = PipelineExecutor(
-            searcher=searcher,
+        executor = pipeline_executor(
+            searcher,
             execution_policy=PipelineExecutionPolicy(
                 run_timeout_seconds=5,
                 max_external_calls=1,
@@ -287,8 +288,8 @@ class TestAggregatePipelineExecutionBudget:
 
         searcher = MagicMock()
         searcher.search_page = AsyncMock(side_effect=never_finishes)
-        executor = PipelineExecutor(
-            searcher=searcher,
+        executor = pipeline_executor(
+            searcher,
             execution_policy=PipelineExecutionPolicy(
                 run_timeout_seconds=0.01,
                 max_external_calls=5,
@@ -414,8 +415,10 @@ async def test_cancelling_pipeline_cancels_owned_provider_work():
             cancelled.set()
 
     searcher = MagicMock(search_page=search_page)
-    executor = PipelineExecutor(searcher=searcher)
-    config = PipelineConfig(steps=[PipelineStep(id="search", action="search", params={"query": "sepsis"})])
+    executor = pipeline_executor(searcher)
+    config = PipelineConfig(
+        steps=[PipelineStep(id="search", action="search", params={"query": "sepsis", "sources": ["pubmed"]})]
+    )
     parent = asyncio.create_task(executor.execute(config))
     await entered.wait()
     parent.cancel()
@@ -475,14 +478,15 @@ async def test_builtin_expansion_uses_available_source_dialects():
     enhancer = SemanticEnhancer(entity_resolver=resolver)
     searcher = MagicMock(search_page=AsyncMock(return_value=SourceSearchPage(source="pubmed", items=[], total=0)))
     alternate = AsyncMock(return_value=SourceAdapterResult.empty(source="openalex", operation="search"))
-    executor = PipelineExecutor(
-        searcher=searcher, alternate_search_adapter=alternate, semantic_enhancer_factory=lambda: enhancer
+    executor = pipeline_executor(
+        searcher, source_runners={"openalex": alternate}, semantic_enhancer_factory=lambda: enhancer
     )
     config = build_pipeline_from_template("comprehensive", {"query": "aspirin", "sources": ["pubmed", "openalex"]})
     _, results = await executor.execute(config)
     assert all(result.ok for result in results.values())
     assert any("MeSH Terms" in call.kwargs["query"] for call in searcher.search_page.await_args_list)
-    assert all("[MeSH" not in call.kwargs["query"] for call in alternate.await_args_list)
+    assert alternate.await_args_list
+    assert all("[MeSH" not in call.args[0] for call in alternate.await_args_list)
 
 
 def test_set_operations_do_not_collapse_conflicting_identifiers():

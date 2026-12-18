@@ -35,7 +35,7 @@ from pubmed_search.domain.entities.article import ArticleType, UnifiedArticle
 from pubmed_search.presentation.mcp_server.tools.unified_pipeline import (
     _execute_pipeline_mode_outcome,
 )
-from pubmed_search.shared.source_contracts import SourceAdapterResult
+from tests.fixtures.pipeline_runners import article_runner, pipeline_executor
 
 # =========================================================================
 # Fixtures
@@ -172,8 +172,8 @@ async def test_discovery_snowball_budget_exhaustion_discards_partial_step(
     mock_searcher.search_page.return_value = _pubmed_page([{"pmid": "101"}, {"pmid": "202"}])
     discovery = getattr(mock_searcher, method)
     discovery.return_value = [{"pmid": "303"}]
-    executor = PipelineExecutor(
-        searcher=mock_searcher,
+    executor = pipeline_executor(
+        mock_searcher,
         execution_policy=PipelineExecutionPolicy(run_timeout_seconds=5, max_external_calls=2),
     )
     config = PipelineConfig(
@@ -248,7 +248,7 @@ async def test_snowball_template_runs_inline_and_saved(
         [{"pmid": "505"}],
     ]
 
-    articles, results = await PipelineExecutor(searcher=mock_searcher).execute(config)
+    articles, results = await pipeline_executor(mock_searcher).execute(config)
 
     assert all(result.ok for result in results.values())
     assert set(_pmids(articles)) == {"101", "202", "303", "404", "505"}
@@ -799,21 +799,30 @@ class TestActionSearch:
                 {"title": "Paper 2", "pmid": "222", "abstract": "text"},
             ]
         )
-        executor = PipelineExecutor(searcher=mock_searcher)
+        executor = pipeline_executor(mock_searcher)
         step = PipelineStep(id="s1", action="search", params={"query": "test", "sources": ["pubmed"], "limit": 10})
 
-        with patch("pubmed_search.application.pipeline.executor.article_from_pubmed") as mock_article_from_pubmed:
-            fake = FakeArticle(title="Paper 1", pmid="111")
-            mock_article_from_pubmed.return_value = fake
-            result = await executor._action_search(step, {})
+        result = await executor._action_search(step, {})
 
         assert result.ok
         mock_searcher.search_page.assert_called_once()
-        assert result.articles == [fake, fake]
+        assert [(article.pmid, article.title) for article in result.articles] == [
+            ("111", "Paper 1"),
+            ("222", "Paper 2"),
+        ]
+
+    async def test_search_without_a_runner_reports_the_source_unavailable(self, mock_searcher):
+        executor = PipelineExecutor(searcher=mock_searcher)
+        step = PipelineStep(id="s1", action="search", params={"query": "test", "sources": ["pubmed"]})
+
+        result = await executor._action_search(step, {})
+
+        assert result.error == "Pipeline search adapter unavailable for: pubmed"
+        mock_searcher.search_page.assert_not_awaited()
 
     async def test_search_pubmed_accepts_typed_empty_page(self, mock_searcher):
         mock_searcher.search_page.return_value = _pubmed_page([], total=0)
-        executor = PipelineExecutor(searcher=mock_searcher)
+        executor = pipeline_executor(mock_searcher)
         step = PipelineStep(id="s1", action="search", params={"query": "test", "sources": ["pubmed"]})
 
         result = await executor._action_search(step, {})
@@ -824,7 +833,7 @@ class TestActionSearch:
 
     async def test_search_pubmed_surfaces_provider_exception_as_source_failure(self, mock_searcher):
         mock_searcher.search_page.side_effect = RuntimeError("private provider details")
-        executor = PipelineExecutor(searcher=mock_searcher)
+        executor = pipeline_executor(mock_searcher)
         step = PipelineStep(id="s1", action="search", params={"query": "test", "sources": ["pubmed"]})
 
         result = await executor._action_search(step, {})
@@ -875,75 +884,29 @@ class TestActionSearch:
         mock_searcher.search_page.assert_not_awaited()
 
     async def test_search_enabled_commercial_alternate_sources(self):
-        alternate_search = AsyncMock(
-            side_effect=[
-                SourceAdapterResult(
-                    source="scopus",
-                    operation="search",
-                    items=[{"title": "Scopus Paper", "doi": "10.1/scopus", "source": "scopus"}],
-                    total_count=1,
-                ),
-                SourceAdapterResult(
-                    source="web_of_science",
-                    operation="search",
-                    items=[{"title": "WoS Paper", "doi": "10.1/wos", "source": "web_of_science"}],
-                    total_count=1,
-                ),
-            ]
+        scopus_article = FakeArticle(title="Scopus Paper", doi="10.1/scopus", primary_source="scopus")
+        wos_article = FakeArticle(title="WoS Paper", doi="10.1/wos", primary_source="web_of_science")
+        executor = PipelineExecutor(
+            source_runners={
+                "scopus": article_runner("scopus", [scopus_article]),
+                "web_of_science": article_runner("web_of_science", [wos_article]),
+            }
         )
-        executor = PipelineExecutor(alternate_search_adapter=alternate_search)
         step = PipelineStep(
             id="s1",
             action="search",
             params={"query": "test", "sources": ["scopus", "web_of_science"], "limit": 10},
         )
 
-        with (
-            patch.dict(
-                "os.environ",
-                {
-                    "SCOPUS_ENABLED": "true",
-                    "SCOPUS_API_KEY": "licensed-key",
-                    "WEB_OF_SCIENCE_ENABLED": "true",
-                    "WEB_OF_SCIENCE_API_KEY": "licensed-key",
-                },
-                clear=False,
-            ),
-            patch("pubmed_search.application.pipeline.executor.article_from_scopus") as mock_scopus,
-            patch("pubmed_search.application.pipeline.executor.article_from_web_of_science") as mock_wos,
-            patch("pubmed_search.application.search.result_aggregator.ResultAggregator") as MockRA,
-        ):
-            scopus_article = FakeArticle(title="Scopus Paper", doi="10.1/scopus", primary_source="scopus")
-            wos_article = FakeArticle(title="WoS Paper", doi="10.1/wos", primary_source="web_of_science")
-            mock_scopus.return_value = scopus_article
-            mock_wos.return_value = wos_article
-            MockRA.return_value.aggregate.return_value = ([scopus_article, wos_article], MagicMock())
-
-            result = await executor._action_search(step, {})
+        result = await executor._action_search(step, {})
 
         assert result.ok
-        assert len(result.articles) == 2
+        assert {article.doi for article in result.articles} == {"10.1/scopus", "10.1/wos"}
         assert result.metadata["source_api_counts"] == {"scopus": 1, "web_of_science": 1}
-        assert alternate_search.await_count == 2
 
     async def test_search_source_alias_is_rejected_before_provider_io(self):
-        alternate_search = AsyncMock(
-            return_value=SourceAdapterResult(
-                source="openalex",
-                operation="search",
-                items=[
-                    {
-                        "id": "https://openalex.org/W123",
-                        "display_name": "OpenAlex Paper",
-                        "doi": "https://doi.org/10.1/openalex",
-                        "authorships": [],
-                        "publication_year": 2024,
-                    }
-                ],
-                total_count=1,
-            )
-        )
-        executor = PipelineExecutor(alternate_search_adapter=alternate_search)
+        alternate_search = AsyncMock()
+        executor = PipelineExecutor(source_runners={"openalex": alternate_search})
         config = PipelineConfig(
             steps=[
                 PipelineStep(
@@ -1037,22 +1000,17 @@ class TestFullPipelineExecution:
     async def test_single_step_pipeline(self, mock_searcher):
         """Simplest pipeline: one search step."""
         mock_searcher.search_page.return_value = _pubmed_page([{"title": "Paper 1", "pmid": "111"}])
-        executor = PipelineExecutor(searcher=mock_searcher)
+        executor = pipeline_executor(mock_searcher)
         cfg = PipelineConfig(
             steps=[PipelineStep(id="s1", action="search", params={"query": "test", "sources": ["pubmed"]})],
             output=PipelineOutput(limit=10),
         )
 
-        with patch("pubmed_search.application.pipeline.executor.article_from_pubmed") as mock_article_from_pubmed:
-            fake = FakeArticle(title="Paper 1", pmid="111")
-            mock_article_from_pubmed.return_value = fake
-
-            with patch("pubmed_search.application.search.result_aggregator.ResultAggregator") as MockRA:
-                MockRA.return_value.rank.return_value = [fake]
-                articles, results = await executor.execute(cfg)
+        articles, results = await executor.execute(cfg)
 
         assert len(results) == 1
         assert results["s1"].ok
+        assert _pmids(articles) == ["111"]
 
     async def test_error_skip(self, mock_searcher):
         """Steps with on_error=skip should not abort the pipeline."""
