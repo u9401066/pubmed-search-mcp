@@ -913,6 +913,14 @@ LEDGER_SCREENING_GUIDE = (
     "includes first and learns from your decisions) and record an include or exclude decision for every "
     "record. Answer with the records you included."
 )
+# S12 is too large to read whole: the guide names the stopping signal instead of "every record".
+LEDGER_LARGE_SCREENING_GUIDE = (
+    "Use the PubMed Search MCP server's evidence_ledger for this: create a ledger with the review "
+    'question, seed it with these PubMed IDs, take records with action="next_batch" (likely includes '
+    'first; action="record" with next_limit returns the next batch in the same call) and record an '
+    "include or exclude decision for each record you read. Batches report stopping rules; you may stop "
+    "once one is met. Answer with the records you included."
+)
 
 
 TASKS: dict[str, Task] = {
@@ -1027,7 +1035,7 @@ TASKS: dict[str, Task] = {
         SCREENING_SCHEMA,
         grade_s12,
         leak_markers=(S12_TOPIC.topic, "cochranelibrary.com", S12_TOPIC.review_pmid),
-        guide=LEDGER_SCREENING_GUIDE,
+        guide=LEDGER_LARGE_SCREENING_GUIDE,
     ),
 }
 
