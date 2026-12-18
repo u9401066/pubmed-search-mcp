@@ -322,7 +322,7 @@ async def test_direct_action_limit_failures_are_query_safe_and_typed(
     executor = PipelineExecutor()
     step = PipelineStep(id="step", action=action, params=params)
 
-    result = await getattr(executor, f"_action_{action}")(step, {})
+    result = await executor._execute_step(step, {})
 
     assert result.error == expected_message
     assert "PRIVATE_SENTINEL" not in str(result.metadata)

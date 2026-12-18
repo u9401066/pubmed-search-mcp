@@ -19,10 +19,12 @@ from pubmed_search.application.pipeline import (
     PipelineOutput,
     PipelineStep,
 )
+from pubmed_search.application.pipeline.executor import PipelineExecutor
 from pubmed_search.application.pipeline.validator import (
     MAX_PIPELINE_TAGS,
     compute_config_hash,
     parse_and_validate_config,
+    pipeline_config_errors,
     validate_pipeline_config,
     validate_pipeline_name,
     validate_pipeline_tags,
@@ -579,3 +581,64 @@ class TestValidatorEdgeCases:
         config = PipelineConfig()
         result = validate_pipeline_config(config)
         assert result.valid is False
+
+
+# =========================================================================
+# One rule set for the store and the executor
+# =========================================================================
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        PipelineConfig(steps=[]),
+        PipelineConfig(steps=[PipelineStep(id=f"s{i}", action="search", params={"query": "q"}) for i in range(21)]),
+        PipelineConfig(steps=[PipelineStep(id="a", action="search"), PipelineStep(id="a", action="details")]),
+        PipelineConfig(steps=[PipelineStep(id="a", action="find")]),
+        PipelineConfig(steps=[PipelineStep(id="a", action="merge", inputs=["missing"])]),
+        PipelineConfig(
+            steps=[PipelineStep(id="a", action="merge", inputs=["b"]), PipelineStep(id="b", action="search")]
+        ),
+        PipelineConfig(steps=[PipelineStep(id="a", action="search", params={"query": "q"}, on_error="retry")]),
+        PipelineConfig(
+            steps=[PipelineStep(id="a", action="search", params={"query": "q"})],
+            output=PipelineOutput(ranking="newest"),
+        ),
+        PipelineConfig(
+            steps=[PipelineStep(id="a", action="search", params={"query": "q"})],
+            output=PipelineOutput(format="html"),
+        ),
+        PipelineConfig(steps=[PipelineStep(id="a", action="search", params={"query": "q", "limit": 100_000})]),
+        PipelineConfig(steps=[PipelineStep(id="a", action="details", params={"pmids": "33475315"})]),
+    ],
+    ids=[
+        "empty",
+        "too_many_steps",
+        "duplicate_id",
+        "unknown_action",
+        "unknown_input",
+        "later_input",
+        "on_error",
+        "ranking",
+        "format",
+        "limit",
+        "action_contract",
+    ],
+)
+def test_executor_rejects_a_config_with_the_validators_first_error(config: PipelineConfig) -> None:
+    errors = validate_pipeline_config(config).errors
+
+    assert errors
+    assert errors == pipeline_config_errors(config, allow_variable_references=True)
+    with pytest.raises(ValueError) as rejected:
+        PipelineExecutor().dry_run(config)
+    assert str(rejected.value) == errors[0]
+
+
+def test_only_the_executor_rejects_unresolved_variable_references() -> None:
+    config = PipelineConfig(steps=[PipelineStep(id="a", action="search", params={"query": "${topic}"})])
+
+    assert pipeline_config_errors(config, allow_variable_references=True) == []
+    assert pipeline_config_errors(config, allow_variable_references=False) == [
+        "Step 'a': Invalid search params: unresolved variable reference"
+    ]

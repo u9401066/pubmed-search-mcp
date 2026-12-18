@@ -571,19 +571,41 @@ async def test_shallow_auto_relax_uses_the_broadening_disclosure_contract() -> N
     }
 
 
+class _RelaxablePubMed(_FakePubMed):
+    """Empty for the caller's query and its fill tiers; one record once field tags are removed."""
+
+    relaxed_query = "(diabetes AND therapy)"
+
+    async def __call__(
+        self,
+        query: str,
+        limit: int,
+        min_year: int | None,
+        max_year: int | None,
+        options: dict[str, Any],
+    ) -> SourceAdapterResult[UnifiedArticle]:
+        if query != self.relaxed_query:
+            return await super().__call__(query, limit, min_year, max_year, options)
+        self.calls.append((query, limit))
+        return SourceAdapterResult(
+            source="pubmed",
+            operation="search",
+            items=[_article("777", "Relaxed via field-tag removal")],
+            total_count=3,
+            metadata={"total_available": 3, "physical_query": query, "query_executed": True},
+        )
+
+
 async def test_deep_tiers_and_auto_relax_compose_into_one_disclosure() -> None:
     query = "(diabetes[tiab] AND therapy[tiab])"
-    fake = _FakePubMed(exact_total=0, broad_total=0)
-    searcher = _searcher_with_pages(
-        SourceSearchPage(
-            source="pubmed",
-            items=[{"pmid": "777", "title": "Relaxed via field-tag removal", "authors": ["A B"]}],
-            total=3,
-            query="diabetes AND therapy",
-        ),
-    )
+    fake = _RelaxablePubMed(exact_total=0, broad_total=0)
+    searcher = AsyncMock()
 
     payload = json.loads(await _search(fake, query=query, limit=10, searcher=searcher))
+
+    # Relaxation runs through the same PubMed runner as every deep tier.
+    assert (fake.relaxed_query, 10) in fake.calls
+    searcher.search_page.assert_not_awaited()
 
     broadening = payload["broadening"]
     assert broadening["mechanisms"] == ["deep_strategy_tiers", "auto_relax"]

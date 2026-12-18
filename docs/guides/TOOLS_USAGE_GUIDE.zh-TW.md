@@ -204,7 +204,7 @@ read_session(request={"action":"artifact","locator":{"kind":"artifact_uri","valu
 
 摘要最多列兩個有命中的改動。可提供最多 16 篇 `seed_pmids`，優先提醒找回指定文獻的改動，再依新增筆數排序。基準與差集最多六次查詢，有指定文獻時最多再做五次比對，共用 15 秒的供應端預算。遇到逾時或轉譯警告會標出未完成項目。兩個區塊的三個計數均可用時才推算 `either_total`。
 
-讀 `plan.json` 可見全部變體和原式。讀 `drop-<區塊>.json` 可見放寬後的檢索式、差集檢索式、查詢時間、PubMed 轉譯和最多三篇 PMID，再用 `fetch_article_details` 檢視。選定的式子可用 `save_pipeline` 保存，決定理由與 artifact URI 可記入 `research_workspace`。無持久儲存時直接回傳摘要所列差集的 PMID 樣本。單獨傳入 `query` 仍執行本機分析。
+讀 `plan.json` 可見全部變體和原式。讀 `drop-<區塊>.json` 可見放寬後的檢索式、差集檢索式、查詢時間、PubMed 轉譯和最多三篇 PMID，再用 `fetch_article_details` 檢視。選定的式子可用 `save_pipeline` 保存，決定理由與 artifact URI 可記入 `research_workspace`。無持久儲存時直接回傳摘要所列差集的 PMID 樣本。單獨傳入 `query` 仍執行本機分析：列出預設 `unified_search(query=...)` 會執行的來源、排序與規劃決策（含可改變各決策的參數），不會實際搜尋。`unified_search` JSON 的 `analysis` 區塊不再附上分析器自己的 `recommended_sources`／`recommended_strategies`；實際執行的內容以 `source_counts` 與規劃決策為準。
 
 通用文獻搜尋只有一個 tool。使用 `options` 選 retrieval policy，不要尋找
 provider-specific search tool：

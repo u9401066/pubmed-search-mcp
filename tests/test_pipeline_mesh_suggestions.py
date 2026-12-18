@@ -18,7 +18,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from pubmed_search.application.pipeline.budgets import PipelineExecutionPolicy
-from pubmed_search.application.pipeline.executor import PipelineExecutor
 from pubmed_search.application.pipeline.mesh_suggestions import count_scope_for, suggestion_note
 from pubmed_search.application.pipeline.report_generator import generate_pipeline_report
 from pubmed_search.application.pipeline.store import PipelineStore
@@ -29,6 +28,7 @@ from pubmed_search.presentation.mcp_server.tools.pipeline_tools import PipelineT
 from pubmed_search.presentation.mcp_server.tools.tool_session import ToolSessionRuntime, bind_tool_session_runtime
 from pubmed_search.presentation.mcp_server.tools.unified_pipeline import _execute_pipeline_mode_outcome
 from tests.fixtures.mesh_entrez import PACU, PACU_QUERY, FakeEntrez, make_service
+from tests.fixtures.pipeline_runners import pipeline_executor
 from tests.test_pipeline_exhaustive import FakeHistorySearcher, _pubmed_row
 
 if TYPE_CHECKING:
@@ -154,7 +154,7 @@ async def test_saved_strategy_is_not_rewritten_and_prisma_s_records_the_suggesti
 
 async def test_markdown_report_explains_how_to_adopt(fake_entrez: FakeEntrez) -> None:
     config = _config([{"id": "pubmed", "action": "search", "params": {"query": PACU_QUERY, "limit": 3}}])
-    executor = PipelineExecutor(searcher=FlaggingSearcher(), mesh_correction=make_service())
+    executor = pipeline_executor(searcher=FlaggingSearcher(), mesh_correction=make_service())
 
     articles, results = await executor.execute(config)
     report = generate_pipeline_report(articles, results, config)
@@ -165,7 +165,7 @@ async def test_markdown_report_explains_how_to_adopt(fake_entrez: FakeEntrez) ->
 
 async def test_suggestion_respects_the_run_quota_and_never_fails_the_run(fake_entrez: FakeEntrez) -> None:
     config = _config([{"id": "pubmed", "action": "search", "params": {"query": PACU_QUERY, "limit": 3}}])
-    executor = PipelineExecutor(
+    executor = pipeline_executor(
         searcher=FlaggingSearcher(),
         mesh_correction=make_service(),
         execution_policy=PipelineExecutionPolicy(max_external_calls=5),
@@ -183,7 +183,7 @@ async def test_suggestion_respects_the_run_quota_and_never_fails_the_run(fake_en
 async def test_without_a_service_the_unresolved_clause_is_still_recorded() -> None:
     config = _config([{"id": "pubmed", "action": "search", "params": {"query": PACU_QUERY, "limit": 3}}])
 
-    _articles, results = await PipelineExecutor(searcher=FlaggingSearcher()).execute(config)
+    _articles, results = await pipeline_executor(searcher=FlaggingSearcher()).execute(config)
 
     suggestion = results["pubmed"].metadata["mesh_correction"]
     assert (suggestion["status"], suggestion["unresolved_clauses"]) == ("unavailable", [PACU])
@@ -193,7 +193,7 @@ async def test_without_a_service_the_unresolved_clause_is_still_recorded() -> No
 async def test_valid_pipeline_query_gets_no_suggestion() -> None:
     config = _config([{"id": "pubmed", "action": "search", "params": {"query": '"Delirium"[Mesh]', "limit": 3}}])
 
-    _articles, results = await PipelineExecutor(searcher=FlaggingSearcher(), mesh_correction=MagicMock()).execute(
+    _articles, results = await pipeline_executor(searcher=FlaggingSearcher(), mesh_correction=MagicMock()).execute(
         config
     )
 
@@ -203,7 +203,7 @@ async def test_valid_pipeline_query_gets_no_suggestion() -> None:
 async def test_block_analysis_marks_terms_pubmed_did_not_find(fake_entrez: FakeEntrez) -> None:
     config = _config([{"id": "blocks", "action": "block_analysis", "params": {"query": BLOCK_QUERY}}])
     searcher = FlaggingSearcher()
-    executor = PipelineExecutor(searcher=searcher, mesh_correction=make_service())
+    executor = pipeline_executor(searcher=searcher, mesh_correction=make_service())
 
     articles, results = await executor.execute(config)
 
@@ -269,7 +269,7 @@ async def test_optional_suggestion_never_starves_required_exhaustive_metadata(
 ) -> None:
     """Required calls: 1 bounded search + 1 ESearch + 11 metadata batches = 13; the suggestion reserves 18."""
     service = _SlowSuggestionService()
-    executor = PipelineExecutor(
+    executor = pipeline_executor(
         searcher=_ConcurrentSearcher([str(5000 + index) for index in range(1100)]),
         execution_policy=PipelineExecutionPolicy(max_external_calls=max_calls),
         exhaustive_metadata_batch_size=100,

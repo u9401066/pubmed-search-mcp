@@ -21,6 +21,7 @@ from pubmed_search.application.search.query_analyzer import (
     QueryIntent,
 )
 from pubmed_search.application.search.result_aggregator import RankingConfig
+from pubmed_search.domain.value_objects.pubmed_filters import PUBMED_SCOPE_FILTERS
 
 if TYPE_CHECKING:
     from pubmed_search.domain.entities.article import UnifiedArticle
@@ -253,54 +254,54 @@ class DispatchStrategy:
 # ============================================================================
 
 
-_ALLOWED_AGE_GROUPS = frozenset(
-    {
-        "newborn",
-        "infant",
-        "preschool",
-        "child",
-        "adolescent",
-        "young_adult",
-        "adult",
-        "middle_aged",
-        "aged",
-        "aged_80",
-    }
-)
-_ALLOWED_SEX_FILTERS = frozenset({"male", "female"})
-_ALLOWED_SPECIES_FILTERS = frozenset({"humans", "animals"})
-_ALLOWED_LANGUAGE_FILTERS = frozenset(
-    {
-        "english",
-        "chinese",
-        "japanese",
-        "german",
-        "french",
-        "spanish",
-        "korean",
-        "italian",
-        "portuguese",
-        "russian",
-    }
-)
-_ALLOWED_CLINICAL_FILTERS = frozenset(
-    {
-        "therapy",
-        "therapy_narrow",
-        "diagnosis",
-        "diagnosis_narrow",
-        "prognosis",
-        "prognosis_narrow",
-        "etiology",
-        "etiology_narrow",
-        "clinical_prediction",
-        "clinical_prediction_narrow",
-    }
-)
+_YEAR_FILTER = re.compile(r"(?:([0-9]{4})|([0-9]{4})?-([0-9]{4})?)")
+
+
+def _filter_token_diagnostic(raw_part: str, seen_keys: set[str]) -> str | None:
+    """Why one ``key:value`` token is malformed, or ``None`` when it is well formed."""
+    if not raw_part:
+        return "filter list contains an empty token"
+    if raw_part != raw_part.strip():
+        return f"filter '{raw_part}' contains surrounding whitespace"
+    if ":" not in raw_part:
+        return f"filter '{raw_part}' must use key:value syntax"
+    key, value = raw_part.split(":", 1)
+    if key != key.strip() or value != value.strip():
+        return f"filter '{raw_part}' contains whitespace around its key or value"
+    if not key:
+        return f"filter '{raw_part}' has an empty key"
+    if not value:
+        return f"filter '{key}' has an empty value"
+    if key in seen_keys:
+        return f"filter '{key}' is duplicated"
+    return None
+
+
+def _parse_year_filter(value: str) -> tuple[dict[str, int], str | None]:
+    """Parse ``year:YYYY``, ``year:YYYY-YYYY``, ``year:YYYY-`` or ``year:-YYYY``."""
+    year_match = _YEAR_FILTER.fullmatch(value)
+    if year_match is None or all(group is None for group in year_match.groups()):
+        return {}, f"filter 'year:{value}' is not a valid year or range"
+    lower = year_match.group(1) or year_match.group(2)
+    upper = year_match.group(3)
+    min_year = int(lower) if lower is not None else None
+    max_year = int(upper) if upper is not None else None
+    if min_year is not None and not 1000 <= min_year <= 2100:
+        return {}, f"minimum year {min_year} is outside 1000-2100"
+    if max_year is not None and not 1000 <= max_year <= 2100:
+        return {}, f"maximum year {max_year} is outside 1000-2100"
+    if min_year is not None and max_year is not None and min_year > max_year:
+        return {}, f"year range {min_year}-{max_year} is reversed"
+    bounds = {"min_year": min_year, "max_year": max_year}
+    return {name: year for name, year in bounds.items() if year is not None}, None
 
 
 def _parse_filters_detailed(filters_str: str | None) -> tuple[dict[str, Any], tuple[str, ...]]:
-    """Parse the canonical filter grammar without repairing input aliases."""
+    """Parse the canonical filter grammar without repairing input aliases.
+
+    ``year`` takes a year or range; every other key and its values come from
+    the domain's PubMed scope-filter vocabulary.
+    """
     if filters_str is None:
         return {}, ()
 
@@ -308,80 +309,26 @@ def _parse_filters_detailed(filters_str: str | None) -> tuple[dict[str, Any], tu
     diagnostics: list[str] = []
     seen_keys: set[str] = set()
     for raw_part in filters_str.split(","):
-        if not raw_part:
-            diagnostics.append("filter list contains an empty token")
+        token_diagnostic = _filter_token_diagnostic(raw_part, seen_keys)
+        if token_diagnostic is not None:
+            diagnostics.append(token_diagnostic)
             continue
-        if raw_part != raw_part.strip():
-            diagnostics.append(f"filter '{raw_part}' contains surrounding whitespace")
-            continue
-        if ":" not in raw_part:
-            diagnostics.append(f"filter '{raw_part}' must use key:value syntax")
-            continue
-
         key, value = raw_part.split(":", 1)
-        if key != key.strip() or value != value.strip():
-            diagnostics.append(f"filter '{raw_part}' contains whitespace around its key or value")
-            continue
-        if not key:
-            diagnostics.append(f"filter '{raw_part}' has an empty key")
-            continue
-        if not value:
-            diagnostics.append(f"filter '{key}' has an empty value")
-            continue
-        if key in seen_keys:
-            diagnostics.append(f"filter '{key}' is duplicated")
-            continue
         seen_keys.add(key)
 
         if key == "year":
-            year_match = re.fullmatch(r"(?:([0-9]{4})|([0-9]{4})?-([0-9]{4})?)", value)
-            if year_match is None or all(group is None for group in year_match.groups()):
-                diagnostics.append(f"filter 'year:{value}' is not a valid year or range")
-                continue
-            lower = year_match.group(1) or year_match.group(2)
-            upper = year_match.group(3)
-            min_year = int(lower) if lower is not None else None
-            max_year = int(upper) if upper is not None else None
-            if min_year is not None and not 1000 <= min_year <= 2100:
-                diagnostics.append(f"minimum year {min_year} is outside 1000-2100")
-                continue
-            if max_year is not None and not 1000 <= max_year <= 2100:
-                diagnostics.append(f"maximum year {max_year} is outside 1000-2100")
-                continue
-            if min_year is not None and max_year is not None and min_year > max_year:
-                diagnostics.append(f"year range {min_year}-{max_year} is reversed")
-                continue
-            if min_year is not None:
-                result["min_year"] = min_year
-            if max_year is not None:
-                result["max_year"] = max_year
-        elif key == "age_group":
-            if value not in _ALLOWED_AGE_GROUPS:
-                diagnostics.append(f"unsupported age filter '{value}'")
-            else:
-                result["age_group"] = value
-        elif key == "sex":
-            if value not in _ALLOWED_SEX_FILTERS:
-                diagnostics.append(f"unsupported sex filter '{value}'")
-            else:
-                result["sex"] = value
-        elif key == "species":
-            if value not in _ALLOWED_SPECIES_FILTERS:
-                diagnostics.append(f"unsupported species filter '{value}'")
-            else:
-                result["species"] = value
-        elif key == "language":
-            if value not in _ALLOWED_LANGUAGE_FILTERS:
-                diagnostics.append(f"unsupported language filter '{value}'")
-            else:
-                result["language"] = value
-        elif key == "clinical_query":
-            if value not in _ALLOWED_CLINICAL_FILTERS:
-                diagnostics.append(f"unsupported clinical filter '{value}'")
-            else:
-                result["clinical_query"] = value
-        else:
+            years, year_diagnostic = _parse_year_filter(value)
+            if year_diagnostic is not None:
+                diagnostics.append(year_diagnostic)
+            result.update(years)
+            continue
+        scope = PUBMED_SCOPE_FILTERS.get(key)
+        if scope is None:
             diagnostics.append(f"unknown filter key '{key}'")
+        elif value not in scope.clauses:
+            diagnostics.append(f"unsupported {scope.label} filter '{value}'")
+        else:
+            result[key] = value
 
     return result, tuple(diagnostics)
 

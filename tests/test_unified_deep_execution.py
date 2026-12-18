@@ -184,6 +184,7 @@ async def test_deep_source_status_is_partial_for_empty_success_plus_failed_attem
         ranking_config=RankingConfig.default(),
         effective_min_year=None,
         effective_max_year=None,
+        runs_deep=True,
     )
 
     async def run(

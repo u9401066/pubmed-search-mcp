@@ -19,10 +19,7 @@ if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
     from pubmed_search.application.pipeline.budgets import PipelineExecutionPolicy
-    from pubmed_search.application.pipeline.executor import (
-        AlternateSearchAdapterFn,
-        SourceRunner,
-    )
+    from pubmed_search.application.pipeline.executor import SourceRunner
     from pubmed_search.application.pipeline.run_recorder import RunObserver
     from pubmed_search.application.pipeline.store import PipelineStore
 
@@ -37,7 +34,6 @@ class StoredPipelineRunner:
         *,
         store: PipelineStore,
         searcher: Any,
-        alternate_search_adapter: AlternateSearchAdapterFn | None = None,
         semantic_enhancer_factory: Callable[[], Any] | None = None,
         execution_policy: PipelineExecutionPolicy | None = None,
         execution_context: Callable[[], AbstractContextManager[None]] | None = None,
@@ -48,7 +44,6 @@ class StoredPipelineRunner:
         self._store = store
         self._source_runners = source_runners
         self._searcher = searcher
-        self._alternate_search_adapter = alternate_search_adapter
         self._semantic_enhancer_factory = semantic_enhancer_factory
         self._execution_policy = execution_policy
         self._execution_context = execution_context or nullcontext
@@ -69,7 +64,6 @@ class StoredPipelineRunner:
 
         executor = PipelineExecutor(
             searcher=self._searcher,
-            alternate_search_adapter=self._alternate_search_adapter,
             semantic_enhancer_factory=self._semantic_enhancer_factory,
             execution_policy=self._execution_policy,
             mesh_correction=self._mesh_correction,

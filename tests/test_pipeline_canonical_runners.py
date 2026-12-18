@@ -2,12 +2,13 @@
 
 The MCP server injects the broker's canonical runners into the pipeline
 executor, so a saved strategy and a normal search share provider code, mapping
-and provenance. The PRISMA-S search record of a step must not change by moving
-onto them: the same provider pages give the same record either way.
+and provenance. The runners are the only search route, and the PRISMA-S search
+record of a step is frozen: the same provider pages give the same record.
 """
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -68,34 +69,76 @@ STEP = PipelineStep(
 )
 
 
-def _set(call: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in call.items() if value is not None}
+# The record each source produced before the pipeline lost its separate
+# search path; the canonical runners must keep producing it byte for byte.
+FROZEN_RECORDS: list[dict[str, Any]] = [
+    {
+        "bounded_limit": 20,
+        "database": "PubMed",
+        "exhaustive": False,
+        "filters": {"min_year": 2015, "species": "humans"},
+        "interface": "pubmed-search-mcp 0.16.0",
+        "limits_text": "publication year 2015\u2013\u2026; species=humans",
+        "logical_query": "remimazolam sedation",
+        "mesh_correction": None,
+        "notes": "Bounded relevance window; not a complete record set.",
+        "physical_query": "remimazolam sedation AND humans[mh]",
+        "platform": "NCBI E-utilities (ESearch + EFetch)",
+        "provider_notes": {},
+        "query_sha256": "c5b9b49a8df4",
+        "query_translation": None,
+        "retrieval_mode": "bounded",
+        "retrieved_count": 1,
+        "source": "pubmed",
+        "status": "ok",
+        "step_id": "search",
+        "total_count": 37,
+        "translation_set": [],
+    },
+    {
+        "bounded_limit": 20,
+        "database": "OpenAlex",
+        "exhaustive": False,
+        "filters": {"min_year": 2015, "species": "humans"},
+        "interface": "pubmed-search-mcp 0.16.0",
+        "limits_text": "publication year 2015\u2013\u2026; species=humans",
+        "logical_query": "remimazolam sedation",
+        "mesh_correction": None,
+        "notes": "Bounded relevance window; not a complete record set.",
+        "physical_query": "remimazolam sedation",
+        "platform": "OpenAlex API",
+        "provider_notes": {},
+        "query_sha256": "3068bf848639",
+        "query_translation": None,
+        "retrieval_mode": "bounded",
+        "retrieved_count": 1,
+        "source": "openalex",
+        "status": "ok",
+        "step_id": "search",
+        "total_count": 12,
+        "translation_set": [],
+    },
+]
 
 
-def _comparable(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _without_timestamp(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{key: value for key, value in record.items() if key != "executed_at"} for record in records]
 
 
 async def test_canonical_runners_keep_prisma_s_records_unchanged() -> None:
-    legacy_searcher, canonical_searcher = Searcher(), Searcher()
-    legacy = PipelineExecutor(searcher=legacy_searcher, alternate_search_adapter=openalex_adapter)
+    searcher = Searcher()
     with patch("pubmed_search.infrastructure.sources.unified_broker.search_alternate_source_adapter", openalex_adapter):
-        canonical = PipelineExecutor(
-            searcher=canonical_searcher,
-            alternate_search_adapter=AsyncMock(side_effect=AssertionError("legacy adapter used")),
-            source_runners=build_default_search_functions(canonical_searcher),
-        )
-        canonical_result = await canonical._action_search(STEP, {})
-    legacy_result = await legacy._action_search(STEP, {})
+        executor = PipelineExecutor(searcher=searcher, source_runners=build_default_search_functions(searcher))
+        result = await executor._action_search(STEP, {})
 
-    assert canonical_result.ok and legacy_result.ok
-    # The broker passes an unset year bound as None; the old path omitted it.
-    assert [_set(call) for call in canonical_searcher.calls] == [_set(call) for call in legacy_searcher.calls]
-    assert canonical_searcher.calls[0]["species"] == "humans"
-    assert [(a.pmid, a.title) for a in canonical_result.articles] == [(a.pmid, a.title) for a in legacy_result.articles]
-    assert _comparable(build_search_records({"search": canonical_result}, server_version="0.16.0")) == _comparable(
-        build_search_records({"search": legacy_result}, server_version="0.16.0")
-    )
+    assert result.ok
+    assert searcher.calls == [{"query": QUERY, "limit": 20, "min_year": 2015, "species": "humans"}]
+    assert [(a.pmid, a.title) for a in result.articles] == [
+        ("31000001", "Remimazolam trial"),
+        ("31000002", "OpenAlex work"),
+    ]
+    records = _without_timestamp(build_search_records({"search": result}, server_version="0.16.0"))
+    assert json.dumps(records, sort_keys=True) == json.dumps(FROZEN_RECORDS, sort_keys=True)
 
 
 async def test_canonical_runners_count_against_the_run_budget() -> None:

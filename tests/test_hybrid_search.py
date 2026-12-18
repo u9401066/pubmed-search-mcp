@@ -311,3 +311,31 @@ async def test_plain_question_keeps_pubmed_fill_tiers_as_the_primary_channel() -
     # Neutral channels ran once each beside the PubMed tiers.
     assert len(runners["europe_pmc"].calls) == 1 and len(runners["openalex"].calls) == 1
     assert payload["articles"][0]["pmid"] in {"1", "3"}
+
+
+async def test_hybrid_broadening_is_judged_against_the_request_and_reports_channel_depth() -> None:
+    """The PubMed channel fills to its depth; the disclosure must not call a filled request under-filled."""
+    question = "does dexmedetomidine reduce postoperative delirium after cardiac surgery in elderly patients"
+    channel_depth = hybrid_channel_limit(5)
+
+    class _SparseExactPubMed(_Runner):
+        async def __call__(
+            self, query: str, limit: int, min_year: int | None, max_year: int | None, options: dict[str, Any]
+        ) -> SourceAdapterResult[UnifiedArticle]:
+            self.pmids = [str(i) for i in range(1, 13)] if query == question else [str(i) for i in range(1, 30)]
+            return await super().__call__(query, limit, min_year, max_year, options)
+
+    runners = _runners()
+    runners["pubmed"] = _SparseExactPubMed("pubmed", [])
+
+    payload = json.loads(await _hybrid(runners, query=question, limit=5, options="hybrid,no_oa"))
+
+    assert {limit for _query, limit, _options in runners["pubmed"].calls} == {channel_depth}
+    broadening = payload["broadening"]
+    assert broadening["requested_limit"] == 5
+    assert broadening["channel_limit"] == channel_depth
+    assert broadening["broadened_records"] > 0
+    assert broadening["filled"] is True
+    assert "under-filled" not in broadening["summary"]
+    assert f"of channel depth {channel_depth}" in broadening["summary"]
+    assert payload["source_metadata"]["pubmed"]["budget"]["per_source_limit"] == channel_depth
