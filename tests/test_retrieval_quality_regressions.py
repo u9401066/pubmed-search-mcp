@@ -12,6 +12,7 @@ from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.domain.entities.article import UnifiedArticle
 from pubmed_search.domain.entities.pipeline import PipelineConfig, PipelineOutput, PipelineStep, StepResult
 from pubmed_search.shared.article_identity import canonical_article_key
+from tests.fixtures.pipeline_runners import pipeline_executor
 
 
 def article(doc_id: str, title: str, abstract: str = "") -> UnifiedArticle:
@@ -79,7 +80,7 @@ async def test_pipeline_uses_query_to_rank_before_truncation():
         steps=[PipelineStep(id="search", action="search", params={"query": "sepsis"})],
         output=PipelineOutput(limit=1),
     )
-    papers, _ = await PipelineExecutor(searcher=searcher).execute(config)
+    papers, _ = await pipeline_executor(searcher).execute(config)
     assert [paper.pmid for paper in papers] == ["2"]
 
 

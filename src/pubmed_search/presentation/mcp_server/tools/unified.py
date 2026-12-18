@@ -40,7 +40,8 @@ from pubmed_search.application.search.query_analyzer import (
 )
 from pubmed_search.application.search.query_comparison import QueryComparison, compare_queries
 from pubmed_search.application.search.query_validator import pubmed_field_tags
-from pubmed_search.application.unified.helpers import DispatchStrategy
+from pubmed_search.application.unified.decisions import decisions_payload
+from pubmed_search.application.unified.planning import plan_unified_search_offline
 from pubmed_search.application.unified.request import (
     MAX_UNIFIED_FILTERS_CHARS,
     MAX_UNIFIED_OPTIONS_CHARS,
@@ -48,6 +49,7 @@ from pubmed_search.application.unified.request import (
     MAX_UNIFIED_QUERY_CHARS,
     MAX_UNIFIED_SOURCES_CHARS,
     MAX_UNIFIED_STOP_AT_CHARS,
+    normalize_unified_search_request,
 )
 from pubmed_search.infrastructure.pubtator.semantic_adapter import get_semantic_enhancer
 from pubmed_search.infrastructure.sources.registry import get_source_registry
@@ -71,6 +73,24 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = ["register_unified_search_tools"]
+
+
+def _table_cell(value: object) -> str:
+    if isinstance(value, list | tuple):
+        text = ", ".join(str(item) for item in value)
+    elif isinstance(value, dict):
+        text = ", ".join(f"{key}={item}" for key, item in value.items())
+    else:
+        text = str(value)
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def _decision_row(decision: dict[str, object]) -> str:
+    """One plan decision as a Markdown table row."""
+    return (
+        f"| {decision['point']} | {_table_cell(decision['value'])} | {decision['decided_by']} | "
+        f"{_table_cell(decision['basis'])} | {_table_cell(decision.get('override', '-'))} |"
+    )
 
 
 # ============================================================================
@@ -467,8 +487,8 @@ def register_unified_search_tools(
             - Complexity level (SIMPLE/MODERATE/COMPLEX/AMBIGUOUS)
             - Intent (LOOKUP/EXPLORATION/COMPARISON/SYSTEMATIC)
             - PICO elements (if detected)
-            - Recommended sources
-            - Recommended strategies
+            - The sources, ranking and plan decisions a default
+              unified_search(query=...) would run (planned offline; nothing is searched)
         """
         if comparison is not None:
             generator = get_strategy_generator()
@@ -505,17 +525,18 @@ def register_unified_search_tools(
             )
 
         try:
-            analyzer = QueryAnalyzer()
-            analysis = analyzer.analyze(query)
-
-            # Get dispatch strategy
-            sources = DispatchStrategy.get_sources(analysis, registry=get_source_registry())
-            config = DispatchStrategy.get_ranking_config(analysis)
-            enrich_oa = DispatchStrategy.should_enrich_with_unpaywall(analysis)
+            # The planner a search uses, with entity resolution left out: the
+            # dispatch shown is the one unified_search(query=...) would run.
+            plan = await plan_unified_search_offline(
+                normalize_unified_search_request(query=query),
+                analyzer_factory=QueryAnalyzer,
+                source_registry_factory=get_source_registry,
+            )
+            analysis = plan.analysis
 
             output = [
                 "## 🔬 Query Analysis\n",
-                f"**Original Query**: {analysis.original_query}",
+                f"**Original Query**: {query}",
                 f"**Normalized**: {analysis.normalized_query}",
                 "",
                 "### Classification",
@@ -552,9 +573,14 @@ def register_unified_search_tools(
             output.extend(
                 [
                     "\n### Dispatch Strategy",
-                    f"- **Sources**: {' → '.join(sources)}",
-                    f"- **Ranking**: {config.normalized_weights()}",
-                    f"- **OA Enrichment**: {'Yes' if enrich_oa else 'No'}",
+                    "_What `unified_search(query=...)` with default arguments would run; nothing was searched._",
+                    f"- **Sources**: {' → '.join(plan.dispatch_sources)}",
+                    f"- **Ranking**: {plan.ranking_config.normalized_weights()}",
+                    f"- **OA Enrichment**: {'Yes' if plan.enriches_open_access else 'No'}",
+                    "",
+                    "| Decision | Value | By | Basis | Change with |",
+                    "|---|---|---|---|---|",
+                    *(_decision_row(decision) for decision in decisions_payload(plan.decisions)),
                 ]
             )
 

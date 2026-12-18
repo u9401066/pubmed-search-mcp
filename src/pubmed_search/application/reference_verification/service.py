@@ -24,6 +24,7 @@ from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.domain.services.publication_integrity import STATUS_CORRECTED, assess_integrity
 from pubmed_search.shared.article_identity import normalize_article_doi
 from pubmed_search.shared.bounded_tasks import BoundedTaskSupervisor
+from pubmed_search.shared.exceptions import PublicRequestError
 
 from .matching import (
     AMBIGUITY_SCORE_MARGIN,
@@ -94,7 +95,7 @@ _LOOKUP_KEY_LABELS: dict[str, str] = {
 }
 
 
-class ReferenceVerificationInputError(ValueError):
+class ReferenceVerificationInputError(PublicRequestError):
     """Raised when a reference-verification request exceeds a hard boundary."""
 
 

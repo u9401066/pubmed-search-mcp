@@ -10,20 +10,18 @@ rather than mutating history.
 from __future__ import annotations
 
 import errno
-import importlib
 import json
 import logging
 import os
 import re
 import tempfile
-import threading
-import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from pubmed_search.domain.entities.chronicle import ChronicleSnapshot
+from pubmed_search.shared.locking import InterprocessLock
 
 from .assembler import canonical_topic_key
 
@@ -31,10 +29,9 @@ _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _REVISION_FILE_RE = re.compile(r"^revision-(\d+)\.json$")
 _LOCK_FILE_NAME = ".revision.lock"
 _LOCK_TIMEOUT_SECONDS = 30.0
-_LOCK_POLL_SECONDS = 0.01
-_PLATFORM_LOCK = importlib.import_module("msvcrt" if os.name == "nt" else "fcntl")
-_THREAD_LOCKS: dict[Path, threading.Lock] = {}
-_THREAD_LOCKS_GUARD = threading.Lock()
+# Bump when the index record's shape changes so older caches are rebuilt.
+_INDEX_SCHEMA_KEY = "index_schema"
+_INDEX_SCHEMA = "chronicle-index/v1"
 
 SnapshotFactory = Callable[[int, ChronicleSnapshot | None], ChronicleSnapshot]
 logger = logging.getLogger(__name__)
@@ -44,30 +41,6 @@ def _as_of_year(snapshot: ChronicleSnapshot) -> int | None:
     """Return the snapshot's valid-time cut, or ``None`` for a live chronicle."""
     value = snapshot.input_scope.filters.get("as_of_year")
     return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def _thread_lock_for(path: Path) -> threading.Lock:
-    """Return the process-local lock paired with one chronicle lock file."""
-    with _THREAD_LOCKS_GUARD:
-        return _THREAD_LOCKS.setdefault(path, threading.Lock())
-
-
-def _try_platform_lock(file_descriptor: int) -> None:
-    """Attempt a non-blocking exclusive lock, raising when it is busy."""
-    if os.name == "nt":
-        os.lseek(file_descriptor, 0, os.SEEK_SET)
-        _PLATFORM_LOCK.locking(file_descriptor, _PLATFORM_LOCK.LK_NBLCK, 1)
-        return
-    _PLATFORM_LOCK.flock(file_descriptor, _PLATFORM_LOCK.LOCK_EX | _PLATFORM_LOCK.LOCK_NB)
-
-
-def _release_platform_lock(file_descriptor: int) -> None:
-    """Release a lock acquired by :func:`_try_platform_lock`."""
-    if os.name == "nt":
-        os.lseek(file_descriptor, 0, os.SEEK_SET)
-        _PLATFORM_LOCK.locking(file_descriptor, _PLATFORM_LOCK.LK_UNLCK, 1)
-        return
-    _PLATFORM_LOCK.flock(file_descriptor, _PLATFORM_LOCK.LOCK_UN)
 
 
 def _fsync_directory(directory: Path) -> None:
@@ -319,10 +292,28 @@ class ChronicleStore:
         """Return the revision-derived record and best-effort refresh its cache.
 
         The caller must hold ``_revision_lock(chronicle_dir)``. All failures
-        after a durable revision commit are deliberately contained here.
+        after a durable revision commit are deliberately contained here. A
+        current cache (same schema, chronicle and highest revision file) is
+        returned without parsing the revision: revisions are immutable.
         """
         try:
-            record, snapshot = self._authoritative_index_record(chronicle_dir)
+            latest = self._latest_revision_in_dir(chronicle_dir)
+        except OSError as exc:
+            logger.warning("Unable to list Chronicle revisions (%s)", type(exc).__name__)
+            return None
+        if latest is None:
+            return None
+        cached = self._read_index_cache(chronicle_dir)
+        if (
+            cached is not None
+            and cached.pop(_INDEX_SCHEMA_KEY, None) == _INDEX_SCHEMA
+            and cached.get("chronicle_id") == chronicle_dir.name
+            and type(cached.get("latest_revision")) is int
+            and cached["latest_revision"] == latest
+        ):
+            return cached
+        try:
+            record, snapshot = self._authoritative_index_record(chronicle_dir, latest)
         except Exception as exc:
             logger.warning(
                 "Unable to derive Chronicle index from revisions (%s)",
@@ -333,9 +324,7 @@ class ChronicleStore:
             return None
 
         try:
-            cached = self._read_index_cache(chronicle_dir)
-            if cached != record:
-                self._write_index_atomic(chronicle_dir, snapshot)
+            self._write_index_atomic(chronicle_dir, snapshot)
         except Exception as exc:
             logger.warning(
                 "Chronicle revision is durable but index cache refresh failed (%s)",
@@ -347,11 +336,9 @@ class ChronicleStore:
     def _authoritative_index_record(
         cls,
         chronicle_dir: Path,
+        latest: int,
     ) -> tuple[dict[str, Any] | None, ChronicleSnapshot | None]:
         """Derive the latest index record solely from immutable revisions."""
-        latest = cls._latest_revision_in_dir(chronicle_dir)
-        if latest is None:
-            return None, None
         snapshot = cls._load_from_dir(chronicle_dir, latest)
         if snapshot is None:
             return None, None
@@ -391,7 +378,9 @@ class ChronicleStore:
     @classmethod
     def _write_index_atomic(cls, chronicle_dir: Path, snapshot: ChronicleSnapshot) -> None:
         """Atomically refresh ``index.json`` from the highest stored revision."""
-        payload = json.dumps(cls._index_record(snapshot), ensure_ascii=False, indent=2)
+        payload = json.dumps(
+            {**cls._index_record(snapshot), _INDEX_SCHEMA_KEY: _INDEX_SCHEMA}, ensure_ascii=False, indent=2
+        )
         index_path = chronicle_dir / "index.json"
         temp_path = cls._write_temp_file(chronicle_dir, ".index-", payload)
         try:
@@ -435,34 +424,8 @@ class ChronicleStore:
     @contextmanager
     def _revision_lock(self, chronicle_dir: Path) -> Iterator[None]:
         """Hold the per-chronicle thread and inter-process revision lock."""
-        lock_path = chronicle_dir / _LOCK_FILE_NAME
-        thread_lock = _thread_lock_for(lock_path)
-        with thread_lock:
-            file_descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
-            locked = False
-            try:
-                if os.name == "nt" and os.fstat(file_descriptor).st_size == 0:
-                    os.write(file_descriptor, b"\0")
-                    os.fsync(file_descriptor)
-
-                deadline = time.monotonic() + _LOCK_TIMEOUT_SECONDS
-                while True:
-                    try:
-                        _try_platform_lock(file_descriptor)
-                        locked = True
-                        break
-                    except OSError as exc:
-                        if exc.errno not in {errno.EACCES, errno.EAGAIN}:
-                            raise
-                        if time.monotonic() >= deadline:
-                            msg = f"Timed out waiting for chronicle revision lock: {lock_path}"
-                            raise TimeoutError(msg) from exc
-                        time.sleep(_LOCK_POLL_SECONDS)
-                yield
-            finally:
-                if locked:
-                    _release_platform_lock(file_descriptor)
-                os.close(file_descriptor)
+        with InterprocessLock(chronicle_dir / _LOCK_FILE_NAME, timeout=_LOCK_TIMEOUT_SECONDS):
+            yield
 
     def _chronicle_dir(self, chronicle_id: str) -> Path:
         """Return the directory for *chronicle_id*, rejecting unsafe names."""

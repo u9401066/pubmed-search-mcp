@@ -1,4 +1,9 @@
-"""Regression tests for the pipeline alternate-source adapter boundary."""
+"""Regression tests for the pipeline alternate-source adapter boundary.
+
+Pipeline search steps reach providers only through the canonical
+unified_search runners, so these tests drive the production runners and
+replace the provider adapter beneath them.
+"""
 
 from __future__ import annotations
 
@@ -9,8 +14,15 @@ import pytest
 
 from pubmed_search.application.pipeline.executor import PipelineExecutor
 from pubmed_search.domain.entities.pipeline import PipelineStep
+from pubmed_search.infrastructure.sources.unified_broker import build_default_search_functions
 from pubmed_search.presentation.mcp_server.tools.unified_pipeline import _execute_pipeline_mode_outcome
 from pubmed_search.shared.source_contracts import SourceAdapterResult
+
+ADAPTER = "pubmed_search.infrastructure.sources.unified_broker.search_alternate_source_adapter"
+
+
+def _executor() -> PipelineExecutor:
+    return PipelineExecutor(source_runners=build_default_search_functions(MagicMock()))
 
 
 def _openalex_raw_work() -> dict:
@@ -83,7 +95,6 @@ async def test_pipeline_maps_openalex_and_s2_adapter_dtos_once() -> None:
         return pages[kwargs["source"]]
 
     adapter_search = AsyncMock(side_effect=search_page)
-    executor = PipelineExecutor(alternate_search_adapter=adapter_search)
     step = PipelineStep(
         id="search",
         action="search",
@@ -94,7 +105,8 @@ async def test_pipeline_maps_openalex_and_s2_adapter_dtos_once() -> None:
         },
     )
 
-    result = await executor._action_search(step, {})
+    with patch(ADAPTER, adapter_search):
+        result = await _executor()._action_search(step, {})
 
     assert result.ok
     assert result.metadata["source_api_counts"] == {"openalex": 1, "semantic_scholar": 1}
@@ -125,23 +137,29 @@ async def test_pipeline_maps_openalex_and_s2_adapter_dtos_once() -> None:
 async def test_pipeline_rejects_list_from_adapter_contract() -> None:
     """A violated adapter contract fails loudly instead of inspecting item keys."""
 
-    adapter_search = AsyncMock(return_value=[_openalex_raw_work()])
-    executor = PipelineExecutor(alternate_search_adapter=adapter_search)
+    runner = build_default_search_functions(MagicMock())["openalex"]
 
-    with pytest.raises(TypeError, match="must return SourceAdapterResult"):
-        await executor._search_alternate("openalex", "test", 10, None, None)
+    with (
+        patch(ADAPTER, AsyncMock(return_value=[_openalex_raw_work()])),
+        pytest.raises(TypeError, match="must return SourceAdapterResult"),
+    ):
+        await runner("test", 10, None, None, {})
 
 
-async def test_pipeline_non_adapter_result_fails_closed_at_step_boundary() -> None:
-    adapter_search = AsyncMock(return_value={"source": "openalex", "items": [_openalex_raw_work()]})
-    executor = PipelineExecutor(alternate_search_adapter=adapter_search)
+@pytest.mark.parametrize(
+    "invalid_page",
+    [[_openalex_raw_work()], {"source": "openalex", "items": [_openalex_raw_work()]}],
+    ids=["list", "dict"],
+)
+async def test_pipeline_non_adapter_result_fails_closed_at_step_boundary(invalid_page: object) -> None:
     step = PipelineStep(
         id="invalid-page",
         action="search",
         params={"query": "typed seam", "sources": ["openalex"]},
     )
 
-    result = await executor._action_search(step, {})
+    with patch(ADAPTER, AsyncMock(return_value=invalid_page)):
+        result = await _executor()._action_search(step, {})
 
     assert result.ok is False
     assert result.articles == []
@@ -151,7 +169,7 @@ async def test_pipeline_non_adapter_result_fails_closed_at_step_boundary() -> No
 
 
 async def test_inline_pipeline_wires_production_adapter_search() -> None:
-    """Inline unified_search pipelines inject the sole typed adapter seam."""
+    """Inline unified_search pipelines inject the canonical runners as the sole search route."""
 
     config = json.dumps(
         {
@@ -178,21 +196,22 @@ async def test_inline_pipeline_wires_production_adapter_search() -> None:
     assert outcome.status == "completed"
     assert json.loads(outcome.response)["type"] == "pipeline_result"
     kwargs = executor_cls.call_args.kwargs
-    assert kwargs["alternate_search_adapter"].__name__ == "search_alternate_source_adapter"
+    assert "alternate_search_adapter" not in kwargs
+    assert kwargs["source_runners"]["openalex"].__name__ == "_search_openalex_adapter"
 
 
 async def test_pipeline_marks_all_provider_failures_as_a_failed_step() -> None:
     private_query = "PRIVATE_QUERY_SENTINEL"
     secret = "TOPSECRET_SENTINEL"
     adapter_search = AsyncMock(side_effect=RuntimeError(f"failed {private_query} token={secret}"))
-    executor = PipelineExecutor(alternate_search_adapter=adapter_search)
     step = PipelineStep(
         id="all-failed",
         action="search",
         params={"query": "safe query", "sources": ["openalex", "semantic_scholar"]},
     )
 
-    result = await executor._action_search(step, {})
+    with patch(ADAPTER, adapter_search):
+        result = await _executor()._action_search(step, {})
 
     assert result.ok is False
     assert result.error == "All selected search sources failed"
@@ -208,14 +227,14 @@ async def test_pipeline_keeps_valid_empty_plus_provider_failure_partial() -> Non
             return SourceAdapterResult.empty(source="openalex", operation="search")
         raise TimeoutError("synthetic timeout")
 
-    executor = PipelineExecutor(alternate_search_adapter=AsyncMock(side_effect=search_adapter))
     step = PipelineStep(
         id="partial-empty",
         action="search",
         params={"query": "safe query", "sources": ["openalex", "semantic_scholar"]},
     )
 
-    result = await executor._action_search(step, {})
+    with patch(ADAPTER, AsyncMock(side_effect=search_adapter)):
+        result = await _executor()._action_search(step, {})
 
     assert result.ok is True
     assert result.articles == []

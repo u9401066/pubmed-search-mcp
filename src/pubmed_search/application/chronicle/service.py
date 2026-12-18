@@ -36,7 +36,7 @@ from pubmed_search.domain.value_objects.domain_events import (
     decision_policy_applied,
     integrity_observed,
 )
-from pubmed_search.shared.exceptions import PubMedSearchError
+from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
 
 from .analytics import analyze_milestones, compare_chronicles
 from .assembler import (
@@ -153,12 +153,39 @@ class ChronicleNoEvidenceError(ValueError):
     """The retrieval completed without article evidence for a new revision."""
 
 
-class ChronicleScopeError(ValueError):
-    """A build argument does not fit the stored chronicle it continues.
+class ChronicleScopeError(PublicRequestError):
+    """A chronicle request is refused because of its own arguments.
 
-    Only known after the stored scope is loaded, so the tool cannot check it
-    up front; the message names the arguments only and is safe to show.
+    Out-of-range or conflicting arguments, and arguments that do not fit the
+    stored chronicle or revision they name; the message names the arguments
+    only and is safe to show.
     """
+
+
+def _validated_pmids(values: object, *, field: str) -> list[str]:
+    """Return *values* as stripped PMIDs without leading zeros, in input order.
+
+    Raises:
+        ChronicleScopeError: If *values* is not a list of positive ASCII-digit
+            PubMed IDs; the message previews at most five invalid values.
+    """
+    if values is None:
+        return []
+    if not isinstance(values, list):
+        raise ChronicleScopeError(f"{field} must be a list of PubMed ID strings")
+    invalid = [
+        pmid
+        for pmid in values
+        if not isinstance(pmid, str)
+        or not pmid.strip().isascii()
+        or not pmid.strip().isdigit()
+        or len(pmid.strip()) > _MAX_PMID_DIGITS
+        or not pmid.strip().lstrip("0")
+    ]
+    if invalid:
+        preview = ", ".join(repr(value) for value in invalid[:5])
+        raise ChronicleScopeError(f"{field} must contain positive ASCII-digit PubMed IDs; invalid values: {preview}")
+    return [pmid.strip().lstrip("0") for pmid in values]
 
 
 def _inherit_filter(requested: int | None, stored: Any, low: int, high: int) -> int | None:
@@ -365,66 +392,37 @@ class ChronicleService:
             ValueError: If no topic, PMIDs, or stored chronicle can be resolved.
         """
         if topic is not None and not isinstance(topic, str):
-            raise ValueError("topic must be a string")
+            raise ChronicleScopeError("topic must be a string")
         if chronicle_id is not None and not isinstance(chronicle_id, str):
-            raise ValueError("chronicle_id must be a string")
+            raise ChronicleScopeError("chronicle_id must be a string")
         provided_topic = topic.strip() if topic and topic.strip() else None
         if provided_topic is not None and len(provided_topic) > _MAX_TOPIC_CHARS:
-            raise ValueError(f"topic must contain at most {_MAX_TOPIC_CHARS} characters")
+            raise ChronicleScopeError(f"topic must contain at most {_MAX_TOPIC_CHARS} characters")
         if max_events is not None and (
             isinstance(max_events, bool)
             or not isinstance(max_events, int)
             or not 1 <= max_events <= _MAX_CHRONICLE_EVENTS
         ):
-            raise ValueError(f"max_events must be an integer between 1 and {_MAX_CHRONICLE_EVENTS}")
+            raise ChronicleScopeError(f"max_events must be an integer between 1 and {_MAX_CHRONICLE_EVENTS}")
         latest_year = datetime.now(timezone.utc).year + 1
         for label, year in (("min_year", min_year), ("max_year", max_year), ("as_of_year", as_of_year)):
             if year is not None and (
                 isinstance(year, bool) or not isinstance(year, int) or not 1000 <= year <= latest_year
             ):
-                raise ValueError(f"{label} must be an integer between 1000 and {latest_year}")
+                raise ChronicleScopeError(f"{label} must be an integer between 1000 and {latest_year}")
 
-        if pmids is not None and not isinstance(pmids, list):
-            raise ValueError("pmids must be a list of PubMed ID strings")
-        raw_pmids = list(pmids or [])
-        invalid_pmids = [
-            pmid
-            for pmid in raw_pmids
-            if not isinstance(pmid, str)
-            or not pmid.strip().isascii()
-            or not pmid.strip().isdigit()
-            or len(pmid.strip()) > _MAX_PMID_DIGITS
-            or not pmid.strip().lstrip("0")
-        ]
-        if invalid_pmids:
-            preview = ", ".join(repr(value) for value in invalid_pmids[:5])
-            raise ValueError(f"pmids must contain positive ASCII-digit PubMed IDs; invalid values: {preview}")
-        normalized_pmids = sorted({pmid.strip().lstrip("0") for pmid in raw_pmids})
+        normalized_pmids = sorted(set(_validated_pmids(pmids, field="pmids")))
         if len(normalized_pmids) > _MAX_CHRONICLE_PMIDS:
-            raise ValueError(f"At most {_MAX_CHRONICLE_PMIDS} unique PMIDs can be chronicled at once")
-        if seed_pmids is not None and not isinstance(seed_pmids, list):
-            raise ValueError("seed_pmids must be a list of PubMed ID strings")
-        invalid_seeds = [
-            pmid
-            for pmid in seed_pmids or []
-            if not isinstance(pmid, str)
-            or not pmid.strip().isascii()
-            or not pmid.strip().isdigit()
-            or len(pmid.strip()) > _MAX_PMID_DIGITS
-            or not pmid.strip().lstrip("0")
-        ]
-        if invalid_seeds:
-            preview = ", ".join(repr(value) for value in invalid_seeds[:5])
-            raise ValueError(f"seed_pmids must contain positive ASCII-digit PubMed IDs; invalid values: {preview}")
-        normalized_seeds = list(dict.fromkeys(pmid.strip().lstrip("0") for pmid in seed_pmids or []))
+            raise ChronicleScopeError(f"At most {_MAX_CHRONICLE_PMIDS} unique PMIDs can be chronicled at once")
+        normalized_seeds = list(dict.fromkeys(_validated_pmids(seed_pmids, field="seed_pmids")))
         if len(normalized_seeds) > MAX_SEEDS:
-            raise ValueError(f"At most {MAX_SEEDS} seed PMIDs can be expanded at once")
+            raise ChronicleScopeError(f"At most {MAX_SEEDS} seed PMIDs can be expanded at once")
         if normalized_seeds and normalized_pmids:
-            raise ValueError("Pass either pmids or seed_pmids, not both")
+            raise ChronicleScopeError("Pass either pmids or seed_pmids, not both")
         if seed_limit is not None and (
             isinstance(seed_limit, bool) or not isinstance(seed_limit, int) or not 1 <= seed_limit <= MAX_SEED_LIMIT
         ):
-            raise ValueError(f"seed_limit must be an integer between 1 and {MAX_SEED_LIMIT}")
+            raise ChronicleScopeError(f"seed_limit must be an integer between 1 and {MAX_SEED_LIMIT}")
 
         existing_hint = await asyncio.to_thread(self._store.load, chronicle_id) if chronicle_id else None
         inherited: dict[str, Any] = {}
@@ -434,7 +432,7 @@ class ChronicleService:
                     msg = f"Chronicle '{chronicle_id}' not found. Provide 'topic' or 'pmids' to create a new chronicle."
                 else:
                     msg = "Provide either 'topic', 'pmids', or an existing 'chronicle_id' to build a chronicle."
-                raise ValueError(msg)
+                raise ChronicleScopeError(msg)
             if existing_hint.input_scope.mode == "pmids" and existing_hint.input_scope.pmids:
                 normalized_pmids = sorted(set(existing_hint.input_scope.pmids))
                 resolved_topic = existing_hint.topic
@@ -462,17 +460,17 @@ class ChronicleService:
         if normalized_seeds and seed_limit is None:
             seed_limit = DEFAULT_SEED_LIMIT
         if normalized_seeds and as_of_year is not None:
-            raise ValueError(
+            raise ChronicleScopeError(
                 "as_of_year applies to topic chronicles; a seed neighbourhood is read from today's citations"
             )
         if as_of_year is not None:
             if normalized_pmids:
-                raise ValueError("as_of_year applies to topic chronicles; it cannot cut an explicit PMID set")
+                raise ChronicleScopeError("as_of_year applies to topic chronicles; it cannot cut an explicit PMID set")
             if max_year is not None and max_year > as_of_year:
-                raise ValueError("max_year cannot be later than as_of_year")
+                raise ChronicleScopeError("max_year cannot be later than as_of_year")
             max_year = as_of_year if max_year is None else max_year
         if min_year is not None and max_year is not None and min_year > max_year:
-            raise ValueError("min_year cannot be later than max_year")
+            raise ChronicleScopeError("min_year cannot be later than max_year")
 
         expansion = None
         if normalized_seeds:
@@ -559,7 +557,7 @@ class ChronicleService:
                     f"Multiple stored chronicles match topic {resolved_topic!r}: {', '.join(existing_ids)}. "
                     "Pass chronicle_id explicitly to choose which history to continue."
                 )
-                raise ValueError(msg)
+                raise ChronicleScopeError(msg)
             as_of_key = f"as_of:{as_of_year}" if as_of_year is not None else ""
             resolved_id = existing_ids[0] if existing_ids else derive_chronicle_id(resolved_topic, scope_key=as_of_key)
 
@@ -584,14 +582,14 @@ class ChronicleService:
                     f"Chronicle {resolved_id} belongs to topic {previous.topic!r}; "
                     f"it cannot be continued as {resolved_topic!r}."
                 )
-                raise ValueError(msg)
+                raise ChronicleScopeError(msg)
             previous_as_of = previous.input_scope.filters.get("as_of_year") if previous is not None else None
             if previous is not None and previous_as_of != as_of_year:
                 msg = (
                     f"Chronicle {resolved_id} records valid-time cut {previous_as_of!r}; "
                     f"a revision with as_of_year={as_of_year!r} belongs to a separate chronicle."
                 )
-                raise ValueError(msg)
+                raise ChronicleScopeError(msg)
 
             stable_topic = previous.topic if previous is not None else resolved_topic
             historical_entry_ids: dict[str, str] = {}
@@ -617,7 +615,8 @@ class ChronicleService:
                 created_at=previous.created_at if previous else None,
                 entry_id_overrides=historical_entry_ids,
             )
-            snapshot.metadata["mermaid_validation"] = render_chronicle_mermaid_result(snapshot).to_dict()
+            mermaid = render_chronicle_mermaid_result(snapshot)
+            snapshot.metadata["mermaid_validation"] = mermaid.to_dict()
             if learned_designs is not None:
                 snapshot.metadata["design_classifier"] = learned_designs
             if model_designs is not None:
@@ -643,14 +642,13 @@ class ChronicleService:
                         "build time and PubMed indexing reflects today."
                     ),
                 }
-            # Audit the actual payload builder, not a self-declared constant.
-            # The manifest is created by the session artifact store; every
-            # other required name must be present in this concrete projection.
-            snapshot.audit = audit_chronicle(snapshot)
-            prepared_files = self.build_artifact_files(snapshot)
+            # Audit the names the payload builder produces, not a self-declared
+            # constant. The manifest is created by the session artifact store;
+            # every other required name must be present in this projection.
             snapshot.audit = audit_chronicle(
                 snapshot,
-                artifact_files=["manifest.json", *prepared_files],
+                artifact_files=["manifest.json", *self.artifact_file_names_for(snapshot)],
+                mermaid=mermaid,
             )
             return snapshot
 
@@ -757,7 +755,8 @@ class ChronicleService:
         summary = result.describe()
         if not result.predictions:
             return timeline, summary
-        record_events(
+        await asyncio.to_thread(
+            record_events,
             self._events,
             [
                 decision_policy_applied(
@@ -911,40 +910,38 @@ class ChronicleService:
         source = self._citations
         if source is None:
             return None, []
+        # Publication types need only the query (topic mode) or the explicit
+        # PMIDs, so they are read while the citation records are.
+        flags_read = asyncio.ensure_future(
+            self._publication_flags(source, query, pmids=pmids, min_year=min_year, max_year=max_year)
+        )
         try:
-            if pmids:
-                population = Population(
-                    pmids=list(pmids),
-                    provenance=dict(population_provenance)
-                    if population_provenance is not None
-                    else {"mode": "pmids", "available": len(pmids), "retrieved": len(pmids), "truncated": False},
-                )
-            else:
-                population = await source.population(query, min_year=min_year, max_year=max_year)
-            records = await source.citation_records(population.pmids)
-            cut, dropped = cut_population(records, as_of_year)
-            # Roots must lie outside the whole query, not merely outside the
-            # papers that have iCite rows or survived the valid-time cut.
-            within = frozenset(population.pmids) | frozenset(records)
-            candidates = rank_roots(cut, within=within, limit=DEFAULT_ROOT_LIMIT + ROOT_LOOKAHEAD)
-            root_details = await source.citation_records([candidate.pmid for candidate in candidates])
-        except (PubMedSearchError, TimeoutError) as exc:
-            logger.warning("Chronicle knowledge-flow data unavailable (%s)", type(exc).__name__)
-            return unavailable_structure(
-                f"Citation data could not be retrieved ({type(exc).__name__}); retry the build later.",
-                as_of_year=as_of_year,
-            ), []
-
-        flags: PublicationFlags | None
-        try:
-            flags = (
-                await source.publication_flags_among(population.pmids)
-                if pmids
-                else await source.publication_flags(query, min_year=min_year, max_year=max_year)
-            )
-        except (PubMedSearchError, TimeoutError) as exc:
-            logger.warning("Chronicle publication-type lookup unavailable (%s)", type(exc).__name__)
-            flags = None
+            try:
+                if pmids:
+                    population = Population(
+                        pmids=list(pmids),
+                        provenance=dict(population_provenance)
+                        if population_provenance is not None
+                        else {"mode": "pmids", "available": len(pmids), "retrieved": len(pmids), "truncated": False},
+                    )
+                else:
+                    population = await source.population(query, min_year=min_year, max_year=max_year)
+                records = await source.citation_records(population.pmids)
+                cut, dropped = cut_population(records, as_of_year)
+                # Roots must lie outside the whole query, not merely outside the
+                # papers that have iCite rows or survived the valid-time cut.
+                within = frozenset(population.pmids) | frozenset(records)
+                candidates = rank_roots(cut, within=within, limit=DEFAULT_ROOT_LIMIT + ROOT_LOOKAHEAD)
+                root_details = await source.citation_records([candidate.pmid for candidate in candidates])
+            except (PubMedSearchError, TimeoutError) as exc:
+                logger.warning("Chronicle knowledge-flow data unavailable (%s)", type(exc).__name__)
+                return unavailable_structure(
+                    f"Citation data could not be retrieved ({type(exc).__name__}); retry the build later.",
+                    as_of_year=as_of_year,
+                ), []
+            flags = await flags_read
+        finally:
+            flags_read.cancel()  # no-op once it finished; stops it when the citation reads failed
 
         provenance = {**population.provenance, "with_citation_data": len(records)}
         structure = await asyncio.to_thread(
@@ -962,6 +959,24 @@ class ChronicleService:
         if isinstance(gaps, dict) and gaps.get("status") == "ok":
             gaps["stated"] = await self._stated_gaps(cut, flags)
         return structure, list(population.pmids)
+
+    @staticmethod
+    async def _publication_flags(
+        source: ChronicleCitationSource,
+        query: str,
+        *,
+        pmids: list[str],
+        min_year: int | None,
+        max_year: int | None,
+    ) -> PublicationFlags | None:
+        """Read publication types for the population; ``None`` when PubMed cannot be read."""
+        try:
+            if pmids:
+                return await source.publication_flags_among(list(pmids))
+            return await source.publication_flags(query, min_year=min_year, max_year=max_year)
+        except (PubMedSearchError, TimeoutError) as exc:
+            logger.warning("Chronicle publication-type lookup unavailable (%s)", type(exc).__name__)
+            return None
 
     async def _stated_gaps(
         self, records: Mapping[str, CitationRecord], flags: PublicationFlags | None
@@ -1170,7 +1185,7 @@ class ChronicleService:
             stored = self._store.list_revisions(chronicle_id)
             available = f"Stored revisions: {stored}" if stored else "No revisions are stored yet"
             msg = f"Revision {' and '.join(missing)} not found for chronicle {chronicle_id}. {available}."
-            raise ValueError(msg)
+            raise ChronicleScopeError(msg)
         return diff_chronicles(before, after)
 
     def changes_since_previous(self, snapshot: ChronicleSnapshot) -> dict[str, Any] | None:
@@ -1220,7 +1235,19 @@ class ChronicleService:
         return ["manifest.json", *CHRONICLE_ARTIFACT_FILES]
 
     @staticmethod
-    def build_artifact_files(snapshot: ChronicleSnapshot, *, narrative: str | None = None) -> dict[str, Any]:
+    def artifact_file_names_for(snapshot: ChronicleSnapshot) -> list[str]:
+        """Return the payload names :meth:`build_artifact_files` writes for *snapshot*.
+
+        Pure: it builds no payload. The manifest and an optional
+        ``narrative.md`` are not included.
+        """
+        names = list(CHRONICLE_ARTIFACT_FILES)
+        if isinstance(snapshot.metadata.get("knowledge_flow"), dict):
+            names.append("knowledge_flow.json")
+        return names
+
+    @classmethod
+    def build_artifact_files(cls, snapshot: ChronicleSnapshot, *, narrative: str | None = None) -> dict[str, Any]:
         """Build the artifact payload for one chronicle revision.
 
         Args:
@@ -1228,23 +1255,24 @@ class ChronicleService:
             narrative: Optional narrative Markdown to include as ``narrative.md``.
 
         Returns:
-            A mapping of file name to content, ready for the artifact store.
+            A mapping of file name to content, ready for the artifact store,
+            with exactly the names :meth:`artifact_file_names_for` lists.
         """
         mermaid_result = render_chronicle_mermaid_result(snapshot)
-        files: dict[str, Any] = {
-            "snapshot.json": snapshot.to_dict(),
-            "chronicle_map.json": project_chronicle_map(snapshot),
-            "chronicle.mmd": mermaid_result.source,
-            "mermaid_validation.json": mermaid_result.to_dict(),
-            "timeline.json": project_timeline(snapshot),
-            "lineage_tree.json": project_lineage_tree(snapshot),
-            "graph.json": project_graph(snapshot),
-            "evidence.json": project_evidence(snapshot),
-            "milestones.json": analyze_milestones(snapshot),
-            "audit.json": snapshot.audit.to_dict(),
+        builders: dict[str, Callable[[], Any]] = {
+            "snapshot.json": snapshot.to_dict,
+            "chronicle_map.json": lambda: project_chronicle_map(snapshot),
+            "chronicle.mmd": lambda: mermaid_result.source,
+            "mermaid_validation.json": mermaid_result.to_dict,
+            "timeline.json": lambda: project_timeline(snapshot),
+            "lineage_tree.json": lambda: project_lineage_tree(snapshot),
+            "graph.json": lambda: project_graph(snapshot),
+            "evidence.json": lambda: project_evidence(snapshot),
+            "milestones.json": lambda: analyze_milestones(snapshot),
+            "audit.json": snapshot.audit.to_dict,
+            "knowledge_flow.json": lambda: project_structure(snapshot),
         }
-        if isinstance(snapshot.metadata.get("knowledge_flow"), dict):
-            files["knowledge_flow.json"] = project_structure(snapshot)
+        files: dict[str, Any] = {name: builders[name]() for name in cls.artifact_file_names_for(snapshot)}
         if narrative:
             files["narrative.md"] = narrative
         return files

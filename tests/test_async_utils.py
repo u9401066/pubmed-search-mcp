@@ -1,4 +1,4 @@
-"""Tests for async_utils.py — RateLimiter, CircuitBreaker, retry, batch_process, gather."""
+"""Tests for async_utils.py — RateLimiter, CircuitBreaker, retry and the transport kernel."""
 
 from __future__ import annotations
 
@@ -17,17 +17,15 @@ from pubmed_search.shared.async_utils import (
     RequestExecutionPolicy,
     RetryableOperationError,
     RetryPolicy,
-    batch_process,
     close_shared_async_client,
-    gather_with_errors,
     get_bulkhead,
     get_rate_limiter,
     get_shared_async_client,
     get_transport_kernel,
     parse_retry_after,
-    timeout_with_fallback,
 )
 from pubmed_search.shared.exceptions import RateLimitError
+from pubmed_search.shared.transient_errors import RETRYABLE_HTTP_STATUS_CODES, TRANSIENT_MESSAGE_MARKERS
 
 # ============================================================
 # RateLimiter
@@ -120,134 +118,6 @@ class TestGetRateLimiter:
         rl1 = get_rate_limiter("test_reuse_xyz", rate=5.0)
         rl2 = get_rate_limiter("test_reuse_xyz", rate=5.0)
         assert rl1 is rl2
-
-
-# ============================================================
-# gather_with_errors
-# ============================================================
-
-
-class TestGatherWithErrors:
-    @pytest.mark.asyncio
-    async def test_all_success_preserves_input_order(self):
-        async def task(n, delay):
-            await asyncio.sleep(delay)
-            return n * 2
-
-        results = await gather_with_errors(task(1, 0.02), task(2, 0.01), task(3, 0))
-        assert results == [2, 4, 6]
-
-    @pytest.mark.asyncio
-    async def test_with_exceptions_returned_in_input_order(self):
-        async def ok():
-            return "ok"
-
-        async def fail():
-            raise ValueError("bad")
-
-        results = await gather_with_errors(ok(), fail(), return_exceptions=True)
-        assert results[0] == "ok"
-        assert isinstance(results[1], ValueError)
-
-    @pytest.mark.asyncio
-    async def test_failure_cancels_and_drains_unfinished_children(self):
-        child_started = asyncio.Event()
-        child_cleaned_up = asyncio.Event()
-
-        async def wait_forever():
-            child_started.set()
-            try:
-                await asyncio.Event().wait()
-            finally:
-                await asyncio.sleep(0)
-                child_cleaned_up.set()
-
-        async def fail_after_child_starts():
-            await child_started.wait()
-            raise RuntimeError("boom")
-
-        with pytest.raises(RuntimeError, match="boom"):
-            await gather_with_errors(wait_forever(), fail_after_child_starts())
-
-        assert child_cleaned_up.is_set()
-
-    @pytest.mark.asyncio
-    async def test_caller_cancellation_is_propagated_after_child_cleanup(self):
-        child_started = asyncio.Event()
-        child_cleaned_up = asyncio.Event()
-
-        async def wait_forever():
-            child_started.set()
-            try:
-                await asyncio.Event().wait()
-            finally:
-                await asyncio.sleep(0)
-                child_cleaned_up.set()
-
-        parent = asyncio.create_task(gather_with_errors(wait_forever(), return_exceptions=True))
-        await asyncio.wait_for(child_started.wait(), timeout=1)
-        parent.cancel()
-
-        with pytest.raises(asyncio.CancelledError):
-            await parent
-
-        assert child_cleaned_up.is_set()
-
-    @pytest.mark.asyncio
-    async def test_empty(self):
-        results = await gather_with_errors()
-        assert results == []
-
-
-# ============================================================
-# batch_process
-# ============================================================
-
-
-class TestBatchProcess:
-    @pytest.mark.parametrize("batch_size", [0, -1])
-    async def test_invalid_batch_size_cannot_silently_skip_work(self, batch_size):
-        processor = AsyncMock(return_value="processed")
-        with pytest.raises(ValueError, match="batch_size"):
-            await batch_process([1, 2], processor, batch_size=batch_size)
-        processor.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_basic_processing(self):
-        async def double(n):
-            return n * 2
-
-        results = await batch_process([1, 2, 3], double, batch_size=2)
-        assert sorted(r for r in results if isinstance(r, int)) == [2, 4, 6]
-
-    @pytest.mark.asyncio
-    async def test_with_rate_limiter(self):
-        rl = RateLimiter(rate=100.0)
-
-        async def echo(n):
-            return n
-
-        results = await batch_process([1, 2, 3], echo, batch_size=2, rate_limiter=rl)
-        assert len([r for r in results if isinstance(r, int)]) == 3
-
-    @pytest.mark.asyncio
-    async def test_handles_errors(self):
-        async def maybe_fail(n):
-            if n == 2:
-                raise ValueError("bad")
-            return n
-
-        results = await batch_process([1, 2, 3], maybe_fail, batch_size=10)
-        assert any(isinstance(r, ValueError) for r in results)
-        assert any(r == 1 for r in results if isinstance(r, int))
-
-    @pytest.mark.asyncio
-    async def test_empty_items(self):
-        async def echo(n):
-            return n
-
-        results = await batch_process([], echo)
-        assert results == []
 
 
 # ============================================================
@@ -394,40 +264,15 @@ class TestSharedAsyncClient:
 
 
 # ============================================================
-# timeout_with_fallback
-# ============================================================
-
-
-class TestTimeoutWithFallback:
-    @pytest.mark.asyncio
-    async def test_success_returns_result(self):
-        async def fast():
-            return "ok"
-
-        result = await timeout_with_fallback(fast(), timeout=1.0, fallback="default")
-        assert result == "ok"
-
-    @pytest.mark.asyncio
-    async def test_timeout_returns_fallback_value(self):
-        async def slow():
-            await asyncio.sleep(10)
-            return "never"
-
-        result = await timeout_with_fallback(slow(), timeout=0.01, fallback="default")
-        assert result == "default"
-
-    @pytest.mark.asyncio
-    async def test_timeout_returns_callable_fallback(self):
-        async def slow():
-            await asyncio.sleep(10)
-
-        result = await timeout_with_fallback(slow(), timeout=0.01, fallback=lambda: 42)
-        assert result == 42
-
-
-# ============================================================
 # TransportExecutionKernel
 # ============================================================
+
+
+def test_default_retry_policy_uses_the_shared_transient_failure_definitions():
+    policy = RetryPolicy()
+
+    assert policy.retryable_status_codes is RETRYABLE_HTTP_STATUS_CODES
+    assert policy.retryable_messages is TRANSIENT_MESSAGE_MARKERS
 
 
 class TestTransportKernel:

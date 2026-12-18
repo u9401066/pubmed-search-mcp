@@ -1,5 +1,27 @@
 # Active Context
 
+## Release record — v0.19.0 Stopping rules, structure review, R5 (2026-12-18)
+
+`application/deciders/stopping.py`: `stop_signal(decisions, candidates)` over
+first-decision order (`LedgerState.screening_sequence()`): `budget` (>=75%
+screened, or knee slope ratio >=6 with >=10*N/includes screened) and
+`consecutive_excludes` (100 after an include); version `screening-stop/1`.
+Ledger `next_batch` adds `stopping` only when prioritized. Tool
+`evidence_ledger`: `record.next_limit` (1-50) returns the next batch after a
+clean record; `_pmid_list` accepts PMID text (`[\s,;]+`). Tool descriptions
+and `SERVER_INSTRUCTIONS` lead with tasks. Structure review (three agents):
+`shared/locking.py` (`InterprocessLock`, `LockGroup`), session reload under
+lock with a 15-minute search-run lease, pipeline scope `.lock`;
+`PublicRequestError` (shared/exceptions) shown verbatim by tools and raised by
+the pipeline executor's validation; `resolve_pmid_selection`; budgeted
+discovery/citation/pipeline JSON; iCite reference fallback; typed
+`SourceBrokerPort`; pipeline search only through source runners;
+`pipeline_config_errors`; `PUBMED_SCOPE_FILTERS`; copy-on-write step results.
+Harness: `ScreeningTopic` (S11 CD010542, S12 CD007431 2,074 candidates),
+friction trace in the analyzer, `memory-bank/frictionLog.md` (F1-F7).
+R5 report `docs/reports/beyond_context_r5_2026-12-18.md`, data
+`docs/reports/r5-2026/`. Releases tag and publish on merge (`release-tag.yml`).
+
 ## Release record — v0.18.0 Research-gap candidates and seed expansion (2026-12-09)
 
 `application/chronicle/seeds.py`: `expand_seeds` reads seeds' iCite links,

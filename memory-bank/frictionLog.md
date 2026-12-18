@@ -1,0 +1,110 @@
+# Agent Friction Log
+
+What agents actually hit when they use this server, kept so a later session
+(with no memory of this one) can continue. Each entry is evidence first, then
+the hypothesis, the fix and the re-measurement that decides whether the fix
+worked. A self-report from the model that built the tool is not evidence; a
+transcript count is.
+
+## How entries are produced
+
+- Run the Claude Code harness (`scripts/benchmark_claude_code_harness.py`),
+  then `scripts/analyze_claude_code_harness.py --run ... --output summary.json`.
+- The summary's `friction` section classifies every tool call with fixed rules
+  (`friction_trace`): `error`, `spilled` (the host saved the result to a file),
+  `spill_read`, `wasted_repeat`, `empty`, `web_fallback` (web calls in a run
+  that also used this server), plus `large_results` and server-tool adoption
+  per cell.
+- An entry closes only when a re-run of the same cell moves its number.
+
+## Entries
+
+### F1 - chronicle structure spilled to a file (closed)
+
+- **Evidence:** R3 S10 P-guided, 5 runs: 1.0 `spilled` and 2.6 `spill_read`
+  per run; 8.2 calls per run. The structure reply was 74,977 characters.
+- **Hypothesis:** a third of the reply was artifact locator text.
+- **Fix:** 0.17.0 compact artifact reference and budgeted JSON.
+- **Re-measured:** R3 S10 P-guided after the fix, 5 runs: 0 friction of any
+  kind, 5.2 calls per run.
+
+### F2 - get_article_references returns nothing for most papers (closed)
+
+- **Evidence:** R3 S10 P (no guidance), 5 runs: 9.2 `empty` results per run,
+  all from `get_article_references`, and 11.0 `web_fallback` calls per run
+  (Opus fetched E-utilities and iCite by hand instead).
+- **Hypothesis:** the tool reads PubMed elink `pubmed_pubmed_refs`, which only
+  has references deposited in PMC; iCite has references for far more papers.
+- **Fix:** fall back to iCite references when elink has none, and say which
+  source answered.
+- **Re-measured:** R5 S10 P, 5 runs: 0 `empty`, 0 `web_fallback` per run.
+  Mostly because Opus now builds a chronicle instead (F3); only one run
+  called `get_article_references`, and it returned references.
+
+### F3 - Opus does not pick the chronicle or the ledger by itself (closed for the chronicle; see F7 for the ledger)
+
+- **Evidence:** R3 S10 P and S11 P, 10 runs: no run called
+  `build_research_chronicle` or `evidence_ledger`.
+- **Hypothesis (information scent):** the tool descriptions lead with storage
+  ("persisted, versioned") instead of the tasks they answer (who was first,
+  who built on whom, screening a large set).
+- **Fix:** lead the descriptions and server instructions with the tasks.
+- **Re-measured:** R5 S10 P, 5 runs: `build_research_chronicle` in 5/5
+  (R3: 0/5), 8.0 calls per run (R3: 31.6), same score (0.973). R5 S12 P,
+  2 runs: both loaded the `evidence_ledger` definition and chose
+  `fetch_article_details` with `fields=title` instead; that is F7, not scent.
+
+### F4 - single-agent ledger screening is expensive (open; first hypothesis refuted)
+
+- **Evidence:** R3 S11 P-guided, 5 runs: 34.8 calls and 14.0 `large_results`
+  per run, $3.23 per run (5.6x the native arm) for 348 records. Every round
+  is `next_batch` then `record`.
+- **Hypothesis:** round trips, not the batch payload, dominate: each round
+  re-sends the whole conversation.
+- **Fix:** `record` can return the next batch in the same reply.
+- **Re-measured:** R5 S11 P-guided, 3 runs: 20.0 calls per run (R3: 34.8)
+  but $3.18 per run (R3: $3.23). Round trips were not the cost.
+- **New hypothesis:** every abstract read stays in the context and is
+  re-read on each later turn (about 44k characters per batch, 1.01M input
+  tokens per run), so cost grows with records read times turns remaining.
+  S12 P-guided: 2.27M input tokens per run, 2.6x the native arm's cost.
+- **Next fix (R6):** screen each batch in a fresh subagent context (the
+  ledger's leases already support several agents), the coordinator keeping
+  only counts and decisions.
+- **Re-measure:** cost and recall per run on S11 and S12 P-guided.
+
+### F5 - ledger inputs that agents commonly write are refused (closed)
+
+- **Evidence:** R3 S11 P-guided: 2 `error` results, both `invalid_input`:
+  newline-separated PMIDs as one string in `seed`, and `list` given a
+  `ledger` field.
+- **Fix:** accept comma- or whitespace-separated PMID strings where a PMID
+  list is expected. `list` already named its allowed fields
+  (`allowed_fields`), so it needed no change.
+- **Re-measured:** R5 S11 P-guided, 3 runs: 0 `error` (R3: 0.4 per run).
+
+### F6 - refusal reasons hidden behind a generic message (fix in 0.19.0)
+
+- **Evidence:** code review (0.19.0) reproduced several tools turning a
+  service's explicit refusal into "could not be completed": chronicle
+  topic ambiguity, OpenURL preset without `base_url`, a pipeline `stop_at`
+  typo. 0.18.0 had already fixed one instance (`ChronicleScopeError`).
+- **Fix:** one shared `PublicRequestError`; tools show its message.
+- **Re-measure:** no harness task triggers it yet; pinned by tests.
+
+### F7 - no cheap first pass in the ledger, so Opus screens titles by hand (open)
+
+- **Evidence:** R5 S12 P (no guidance, 2,074 candidates), 2 runs: both
+  loaded the `evidence_ledger` definition, then fetched every title with
+  `fetch_article_details` (`fields=title`, 6-7 calls, some lists re-fetched
+  because replies are budgeted) and abstracts for 45-80 borderline records.
+  F2 0.585, recall 0.77, $1.94, 3 minutes. Guided ledger screening reached
+  recall 0.91 at $5.40. Every record missed in all 8 S12 runs had been shown
+  to the agent: the losses were screening judgments, not stopping.
+- **Hypothesis:** the ledger only offers abstract batches, the costliest
+  first pass; Opus prefers a title pass when it pays for its own context.
+- **Fix candidates (R6):** a title-only first pass in `next_batch`, with
+  abstracts only for records kept at the title stage; and/or F4's subagent
+  screening.
+- **Re-measure:** S12 P ledger adoption unprompted; S12 P-guided cost and
+  recall against R5 (`docs/reports/beyond_context_r5_2026-12-18.md`).

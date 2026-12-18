@@ -135,7 +135,7 @@ Reference verification, pre-delivery evidence checks and the shared evidence led
 | --- | --- |
 | `verify_reference_list` | Verify a plain-text reference list against PubMed evidence. |
 | `evidence_check` | Check an answer's cited records, quotes and numbers before delivering it. |
-| `evidence_ledger` | Shared evidence state for one research question, worked by one or several agents. |
+| `evidence_ledger` | Screen a candidate set of any size, or build an evidence table covering every study, for one questio |
 
 ## 圖表擷取
 
@@ -151,8 +151,8 @@ Reference verification, pre-delivery evidence checks and the shared evidence led
 
 | Tool | Description |
 | --- | --- |
-| `build_research_chronicle` | Build a persisted, versioned, evidence-backed Research Chronicle. |
-| `read_research_chronicle` | Read stored Research Chronicles: load, list, diff, narrate, analyze, compare, check. |
+| `build_research_chronicle` | Trace how a field developed from its citation record: who was first, what built on what, lines, gaps |
+| `read_research_chronicle` | Check claims about a field's history (who was first, who cited whom) and read stored chronicles. |
 
 ## 圖片搜尋
 

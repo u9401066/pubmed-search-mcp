@@ -1,6 +1,6 @@
 ---
 name: pubmed-evidence-ledger
-description: "Shared evidence ledger for one research question, worked by one or several agents. Use when screening a candidate set with a team of agents, building an evidence table that must cover every study, or looking for counter-evidence, conflicting results, consensus, evidence gaps or what changed. Triggers: 篩選, 分工, 多個 agent, team screening, evidence table, counter-evidence, 反證, 衝突, consensus, 共識, gap map, 證據缺口"
+description: "Shared evidence ledger for one research question, worked by one or several agents. Use when screening a candidate set too large to read in one pass (hundreds to thousands of records), screening with a team of agents, building an evidence table that must cover every study, or looking for counter-evidence, conflicting results, consensus, evidence gaps or what changed. Triggers: 篩選, 分工, 多個 agent, team screening, evidence table, counter-evidence, 反證, 衝突, consensus, 共識, gap map, 證據缺口"
 ---
 
 # Evidence ledger
@@ -22,16 +22,19 @@ description: "Shared evidence ledger for one research question, worked by one or
 
 ## Every agent (screeners, extractors)
 
-Loop until `next_batch` returns no items:
+Loop until `next_batch` returns no items, or until you stop early on a met stopping rule (below):
 
 ```text
 evidence_ledger(request={"action":"next_batch","ledger":"iqcode-dementia","agent":"screener-2","kind":"screen"})
-evidence_ledger(request={"action":"record","ledger":"iqcode-dementia","agent":"screener-2",
+evidence_ledger(request={"action":"record","ledger":"iqcode-dementia","agent":"screener-2","next_limit":25,
   "dispositions":[{"pmid":"12345678","decision":"include","reason":"IQCODE vs clinical diagnosis, memory clinic"}]})
 ```
 
+- `next_limit` on `record` returns your next batch in the same reply (when nothing was rejected), so each batch costs one call. Seed `pmids` may be a list or one string separated by commas, semicolons or line breaks.
+
 - A batch is leased to you (15 minutes by default). Submit what you were given; asking again returns your held items first.
-- Screening batches are ordered, likely includes first: each item carries `priority_rank` and the batch says `prioritized_by` (`basis`, `deciders`, `labels`). Until the ledger holds one include and one exclude the order comes from word overlap with the ledger question; from then on a classifier retrained on the decisions already recorded ranks the queue, so record decisions promptly and the order improves. When the server also runs an optional decision model, items may carry `model_priority.score` before the classifier takes over. Neither the rank nor the score is a probability of inclusion: never exclude or include on them. Nothing is excluded, and every record still needs your decision. Stop only when `next_batch` returns no items, not when a batch looks irrelevant.
+- Screening batches are ordered, likely includes first: each item carries `priority_rank` and the batch says `prioritized_by` (`basis`, `deciders`, `labels`). Until the ledger holds one include and one exclude the order comes from word overlap with the ledger question; from then on a classifier retrained on the decisions already recorded ranks the queue, so record decisions promptly and the order improves. When the server also runs an optional decision model, items may carry `model_priority.score` before the classifier takes over. Neither the rank nor the score is a probability of inclusion: never exclude or include on them. Nothing is excluded by the order. Never stop because one batch looks irrelevant.
+- Prioritized screen batches carry `stopping`: the rules met (`budget`, Cormack and Grossman 2016; `consecutive_excludes`, 100 excludes since the last include), `screened`, `unscreened` and `since_last_include`. In replays on 12 CLEF TAR 2017 reviews, stopping at the first rule met screened 38% of records on average and kept at least 98% of the final includes (with the reviewers' own decisions). Stopping early is a decision for the person running the review: if you stop, `close` with `"force": true` and a note naming the rule and the records left unscreened, and report that number. When missing a study is unacceptable, screen everything.
 - Extraction items (`"kind":"extract"`) list the claims still needing a finding. Record one finding per claim:
   `{"pmid":"<report quoted>","claim_id":"c1","direction":"supports|refutes|no_difference|mixed|not_addressed","effect":"...","quote":"<verbatim from the abstract>"}`.
   The server rejects a quote that is not verbatim in the title or abstract; copy it exactly, or set `"quote_field":"full_text"` (kept as unverified).

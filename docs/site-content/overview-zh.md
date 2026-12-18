@@ -16,7 +16,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.18.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.18.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.19.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.19.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -27,7 +27,15 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 
 四個回顧主題的盲測記錄了 agent 看過 MeSH 預查後的選擇、找回的已知納入篇目與新增待篩筆數。[方法與逐題結果](#/mesh-preflight)
 
-## v0.18.0 新功能
+## v0.19.0 新功能
+
+- **知道何時可以停止篩選**：`evidence_ledger` 依優先序給的批次，現在附 `stopping` 區塊，包含篩選文獻中的兩條規則：增益曲線預算法，以及連續排除 100 筆。在 12 個 CLEF TAR 回顧（64–5,220 筆）上重播，在第一條規則成立時停止，平均只篩 38%（1,600 筆以上的主題為 18%），最終納入研究至少保留 98%。停不停仍由審查團隊決定：伺服器不會替你排除紀錄或關閉 ledger，未篩的紀錄會列出來。[報告](reports/beyond_context_r5_2026-12-18.md)
+- **每批少一次呼叫**：`record(next_limit=...)` 在同一個回應裡帶回下一批；`seed` 也接受貼上的 PMID 文字。
+- **R5：放不進一個 context 的題目**：從 2,074 筆候選中篩出 15 篇最終納入研究。照指引用 ledger 篩選，F2 0.651、召回率 0.91；Opus 單獨作業為 0.536 與 0.82。時間由 14 分鐘降到 5 分鐘，成本是 2.6 倍。停止規則沒有讓任何納入研究漏掉，漏掉的都是 agent 讀過後排除的。沒有提示時，Opus 選擇用 `fetch_article_details` 只看標題篩，沒有用 ledger，這是下一個要修的地方。
+- **工具說明以任務開頭**：chronicle 與 ledger 的說明改寫後，沒有提示的研究史題目 5 次都主動建了編年史（之前 0 次），每次 8 次呼叫、60 秒，單獨作業是 21 次、166 秒，分數相同。
+- **結構審查的修正**：共用資料目錄的多個行程不再互相覆蓋 session 更新，也不會提早中斷彼此的搜尋；拒絕的理由會原文交給 agent；引用、探索與 pipeline 的回應都控制在預算內；來源無法套用的篩選條件會揭露；舊的 pipeline 搜尋路徑已移除。
+
+v0.18.0 新增種子地圖與研究缺口候選：
 
 - **從你已經知道的論文開始畫研究地圖**：`build_research_chronicle(seed_pmids=[...])` 接受 1–20 篇論文，依共被引、共用參考文獻與直接引用（iCite）加入最相關的論文，再對這個鄰域計算主路徑、研究線與前緣。一篇 remimazolam 試驗在一秒內擴展出 1,814 篇相關論文；兩篇種子的建構花 6.9 秒。[設計](design/RESEARCH_GAPS.md)
 - **研究缺口候選，附算出它的計數**：每個編年史結構新增 `gaps` 段落：用詞相同卻很少互相引用的研究線、原始研究降到先前速度四分之一以下卻仍被引用的研究線，以及從近期回顧摘要逐字引用的缺口句子。伺服器提出候選，由 agent 判斷與命名。`check` 新增 `never_cocited` 與 `no_study_before`；`evidence_ledger` 的 gap 格子分開回顧與原始研究，「只有回顧、沒有試驗」的格子一眼可見。

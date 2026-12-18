@@ -39,7 +39,7 @@ from pubmed_search.infrastructure.sources.runtime import get_source_runtime
 from pubmed_search.shared.markdown import escape_markdown_block, escape_markdown_text, markdown_link
 from pubmed_search.shared.settings import load_settings
 
-from ._common import ResponseFormatter
+from ._common import ResponseFormatter, public_source_failure
 from .agent_output import (
     OutputFormat,
     finalize_next_tools,
@@ -53,7 +53,12 @@ from .agent_output import (
     sort_source_count_rows,
 )
 from .article_source import ArticleSource, PubmedSource, normalize_article_source
-from .artifact_memory import artifact_markdown_note, artifact_persistence_enabled, persist_tool_artifact
+from .artifact_memory import (
+    artifact_markdown_note,
+    artifact_persistence_enabled,
+    artifact_read_command,
+    persist_tool_artifact,
+)
 from .fulltext_runtime import (
     bind_cached_article_page_fetcher,
     bind_cached_fulltext_fetcher,
@@ -295,14 +300,8 @@ def _format_get_fulltext_json(
 
 def _artifact_read_hint(artifact: dict[str, Any] | None) -> str:
     if not artifact:
-        return 'read_session(request={"action":"artifact","locator":{"kind":"artifact_id","value":"artifact-123"}})'
-    return str(
-        artifact.get("read_via")
-        or (
-            'read_session(request={"action":"artifact","locator":'
-            f'{{"kind":"artifact_id","value":"{artifact.get("artifact_id", "")}"}}}})'
-        )
-    )
+        return artifact_read_command("artifact_id", "artifact-123")
+    return str(artifact.get("read_via") or artifact_read_command("artifact_id", str(artifact.get("artifact_id", ""))))
 
 
 def _truncate_inline_fulltext(text: str, max_chars: int, artifact: dict[str, Any] | None) -> str:
@@ -465,15 +464,17 @@ def _limit_fulltext_payload_for_response(
     if len(content) + section_chars <= max_chars:
         return payload_kwargs
 
-    preview_source = content
-    if not preview_source:
-        preview_source = "\n\n".join(
-            str(section.get("content", "")) for section in payload_kwargs.get("content_sections", [])
-        )
+    sections = payload_kwargs.get("content_sections", [])
+    preview_source = content or "\n\n".join(str(section.get("content", "")) for section in sections)
     preview = _truncate_inline_fulltext(preview_source, max_chars, artifact)
     limited = dict(payload_kwargs)
     limited["fulltext_content"] = preview
-    limited["content_sections"] = [{"title": "Inline Preview", "content": preview}] if preview else []
+    # The preview is the text once; the sections only map it (title and size),
+    # so a limited reply does not carry the same text twice.
+    limited["content_sections"] = [
+        {"title": section.get("title") or "Untitled Section", "chars": len(str(section.get("content", "")))}
+        for section in sections
+    ]
     return limited
 
 
@@ -791,7 +792,11 @@ def register_europe_pmc_tools(mcp: MCPServer):
         except Exception as exc:
             logger.warning("Fulltext orchestration failed (%s)", type(exc).__name__)
             return ResponseFormatter.error(
-                error="Fulltext retrieval could not be completed because an upstream service was unavailable.",
+                error=public_source_failure(
+                    "Fulltext retrieval could not be completed because an upstream service was unavailable.",
+                    exc,
+                    operation="get_fulltext",
+                ),
                 suggestion="Retry later or use unified_search to confirm the article identifiers.",
                 tool_name="get_fulltext",
                 output_format=normalized_output_format,
@@ -1301,7 +1306,9 @@ def register_europe_pmc_tools(mcp: MCPServer):
         except Exception as e:
             logger.warning("Text-mined term lookup failed (%s)", type(e).__name__)
             return ResponseFormatter.error(
-                error="Europe PMC text-mining source unavailable.",
+                error=public_source_failure(
+                    "Europe PMC text-mining source unavailable.", e, operation="get_text_mined_terms"
+                ),
                 suggestion="Retry later after confirming the article identifier.",
                 tool_name="get_text_mined_terms",
                 output_format=normalized_output_format,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -123,7 +124,9 @@ def test_search_run_round_trips_plan_attempt_results_artifact_and_replay(tmp_pat
     assert "must-not-persist" not in (tmp_path / f"session_{manifest['session_id']}.json").read_text(encoding="utf-8")
 
 
-def test_restart_marks_in_flight_run_interrupted_and_preserves_exact_replay(tmp_path: Path):
+def test_restart_after_the_lease_expired_marks_in_flight_run_interrupted_and_preserves_exact_replay(
+    tmp_path: Path,
+):
     manager = SessionManager(data_dir=str(tmp_path))
     run = manager.start_search_run(
         "asthma biologics",
@@ -139,7 +142,8 @@ def test_restart_marks_in_flight_run_interrupted_and_preserves_exact_replay(tmp_
         physical_query="asthma biologics[Title/Abstract]",
     )
 
-    reloaded = SessionManager(data_dir=str(tmp_path))
+    # A restart after the owner's lease expired (here: a zero-length lease).
+    reloaded = SessionManager(data_dir=str(tmp_path), search_run_lease_seconds=0)
     restored = reloaded.get_search_run(run_id)
 
     assert restored is not None
@@ -154,10 +158,68 @@ def test_restart_marks_in_flight_run_interrupted_and_preserves_exact_replay(tmp_
     }
 
     # Recovery itself is durable and idempotent across another restart.
-    second_reload = SessionManager(data_dir=str(tmp_path))
+    second_reload = SessionManager(data_dir=str(tmp_path), search_run_lease_seconds=0)
     assert second_reload.get_search_run(run_id)["status"] == "interrupted"
     events = second_reload.get_session_event_log(kind="search_run_interrupted")
     assert len(events) == 1
+
+
+def test_two_managers_on_one_directory_keep_each_others_runs_and_history(tmp_path: Path):
+    """Two processes sharing a tenant directory: no premature interruption, no lost update."""
+    owner = SessionManager(data_dir=str(tmp_path))
+    owner.create_session("shared topic")
+    run_id = str(owner.start_search_run("aspirin", request={"query": "aspirin"})["run_id"])
+
+    other = SessionManager(data_dir=str(tmp_path))  # starts while the owner's run is live
+    assert other.get_search_run(run_id)["status"] == "started"
+
+    owner.complete_search_run(run_id, pmids=["1", "2"])
+    assert other.get_search_run(run_id)["status"] == "completed"
+    other.add_search_record("ibuprofen", ["3"])
+    owner.add_search_record("naproxen", ["4"])
+
+    for view in (owner, other, SessionManager(data_dir=str(tmp_path))):
+        session = view.get_current_session()
+        assert session is not None
+        assert [row["query"] for row in session.search_history] == ["aspirin", "ibuprofen", "naproxen"]
+        assert {run["query"]: run["status"] for run in session.search_runs} == {
+            "aspirin": "completed",
+            "ibuprofen": "completed",
+            "naproxen": "completed",
+        }
+        assert not view.get_session_event_log(kind="search_run_interrupted")
+
+
+def test_a_live_run_survives_another_managers_writes_until_its_lease_expires(tmp_path: Path):
+    owner = SessionManager(data_dir=str(tmp_path))
+    run_id = str(owner.start_search_run("slow search", request={"query": "slow search"})["run_id"])
+
+    patient = SessionManager(data_dir=str(tmp_path))
+    patient.add_search_record("other query", ["9"])
+    assert owner.get_search_run(run_id)["status"] == "started"
+
+    expired = SessionManager(data_dir=str(tmp_path), search_run_lease_seconds=0)
+    assert expired.get_search_run(run_id)["status"] == "interrupted"
+    with pytest.raises(ValueError, match="already terminal"):
+        owner.complete_search_run(run_id, pmids=["1"])
+
+
+def test_a_read_recovers_a_run_whose_lease_expired_after_the_restart(tmp_path: Path):
+    crashed = SessionManager(data_dir=str(tmp_path))
+    run_id = str(crashed.start_search_run("abandoned search", request={"query": "abandoned search"})["run_id"])
+
+    restarted = SessionManager(data_dir=str(tmp_path), search_run_lease_seconds=60)
+    assert restarted.get_search_run(run_id)["status"] == "started"
+
+    class _TwoMinutesLater(datetime):
+        @classmethod
+        def now(cls, tz=None):  # type: ignore[override]
+            return datetime.now(tz) + timedelta(minutes=2)
+
+    # Nothing writes the session file: only the clock moves past the lease.
+    with patch("pubmed_search.application.session.manager.datetime", _TwoMinutesLater):
+        assert restarted.get_search_run(run_id)["status"] == "interrupted"
+    assert SessionManager(data_dir=str(tmp_path)).get_search_run(run_id)["status"] == "interrupted"
 
 
 def test_search_attempt_and_artifact_boundaries_redact_credentials(tmp_path: Path):
@@ -305,7 +367,7 @@ def test_failed_terminal_update_restores_the_run_and_session_rows(tmp_path: Path
     assert after_session is not None
     assert after_session.to_dict() == before_session.to_dict()
 
-    reloaded = SessionManager(data_dir=str(tmp_path)).get_search_run(run_id)
+    reloaded = SessionManager(data_dir=str(tmp_path), search_run_lease_seconds=0).get_search_run(run_id)
     assert reloaded is not None
     assert reloaded["status"] == "interrupted"  # restart recovery, not the failed completion
     assert reloaded["result"].get("pmids") != ["11", "12"]

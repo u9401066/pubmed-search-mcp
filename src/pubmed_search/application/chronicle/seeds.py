@@ -17,6 +17,7 @@ the knowledge-flow structure is then computed on it exactly as for a topic.
 
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
@@ -141,11 +142,16 @@ async def expand_seeds(source: SeedLinkSource, seeds: Sequence[str], *, limit: i
     citers = sorted({pmid for seed in known for pmid in seed_links[seed].cited_by} - set(known), key=int)
     citers_read = citers[-MAX_CITERS_READ:]
     references = sorted({pmid for seed in known for pmid in seed_links[seed].references} - set(known), key=int)
-    citer_links = await source.citation_links(citers_read, with_cited_by=False)
-    reference_counts = await source.citation_links(references, with_cited_by=False)
+    # The citing papers' references and the seeds' references are independent reads.
+    citer_read = asyncio.ensure_future(source.citation_links(citers_read, with_cited_by=False))
+    try:
+        reference_counts = await source.citation_links(references, with_cited_by=False)
+        citer_links = await citer_read
+    finally:
+        citer_read.cancel()  # no-op once it finished; stops it when the other read failed
     specific = [pmid for pmid in references if pmid in reference_counts]
-    generic = [pmid for pmid in specific if reference_counts[pmid].citation_count > MAX_REFERENCE_CITATIONS]
-    readable = [pmid for pmid in specific if pmid not in set(generic)]
+    generic = {pmid for pmid in specific if reference_counts[pmid].citation_count > MAX_REFERENCE_CITATIONS}
+    readable = [pmid for pmid in specific if pmid not in generic]
     readable.sort(key=lambda pmid: (reference_counts[pmid].citation_count, int(pmid)))
     references_read = readable[:MAX_REFERENCES_READ]
     reference_links = await source.citation_links(references_read, with_cited_by=True)

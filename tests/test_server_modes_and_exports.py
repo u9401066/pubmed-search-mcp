@@ -408,6 +408,40 @@ class TestExportHttpRoutes:
         assert download_b.status_code == 404
 
 
+class TestCachedArticleRoutes:
+    async def test_cached_article_routes_refuse_malformed_and_oversized_pmids(self, tmp_path):
+        from pubmed_search.domain.value_objects import MAX_PMIDS_PER_REQUEST
+
+        searcher = AsyncMock()
+        app = Starlette()
+        _mount_auxiliary_routes(
+            app,
+            transport="streamable-http",
+            port=8765,
+            data_dir=str(tmp_path),
+            transport_security=_local_transport_security(),
+            guard=AuxiliaryApiGuard(verifier=None, registry=SessionManagerRegistry(tmp_path), mode="local"),
+            searcher=searcher,
+        )
+        too_many = ",".join(str(10_000_000 + index) for index in range(MAX_PMIDS_PER_REQUEST + 1))
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+            malformed_one = await client.get("/api/cached_article/abc")
+            malformed_batch = await client.get(
+                "/api/cached_articles", params={"pmids": "123,abc", "fetch_if_missing": "true"}
+            )
+            oversized = await client.get("/api/cached_articles", params={"pmids": too_many, "fetch_if_missing": "true"})
+            valid = await client.get("/api/cached_articles", params={"pmids": "PMID:123, 456,123"})
+
+        assert malformed_one.status_code == 400
+        assert malformed_batch.status_code == 400
+        assert oversized.status_code == 400
+        assert str(MAX_PMIDS_PER_REQUEST) in oversized.json()["error"]
+        searcher.fetch_details.assert_not_awaited()
+        assert valid.status_code == 200
+        assert valid.json()["missing"] == ["123", "456"]
+
+
 def test_new_runtime_settings_are_normalized(monkeypatch):
     monkeypatch.setenv("PUBMED_SERVER_MODE", " SERVICE ")
     monkeypatch.setenv("PUBMED_ALLOWED_HOSTS", "one.example, two.example ")

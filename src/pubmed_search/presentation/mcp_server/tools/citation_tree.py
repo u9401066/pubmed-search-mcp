@@ -40,7 +40,7 @@ from pubmed_search.application.visualization import (
 from pubmed_search.domain.value_objects import IdentifierValidationError, normalize_pmid
 from pubmed_search.shared.markdown import escape_markdown_text
 
-from ._common import ResponseFormatter
+from ._common import ResponseFormatter, public_source_failure
 from .tool_input import PMIDText  # noqa: TC001 - runtime MCP schema annotation
 from .tool_session import get_tool_session_runtime
 
@@ -53,7 +53,6 @@ logger = logging.getLogger(__name__)
 
 # Constants
 MAX_DEPTH = 3  # Maximum allowed depth to prevent API overload
-DEFAULT_LIMIT_PER_LEVEL = 5
 MAX_TOTAL_NODES = 100  # Safety limit
 MAX_CONCURRENT_FETCHES = 6
 CITATION_TREE_TIMEOUT_SECONDS = 45.0
@@ -609,7 +608,7 @@ def register_citation_tree_tools(mcp: MCPServer, searcher: LiteratureSearcher):
         except Exception as exc:
             logger.warning("Build citation tree failed (%s)", type(exc).__name__)
             return ResponseFormatter.error(
-                "Citation tree construction failed",
+                public_source_failure("Citation tree construction failed", exc, operation="build_citation_tree"),
                 suggestion="Check PMID and try again with smaller depth",
                 tool_name="build_citation_tree",
             )

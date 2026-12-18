@@ -975,26 +975,6 @@ class TestResultAggregator:
         assert primary.pmid == "222"
 
     # =========================================================================
-    # Utility Method Tests
-    # =========================================================================
-
-    async def test_normalize_doi(self):
-        """Test DOI normalization."""
-        assert ResultAggregator._normalize_doi("10.1000/test") == "10.1000/test"
-        assert ResultAggregator._normalize_doi("https://doi.org/10.1000/test") == "10.1000/test"
-        assert ResultAggregator._normalize_doi("http://doi.org/10.1000/TEST") == "10.1000/test"
-        assert ResultAggregator._normalize_doi("doi:10.1000/test") == "10.1000/test"
-        assert ResultAggregator._normalize_doi("  10.1000/test  ") == "10.1000/test"
-
-    async def test_normalize_title(self):
-        """Test title normalization."""
-        assert ResultAggregator._normalize_title("Hello World") == "hello world"
-        assert ResultAggregator._normalize_title("Hello, World!") == "hello world"
-        assert ResultAggregator._normalize_title("  Multiple   Spaces  ") == "multiple spaces"
-        assert ResultAggregator._normalize_title("") == ""
-        assert ResultAggregator._normalize_title(None) == ""
-
-    # =========================================================================
     # Convenience Function Tests
     # =========================================================================
 

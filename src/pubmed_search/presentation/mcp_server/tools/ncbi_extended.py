@@ -22,7 +22,7 @@ from pubmed_search.domain.value_objects import (
     normalize_ncbi_identifier,
 )
 
-from ._common import InputNormalizer, ResponseFormatter
+from ._common import InputNormalizer, ResponseFormatter, public_source_failure
 from .tool_input import NcbiIdentifier  # noqa: TC001 - runtime MCP schema annotation
 
 if TYPE_CHECKING:
@@ -123,7 +123,10 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
 
         except Exception as exc:
             logger.warning("Gene search failed (%s)", type(exc).__name__)
-            return ResponseFormatter.error("NCBI Gene search could not be completed", tool_name="search_gene")
+            return ResponseFormatter.error(
+                public_source_failure("NCBI Gene search could not be completed", exc, operation="search_gene"),
+                tool_name="search_gene",
+            )
 
     @mcp.tool()
     async def get_gene_details(gene_id: NcbiIdentifier) -> str:
@@ -168,7 +171,10 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
 
         except Exception as exc:
             logger.warning("Gene detail lookup failed (%s)", type(exc).__name__)
-            return ResponseFormatter.error("NCBI Gene details could not be retrieved", tool_name="get_gene_details")
+            return ResponseFormatter.error(
+                public_source_failure("NCBI Gene details could not be retrieved", exc, operation="get_gene_details"),
+                tool_name="get_gene_details",
+            )
 
     @mcp.tool()
     async def get_gene_literature(
@@ -228,7 +234,9 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
         except Exception as exc:
             logger.warning("Gene literature lookup failed (%s)", type(exc).__name__)
             return ResponseFormatter.error(
-                "NCBI Gene literature could not be retrieved",
+                public_source_failure(
+                    "NCBI Gene literature could not be retrieved", exc, operation="get_gene_literature"
+                ),
                 tool_name="get_gene_literature",
             )
 
@@ -301,7 +309,10 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
 
         except Exception as exc:
             logger.warning("Compound search failed (%s)", type(exc).__name__)
-            return ResponseFormatter.error("PubChem search could not be completed", tool_name="search_compound")
+            return ResponseFormatter.error(
+                public_source_failure("PubChem search could not be completed", exc, operation="search_compound"),
+                tool_name="search_compound",
+            )
 
     @mcp.tool()
     async def get_compound_details(cid: NcbiIdentifier) -> str:
@@ -346,7 +357,9 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
         except Exception as exc:
             logger.warning("Compound detail lookup failed (%s)", type(exc).__name__)
             return ResponseFormatter.error(
-                "PubChem compound details could not be retrieved",
+                public_source_failure(
+                    "PubChem compound details could not be retrieved", exc, operation="get_compound_details"
+                ),
                 tool_name="get_compound_details",
             )
 
@@ -406,7 +419,9 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
         except Exception as exc:
             logger.warning("Compound literature lookup failed (%s)", type(exc).__name__)
             return ResponseFormatter.error(
-                "PubChem literature could not be retrieved",
+                public_source_failure(
+                    "PubChem literature could not be retrieved", exc, operation="get_compound_literature"
+                ),
                 tool_name="get_compound_literature",
             )
 
@@ -479,4 +494,7 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
 
         except Exception as exc:
             logger.warning("ClinVar search failed (%s)", type(exc).__name__)
-            return ResponseFormatter.error("ClinVar search could not be completed", tool_name="search_clinvar")
+            return ResponseFormatter.error(
+                public_source_failure("ClinVar search could not be completed", exc, operation="search_clinvar"),
+                tool_name="search_clinvar",
+            )

@@ -27,7 +27,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from pubmed_search.domain.services.mesh_correction import apply_replacements, find_mesh_terms, flag_unresolved_terms
 from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
@@ -43,6 +43,27 @@ MESH_CORRECTED_SUFFIX = ":mesh_corrected"
 MESH_CORRECTION_TIMEOUT_SECONDS = 45.0
 MESH_CORRECTION_OPT_OUT = 'options="no_mesh_correction"'
 EXECUTED_COUNT_METHOD = "PubMed totals of the executed exact-tier searches (request filters applied)"
+
+
+class ExactQueryCorrector(Protocol):
+    """Hook through which the deep-search broker may replace the PubMed exact-tier query.
+
+    ``propose`` sees the exact attempt's query, adapter metadata and total and
+    returns a corrected query or ``None``; ``timeout`` is the remaining deep
+    search budget it must finish within (``None`` = its own limit). The broker
+    re-runs the exact tier with it and reports the outcome through
+    ``record_rerun``; ``rewrite`` applies the accepted correction to
+    lower-precision PubMed fill queries. :class:`PubMedMeshCorrector` is the
+    implementation.
+    """
+
+    async def propose(
+        self, query: str, metadata: Mapping[str, Any] | None, total: int | None, *, timeout: float | None = None
+    ) -> str | None: ...
+
+    def record_rerun(self, *, status: str, total: int | None, metadata: Mapping[str, Any] | None) -> None: ...
+
+    def rewrite(self, query: str) -> str: ...
 
 
 def diagnostics_from_metadata(metadata: Mapping[str, Any] | None) -> PubMedQueryDiagnostics | None:
@@ -259,6 +280,7 @@ __all__ = [
     "EXECUTED_COUNT_METHOD",
     "MESH_CORRECTED_SUFFIX",
     "MESH_CORRECTION_OPT_OUT",
+    "ExactQueryCorrector",
     "PubMedMeshCorrector",
     "compact_mesh_correction",
     "correction_summary",

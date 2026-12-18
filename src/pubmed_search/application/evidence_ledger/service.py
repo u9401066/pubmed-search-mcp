@@ -49,6 +49,7 @@ from pubmed_search.application.deciders.screening import (
     ScreeningRanking,
     rank_screening,
 )
+from pubmed_search.application.deciders.stopping import stop_signal
 from pubmed_search.application.decision_model import (
     POINT_SCREENING_PRIORITY,
     DecisionModelPort,
@@ -66,6 +67,7 @@ from pubmed_search.domain.value_objects.domain_events import (
     decision_policy_applied,
     integrity_observed,
 )
+from pubmed_search.shared.exceptions import PublicRequestError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -106,7 +108,7 @@ _SUBMISSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$")
 _PMID = re.compile(r"^[1-9][0-9]{0,9}$")
 
 
-class EvidenceLedgerError(ValueError):
+class EvidenceLedgerError(PublicRequestError):
     """A ledger request that cannot be applied; the message says what to change."""
 
 
@@ -214,6 +216,8 @@ class _ScreeningOrder:
     ranking: ScreeningRanking | None = None
     model_scores: dict[str, float] = field(default_factory=dict)
     described: dict[str, Any] | None = None
+    # The deciders would order the queue, but what is left fits in one batch.
+    fits_in_batch: bool = False
 
 
 def _training_labels(state: LedgerState) -> dict[str, int]:
@@ -296,6 +300,10 @@ class LedgerState:
         for link in self.links:  # latest link per report wins
             parent[link["report_pmid"]] = link["study_pmid"]
         self._parent = parent
+        self._study_by_pmid = {row["pmid"]: self.study_of(row["pmid"]) for row in self.records}
+        self._reports_by_study: dict[str, list[str]] = {}
+        for row in self.records:  # record order within each study
+            self._reports_by_study.setdefault(self._study_by_pmid[row["pmid"]], []).append(row["pmid"])
         self.resolutions: dict[str, dict[str, Any]] = {}
         for row in self.adjudications:
             self.resolutions[row["conflict"]] = row
@@ -311,7 +319,7 @@ class LedgerState:
         return pmid
 
     def reports_of(self, study: str) -> list[str]:
-        return [row["pmid"] for row in self.records if self.study_of(row["pmid"]) == study]
+        return list(self._reports_by_study.get(study, ()))
 
     def _screen_positions(self) -> dict[str, _Position]:
         needed = int(self.ledger["reviews_per_record"])
@@ -334,7 +342,7 @@ class LedgerState:
         studies: dict[str, None] = {}
         for row in self.records:
             if self.screen[row["pmid"]].effective == "include":
-                studies.setdefault(self.study_of(row["pmid"]), None)
+                studies.setdefault(self._study_by_pmid[row["pmid"]], None)
         return list(studies)
 
     def _finding_positions(self) -> dict[tuple[str, str], _Position]:
@@ -414,6 +422,26 @@ class LedgerState:
             "open_conflicts": len(self.conflicts()),
             "active_leases": len(self.leases),
         }
+
+    def screening_sequence(self) -> list[int]:
+        """Screening decisions in the order records were first decided: 1 include, 0 exclude.
+
+        A record counts once, at its first review. Its value is its effective
+        decision; before it has one, 1 if any review included it, so an open
+        disagreement delays a stopping rule rather than hastening it.
+        """
+        order: dict[str, None] = {}
+        for row in self.dispositions:
+            if row["pmid"] in self.screen:
+                order.setdefault(row["pmid"], None)
+        sequence = []
+        for pmid in order:
+            position = self.screen[pmid]
+            if position.effective is not None:
+                sequence.append(1 if position.effective == "include" else 0)
+            else:
+                sequence.append(int(any(row["decision"] == "include" for row in position.by_agent.values())))
+        return sequence
 
     def blockers(self) -> dict[str, list[str]]:
         return {
@@ -733,7 +761,11 @@ class EvidenceLedgerService:
                 if item in ordering.model_scores:
                     payload["model_priority"] = {"score": round(ordering.model_scores[item], 4)}
             response["prioritized_by"] = ordering.described
-            self._record_ranking(ledger_id, ordering)
+            await asyncio.to_thread(self._record_ranking, ledger_id, ordering)
+        if chosen_kind == "screen" and (ordering.described is not None or ordering.fits_in_batch):
+            # Stopping rules assume prioritized order; insertion order gets none. The
+            # last records need no sorting, but the screening before them was ordered.
+            response["stopping"] = stop_signal(state.screening_sequence(), len(state.records)).describe()
         return response
 
     async def _screening_priority(self, ledger_id: str, agent: str, limit: int) -> _ScreeningOrder:
@@ -756,7 +788,7 @@ class EvidenceLedgerService:
         state = await asyncio.to_thread(self._snapshot, ledger_id)
         open_items = state.open_items("screen", agent)
         if len(open_items) <= limit:
-            return _ScreeningOrder()
+            return _ScreeningOrder(fits_in_batch=bool(open_items))
         labels = _training_labels(state)
         counts = Counter(labels.values())
         learner_ready = deciders.learned and counts[1] > 0 and counts[0] > 0
@@ -803,8 +835,13 @@ class EvidenceLedgerService:
         self, state: LedgerState, ledger_id: str, open_items: list[str], limit: int
     ) -> tuple[dict[str, float], dict[str, Any] | None]:
         """Decision-model inclusion scores for open records: recorded ones plus the next window."""
-        known = recorded_probabilities(
-            self._events, point=POINT_SCREENING_PRIORITY, context=ledger_id, key=_INCLUDE_KEY, pmids=open_items
+        known = await asyncio.to_thread(
+            recorded_probabilities,
+            self._events,
+            point=POINT_SCREENING_PRIORITY,
+            context=ledger_id,
+            key=_INCLUDE_KEY,
+            pmids=open_items,
         )
         window_size = max(SCREENING_SCORE_WINDOW, SCREENING_WINDOW_PER_BATCH * limit)
         window = [pmid for pmid in open_items if pmid not in known][:window_size]

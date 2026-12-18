@@ -7,9 +7,7 @@ broadens search criteria when 0 results are returned.
 from __future__ import annotations
 
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
-
-import pytest
+from unittest.mock import AsyncMock, MagicMock
 
 from pubmed_search.application.unified.helpers import (
     RelaxationResult,
@@ -190,132 +188,68 @@ class TestGenerateRelaxationSteps:
 
 
 class TestAutoRelaxSearch:
-    """Test the auto-relaxation search loop."""
+    """Test the auto-relaxation search loop over a PubMed source runner."""
 
-    @pytest.fixture
-    def mock_searcher(self):
-        """Create a mock LiteratureSearcher."""
-        return AsyncMock()
+    @staticmethod
+    def _found() -> SourceAdapterResult:
+        from pubmed_search.domain.entities.article import UnifiedArticle
 
-    async def test_returns_none_when_no_steps(self, mock_searcher):
+        return SourceAdapterResult(
+            source="pubmed",
+            operation="search",
+            items=[UnifiedArticle(title="Test", primary_source="pubmed")],
+            total_count=1,
+            metadata={"total_available": 1},
+        )
+
+    async def test_returns_none_when_no_steps(self):
         """Should return None when no relaxation steps are possible."""
-        result = await _auto_relax_search(mock_searcher, "simple", 10, None, None, {})
+        result = await _auto_relax_search(AsyncMock(), "simple", 10, None, None, {})
         # "simple" has no filters, no field tags, no AND, only 1 word
         # So no meaningful relaxation steps → might return None or empty result
         # (depends on whether core_keywords generates a step for 1-word query)
         if result is not None:
             assert isinstance(result, RelaxationResult)
 
-    async def test_tries_relaxation_steps_in_order(self, mock_searcher):
+    async def test_tries_relaxation_steps_in_order(self):
         """Should try relaxation steps in order and stop at first success."""
-        from pubmed_search.domain.entities.article import UnifiedArticle
+        runner = AsyncMock(side_effect=[SourceAdapterResult.empty(source="pubmed", operation="search"), self._found()])
 
-        call_count = 0
-
-        async def mock_search(
-            searcher,
-            query,
-            limit,
-            min_year=None,
-            max_year=None,
-            advanced_filters=None,
-            **kwargs,
-        ):
-            nonlocal call_count
-            call_count += 1
-            if call_count <= 1:
-                return SourceAdapterResult.empty(source="pubmed", operation="search")
-            # Second step: has results
-            return SourceAdapterResult(
-                source="pubmed",
-                operation="search",
-                items=[UnifiedArticle(title="Test", primary_source="pubmed")],
-                total_count=1,
-                metadata={"total_available": 1},
-            )
-
-        with patch(
-            "pubmed_search.infrastructure.sources.unified_broker._search_pubmed_adapter",
-            side_effect=mock_search,
-        ):
-            result = await _auto_relax_search(
-                mock_searcher,
-                "cancer AND treatment",
-                10,
-                2020,
-                None,
-                {"clinical_query": "therapy"},
-            )
+        result = await _auto_relax_search(runner, "cancer AND treatment", 10, 2020, None, {"clinical_query": "therapy"})
 
         assert result is not None
         assert result.successful_step is not None
-        # Should have tried at least 2 steps (first failed, second succeeded)
-        assert len(result.steps_tried) >= 2
+        # The first step found nothing, the second succeeded, and the loop stopped there.
+        assert len(result.steps_tried) == 2
+        assert runner.await_count == 2
 
-    async def test_returns_result_with_all_steps_failed(self, mock_searcher):
+    async def test_returns_result_with_all_steps_failed(self):
         """Should return result with no successful step when all fail."""
-        with patch(
-            "pubmed_search.infrastructure.sources.unified_broker._search_pubmed_adapter",
-            new_callable=AsyncMock,
-            return_value=SourceAdapterResult.empty(source="pubmed", operation="search"),
-        ):
-            result = await _auto_relax_search(
-                mock_searcher,
-                "cancer AND treatment",
-                10,
-                2020,
-                None,
-                {"clinical_query": "therapy"},
-            )
+        runner = AsyncMock(return_value=SourceAdapterResult.empty(source="pubmed", operation="search"))
+
+        result = await _auto_relax_search(runner, "cancer AND treatment", 10, 2020, None, {"clinical_query": "therapy"})
 
         assert result is not None
         assert result.successful_step is None
         assert len(result.steps_tried) > 0
+        assert result.incomplete is False
 
-    async def test_first_step_success(self, mock_searcher):
+    async def test_first_step_success(self):
         """Should stop immediately when first step succeeds."""
-        from pubmed_search.domain.entities.article import UnifiedArticle
+        runner = AsyncMock(return_value=self._found())
 
-        with patch(
-            "pubmed_search.infrastructure.sources.unified_broker._search_pubmed_adapter",
-            new_callable=AsyncMock,
-            return_value=SourceAdapterResult(
-                source="pubmed",
-                operation="search",
-                items=[UnifiedArticle(title="Test", primary_source="pubmed")],
-                total_count=1,
-                metadata={"total_available": 1},
-            ),
-        ):
-            result = await _auto_relax_search(
-                mock_searcher,
-                "cancer",
-                10,
-                2020,
-                2024,
-                {"clinical_query": "therapy"},
-            )
+        result = await _auto_relax_search(runner, "cancer", 10, 2020, 2024, {"clinical_query": "therapy"})
 
         assert result is not None
         assert result.successful_step is not None
         assert result.successful_step.level == 1  # First step
         assert len(result.steps_tried) == 1
 
-    async def test_handles_search_exception(self, mock_searcher):
+    async def test_handles_search_exception(self):
         """Should handle exceptions during relaxed search gracefully."""
-        with patch(
-            "pubmed_search.infrastructure.sources.unified_broker._search_pubmed_adapter",
-            new_callable=AsyncMock,
-            side_effect=Exception("API error"),
-        ):
-            result = await _auto_relax_search(
-                mock_searcher,
-                "cancer",
-                10,
-                2020,
-                None,
-                {"clinical_query": "therapy"},
-            )
+        runner = AsyncMock(side_effect=Exception("API error"))
+
+        result = await _auto_relax_search(runner, "cancer", 10, 2020, None, {"clinical_query": "therapy"})
 
         # Should not raise, should return result with all steps failed
         assert result is not None
@@ -325,17 +259,17 @@ class TestAutoRelaxSearch:
         assert all(step.status == "error" for step in result.steps_tried)
         assert all(step.result_count == 0 for step in result.steps_tried)
 
-    async def test_typed_pubmed_timeout_is_not_reported_as_empty(self, mock_searcher):
+    async def test_typed_pubmed_timeout_is_not_reported_as_empty(self):
         """A real adapter failure must remain unknown coverage, not zero hits."""
-        mock_searcher.search_page.side_effect = TimeoutError
+        from functools import partial
+
+        from pubmed_search.infrastructure.sources.unified_broker import _search_pubmed_adapter
+
+        searcher = AsyncMock()
+        searcher.search_page.side_effect = TimeoutError
 
         result = await _auto_relax_search(
-            mock_searcher,
-            "alpha AND beta",
-            10,
-            None,
-            None,
-            {},
+            partial(_search_pubmed_adapter, searcher), "alpha AND beta", 10, None, None, {}
         )
 
         assert result is not None

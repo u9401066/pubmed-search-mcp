@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from pubmed_search.application.pipeline.config_parser import MAX_PIPELINE_CONFIG_CHARS
+from pubmed_search.domain.value_objects.pubmed_filters import PUBMED_SCOPE_FILTER_KEYS
 from pubmed_search.shared.credential_sanitizer import contains_credential_material
 
 from .helpers import _parse_filters_detailed, _parse_options_detailed
@@ -182,17 +183,8 @@ class UnifiedSearchRequest:
 
     @property
     def advanced_filters(self) -> dict[str, str]:
-        return {
-            key: value
-            for key, value in {
-                "age_group": self.age_group,
-                "sex": self.sex,
-                "species": self.species,
-                "language": self.language,
-                "clinical_query": self.clinical_query,
-            }.items()
-            if value is not None
-        }
+        """The PubMed scope filters this request sets, in vocabulary order."""
+        return {key: value for key in PUBMED_SCOPE_FILTER_KEYS if (value := getattr(self, key)) is not None}
 
 
 def normalize_unified_search_request(
@@ -299,9 +291,7 @@ def normalize_unified_search_request(
             msg = "option 'all' lists PubMed's complete result set: use sources='pubmed' or omit sources"
             raise ValueError(msg)
 
-    scoped_filters = [
-        name for name in ("age_group", "sex", "species", "language", "clinical_query") if parsed_filters.get(name)
-    ]
+    scoped_filters = [name for name in PUBMED_SCOPE_FILTER_KEYS if parsed_filters.get(name)]
     if all_records and scoped_filters:
         msg = (
             f"option 'all' keeps only year filters; express {', '.join(scoped_filters)} in the query "

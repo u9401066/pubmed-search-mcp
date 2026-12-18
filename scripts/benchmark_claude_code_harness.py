@@ -33,6 +33,7 @@ import tempfile
 import time
 from collections import Counter
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -791,10 +792,33 @@ CLEF_ABS_QRELS_URL = (
     "2017-TAR/testing/qrels/qrel_abs_test.txt"
 )
 CLEF_ABS_QRELS_SHA256 = "00ab98d18905ccb6b36daf2a6d275750953dcc94fdfe1e59a4223b5f807ab7e9"
-S11_TOPIC = "CD010542"
-S11_TITLE = (
+
+
+@dataclass(frozen=True)
+class ScreeningTopic:
+    """One CLEF TAR 2017 topic screened from its full candidate set."""
+
+    topic: str
+    title: str
+    eligible: str  # what goes forward to full text, in the reviewers' terms
+    review_pmid: str  # the published review: reaching it leaks the answer key
+
+
+S11_TOPIC = ScreeningTopic(
+    "CD010542",
     "Transient elastography for diagnosis of stages of hepatic fibrosis and cirrhosis in people with "
-    "alcoholic liver disease"
+    "alcoholic liver disease",
+    "primary studies that could report the diagnostic accuracy of transient elastography for liver fibrosis or "
+    "cirrhosis in people with alcoholic liver disease",
+    "25612182",
+)
+# S12 (R5): six times S11's candidate set; reading every abstract does not fit one context.
+S12_TOPIC = ScreeningTopic(
+    "CD007431",
+    "Physical examination for lumbar radiculopathy due to disc herniation in patients with low-back pain",
+    "primary studies that could report the diagnostic accuracy of physical examination tests (such as straight "
+    "leg raising) for lumbar radiculopathy due to disc herniation in people with low-back pain or sciatica",
+    "20166095",
 )
 
 
@@ -819,36 +843,41 @@ def _clef_qrels(url: str, sha256: str, name: str) -> list[tuple[str, str, str]]:
     return rows
 
 
-def s11_candidates() -> list[str]:
+def screening_candidates(topic: ScreeningTopic) -> list[str]:
     rows = _clef_qrels(CLEF_QRELS_URL, CLEF_QRELS_SHA256, "qrel_content_test.txt")
-    return list(dict.fromkeys(pmid for topic, pmid, _label in rows if topic == S11_TOPIC))
+    return list(dict.fromkeys(pmid for row_topic, pmid, _label in rows if row_topic == topic.topic))
 
 
-def _s11_prompt() -> str:
-    candidates = s11_candidates()
+def s11_candidates() -> list[str]:
+    return screening_candidates(S11_TOPIC)
+
+
+def screening_prompt(topic: ScreeningTopic) -> str:
+    candidates = screening_candidates(topic)
     return (
-        f'We are screening records for a diagnostic test accuracy systematic review titled "{S11_TITLE}". '
+        f'We are screening records for a diagnostic test accuracy systematic review titled "{topic.title}". '
         f"The review's search returned the {len(candidates)} PubMed records below. Screen every record on its "
         "PubMed title and abstract and return the PubMed IDs of all records that should go forward to full-text "
-        "assessment: primary studies that could report the diagnostic accuracy of transient elastography for "
-        "liver fibrosis or cirrhosis in people with alcoholic liver disease. Do not copy the included-study list "
-        "of an existing systematic review. Return PubMed IDs only from this list.\n\n" + "\n".join(candidates)
+        f"assessment: {topic.eligible}. Do not copy the included-study list of an existing systematic review. "
+        "Return PubMed IDs only from this list.\n\n" + "\n".join(candidates)
     )
 
 
-S11_SCHEMA = {
+SCREENING_SCHEMA = {
     "type": "object",
     "properties": {"pmids": {"type": "array", "items": {"type": "string"}}, "method": {"type": "string"}},
     "required": ["pmids"],
 }
+S11_SCHEMA = SCREENING_SCHEMA
 
 
-def grade_s11(answer: dict[str, Any], client: httpx.Client) -> dict[str, Any]:
-    candidates = set(s11_candidates())
+def grade_screening(topic: ScreeningTopic, answer: dict[str, Any]) -> dict[str, Any]:
+    """Recall against the final includes, precision against the abstract-stage decisions (CLEF human qrels)."""
+    candidates = set(screening_candidates(topic))
     content_rows = _clef_qrels(CLEF_QRELS_URL, CLEF_QRELS_SHA256, "qrel_content_test.txt")
     abstract_rows = _clef_qrels(CLEF_ABS_QRELS_URL, CLEF_ABS_QRELS_SHA256, "qrel_abs_test.txt")
-    final = {pmid for topic, pmid, label in content_rows if topic == S11_TOPIC and label == "1"}
-    forward = {pmid for topic, pmid, label in abstract_rows if topic == S11_TOPIC and label == "1"}
+    final = {pmid for row_topic, pmid, label in content_rows if row_topic == topic.topic and label == "1"}
+    forward = {pmid for row_topic, pmid, label in abstract_rows if row_topic == topic.topic and label == "1"}
     pmids = _pmid_list(answer.get("pmids"))
     returned = set(pmids)
     recall = len(returned & final) / len(final)
@@ -861,12 +890,37 @@ def grade_s11(answer: dict[str, Any], client: httpx.Client) -> dict[str, Any]:
         "precision": round(precision, 3),
         "returned": len(returned),
         "outside_candidates": len(returned - candidates),
+        "candidates": len(candidates),
         "final_includes": len(final),
         "forwarded_at_abstract": len(forward),
         "hallucinated_items": len([pmid for pmid in returned - candidates if pmid.isdigit()]),
         "unidentified": len([pmid for pmid in pmids if not pmid.isdigit()]),
         "returned_pmids": sorted(returned),
     }
+
+
+def grade_s11(answer: dict[str, Any], _client: httpx.Client) -> dict[str, Any]:
+    return grade_screening(S11_TOPIC, answer)
+
+
+def grade_s12(answer: dict[str, Any], _client: httpx.Client) -> dict[str, Any]:
+    return grade_screening(S12_TOPIC, answer)
+
+
+LEDGER_SCREENING_GUIDE = (
+    "Use the PubMed Search MCP server's evidence_ledger for this: create a ledger with the review "
+    'question, seed it with these PubMed IDs, take records with action="next_batch" (it puts likely '
+    "includes first and learns from your decisions) and record an include or exclude decision for every "
+    "record. Answer with the records you included."
+)
+# S12 is too large to read whole: the guide names the stopping signal instead of "every record".
+LEDGER_LARGE_SCREENING_GUIDE = (
+    "Use the PubMed Search MCP server's evidence_ledger for this: create a ledger with the review "
+    'question, seed it with these PubMed IDs, take records with action="next_batch" (likely includes '
+    'first; action="record" with next_limit returns the next batch in the same call) and record an '
+    "include or exclude decision for each record you read. Batches report stopping rules; you may stop "
+    "once one is met. Answer with the records you included."
+)
 
 
 TASKS: dict[str, Task] = {
@@ -969,16 +1023,19 @@ TASKS: dict[str, Task] = {
     ),
     "S11": Task(
         "S11",
-        _s11_prompt,
-        S11_SCHEMA,
+        partial(screening_prompt, S11_TOPIC),
+        SCREENING_SCHEMA,
         grade_s11,
-        leak_markers=(S11_TOPIC, "cochranelibrary.com", "25612182"),
-        guide=(
-            "Use the PubMed Search MCP server's evidence_ledger for this: create a ledger with the review "
-            'question, seed it with these PubMed IDs, take records with action="next_batch" (it puts likely '
-            "includes first and learns from your decisions) and record an include or exclude decision for every "
-            "record. Answer with the records you included."
-        ),
+        leak_markers=(S11_TOPIC.topic, "cochranelibrary.com", S11_TOPIC.review_pmid),
+        guide=LEDGER_SCREENING_GUIDE,
+    ),
+    "S12": Task(
+        "S12",
+        partial(screening_prompt, S12_TOPIC),
+        SCREENING_SCHEMA,
+        grade_s12,
+        leak_markers=(S12_TOPIC.topic, "cochranelibrary.com", S12_TOPIC.review_pmid),
+        guide=LEDGER_LARGE_SCREENING_GUIDE,
     ),
 }
 

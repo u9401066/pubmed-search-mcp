@@ -139,18 +139,6 @@ def _decode_base64_image(encoded: str, declared_mime: str | None = None) -> tupl
     return detected, base64.b64encode(decoded).decode("ascii")
 
 
-def is_base64_image(data: str) -> bool:
-    """Return whether input is a bounded image with a supported file signature."""
-    try:
-        if data.startswith("data:image/"):
-            parse_data_uri(data)
-        else:
-            _decode_base64_image(data)
-    except (TypeError, ValueError):
-        return False
-    return True
-
-
 def parse_data_uri(data_uri: str) -> tuple[str, str]:
     """
     Parse a data URI into mime type and base64 data.

@@ -11,6 +11,7 @@ provider failures never fail a build.
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import json
 import random
@@ -641,6 +642,41 @@ class TestServiceKnowledgeFlow:
         assert any(finding.check == "knowledge_flow" for finding in snapshot.audit.findings)
         assert "knowledge_flow.json" in ChronicleService.build_artifact_files(snapshot)
 
+    async def test_publication_types_are_read_while_the_citation_records_are(self, tmp_path):
+        class Rendezvous(FakeCitationSource):
+            def __init__(self) -> None:
+                super().__init__(citation_world())
+                self.flags_started = asyncio.Event()
+
+            async def citation_records(self, pmids: list[str]) -> dict[str, CitationRecord]:
+                await asyncio.wait_for(self.flags_started.wait(), 2.0)
+                return await super().citation_records(pmids)
+
+            async def publication_flags(
+                self, query: str, *, min_year: int | None = None, max_year: int | None = None
+            ) -> PublicationFlags:
+                self.flags_started.set()
+                return await super().publication_flags(query, min_year=min_year, max_year=max_year)
+
+        service = ChronicleService(FakeEvidenceProvider(BASE_EVENTS), ChronicleStore(tmp_path), Rendezvous())
+
+        snapshot = await service.build(topic="drug X")
+
+        assert snapshot.metadata["knowledge_flow"]["status"] == "ok"
+
+    async def test_failed_citation_reads_still_record_an_unavailable_structure(self, tmp_path):
+        class Failing(FakeCitationSource):
+            async def citation_records(self, pmids: list[str]) -> dict[str, CitationRecord]:
+                raise ServiceUnavailableError("down", service="NIH iCite")
+
+        service = ChronicleService(
+            FakeEvidenceProvider(BASE_EVENTS), ChronicleStore(tmp_path), Failing(citation_world())
+        )
+
+        snapshot = await service.build(topic="drug X")
+
+        assert snapshot.metadata["knowledge_flow"]["status"] == "unavailable"
+
     async def test_a_retracted_paper_on_the_main_path_raises_an_audit_warning(self, tmp_path):
         service = ChronicleService(
             FakeEvidenceProvider(BASE_EVENTS), ChronicleStore(tmp_path), FakeCitationSource(citation_world())
@@ -980,4 +1016,4 @@ class TestToolSurface:
     async def test_as_of_year_is_rejected_for_explicit_pmids(self, structure_tools):
         body = await structure_tools["build_research_chronicle"](pmids="1,2", as_of_year=2019)
 
-        assert "explicit PMID or seed set" in body
+        assert "cannot cut an explicit PMID set" in body

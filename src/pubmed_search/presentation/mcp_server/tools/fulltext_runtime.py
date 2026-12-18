@@ -56,11 +56,6 @@ def prefetch_search_fulltext(articles: Sequence[UnifiedArticle]) -> dict[str, An
     return snapshot
 
 
-async def get_cached_fulltext_xml(pmcid: str, fetch: XMLFetcher) -> str | None:
-    """Share ready/in-flight XML across get_fulltext calls for one stable tenant."""
-    return await bind_cached_fulltext_fetcher(fetch)(pmcid)
-
-
 def bind_cached_fulltext_fetcher(fetch: XMLFetcher) -> XMLFetcher:
     """Capture this request's tenant and runtime cache for later, concurrent use.
 

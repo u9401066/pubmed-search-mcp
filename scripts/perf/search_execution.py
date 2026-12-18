@@ -32,6 +32,7 @@ from pubmed_search.application.pipeline.executor import PipelineExecutor
 from pubmed_search.application.pipeline.store import _config_to_dict
 from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.domain.entities.pipeline import PipelineConfig, PipelineOutput, PipelineStep
+from pubmed_search.infrastructure.sources.unified_broker import build_default_search_functions
 from pubmed_search.presentation.mcp_server.server import create_server, get_container
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -147,7 +148,10 @@ async def measure(repeats: int) -> dict[str, Any]:
                         provider = TimedProvider(delays)
                         started = time.perf_counter()
                         if path == "executor":
-                            articles, results = await PipelineExecutor(searcher=provider).execute(config)
+                            executor = PipelineExecutor(
+                                searcher=provider, source_runners=build_default_search_functions(provider)
+                            )
+                            articles, results = await executor.execute(config)
                             ids = sorted(article.pmid for article in articles)
                             successful = [step.id for step in config.steps if results[step.id].ok]
                         else:

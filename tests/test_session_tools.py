@@ -100,36 +100,20 @@ def _capture_tools(register_fn, *args):
     return tools
 
 
-def _make_session(search_history=None):
-    session = MagicMock()
-    session.search_history = search_history or []
-    session.event_log = []
-    session.session_id = "test-session-123"
-    session.topic = "test topic"
-    session.created_at = "2024-01-01T00:00:00"
-    session.reading_list = []
-    session.excluded_pmids = set()
-    return session
+def _manager_with(searches=(), *, cached=None) -> SessionManager:
+    """Return a real in-memory manager holding ``(query, pmids)`` searches and cached articles."""
+    manager = SessionManager()
+    manager.create_session("test topic")
+    for query, pmids in searches:
+        manager.add_search_record(query, list(pmids))
+    if cached:
+        manager.add_to_cache([{**article, "pmid": pmid} for pmid, article in cached.items()])
+    return manager
 
 
-def _configure_manager_cache(sm, article_cache=None):
-    cache = article_cache or {}
-
-    def _get_cached_article(pmid):
-        return cache.get(pmid)
-
-    def _get_session_cached_pmids(limit=None):
-        return list(cache.keys())[:limit]
-
-    def _get_cached_article_map(pmids):
-        return (
-            {pmid: cache[pmid] for pmid in pmids if pmid in cache},
-            [pmid for pmid in pmids if pmid not in cache],
-        )
-
-    sm.get_cached_article.side_effect = _get_cached_article
-    sm.get_session_cached_pmids.side_effect = _get_session_cached_pmids
-    sm.get_cached_article_map.side_effect = _get_cached_article_map
+def _bind_manager(test, manager: SessionManager) -> None:
+    test.tools = _capture_tools(register_session_tools, manager)
+    test.fn = lambda action=test.action, **kwargs: _read_session(test.tools["read_session"], action, **kwargs)
 
 
 class TestSessionToolRegistration:
@@ -145,35 +129,28 @@ class TestSessionToolRegistration:
 
 
 class TestReadSession:
+    action = "summary"
+
     def setup_method(self):
         self.sm = MagicMock()
-        self.tools = _capture_tools(register_session_tools, self.sm)
-        self.fn = lambda action="summary", **kwargs: _read_session(self.tools["read_session"], action, **kwargs)
+        _bind_manager(self, self.sm)
 
     async def test_summary_action(self):
-        history = [{"query": "test", "pmids": ["111"]}]
-        cache = {"111": {"title": "A"}}
-        session = _make_session(search_history=history)
-        self.sm.get_current_session.return_value = session
-        _configure_manager_cache(self.sm, cache)
+        _bind_manager(self, _manager_with([("test", ["111"])], cached={"111": {"title": "A"}}))
 
         result = json.loads(self.fn())
         assert result["success"] is True
         assert result["has_session"] is True
 
     async def test_pmids_action(self):
-        history = [{"query": "covid", "pmids": ["111", "222"], "timestamp": "2024-01-01"}]
-        self.sm.get_current_session.return_value = _make_session(search_history=history)
+        _bind_manager(self, _manager_with([("covid", ["111", "222"])]))
 
         result = json.loads(self.fn(action="pmids"))
         assert result["success"] is True
         assert result["pmids_csv"] == "111,222"
 
     async def test_article_action(self):
-        article = {"pmid": "12345", "title": "Test Article"}
-        session = _make_session()
-        self.sm.get_current_session.return_value = session
-        _configure_manager_cache(self.sm, {"12345": article})
+        _bind_manager(self, _manager_with(cached={"12345": {"title": "Test Article"}}))
 
         result = json.loads(self.fn(action="article", pmid="12345"))
         assert result["success"] is True
@@ -213,24 +190,13 @@ class TestReadSession:
             )
 
     async def test_log_action(self):
-        session = _make_session(
-            search_history=[{"query": "test", "pmids": ["111"], "timestamp": "2024-01-01T00:00:00Z"}]
-        )
-        session.event_log = [
-            {
-                "timestamp": "2024-01-01T00:00:00Z",
-                "kind": "search_recorded",
-                "level": "info",
-                "message": "Recorded search query in session history",
-                "details": {"query": "test", "result_count": 1, "pmid_count": 1},
-            }
-        ]
-        self.sm.get_current_session.return_value = session
-        self.sm.get_session_event_log.return_value = session.event_log
+        _bind_manager(self, _manager_with([("test", ["111"])]))
 
         result = json.loads(self.fn(action="log", include_history=True, history_limit=5))
         assert result["success"] is True
-        assert result["events"][0]["kind"] == "search_recorded"
+        assert result["events"][-1]["kind"] == "search_recorded"
+        assert "search_recorded" in result["available_event_kinds"]
+        assert result["total_events"] == len(result["events"])
         assert result["search_history"][0]["query"] == "test"
 
     async def test_artifact_action_reads_persisted_artifact(self, tmp_path):
@@ -292,22 +258,12 @@ class TestReadSession:
             fn(action="artifact", artifact_id=manifest["artifact_id"], max_chars=-1)
 
     async def test_log_action_history_limit_does_not_limit_events(self):
-        session = _make_session(
-            search_history=[{"query": f"q{i}", "pmids": [str(i)], "timestamp": "2024-01-01"} for i in range(10)]
-        )
-        session.event_log = [{"timestamp": "2024-01-01", "kind": "event", "message": f"event {i}"} for i in range(20)]
-        self.sm.get_current_session.return_value = session
-
-        def _get_events(*, limit=50, kind=None):
-            del kind
-            return session.event_log[-limit:]
-
-        self.sm.get_session_event_log.side_effect = _get_events
+        _bind_manager(self, _manager_with([(f"q{i}", [str(i)]) for i in range(10)]))
 
         result = json.loads(self.fn(action="log", include_history=True, history_limit=5))
 
-        assert result["returned_events"] == 20
-        assert len(result["search_history"]) == 5
+        assert result["returned_events"] == result["total_events"] > 10
+        assert [row["query"] for row in result["search_history"]] == [f"q{i}" for i in range(5, 10)]
 
     async def test_list_artifacts_action(self, tmp_path):
         manager = SessionManager(data_dir=str(tmp_path))
@@ -403,74 +359,63 @@ class TestReadSession:
 
 
 class TestReadSessionPmids:
+    action = "pmids"
+
     def setup_method(self):
         self.sm = MagicMock()
-        self.tools = _capture_tools(register_session_tools, self.sm)
-        self.fn = lambda **kwargs: _read_session(self.tools["read_session"], "pmids", **kwargs)
+        _bind_manager(self, self.sm)
 
     async def test_no_session(self):
-        self.sm.get_current_session.return_value = None
+        _bind_manager(self, SessionManager())
         result = json.loads(self.fn())
         assert result["success"] is False
         assert "No active session" in result["error"]
 
     async def test_no_history(self):
-        self.sm.get_current_session.return_value = _make_session()
+        _bind_manager(self, _manager_with())
         result = json.loads(self.fn())
         assert result["success"] is False
         assert "No search history" in result["error"]
 
     async def test_last_search(self):
-        history = [
-            {"query": "covid", "pmids": ["111", "222"], "timestamp": "2024-01-01"},
-            {"query": "cancer", "pmids": ["333", "444"], "timestamp": "2024-01-02"},
-        ]
-        self.sm.get_current_session.return_value = _make_session(search_history=history)
+        _bind_manager(self, _manager_with([("covid", ["111", "222"]), ("cancer", ["333", "444"])]))
         result = json.loads(self.fn())
         assert result["success"] is True
         assert result["pmids"] == ["333", "444"]
         assert result["query"] == "cancer"
+        assert result["search_index"] == 1
 
     async def test_specific_index(self):
-        history = [
-            {"query": "covid", "pmids": ["111"], "timestamp": ""},
-            {"query": "cancer", "pmids": ["222"], "timestamp": ""},
-        ]
-        self.sm.get_current_session.return_value = _make_session(search_history=history)
+        _bind_manager(self, _manager_with([("covid", ["111"]), ("cancer", ["222"])]))
         result = json.loads(self.fn(search_index=0))
         assert result["success"] is True
         assert result["pmids"] == ["111"]
 
     async def test_invalid_index(self):
-        history = [{"query": "test", "pmids": [], "timestamp": ""}]
-        self.sm.get_current_session.return_value = _make_session(search_history=history)
+        _bind_manager(self, _manager_with([("test", [])]))
         result = json.loads(self.fn(search_index=99))
         assert result["success"] is False
+        assert result["total_searches"] == 1
 
     async def test_query_filter_match(self):
-        history = [
-            {"query": "COVID treatment", "pmids": ["111"], "timestamp": ""},
-            {"query": "cancer research", "pmids": ["222"], "timestamp": ""},
-        ]
-        self.sm.get_current_session.return_value = _make_session(search_history=history)
+        _bind_manager(self, _manager_with([("COVID treatment", ["111"]), ("cancer research", ["222"])]))
         result = json.loads(self.fn(query_filter="COVID"))
         assert result["success"] is True
         assert result["pmids"] == ["111"]
 
     async def test_query_filter_no_match(self):
-        history = [{"query": "cancer", "pmids": ["111"], "timestamp": ""}]
-        self.sm.get_current_session.return_value = _make_session(search_history=history)
+        _bind_manager(self, _manager_with([("cancer", ["111"])]))
         result = json.loads(self.fn(query_filter="XXXXX"))
         assert result["success"] is False
+        assert result["available_queries"] == ["cancer"]
 
     async def test_pmids_csv_field(self):
-        history = [{"query": "test", "pmids": ["111", "222"], "timestamp": ""}]
-        self.sm.get_current_session.return_value = _make_session(search_history=history)
+        _bind_manager(self, _manager_with([("test", ["111", "222"])]))
         result = json.loads(self.fn())
         assert result["pmids_csv"] == "111,222"
 
     async def test_exception(self):
-        self.sm.get_current_session.side_effect = RuntimeError("DB error")
+        self.sm.get_search_history.side_effect = RuntimeError("DB error")
         result = json.loads(self.fn())
         assert result["success"] is False
         assert "DB error" not in result["error"]
@@ -482,36 +427,32 @@ class TestReadSessionPmids:
 
 
 class TestReadSessionArticle:
+    action = "article"
+
     def setup_method(self):
         self.sm = MagicMock()
-        self.tools = _capture_tools(register_session_tools, self.sm)
-        self.fn = lambda **kwargs: _read_session(self.tools["read_session"], "article", **kwargs)
+        _bind_manager(self, self.sm)
 
     async def test_no_session(self):
-        self.sm.get_current_session.return_value = None
+        _bind_manager(self, SessionManager())
         result = json.loads(self.fn(pmid="12345"))
         assert result["success"] is False
 
     async def test_not_cached(self):
-        session = _make_session()
-        self.sm.get_current_session.return_value = session
-        _configure_manager_cache(self.sm, {})
+        _bind_manager(self, _manager_with())
         result = json.loads(self.fn(pmid="12345"))
         assert result["success"] is False
         assert "not in cache" in result["error"]
 
     async def test_found_in_cache(self):
-        article = {"pmid": "12345", "title": "Test Article"}
-        session = _make_session()
-        self.sm.get_current_session.return_value = session
-        _configure_manager_cache(self.sm, {"12345": article})
+        _bind_manager(self, _manager_with(cached={"12345": {"title": "Test Article"}}))
         result = json.loads(self.fn(pmid="12345"))
         assert result["success"] is True
         assert result["source"] == "cache"
         assert result["article"]["title"] == "Test Article"
 
     async def test_exception(self):
-        self.sm.get_current_session.side_effect = RuntimeError("fail")
+        self.sm.get_session_info.side_effect = RuntimeError("fail")
         result = json.loads(self.fn(pmid="12345"))
         assert result["success"] is False
         assert result["error"] == "Session read failed"
@@ -523,69 +464,45 @@ class TestReadSessionArticle:
 
 
 class TestReadSessionSummary:
+    action = "summary"
+
     def setup_method(self):
         self.sm = MagicMock()
-        self.tools = _capture_tools(register_session_tools, self.sm)
-        self.fn = lambda **kwargs: _read_session(self.tools["read_session"], "summary", **kwargs)
+        _bind_manager(self, self.sm)
 
     async def test_no_session(self):
-        self.sm.get_current_session.return_value = None
+        _bind_manager(self, SessionManager())
         result = json.loads(self.fn())
         assert result["success"] is False
         assert result["has_session"] is False
 
     async def test_with_session(self):
-        history = [{"query": "test", "pmids": ["111", "222"]}]
-        cache = {"111": {"title": "A"}, "222": {"title": "B"}}
-        session = _make_session(search_history=history)
-        self.sm.get_current_session.return_value = session
-        _configure_manager_cache(self.sm, cache)
+        manager = _manager_with([("test", ["111", "222"])], cached={"111": {"title": "A"}, "222": {"title": "B"}})
+        _bind_manager(self, manager)
         result = json.loads(self.fn())
         assert result["success"] is True
         assert result["has_session"] is True
+        assert result["topic"] == "test topic"
         assert result["stats"]["cached_articles"] == 2
         assert result["stats"]["total_searches"] == 1
-        assert result["stats"]["event_entries"] == 0
+        assert result["stats"]["total_search_runs"] == 1
+        assert result["stats"]["search_run_statuses"] == {"completed": 1}
+        assert result["stats"]["event_entries"] == manager.get_session_info()["event_count"]
+        assert result["recent_searches"] == [{"query": "test", "count": 2}]
+        assert result["cached_pmids_sample"] == ["111", "222"]
+        assert result["all_cached_pmids_csv"] == "111,222"
 
     async def test_includes_recent_events(self):
-        history = [{"query": "test", "pmids": ["111"], "timestamp": "2024-01-01T00:00:00Z", "result_count": 1}]
-        cache = {"111": {"title": "A"}}
-        session = _make_session(search_history=history)
-        session.event_log = [
-            {
-                "timestamp": "2024-01-01T00:00:00Z",
-                "kind": "search_recorded",
-                "level": "info",
-                "message": "Recorded search query in session history",
-                "details": {"query": "test"},
-            }
-        ]
-        self.sm.get_current_session.return_value = session
-        _configure_manager_cache(self.sm, cache)
+        _bind_manager(self, _manager_with([("test", ["111"])], cached={"111": {"title": "A"}}))
 
         result = json.loads(self.fn())
-        assert result["recent_events"][0]["kind"] == "search_recorded"
+        assert "search_recorded" in [event["kind"] for event in result["recent_events"]]
 
     async def test_with_include_history(self):
         """Test include_history=True (merged from list_search_history in v0.3.1)."""
-        history = [
-            {
-                "query": "test1",
-                "pmids": ["1"],
-                "timestamp": "2024-01-01T12:00:00Z",
-                "result_count": 1,
-            },
-            {
-                "query": "test2",
-                "pmids": ["2", "3"],
-                "timestamp": "2024-01-02T12:00:00Z",
-                "result_count": 2,
-            },
-        ]
-        cache = {"1": {}, "2": {}, "3": {}}
-        session = _make_session(search_history=history)
-        self.sm.get_current_session.return_value = session
-        _configure_manager_cache(self.sm, cache)
+        _bind_manager(
+            self, _manager_with([("test1", ["1"]), ("test2", ["2", "3"])], cached={"1": {}, "2": {}, "3": {}})
+        )
         result = json.loads(self.fn(include_history=True))
         assert result["success"] is True
         assert "search_history" in result
@@ -595,18 +512,70 @@ class TestReadSessionSummary:
 
     async def test_include_history_with_limit(self):
         """Test include_history with history_limit parameter."""
-        history = [{"query": f"q{i}", "pmids": [], "timestamp": "", "result_count": 0} for i in range(20)]
-        session = _make_session(search_history=history)
-        self.sm.get_current_session.return_value = session
-        _configure_manager_cache(self.sm, {})
+        _bind_manager(self, _manager_with([(f"q{i}", []) for i in range(20)]))
         result = json.loads(self.fn(include_history=True, history_limit=5))
         assert result["success"] is True
-        assert len(result["search_history"]) == 5
+        assert [row["index"] for row in result["search_history"]] == [15, 16, 17, 18, 19]
+        assert [row["query"] for row in result["search_history"]] == [f"q{i}" for i in range(15, 20)]
 
     async def test_exception(self):
-        self.sm.get_current_session.side_effect = RuntimeError("fail")
+        self.sm.get_session_summary.side_effect = RuntimeError("fail")
         result = json.loads(self.fn())
         assert result["success"] is False
+
+
+class TestHotReadsDoNotSnapshotTheSession:
+    """The read actions and resources use targeted reads, never a whole-session copy."""
+
+    async def test_read_actions_and_resources_never_copy_the_whole_session(self, tmp_path, monkeypatch):
+        manager = SessionManager(data_dir=str(tmp_path))
+        manager.create_session("hot reads")
+        manager.add_search_record("covid", ["111", "222"])
+        manager.add_to_cache([{"pmid": "111", "title": "Cached"}])
+        run = manager.start_search_run("covid", request={"query": "covid"})
+        manager.complete_search_run(run["run_id"], pmids=["111"], result_count=1)
+
+        def fail(*_args, **_kwargs):
+            raise AssertionError("hot read paths must not snapshot the whole session")
+
+        monkeypatch.setattr(SessionManager, "_detached", staticmethod(fail))
+        read = _capture_read_session(manager)
+        reads = [
+            read(),
+            read(include_history=True),
+            read(action="pmids"),
+            read(action="article", pmid="111"),
+            read(action="log"),
+            read(action="list_artifacts"),
+            read(action="search_runs"),
+            read(action="search_run", run_id=run["run_id"]),
+            read(action="replay_search", run_id=run["run_id"]),
+        ]
+        assert all(json.loads(payload)["success"] is True for payload in reads)
+
+        resources = _capture_tools(register_session_resources, manager)
+        for uri in SESSION_RESOURCE_URIS:
+            assert json.loads(resources[uri]())["active"] is True
+
+    async def test_mcp_summary_and_http_summary_come_from_one_manager_summary(self):
+        manager = _manager_with([("covid", ["111", "222"])], cached={"111": {}, "222": {}})
+        http_summary = manager.get_session_summary()
+
+        mcp_summary = json.loads(_capture_read_session(manager)())
+
+        assert mcp_summary["session_id"] == http_summary["session_id"]
+        assert mcp_summary["stats"] == {
+            "cached_articles": http_summary["cached_articles"],
+            "total_searches": http_summary["searches_performed"],
+            "total_search_runs": http_summary["search_runs"],
+            "search_run_statuses": http_summary["search_run_statuses"],
+            "event_entries": http_summary["event_entries"],
+            "reading_list_items": http_summary["reading_list_count"],
+            "excluded_articles": http_summary["excluded_count"],
+        }
+        assert mcp_summary["recent_search_runs"] == http_summary["recent_search_runs"]
+        assert mcp_summary["recent_events"] == http_summary["recent_events"]
+        assert http_summary["recent_searches"] == [{"query": "covid", "count": 2, "pmid_count": 2}]
 
 
 # ============================================================
@@ -625,32 +594,24 @@ class TestSessionResources:
         assert metadata["meta"]["pubmedSearch"]["dynamic"] is True
 
     async def test_context_with_session(self):
-        sm = MagicMock()
-        session = _make_session()
-        session.search_history = [{"q": "test"}]
-        sm.get_current_session.return_value = session
-        _configure_manager_cache(sm, {"111": {}})
+        sm = _manager_with([("test", ["111"])], cached={"111": {}})
         tools = _capture_tools(register_session_resources, sm)
         fn = tools["session://context"]
         result = json.loads(fn())
         assert result["active"] is True
         assert result["cached_articles"] == 1
+        assert result["searches"] == 1
+        assert result["cached_pmids"] == ["111"]
 
     async def test_context_no_session(self):
-        sm = MagicMock()
-        sm.get_current_session.return_value = None
+        sm = SessionManager()
         tools = _capture_tools(register_session_resources, sm)
         fn = tools["session://context"]
         result = json.loads(fn())
         assert result["active"] is False
 
     async def test_last_search_resource(self):
-        sm = MagicMock()
-        session = _make_session(
-            search_history=[{"query": "covid", "pmids": ["111", "222"], "timestamp": "2024-01-01", "result_count": 2}],
-        )
-        sm.get_current_session.return_value = session
-        _configure_manager_cache(sm, {"111": {"pmid": "111"}, "222": {"pmid": "222"}})
+        sm = _manager_with([("older", ["999"]), ("covid", ["111", "222"])], cached={"111": {}, "222": {}})
         tools = _capture_tools(register_session_resources, sm)
         result = json.loads(tools["session://last-search"]())
         assert result["active"] is True
@@ -658,21 +619,14 @@ class TestSessionResources:
         assert result["pmid_count"] == 2
 
     async def test_last_search_pmids_resource(self):
-        sm = MagicMock()
-        session = _make_session(search_history=[{"query": "covid", "pmids": ["111", "222"]}])
-        sm.get_current_session.return_value = session
+        sm = _manager_with([("covid", ["111", "222"])])
         tools = _capture_tools(register_session_resources, sm)
         result = json.loads(tools["session://last-search/pmids"]())
         assert result["pmids"] == ["111", "222"]
         assert result["pmids_csv"] == "111,222"
 
     async def test_last_search_results_resource(self):
-        sm = MagicMock()
-        session = _make_session(
-            search_history=[{"query": "covid", "pmids": ["111", "999"], "result_count": 2}],
-        )
-        sm.get_current_session.return_value = session
-        _configure_manager_cache(sm, {"111": {"pmid": "111", "title": "Cached"}})
+        sm = _manager_with([("covid", ["111", "999"])], cached={"111": {"title": "Cached"}})
         tools = _capture_tools(register_session_resources, sm)
         result = json.loads(tools["session://last-search/results"]())
         assert result["cached_count"] == 1
@@ -680,12 +634,8 @@ class TestSessionResources:
         assert result["missing_pmids"] == ["999"]
 
     async def test_last_search_results_resource_caps_cached_payloads(self):
-        sm = MagicMock()
         pmids = [str(i) for i in range(30)]
-        cache = {pmid: {"pmid": pmid, "title": f"Cached {pmid}"} for pmid in pmids}
-        session = _make_session(search_history=[{"query": "covid", "pmids": pmids, "result_count": len(pmids)}])
-        sm.get_current_session.return_value = session
-        _configure_manager_cache(sm, cache)
+        sm = _manager_with([("covid", pmids)], cached={pmid: {"title": f"Cached {pmid}"} for pmid in pmids})
 
         tools = _capture_tools(register_session_resources, sm)
         result = json.loads(tools["session://last-search/results"]())
@@ -699,28 +649,21 @@ class TestSessionResources:
         assert result["cached_results"][-1]["pmid"] == pmids[LAST_SEARCH_RESOURCE_ARTICLE_LIMIT - 1]
 
     async def test_activity_resource(self):
-        sm = MagicMock()
-        session = _make_session(
-            search_history=[{"query": "covid", "pmids": ["111", "222"], "timestamp": "2024-01-01", "result_count": 2}],
-        )
-        session.event_log = [
-            {
-                "timestamp": "2024-01-01T00:00:00Z",
-                "kind": "search_recorded",
-                "level": "info",
-                "message": "Recorded search query in session history",
-                "details": {"query": "covid"},
-            }
-        ]
-        sm.get_current_session.return_value = session
-        sm.get_session_event_log.return_value = session.event_log
+        sm = _manager_with([("covid", ["111", "222"])])
         tools = _capture_tools(register_session_resources, sm)
 
         result = json.loads(tools["session://activity"]())
         assert result["active"] is True
-        assert result["event_count"] == 1
-        assert result["events"][0]["kind"] == "search_recorded"
-        assert result["search_history"][0]["query"] == "covid"
+        assert result["event_count"] == len(result["events"])
+        assert result["events"][-1]["kind"] == "search_recorded"
+        assert result["search_history"] == [
+            {
+                "query": "covid",
+                "timestamp": result["search_history"][0]["timestamp"],
+                "result_count": 2,
+                "pmid_count": 2,
+            }
+        ]
 
 
 class TestSessionResourceNotifications:

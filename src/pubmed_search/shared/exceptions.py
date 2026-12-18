@@ -20,6 +20,8 @@ Exception Hierarchy:
     │   ├── NotFoundError
     │   └── ParseError
     └── ConfigurationError
+
+    PublicRequestError (ValueError): a refusal written for the calling agent
 """
 
 from __future__ import annotations
@@ -386,6 +388,22 @@ class ConfigurationError(PubMedSearchError):
 
 
 # =============================================================================
+# Public Request Refusals
+# =============================================================================
+
+
+class PublicRequestError(ValueError):
+    """A request refusal whose message is written to be shown to the calling agent.
+
+    Raise it (or a subclass) where a service or validator refuses a request
+    because of the caller's own arguments, and the message names only those
+    arguments and how to fix them. Tool handlers show ``str(exc)`` for this
+    class and keep a generic message for any other ``ValueError``, whose text
+    may come from a library or carry upstream data.
+    """
+
+
+# =============================================================================
 # Multi-Error Handling (Python 3.11+ ExceptionGroup)
 # =============================================================================
 
@@ -432,6 +450,19 @@ def is_retryable_error(error: Exception) -> bool:
     return any(pattern in error_str for pattern in TRANSIENT_MESSAGE_MARKERS)
 
 
+def retry_after_seconds(error: BaseException) -> float | None:
+    """The wait an error asks for (typed context or a transport ``Retry-After``), if any."""
+    if isinstance(error, PubMedSearchError):
+        value = error.context.retry_after
+    else:
+        from .async_utils import RetryableOperationError
+
+        value = error.retry_after if isinstance(error, RetryableOperationError) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < float("inf"):
+        return None
+    return float(value)
+
+
 def get_retry_delay(error: Exception, attempt: int) -> float:
     """
     Calculate retry delay with exponential backoff.
@@ -446,8 +477,9 @@ def get_retry_delay(error: Exception, attempt: int) -> float:
     base_delay = 1.0
 
     # Check for specific retry-after in error
-    if isinstance(error, PubMedSearchError) and error.context.retry_after is not None:
-        base_delay = float(error.context.retry_after)
+    retry_after = retry_after_seconds(error)
+    if retry_after is not None:
+        base_delay = retry_after
 
     # Exponential backoff with jitter
     import random

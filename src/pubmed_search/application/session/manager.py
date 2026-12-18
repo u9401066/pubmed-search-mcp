@@ -13,16 +13,19 @@ import copy
 import hashlib
 import json
 import logging
+import os
 import re
 import threading
 import uuid
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
+    from contextlib import AbstractContextManager
 
 from pubmed_search.application.session.artifacts import ArtifactStore
 from pubmed_search.domain.entities.article import Author
@@ -31,7 +34,7 @@ from pubmed_search.shared.cache_substrate import CacheBackend, CacheStore, JsonF
 from pubmed_search.shared.credential_sanitizer import is_credential_field, redact_credential_assignments
 from pubmed_search.shared.datetime_utils import parse_iso8601_datetime
 from pubmed_search.shared.file_io import atomic_write_json
-from pubmed_search.shared.locking import synchronized
+from pubmed_search.shared.locking import InterprocessLock, synchronized
 
 logger = logging.getLogger(__name__)
 MAX_SESSION_EVENT_LOG = 200
@@ -42,6 +45,12 @@ SESSION_INDEX_SCHEMA_VERSION = "research-session-index/v1"
 SEARCH_RUN_ACTIVE_STATUSES = frozenset({"started", "planned", "running"})
 SEARCH_RUN_TERMINAL_STATUSES = frozenset({"completed", "partial", "failed", "cancelled", "interrupted"})
 SEARCH_RUN_STATUSES = SEARCH_RUN_ACTIVE_STATUSES | SEARCH_RUN_TERMINAL_STATUSES
+# Several MCP processes can share one data directory. An in-flight run belongs
+# to the process that started it; every update of the run renews its lease
+# (``updated_at``). Another process marks it interrupted only once the lease
+# has gone unrenewed this long, never merely because that process started.
+SEARCH_RUN_LEASE_SECONDS = 15 * 60
+_SESSIONS_INDEX_LOCK_FILE = ".sessions.lock"
 SOURCE_ATTEMPT_STATUSES = frozenset(
     {
         "pending",
@@ -135,15 +144,16 @@ def _require_exact_fields(payload: dict[str, Any], expected: frozenset[str], *, 
 
 
 def _require_dict_list(value: Any, *, kind: str) -> list[dict[str, Any]]:
+    """Validate a list of objects and return it as is; callers own ``value``."""
     if not isinstance(value, list) or any(not isinstance(item, dict) for item in value):
         raise ValueError(f"Invalid {kind} payload")
-    return [copy.deepcopy(item) for item in value]
+    return value
 
 
 def _require_string_list(value: Any, *, kind: str) -> list[str]:
     if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
         raise ValueError(f"Invalid {kind} payload")
-    return list(value)
+    return value
 
 
 def _utcnow_iso() -> str:
@@ -152,6 +162,17 @@ def _utcnow_iso() -> str:
 
 def _redact_persisted_text(value: str) -> str:
     return redact_credential_assignments(value)
+
+
+def _copy_json(value: Any) -> Any:
+    """Detach a JSON-like tree; much cheaper than ``copy.deepcopy`` for plain data."""
+    if isinstance(value, dict):
+        return {key: _copy_json(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy_json(item) for item in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return copy.deepcopy(value)
 
 
 def _sanitize_persisted_value(value: Any) -> Any:
@@ -302,9 +323,13 @@ class SearchRun:
         """Return a detached, JSON-safe representation."""
         return _sanitize_persisted_value(asdict(self))
 
-    @classmethod
-    def from_dict(cls, payload: dict[str, Any]) -> SearchRun:
-        """Validate and read exactly one current-schema run envelope."""
+    @staticmethod
+    def validate_payload(payload: dict[str, Any]) -> dict[str, Any]:
+        """Validate exactly one current-schema run envelope and return it unchanged.
+
+        Persisted runs were sanitized when they were written, so loading only
+        checks their shape; it neither copies nor re-redacts them.
+        """
         _require_exact_fields(payload, _SEARCH_RUN_FIELDS, kind="search run")
         if payload.get("schema_version") != SEARCH_RUN_SCHEMA_VERSION:
             raise ValueError("Unsupported search run schema version")
@@ -333,8 +358,8 @@ class SearchRun:
         raw_replay_of = payload.get("replay_of")
         if not isinstance(raw_request, dict) or not isinstance(raw_plan, dict) or not isinstance(raw_result, dict):
             raise TypeError("Invalid search run payload")
-        source_attempts = _require_dict_list(raw_attempts, kind="search run")
-        warnings = _require_string_list(payload.get("warnings"), kind="search run")
+        _require_dict_list(raw_attempts, kind="search run")
+        _require_string_list(payload.get("warnings"), kind="search run")
         if raw_artifact is not None and not isinstance(raw_artifact, dict):
             raise ValueError("Invalid search run payload")
         if raw_failure is not None and not isinstance(raw_failure, dict):
@@ -343,23 +368,7 @@ class SearchRun:
             raise ValueError("Invalid search run payload")
         if not isinstance(payload.get("recoverable"), bool):
             raise TypeError("Invalid search run payload")
-        return cls(
-            run_id=run_id,
-            query=query,
-            status=status,
-            request=copy.deepcopy(raw_request),
-            created_at=created_at,
-            updated_at=updated_at,
-            schema_version=SEARCH_RUN_SCHEMA_VERSION,
-            plan=copy.deepcopy(raw_plan),
-            source_attempts=source_attempts,
-            result=copy.deepcopy(raw_result),
-            artifact=copy.deepcopy(raw_artifact),
-            failure=copy.deepcopy(raw_failure),
-            warnings=warnings,
-            replay_of=raw_replay_of,
-            recoverable=payload["recoverable"],
-        )
+        return payload
 
 
 @dataclass
@@ -390,7 +399,11 @@ class ResearchSession:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ResearchSession:
-        """Validate and read exactly one current-schema session aggregate."""
+        """Validate and read exactly one current-schema session aggregate.
+
+        The session takes ownership of ``data``'s containers: callers pass a
+        freshly parsed payload, so validation does not copy it again.
+        """
         _require_exact_fields(data, _RESEARCH_SESSION_FIELDS, kind="research session")
         if data.get("schema_version") != RESEARCH_SESSION_SCHEMA_VERSION:
             raise ValueError("Unsupported research session schema version")
@@ -409,7 +422,7 @@ class ResearchSession:
         cached_pmids = _require_string_list(data.get("cached_pmids"), kind="research session")
         search_history = _require_dict_list(data.get("search_history"), kind="research session")
         raw_search_runs = _require_dict_list(data.get("search_runs"), kind="research session")
-        search_runs = [SearchRun.from_dict(item).to_dict() for item in raw_search_runs]
+        search_runs = [SearchRun.validate_payload(item) for item in raw_search_runs]
         event_log = _require_dict_list(data.get("event_log"), kind="research session")
         excluded_pmids = _require_string_list(data.get("excluded_pmids"), kind="research session")
         artifacts = _require_dict_list(data.get("artifacts"), kind="research session")
@@ -435,9 +448,9 @@ class ResearchSession:
             search_history=search_history,
             search_runs=search_runs,
             event_log=event_log,
-            reading_list=copy.deepcopy(reading_list),
+            reading_list=reading_list,
             excluded_pmids=excluded_pmids,
-            notes=copy.deepcopy(notes),
+            notes=notes,
             artifacts=artifacts,
         )
 
@@ -581,10 +594,11 @@ class ArticleCache:
         return self._store.cleanup_expired()
 
     def stats(self) -> dict[str, Any]:
+        total = len(self._store)
         snapshot = self._store.snapshot()
         return {
-            "total_cached": len(self._store),
-            "valid": len(self._store),
+            "total_cached": total,
+            "valid": total,
             "expired": snapshot["expirations"],
             "cache_dir": str(self.cache_dir) if self.cache_dir else "memory_only",
             **snapshot,
@@ -600,9 +614,22 @@ class ArticleCache:
 class SessionManager:
     """Manage research sessions and coordinate the shared article cache."""
 
-    def __init__(self, data_dir: str | None = None, article_cache: ArticleCache | None = None):
+    def __init__(
+        self,
+        data_dir: str | None = None,
+        article_cache: ArticleCache | None = None,
+        *,
+        search_run_lease_seconds: float = SEARCH_RUN_LEASE_SECONDS,
+    ):
         self._lock = threading.RLock()
         self.data_dir = Path(data_dir) if data_dir else None
+        self._search_run_lease_seconds = search_run_lease_seconds
+        # (inode, size, mtime, ctime) of each session file as this process last
+        # read or wrote it; a different stamp means another process wrote it.
+        self._session_stamps: dict[str, tuple[int, int, int, int]] = {}
+        # In-flight runs this manager started: their owner is alive by definition.
+        self._owned_run_ids: set[str] = set()
+        self._written_index: tuple[str | None, tuple[str, ...]] | None = None
         self.article_cache = (
             article_cache
             if article_cache is not None
@@ -687,77 +714,200 @@ class SessionManager:
             index_needs_repair = bool(self._sessions) or index_needs_repair
 
         if (index_needs_repair or recovered_state) and (self._sessions or sessions_file.exists()):
-            self._save_sessions_index()
+            self._save_sessions_index(force=True)
+        elif not index_needs_repair:
+            self._written_index = (self._current_session_id, tuple(self._sessions))
         logger.info("Loaded %s sessions", len(self._sessions))
 
     def _load_session(self, session_id: str) -> bool:
         """Load one session and return whether recovery changed durable state."""
+        session = self._read_session_file(session_id)
+        if session is None:
+            return False
+        self._sessions[session_id] = session
+        # Probe recovery on the unlocked copy; only a session that needs it
+        # is re-read and rewritten under its cross-process lock.
+        if not (self._recover_interrupted_search_runs(session) | self._reconcile_session_artifacts(session)):
+            return False
+        with self._session_lock(session_id):
+            session = self._read_session_file(session_id) or session
+            self._sessions[session_id] = session
+            changed = self._recover_interrupted_search_runs(session)
+            changed = self._reconcile_session_artifacts(session) or changed
+            if changed:
+                # Do not rewrite the sessions index inside the load loop: doing so
+                # could temporarily publish a partial index before all sessions are
+                # loaded.  The caller repairs the index after the loop.
+                self._write_session_file(session)
+        return changed
+
+    def _read_session_file(self, session_id: str) -> ResearchSession | None:
+        """Parse one session file and remember the file version it came from."""
         try:
             session_file = self._get_session_file(session_id)
         except ValueError as exc:
             logger.warning("Skipping unsafe session identifier (%s)", type(exc).__name__)
-            return False
-        if not session_file.exists():
-            return False
-
+            return None
         try:
             with session_file.open(encoding="utf-8") as handle:
+                stamp = self._stat_stamp(os.fstat(handle.fileno()))
                 payload = json.load(handle)
+        except FileNotFoundError:
+            return None
         except Exception as exc:
             logger.warning("Failed to load session (%s)", type(exc).__name__)
-            return False
+            return None
 
         if not isinstance(payload, dict):
             logger.warning("Skipping malformed research session payload")
-            return False
+            return None
 
         try:
             session = ResearchSession.from_dict(payload)
         except (TypeError, ValueError) as exc:
             logger.warning("Skipping incompatible or malformed research session payload (%s)", type(exc).__name__)
-            return False
+            return None
         if session.session_id != session_id:
             logger.warning("Skipping research session whose identifier does not match its storage key")
-            return False
-        self._sessions[session_id] = session
+            return None
+        self._session_stamps[session_id] = stamp
+        return session
 
-        changed = self._recover_interrupted_search_runs(session)
-        changed = self._reconcile_session_artifacts(session) or changed
-        if changed:
-            # Do not rewrite the sessions index inside the load loop: doing so
-            # could temporarily publish a partial index before all sessions are
-            # loaded.  The caller repairs the index after the loop.
-            atomic_write_json(session_file, session.to_dict(), indent=None)
-        return changed
+    @staticmethod
+    def _stat_stamp(stat: os.stat_result) -> tuple[int, int, int, int]:
+        return (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+    def _session_lock(self, session_id: str) -> AbstractContextManager[None]:
+        """Serialize one session's read-modify-write across threads and processes."""
+        if self.data_dir is None:
+            return nullcontext()
+        self._get_session_file(session_id)  # validates the identifier
+        return InterprocessLock(self.data_dir / f".session_{session_id}.lock")
+
+    def _refresh_session(self, session_id: str) -> ResearchSession | None:
+        """Return the session as currently stored, re-reading it only if another process wrote it."""
+        session = self._sessions.get(session_id)
+        if self.data_dir is None:
+            return session
+        try:
+            stamp = self._stat_stamp(self._get_session_file(session_id).stat())
+        except (OSError, ValueError):
+            return session
+        if session is not None and self._session_stamps.get(session_id) == stamp:
+            return session
+        fresh = self._read_session_file(session_id)
+        if fresh is None:
+            return session
+        self._sessions[session_id] = fresh
+        return fresh
+
+    def _read_session(self, session_id: str) -> ResearchSession | None:
+        """The stored session for a read, with runs whose owner's lease has expired recovered.
+
+        A lease can expire while neither the file nor this process changes
+        (the owner crashed and nothing has written since), so reads check the
+        leases themselves instead of relying on a reload to notice.
+        """
+        session = self._refresh_session(session_id)
+        if session is None or self.data_dir is None or not self._has_expired_search_run(session):
+            return session
+        try:
+            with self._locked_session(session_id) as recovered:
+                return recovered
+        except KeyError:
+            return session
+
+    @contextmanager
+    def _locked_session(self, session_id: str) -> Iterator[ResearchSession]:
+        """Yield the stored session under its lock, for one read-modify-write.
+
+        Every mutation goes through here, so a process never writes back a
+        stale copy over another process's update. Runs whose owner's lease
+        has expired are recovered first.
+        """
+        with self._session_lock(session_id):
+            session = self._refresh_session(session_id)
+            if session is None:
+                msg = f"Research session not found: {session_id}"
+                raise KeyError(msg)
+            if self._recover_interrupted_search_runs(session):
+                self._save_session(session)
+            yield session
+
+    def _write_session_file(self, session: ResearchSession) -> None:
+        """Atomically replace the session file; the caller holds the session lock."""
+        session_file = self._get_session_file(session.session_id)
+        atomic_write_json(session_file, session.to_dict(), indent=None)
+        try:
+            self._session_stamps[session.session_id] = self._stat_stamp(session_file.stat())
+        except OSError:
+            self._session_stamps.pop(session.session_id, None)
 
     def _save_session(self, session: ResearchSession) -> None:
         if not self.data_dir:
             return
 
-        session_file = self._get_session_file(session.session_id)
         try:
-            atomic_write_json(session_file, session.to_dict(), indent=None)
+            self._write_session_file(session)
         except Exception as exc:
             logger.warning("Failed to save session (%s)", type(exc).__name__)
             raise
 
         self._save_sessions_index()
 
-    def _save_sessions_index(self) -> None:
+    def _save_sessions_index(self, *, force: bool = False) -> None:
+        """Publish the session list, merged with sessions other processes added."""
         if not self.data_dir:
+            return
+        state = (self._current_session_id, tuple(self._sessions))
+        if not force and state == self._written_index:
             return
 
         sessions_file = self._get_sessions_file()
-        index = {
-            "schema_version": SESSION_INDEX_SCHEMA_VERSION,
-            "current_session_id": self._current_session_id,
-            "sessions": list(self._sessions.keys()),
-        }
-        try:
-            atomic_write_json(sessions_file, index)
-        except Exception as exc:
-            logger.warning("Failed to save sessions index (%s)", type(exc).__name__)
-            raise
+        with InterprocessLock(self.data_dir / _SESSIONS_INDEX_LOCK_FILE):
+            session_ids = list(self._sessions)
+            try:
+                on_disk = json.loads(sessions_file.read_text(encoding="utf-8"))
+                listed = on_disk.get("sessions") if isinstance(on_disk, dict) else None
+            except (OSError, ValueError):
+                listed = None
+            for session_id in listed if isinstance(listed, list) else []:
+                if isinstance(session_id, str) and session_id not in session_ids:
+                    try:
+                        if self._get_session_file(session_id).exists():
+                            session_ids.append(session_id)
+                    except ValueError:
+                        continue
+            index = {
+                "schema_version": SESSION_INDEX_SCHEMA_VERSION,
+                "current_session_id": self._current_session_id,
+                "sessions": session_ids,
+            }
+            try:
+                atomic_write_json(sessions_file, index)
+            except Exception as exc:
+                logger.warning("Failed to save sessions index (%s)", type(exc).__name__)
+                raise
+        self._written_index = state
+
+    @staticmethod
+    def _ordered_runs(session: ResearchSession, status: str | None = None) -> list[dict[str, Any]]:
+        """Return the session's own run dicts, oldest first, optionally of one status."""
+        runs = [run for run in session.search_runs if isinstance(run, dict)]
+        if status:
+            normalized = status.strip().lower()
+            runs = [run for run in runs if str(run.get("status") or "").lower() == normalized]
+        runs.sort(key=lambda run: (str(run.get("created_at") or ""), str(run.get("run_id") or "")))
+        return runs
+
+    @staticmethod
+    def _run_status_counts(session: ResearchSession) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for run in session.search_runs:
+            if isinstance(run, dict):
+                status = str(run.get("status") or "unknown")
+                counts[status] = counts.get(status, 0) + 1
+        return counts
 
     @staticmethod
     def _find_search_run(session: ResearchSession, run_id: str) -> dict[str, Any] | None:
@@ -766,14 +916,36 @@ class SessionManager:
                 return run
         return None
 
+    def _search_run_lease_expired(self, run: dict[str, Any], now: datetime) -> bool:
+        if run.get("run_id") in self._owned_run_ids:
+            return False
+        try:
+            heartbeat = parse_iso8601_datetime(str(run.get("updated_at") or ""))
+        except ValueError:
+            return True
+        if heartbeat.tzinfo is None:
+            heartbeat = heartbeat.replace(tzinfo=timezone.utc)
+        return (now - heartbeat).total_seconds() >= self._search_run_lease_seconds
+
+    def _expired_search_runs(self, session: ResearchSession, now: datetime) -> list[dict[str, Any]]:
+        return [
+            run
+            for run in session.search_runs
+            if isinstance(run, dict)
+            and run.get("status") in SEARCH_RUN_ACTIVE_STATUSES
+            and self._search_run_lease_expired(run, now)
+        ]
+
+    def _has_expired_search_run(self, session: ResearchSession) -> bool:
+        return bool(self._expired_search_runs(session, datetime.now(tz=timezone.utc)))
+
     def _recover_interrupted_search_runs(self, session: ResearchSession) -> bool:
+        """Mark in-flight runs interrupted once their owner's lease has expired."""
         changed = False
-        now = _utcnow_iso()
-        for run in session.search_runs:
-            if not isinstance(run, dict) or run.get("status") not in SEARCH_RUN_ACTIVE_STATUSES:
-                continue
+        now = datetime.now(tz=timezone.utc)
+        for run in self._expired_search_runs(session, now):
             run["status"] = "interrupted"
-            run["updated_at"] = now
+            run["updated_at"] = now.isoformat()
             run["recoverable"] = True
             run["failure"] = {
                 "stage": "recovery",
@@ -945,29 +1117,57 @@ class SessionManager:
         )
         self._sessions[session_id] = session
         self._current_session_id = session_id
-        self._save_session(session)
+        with self._session_lock(session_id):
+            self._save_session(session)
         logger.info("Created session %s: %s", session_id, topic)
         return session
 
     def _current_session(self) -> ResearchSession | None:
         if not self._current_session_id:
             return None
-        session = self._sessions.get(self._current_session_id)
-        if session is None:
-            return None
-        return session
+        return self._read_session(self._current_session_id)
 
     def _get_or_create_session(self, topic: str = "default") -> ResearchSession:
         session = self._current_session()
+        if session is None:
+            session = self._adopt_indexed_session()
         return session if session is not None else self._create_session(topic)
 
-    def _snapshot_session(self, session: ResearchSession | None) -> ResearchSession | None:
+    def _adopt_indexed_session(self) -> ResearchSession | None:
+        """Join the current session another process published after this one started."""
+        if self.data_dir is None:
+            return None
+        try:
+            index = json.loads(self._get_sessions_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        session_id = index.get("current_session_id") if isinstance(index, dict) else None
+        if not isinstance(session_id, str) or not _SAFE_SESSION_ID_RE.fullmatch(session_id):
+            return None
+        if session_id not in self._sessions:
+            self._load_session(session_id)
+        session = self._read_session(session_id)
+        if session is not None:
+            self._current_session_id = session_id
+        return session
+
+    @contextmanager
+    def _active_session_transaction(self, topic: str = "default") -> Iterator[ResearchSession]:
+        """Lock, reload and yield the active session, creating one when none exists."""
+        with self._locked_session(self._get_or_create_session(topic).session_id) as session:
+            yield session
+
+    @staticmethod
+    def _detached(session: ResearchSession) -> ResearchSession:
         """Detach a coherent query result from mutable manager-owned state."""
-        return copy.deepcopy(session) if session is not None else None
+        return ResearchSession(**{name: _copy_json(value) for name, value in session.to_dict().items()})
+
+    def _snapshot_session(self, session: ResearchSession | None) -> ResearchSession | None:
+        return self._detached(session) if session is not None else None
 
     @synchronized
     def create_session(self, topic: str = "") -> ResearchSession:
-        return copy.deepcopy(self._create_session(topic))
+        return self._detached(self._create_session(topic))
 
     @synchronized
     def get_current_session(self) -> ResearchSession | None:
@@ -980,46 +1180,58 @@ class SessionManager:
 
     @synchronized
     def get_or_create_session(self, topic: str = "default") -> ResearchSession:
-        return copy.deepcopy(self._get_or_create_session(topic))
+        return self._detached(self._get_or_create_session(topic))
 
     @synchronized
-    def switch_session(self, session_id: str) -> ResearchSession | None:
-        if session_id not in self._sessions:
+    def get_session_info(self, session_id: str | None = None) -> dict[str, Any] | None:
+        """Return a session's identity and sizes without copying its history.
+
+        ``session_id`` defaults to the active session; ``None`` means there is
+        no such session.  An unsafe identifier raises ``ValueError`` as
+        :meth:`get_session` does.
+        """
+        session = self._get_session_for_artifact_lookup(session_id)
+        if session is None:
             return None
-        self._current_session_id = session_id
-        session = self._sessions[session_id]
-        self._append_session_event(
-            session,
-            kind="session_switched",
-            message="Session activated",
-            details={"session_id": session_id},
-        )
-        session.touch()
-        self._save_session(session)
-        return self._snapshot_session(session)
+        return {
+            "session_id": session.session_id,
+            "topic": session.topic,
+            "created_at": session.created_at,
+            "updated_at": session.updated_at,
+            "search_count": len(session.search_history),
+            "search_run_count": len(session.search_runs),
+            "event_count": len(session.event_log),
+            "event_kinds": sorted({str(event.get("kind", "")) for event in session.event_log if event}),
+        }
 
     @synchronized
-    def list_sessions(self) -> list[dict[str, Any]]:
-        return [
-            {
-                "session_id": session.session_id,
-                "topic": session.topic,
-                "created_at": session.created_at,
-                "updated_at": session.updated_at,
-                "article_count": len(self.get_session_cached_pmids(session=session)),
-                "search_count": len(session.search_history),
-                "is_current": session.session_id == self._current_session_id,
-            }
-            for session in self._sessions.values()
-        ]
+    def get_search_history(self, *, limit: int | None = None) -> list[dict[str, Any]] | None:
+        """Return detached copies of the active session's newest search rows.
+
+        ``limit`` keeps the newest rows (all when ``None``); ``None`` is
+        returned when there is no active session.
+        """
+        session = self._current_session()
+        if session is None:
+            return None
+        if limit is not None and limit <= 0:
+            return []
+        return _copy_json(session.search_history if limit is None else session.search_history[-limit:])
 
     def _cache_articles(
         self, articles: list[dict[str, Any]], *, event_kind: str, event_message: str, save: bool = True
     ) -> int:
-        """Shared cache/session bookkeeping, called under the manager lock."""
+        """Shared cache/session bookkeeping, called under the manager lock.
+
+        With ``save=False`` the bookkeeping stays in memory until the caller's
+        next session write persists it.
+        """
         warmed = self.article_cache.put_many(articles)
-        session = self._current_session()
-        if session:
+        current = self._current_session()
+        if current is None:
+            return warmed
+
+        def note(session: ResearchSession) -> None:
             self._record_cached_pmids(session, [article.get("pmid", "") for article in articles])
             if warmed:
                 self._append_session_event(
@@ -1031,8 +1243,13 @@ class SessionManager:
                         "pmids": [article.get("pmid", "") for article in articles[:10] if article.get("pmid")],
                     },
                 )
-            if save:
-                self._save_session(session)
+
+        if not save:
+            note(current)
+            return warmed
+        with self._locked_session(current.session_id) as session:
+            note(session)
+            self._save_session(session)
         return warmed
 
     @synchronized
@@ -1084,13 +1301,6 @@ class SessionManager:
         cached_pmids = [pmid for pmid in self._session_related_pmids(active_session) if pmid in self.article_cache]
         return cached_pmids[:limit] if limit is not None else cached_pmids
 
-    @synchronized
-    def is_searched(self, pmid: str) -> bool:
-        session = self._current_session()
-        if session is None:
-            return False
-        return pmid in self._session_related_pmids(session)
-
     @staticmethod
     def _replay_request(query: str, request: dict[str, Any] | None) -> dict[str, Any]:
         raw = dict(request or {})
@@ -1136,9 +1346,10 @@ class SessionManager:
             self._save_session(session)
         except BaseException:
             # A failed durability boundary must not make an in-memory caller
-            # believe state was committed.  If the session file was replaced
-            # just before an index failure, restart recovery still sees it.
+            # believe state was committed.  The next access re-reads the file,
+            # so a session file replaced just before an index failure wins.
             rollback.restore()
+            self._session_stamps.pop(session.session_id, None)
             raise
 
     @synchronized
@@ -1151,34 +1362,35 @@ class SessionManager:
         run_id: str | None = None,
     ) -> dict[str, Any]:
         """Create and durably publish a search-run envelope before planning."""
-        session = self._get_or_create_session()
-        rollback = _SessionRollback.capture(session)
-        resolved_run_id = run_id or uuid.uuid4().hex
-        if not _SAFE_SESSION_ID_RE.fullmatch(resolved_run_id):
-            msg = f"Unsafe search run id: {resolved_run_id}"
-            raise ValueError(msg)
-        if self._find_search_run(session, resolved_run_id) is not None:
-            msg = f"Search run already exists: {resolved_run_id}"
-            raise ValueError(msg)
+        with self._active_session_transaction() as session:
+            rollback = _SessionRollback.capture(session)
+            resolved_run_id = run_id or uuid.uuid4().hex
+            if not _SAFE_SESSION_ID_RE.fullmatch(resolved_run_id):
+                msg = f"Unsafe search run id: {resolved_run_id}"
+                raise ValueError(msg)
+            if self._find_search_run(session, resolved_run_id) is not None:
+                msg = f"Search run already exists: {resolved_run_id}"
+                raise ValueError(msg)
 
-        replay_request = self._replay_request(query, request)
-        run = SearchRun(
-            run_id=resolved_run_id,
-            query=query,
-            status="started",
-            request=replay_request,
-            replay_of=replay_of,
-            recoverable=True,
-        ).to_dict()
-        session.search_runs.append(run)
-        self._append_session_event(
-            session,
-            kind="search_run_started",
-            message="Search run started",
-            details={"run_id": resolved_run_id, "replay_of": replay_of},
-        )
-        self._persist_run_change(session, rollback)
-        return copy.deepcopy(run)
+            replay_request = self._replay_request(query, request)
+            run = SearchRun(
+                run_id=resolved_run_id,
+                query=query,
+                status="started",
+                request=replay_request,
+                replay_of=replay_of,
+                recoverable=True,
+            ).to_dict()
+            session.search_runs.append(run)
+            self._append_session_event(
+                session,
+                kind="search_run_started",
+                message="Search run started",
+                details={"run_id": resolved_run_id, "replay_of": replay_of},
+            )
+            self._persist_run_change(session, rollback)
+            self._owned_run_ids.add(resolved_run_id)
+            return _copy_json(run)
 
     @synchronized
     def plan_search_run(
@@ -1189,30 +1401,30 @@ class SessionManager:
         sources: list[str] | None = None,
     ) -> dict[str, Any]:
         """Persist the normalized execution plan before provider I/O begins."""
-        session = self._get_or_create_session()
-        rollback = _SessionRollback.capture(session)
-        run = self._find_search_run(session, run_id)
-        if run is None:
-            raise KeyError(f"Search run not found: {run_id}")
-        rollback.protect(run)
-        if run.get("status") in SEARCH_RUN_TERMINAL_STATUSES:
-            raise ValueError(f"Cannot plan terminal search run: {run_id}")
-        normalized_plan = _sanitize_persisted_value(plan)
-        if not isinstance(normalized_plan, dict):
-            raise TypeError("Search run plan must be a dictionary")
-        if sources is not None:
-            normalized_plan["sources"] = [str(source) for source in sources]
-        run["plan"] = normalized_plan
-        run["status"] = "planned"
-        run["updated_at"] = _utcnow_iso()
-        self._append_session_event(
-            session,
-            kind="search_run_planned",
-            message="Search run plan persisted",
-            details={"run_id": run_id, "sources": normalized_plan.get("sources", [])},
-        )
-        self._persist_run_change(session, rollback)
-        return copy.deepcopy(run)
+        with self._active_session_transaction() as session:
+            rollback = _SessionRollback.capture(session)
+            run = self._find_search_run(session, run_id)
+            if run is None:
+                raise KeyError(f"Search run not found: {run_id}")
+            rollback.protect(run)
+            if run.get("status") in SEARCH_RUN_TERMINAL_STATUSES:
+                raise ValueError(f"Cannot plan terminal search run: {run_id}")
+            normalized_plan = _sanitize_persisted_value(plan)
+            if not isinstance(normalized_plan, dict):
+                raise TypeError("Search run plan must be a dictionary")
+            if sources is not None:
+                normalized_plan["sources"] = [str(source) for source in sources]
+            run["plan"] = normalized_plan
+            run["status"] = "planned"
+            run["updated_at"] = _utcnow_iso()
+            self._append_session_event(
+                session,
+                kind="search_run_planned",
+                message="Search run plan persisted",
+                details={"run_id": run_id, "sources": normalized_plan.get("sources", [])},
+            )
+            self._persist_run_change(session, rollback)
+            return _copy_json(run)
 
     @synchronized
     def record_search_source_attempt(
@@ -1232,92 +1444,94 @@ class SessionManager:
         normalized_status = status.strip().lower()
         if normalized_status not in SOURCE_ATTEMPT_STATUSES:
             raise ValueError(f"Unsupported source attempt status: {status}")
-        session = self._get_or_create_session()
-        rollback = _SessionRollback.capture(session)
-        run = self._find_search_run(session, run_id)
-        if run is None:
-            raise KeyError(f"Search run not found: {run_id}")
-        rollback.protect(run)
-        if run.get("status") in SEARCH_RUN_TERMINAL_STATUSES:
-            raise ValueError(f"Cannot update terminal search run: {run_id}")
+        with self._active_session_transaction() as session:
+            rollback = _SessionRollback.capture(session)
+            run = self._find_search_run(session, run_id)
+            if run is None:
+                raise KeyError(f"Search run not found: {run_id}")
+            rollback.protect(run)
+            if run.get("status") in SEARCH_RUN_TERMINAL_STATUSES:
+                raise ValueError(f"Cannot update terminal search run: {run_id}")
 
-        attempts = run.setdefault("source_attempts", [])
-        if not isinstance(attempts, list):
-            attempts = []
-            run["source_attempts"] = attempts
-        open_attempt = next(
-            (
-                attempt
-                for attempt in reversed(attempts)
-                if isinstance(attempt, dict)
-                and attempt.get("source") == source
-                and attempt.get("status") in {"pending", "running"}
-            ),
-            None,
-        )
-        now = _utcnow_iso()
-        if open_attempt is None:
-            attempt_no = 1 + sum(
-                1 for attempt in attempts if isinstance(attempt, dict) and attempt.get("source") == source
+            attempts = run.setdefault("source_attempts", [])
+            if not isinstance(attempts, list):
+                attempts = []
+                run["source_attempts"] = attempts
+            open_attempt = next(
+                (
+                    attempt
+                    for attempt in reversed(attempts)
+                    if isinstance(attempt, dict)
+                    and attempt.get("source") == source
+                    and attempt.get("status") in {"pending", "running"}
+                ),
+                None,
             )
-            open_attempt = {
-                "source": source,
-                "attempt": attempt_no,
-                "started_at": now,
-            }
-            attempts.append(open_attempt)
-        open_attempt.update(
-            {
-                "status": normalized_status,
-                "updated_at": now,
-                "logical_query": _redact_persisted_text(logical_query) if logical_query is not None else None,
-                "physical_query": _redact_persisted_text(physical_query) if physical_query is not None else None,
-                "returned": int(returned) if returned is not None else None,
-                "available": int(available) if available is not None else None,
-                "metadata": _sanitize_persisted_value(metadata or {}),
-            }
-        )
-        if normalized_status not in {"pending", "running"}:
-            open_attempt["completed_at"] = now
-        if error is not None:
-            open_attempt["failure"] = self._failure_payload(
-                error,
-                stage=f"source:{source}",
-                retryable=normalized_status in {"error", "failed", "partial", "timeout", "rate_limited"},
+            now = _utcnow_iso()
+            if open_attempt is None:
+                attempt_no = 1 + sum(
+                    1 for attempt in attempts if isinstance(attempt, dict) and attempt.get("source") == source
+                )
+                open_attempt = {
+                    "source": source,
+                    "attempt": attempt_no,
+                    "started_at": now,
+                }
+                attempts.append(open_attempt)
+            open_attempt.update(
+                {
+                    "status": normalized_status,
+                    "updated_at": now,
+                    "logical_query": _redact_persisted_text(logical_query) if logical_query is not None else None,
+                    "physical_query": _redact_persisted_text(physical_query) if physical_query is not None else None,
+                    "returned": int(returned) if returned is not None else None,
+                    "available": int(available) if available is not None else None,
+                    "metadata": _sanitize_persisted_value(metadata or {}),
+                }
             )
-        run["status"] = "running"
-        run["updated_at"] = now
-        self._append_session_event(
-            session,
-            kind="search_source_attempt",
-            level=(
-                "warning" if normalized_status in {"error", "failed", "partial", "timeout", "rate_limited"} else "info"
-            ),
-            message="Search source attempt updated",
-            details={"run_id": run_id, "source": source, "status": normalized_status},
-        )
-        self._persist_run_change(session, rollback)
-        return copy.deepcopy(run)
+            if normalized_status not in {"pending", "running"}:
+                open_attempt["completed_at"] = now
+            if error is not None:
+                open_attempt["failure"] = self._failure_payload(
+                    error,
+                    stage=f"source:{source}",
+                    retryable=normalized_status in {"error", "failed", "partial", "timeout", "rate_limited"},
+                )
+            run["status"] = "running"
+            run["updated_at"] = now
+            self._append_session_event(
+                session,
+                kind="search_source_attempt",
+                level=(
+                    "warning"
+                    if normalized_status in {"error", "failed", "partial", "timeout", "rate_limited"}
+                    else "info"
+                ),
+                message="Search source attempt updated",
+                details={"run_id": run_id, "source": source, "status": normalized_status},
+            )
+            self._persist_run_change(session, rollback)
+            return _copy_json(run)
 
     @synchronized
     def attach_search_run_artifact(self, run_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
         """Attach a verified artifact locator without reopening the run status."""
-        session = self._get_or_create_session()
-        rollback = _SessionRollback.capture(session)
-        run = self._find_search_run(session, run_id)
-        if run is None:
-            raise KeyError(f"Search run not found: {run_id}")
-        rollback.protect(run)
-        run["artifact"] = _artifact_locator(manifest)
-        run["updated_at"] = _utcnow_iso()
-        self._append_session_event(
-            session,
-            kind="search_run_artifact_attached",
-            message="Search artifact linked to search run",
-            details={"run_id": run_id, "artifact_id": manifest.get("artifact_id")},
-        )
-        self._persist_run_change(session, rollback)
-        return copy.deepcopy(run)
+        with self._active_session_transaction() as session:
+            rollback = _SessionRollback.capture(session)
+            run = self._find_search_run(session, run_id)
+            if run is None:
+                raise KeyError(f"Search run not found: {run_id}")
+            rollback.protect(run)
+            run["artifact"] = _artifact_locator(manifest)
+            run["updated_at"] = _utcnow_iso()
+            self._append_session_event(
+                session,
+                kind="search_run_artifact_attached",
+                message="Search artifact linked to search run",
+                details={"run_id": run_id, "artifact_id": manifest.get("artifact_id")},
+            )
+            self._persist_run_change(session, rollback)
+            return _copy_json(run)
 
     @synchronized
     def complete_search_run(
@@ -1342,93 +1556,94 @@ class SessionManager:
         normalized_status = status.strip().lower()
         if normalized_status not in {"completed", "partial", "failed", "cancelled"}:
             raise ValueError(f"Unsupported completion status: {status}")
-        session = self._get_or_create_session()
-        rollback = _SessionRollback.capture(session)
-        run = self._find_search_run(session, run_id)
-        if run is None:
-            raise KeyError(f"Search run not found: {run_id}")
-        rollback.protect(run)
-        if run.get("status") in SEARCH_RUN_TERMINAL_STATUSES:
-            raise ValueError(f"Search run is already terminal: {run_id}")
+        with self._active_session_transaction() as session:
+            rollback = _SessionRollback.capture(session)
+            run = self._find_search_run(session, run_id)
+            if run is None:
+                raise KeyError(f"Search run not found: {run_id}")
+            rollback.protect(run)
+            if run.get("status") in SEARCH_RUN_TERMINAL_STATUSES:
+                raise ValueError(f"Search run is already terminal: {run_id}")
 
-        recorded_pmids = [str(pmid) for pmid in pmids if pmid]
-        references = _sanitize_persisted_value(result_refs or [])
-        run["result"] = {
-            "count": int(result_count) if result_count is not None else len(recorded_pmids),
-            "pmids": recorded_pmids,
-            "references": references if isinstance(references, list) else [],
-        }
-        run["warnings"] = [_sanitize_failure_message(str(item)) for item in list(warnings or [])]
-        if plan_strategies is not None and isinstance(run.get("plan"), dict):
-            strategies = _sanitize_persisted_value(plan_strategies)
-            if isinstance(strategies, list):
-                run["plan"]["strategies"] = strategies
-        if artifact is not None:
-            candidate_locator = _artifact_locator(artifact)
-            existing_locator = run.get("artifact") if isinstance(run.get("artifact"), dict) else None
-            same_persisted_artifact = bool(
-                existing_locator
-                and (
-                    (
-                        candidate_locator.get("artifact_id")
-                        and existing_locator.get("artifact_id") == candidate_locator.get("artifact_id")
-                    )
-                    or (
-                        candidate_locator.get("artifact_uri")
-                        and existing_locator.get("artifact_uri") == candidate_locator.get("artifact_uri")
+            recorded_pmids = [str(pmid) for pmid in pmids if pmid]
+            references = _sanitize_persisted_value(result_refs or [])
+            run["result"] = {
+                "count": int(result_count) if result_count is not None else len(recorded_pmids),
+                "pmids": recorded_pmids,
+                "references": references if isinstance(references, list) else [],
+            }
+            run["warnings"] = [_sanitize_failure_message(str(item)) for item in list(warnings or [])]
+            if plan_strategies is not None and isinstance(run.get("plan"), dict):
+                strategies = _sanitize_persisted_value(plan_strategies)
+                if isinstance(strategies, list):
+                    run["plan"]["strategies"] = strategies
+            if artifact is not None:
+                candidate_locator = _artifact_locator(artifact)
+                existing_locator = run.get("artifact") if isinstance(run.get("artifact"), dict) else None
+                same_persisted_artifact = bool(
+                    existing_locator
+                    and (
+                        (
+                            candidate_locator.get("artifact_id")
+                            and existing_locator.get("artifact_id") == candidate_locator.get("artifact_id")
+                        )
+                        or (
+                            candidate_locator.get("artifact_uri")
+                            and existing_locator.get("artifact_uri") == candidate_locator.get("artifact_uri")
+                        )
                     )
                 )
+                # ``persist_tool_artifact`` intentionally returns a public compact
+                # locator whose ``files`` value is a list.  ``save_artifact`` has
+                # already linked the checksum-bearing manifest to this run; never
+                # replace that durable locator with the less complete projection.
+                if not same_persisted_artifact:
+                    run["artifact"] = candidate_locator
+            run["status"] = normalized_status
+            run["failure"] = (
+                self._failure_payload(
+                    failure or "All selected search sources failed",
+                    stage="execution",
+                    retryable=retryable,
+                )
+                if normalized_status == "failed"
+                else None
             )
-            # ``persist_tool_artifact`` intentionally returns a public compact
-            # locator whose ``files`` value is a list.  ``save_artifact`` has
-            # already linked the checksum-bearing manifest to this run; never
-            # replace that durable locator with the less complete projection.
-            if not same_persisted_artifact:
-                run["artifact"] = candidate_locator
-        run["status"] = normalized_status
-        run["failure"] = (
-            self._failure_payload(
-                failure or "All selected search sources failed",
-                stage="execution",
-                retryable=retryable,
-            )
-            if normalized_status == "failed"
-            else None
-        )
-        run["recoverable"] = normalized_status != "completed"
-        run["updated_at"] = _utcnow_iso()
+            run["recoverable"] = normalized_status != "completed"
+            run["updated_at"] = _utcnow_iso()
 
-        history_row = next(
-            (row for row in session.search_history if isinstance(row, dict) and row.get("run_id") == run_id),
-            None,
-        )
-        if history_row is None:
-            filters = run.get("request", {}).get("filters", {}) if isinstance(run.get("request"), dict) else {}
-            session.search_history.append(
-                {
-                    "run_id": run_id,
-                    "query": str(run.get("query") or ""),
-                    "timestamp": run["updated_at"],
-                    "result_count": run["result"]["count"],
-                    "pmids": recorded_pmids,
-                    "filters": copy.deepcopy(filters) if isinstance(filters, dict) else {},
-                    "status": normalized_status,
-                }
+            history_row = next(
+                (row for row in session.search_history if isinstance(row, dict) and row.get("run_id") == run_id),
+                None,
             )
-        self._record_cached_pmids(session, recorded_pmids)
-        self._append_session_event(
-            session,
-            kind="search_run_completed",
-            level="error"
-            if normalized_status == "failed"
-            else "warning"
-            if normalized_status != "completed"
-            else "info",
-            message="Search run reached a terminal result state",
-            details={"run_id": run_id, "status": normalized_status, "result_count": run["result"]["count"]},
-        )
-        self._persist_run_change(session, rollback)
-        return copy.deepcopy(run)
+            if history_row is None:
+                filters = run.get("request", {}).get("filters", {}) if isinstance(run.get("request"), dict) else {}
+                session.search_history.append(
+                    {
+                        "run_id": run_id,
+                        "query": str(run.get("query") or ""),
+                        "timestamp": run["updated_at"],
+                        "result_count": run["result"]["count"],
+                        "pmids": recorded_pmids,
+                        "filters": copy.deepcopy(filters) if isinstance(filters, dict) else {},
+                        "status": normalized_status,
+                    }
+                )
+            self._record_cached_pmids(session, recorded_pmids)
+            self._append_session_event(
+                session,
+                kind="search_run_completed",
+                level="error"
+                if normalized_status == "failed"
+                else "warning"
+                if normalized_status != "completed"
+                else "info",
+                message="Search run reached a terminal result state",
+                details={"run_id": run_id, "status": normalized_status, "result_count": run["result"]["count"]},
+            )
+            self._persist_run_change(session, rollback)
+            self._owned_run_ids.discard(run_id)
+            return _copy_json(run)
 
     @synchronized
     def fail_search_run(
@@ -1440,28 +1655,29 @@ class SessionManager:
         retryable: bool = True,
     ) -> dict[str, Any]:
         """Commit a sanitized terminal failure while retaining replay inputs."""
-        session = self._get_or_create_session()
-        rollback = _SessionRollback.capture(session)
-        run = self._find_search_run(session, run_id)
-        if run is None:
-            raise KeyError(f"Search run not found: {run_id}")
-        rollback.protect(run)
-        if run.get("status") in SEARCH_RUN_TERMINAL_STATUSES:
-            raise ValueError(f"Search run is already terminal: {run_id}")
-        failure = self._failure_payload(error, stage=stage, retryable=retryable)
-        run["status"] = "failed"
-        run["failure"] = failure
-        run["recoverable"] = bool(retryable)
-        run["updated_at"] = _utcnow_iso()
-        self._append_session_event(
-            session,
-            kind="search_run_failed",
-            level="error",
-            message="Search run failed",
-            details={"run_id": run_id, "stage": failure["stage"], "retryable": bool(retryable)},
-        )
-        self._persist_run_change(session, rollback)
-        return copy.deepcopy(run)
+        with self._active_session_transaction() as session:
+            rollback = _SessionRollback.capture(session)
+            run = self._find_search_run(session, run_id)
+            if run is None:
+                raise KeyError(f"Search run not found: {run_id}")
+            rollback.protect(run)
+            if run.get("status") in SEARCH_RUN_TERMINAL_STATUSES:
+                raise ValueError(f"Search run is already terminal: {run_id}")
+            failure = self._failure_payload(error, stage=stage, retryable=retryable)
+            run["status"] = "failed"
+            run["failure"] = failure
+            run["recoverable"] = bool(retryable)
+            run["updated_at"] = _utcnow_iso()
+            self._append_session_event(
+                session,
+                kind="search_run_failed",
+                level="error",
+                message="Search run failed",
+                details={"run_id": run_id, "stage": failure["stage"], "retryable": bool(retryable)},
+            )
+            self._persist_run_change(session, rollback)
+            self._owned_run_ids.discard(run_id)
+            return _copy_json(run)
 
     @synchronized
     def list_search_runs(
@@ -1475,12 +1691,7 @@ class SessionManager:
         session = self._get_session_for_artifact_lookup(session_id)
         if session is None or limit <= 0:
             return []
-        runs = [copy.deepcopy(run) for run in session.search_runs if isinstance(run, dict)]
-        if status:
-            normalized = status.strip().lower()
-            runs = [run for run in runs if str(run.get("status") or "").lower() == normalized]
-        runs.sort(key=lambda run: (str(run.get("created_at") or ""), str(run.get("run_id") or "")))
-        return runs[-limit:]
+        return _copy_json(self._ordered_runs(session, status)[-limit:])
 
     @synchronized
     def seen_article_identifiers(self) -> tuple[frozenset[str], frozenset[str], int]:
@@ -1509,13 +1720,7 @@ class SessionManager:
         session = self._get_session_for_artifact_lookup(session_id)
         if session is None:
             return {}
-        counts: dict[str, int] = {}
-        for run in session.search_runs:
-            if not isinstance(run, dict):
-                continue
-            status = str(run.get("status") or "unknown")
-            counts[status] = counts.get(status, 0) + 1
-        return counts
+        return self._run_status_counts(session)
 
     @synchronized
     def get_search_run(self, run_id: str, *, session_id: str | None = None) -> dict[str, Any] | None:
@@ -1525,7 +1730,7 @@ class SessionManager:
             return None
         run = self._find_search_run(session, run_id)
         if run is not None:
-            return copy.deepcopy(run)
+            return _copy_json(run)
         return None
 
     @synchronized
@@ -1549,51 +1754,46 @@ class SessionManager:
 
     @synchronized
     def add_search_record(self, query: str, pmids: list[str], filters: dict[str, Any] | None = None) -> None:
-        session = self._get_or_create_session()
-        rollback = _SessionRollback.capture(session)
-        recorded_pmids = list(pmids)
-        recorded_filters = copy.deepcopy(filters) if filters else {}
-        run_id = uuid.uuid4().hex
-        timestamp = _utcnow_iso()
-        record = {
-            "run_id": run_id,
-            "query": query,
-            "timestamp": timestamp,
-            "result_count": len(recorded_pmids),
-            "pmids": recorded_pmids,
-            "filters": recorded_filters,
-            "status": "completed",
-        }
-        session.search_history.append(record)
-        session.search_runs.append(
-            SearchRun(
-                run_id=run_id,
-                query=query,
-                status="completed",
-                request=self._replay_request(query, {"query": query, "filters": recorded_filters}),
-                created_at=timestamp,
-                updated_at=timestamp,
-                result={"count": len(recorded_pmids), "pmids": recorded_pmids, "references": []},
-                recoverable=False,
-            ).to_dict()
-        )
-        self._append_session_event(
-            session,
-            kind="search_recorded",
-            message="Recorded search query in session history",
-            details={
+        with self._active_session_transaction() as session:
+            rollback = _SessionRollback.capture(session)
+            recorded_pmids = list(pmids)
+            recorded_filters = copy.deepcopy(filters) if filters else {}
+            run_id = uuid.uuid4().hex
+            timestamp = _utcnow_iso()
+            record = {
+                "run_id": run_id,
                 "query": query,
+                "timestamp": timestamp,
                 "result_count": len(recorded_pmids),
-                "pmid_count": len(recorded_pmids),
+                "pmids": recorded_pmids,
                 "filters": recorded_filters,
-            },
-        )
-        session.touch()
-        try:
-            self._save_session(session)
-        except BaseException:
-            rollback.restore()
-            raise
+                "status": "completed",
+            }
+            session.search_history.append(record)
+            session.search_runs.append(
+                SearchRun(
+                    run_id=run_id,
+                    query=query,
+                    status="completed",
+                    request=self._replay_request(query, {"query": query, "filters": recorded_filters}),
+                    created_at=timestamp,
+                    updated_at=timestamp,
+                    result={"count": len(recorded_pmids), "pmids": recorded_pmids, "references": []},
+                    recoverable=False,
+                ).to_dict()
+            )
+            self._append_session_event(
+                session,
+                kind="search_recorded",
+                message="Recorded search query in session history",
+                details={
+                    "query": query,
+                    "result_count": len(recorded_pmids),
+                    "pmid_count": len(recorded_pmids),
+                    "filters": recorded_filters,
+                },
+            )
+            self._persist_run_change(session, rollback)
 
     @synchronized
     def save_artifact(
@@ -1611,41 +1811,41 @@ class SessionManager:
             msg = "Artifact persistence requires SessionManager(data_dir=...)"
             raise RuntimeError(msg)
 
-        session = self._get_or_create_session()
-        resolved_run_id = self._resolve_artifact_search_run_id(
-            session,
-            tool=tool,
-            summary=summary,
-            metadata=metadata,
-        )
-        persisted_metadata = copy.deepcopy(metadata) if metadata else {}
-        if resolved_run_id:
-            persisted_metadata["search_run_id"] = resolved_run_id
-        manifest = self.artifact_store.save(
-            session_id=session.session_id,
-            tool=tool,
-            kind=kind,
-            files=files,
-            primary_file=primary_file,
-            summary=summary,
-            metadata=persisted_metadata,
-        )
-        session.artifacts.append(copy.deepcopy(manifest))
-        self._link_artifact_to_run(session, manifest)
-        self._append_session_event(
-            session,
-            kind="artifact_saved",
-            message="Persistent MCP output artifact saved",
-            details={
-                "artifact_id": manifest["artifact_id"],
-                "tool": tool,
-                "kind": kind,
-                "primary_file": primary_file,
-            },
-        )
-        session.touch()
-        self._save_session(session)
-        return copy.deepcopy(manifest)
+        with self._active_session_transaction() as session:
+            resolved_run_id = self._resolve_artifact_search_run_id(
+                session,
+                tool=tool,
+                summary=summary,
+                metadata=metadata,
+            )
+            persisted_metadata = copy.deepcopy(metadata) if metadata else {}
+            if resolved_run_id:
+                persisted_metadata["search_run_id"] = resolved_run_id
+            manifest = self.artifact_store.save(
+                session_id=session.session_id,
+                tool=tool,
+                kind=kind,
+                files=files,
+                primary_file=primary_file,
+                summary=summary,
+                metadata=persisted_metadata,
+            )
+            session.artifacts.append(copy.deepcopy(manifest))
+            self._link_artifact_to_run(session, manifest)
+            self._append_session_event(
+                session,
+                kind="artifact_saved",
+                message="Persistent MCP output artifact saved",
+                details={
+                    "artifact_id": manifest["artifact_id"],
+                    "tool": tool,
+                    "kind": kind,
+                    "primary_file": primary_file,
+                },
+            )
+            session.touch()
+            self._save_session(session)
+            return _copy_json(manifest)
 
     @synchronized
     def list_artifacts(
@@ -1668,7 +1868,7 @@ class SessionManager:
             artifacts = [artifact for artifact in artifacts if artifact.get("kind") == kind]
         if limit <= 0:
             return []
-        return copy.deepcopy(artifacts[-limit:])
+        return _copy_json(artifacts[-limit:])
 
     @synchronized
     def get_artifact_manifest(
@@ -1688,7 +1888,7 @@ class SessionManager:
         session = self._get_session_for_artifact_lookup(lookup_session_id)
         for manifest in reversed(session.artifacts if session is not None else []):
             if manifest.get("artifact_id") == lookup_artifact_id:
-                return copy.deepcopy(manifest)
+                return _copy_json(manifest)
         return None
 
     def _get_session_for_artifact_lookup(self, session_id: str | None = None) -> ResearchSession | None:
@@ -1698,15 +1898,11 @@ class SessionManager:
             msg = "Unsafe session identifier"
             raise ValueError(msg)
 
-        session = self._sessions.get(session_id)
-        if session is None and self.data_dir is not None:
+        if session_id not in self._sessions and self.data_dir is not None:
             recovered = self._load_session(session_id)
             if recovered:
                 self._save_sessions_index()
-            session = self._sessions.get(session_id)
-        if session is None:
-            return None
-        return session
+        return self._read_session(session_id)
 
     @staticmethod
     def _parse_artifact_uri(artifact_uri: str | None) -> tuple[str | None, str | None]:
@@ -1812,7 +2008,7 @@ class SessionManager:
 
         if limit <= 0:
             return []
-        return copy.deepcopy(events[-limit:])
+        return _copy_json(events[-limit:])
 
     @synchronized
     def find_cached_search(self, query: str, limit: int | None = None) -> list[dict[str, Any]] | None:
@@ -1853,58 +2049,39 @@ class SessionManager:
         return None
 
     @synchronized
-    def add_to_reading_list(self, pmid: str, priority: int = 3, notes: str = "") -> None:
-        session = self._get_or_create_session()
-        session.reading_list[pmid] = {
-            "priority": priority,
-            "status": "unread",
-            "added_at": _utcnow_iso(),
-            "notes": notes,
-        }
-        self._append_session_event(
-            session,
-            kind="reading_list_updated",
-            message="Article added to reading list",
-            details={"pmid": pmid, "priority": priority},
-        )
-        session.touch()
-        self._save_session(session)
+    def get_session_summary(self, *, cached_pmid_limit: int = 20, history_limit: int = 0) -> dict[str, Any]:
+        """Summarize the active session in one locked read.
 
-    @synchronized
-    def exclude_article(self, pmid: str) -> None:
-        session = self._get_or_create_session()
-        if pmid not in session.excluded_pmids:
-            session.excluded_pmids.append(pmid)
-            self._append_session_event(
-                session,
-                kind="article_excluded",
-                message="Article excluded from the active session",
-                details={"pmid": pmid},
-            )
-            session.touch()
-            self._save_session(session)
-
-    @synchronized
-    def get_session_summary(self) -> dict[str, Any]:
+        The HTTP ``/api/session/summary`` route returns this dict as is; the
+        ``read_session`` summary action maps it onto its own field names.
+        ``cached_pmids`` keeps the first ``cached_pmid_limit`` cached PMIDs
+        and ``history_limit > 0`` adds the newest search rows with their
+        positions in the full history.
+        """
         session = self._current_session()
         if session is None:
             return {"status": "no_active_session"}
 
-        cached_pmids = self.get_session_cached_pmids(session=session, limit=20)
-        recent_runs = self.list_search_runs(limit=5)
-        status_counts = self.get_search_run_status_counts()
-        return {
+        cached_pmids = self.get_session_cached_pmids(session=session)
+        total_searches = len(session.search_history)
+        summary: dict[str, Any] = {
             "session_id": session.session_id,
             "topic": session.topic,
-            "cached_articles": len(self.get_session_cached_pmids(session=session)),
-            "searches_performed": len(session.search_history),
+            "created_at": session.created_at,
+            "updated_at": session.updated_at,
+            "cached_articles": len(cached_pmids),
+            "searches_performed": total_searches,
             "search_runs": len(session.search_runs),
-            "search_run_statuses": status_counts,
+            "search_run_statuses": self._run_status_counts(session),
             "event_entries": len(session.event_log),
             "reading_list_count": len(session.reading_list),
             "excluded_count": len(session.excluded_pmids),
             "recent_searches": [
-                {"query": search.get("query", ""), "count": search.get("result_count", 0)}
+                {
+                    "query": search.get("query", ""),
+                    "count": search.get("result_count", 0),
+                    "pmid_count": len(search.get("pmids", [])),
+                }
                 for search in session.search_history[-5:]
             ],
             "recent_search_runs": [
@@ -1915,7 +2092,7 @@ class SessionManager:
                     "result_count": (run.get("result") or {}).get("count", 0),
                     "artifact_uri": (run.get("artifact") or {}).get("artifact_uri"),
                 }
-                for run in recent_runs
+                for run in self._ordered_runs(session)[-5:]
             ],
             "recent_events": [
                 {
@@ -1925,7 +2102,22 @@ class SessionManager:
                 }
                 for event in session.event_log[-5:]
             ],
-            "cached_pmids": cached_pmids,
-            "reading_list": copy.deepcopy(session.reading_list),
+            "cached_pmids": cached_pmids[: max(cached_pmid_limit, 0)],
+            "reading_list": _copy_json(session.reading_list),
             "cache_stats": self.article_cache.stats(),
         }
+        if history_limit > 0:
+            start = max(total_searches - history_limit, 0)
+            summary["search_history"] = [
+                {
+                    "index": start + offset,
+                    "run_id": search.get("run_id"),
+                    "query": search.get("query", ""),
+                    "status": search.get("status", "completed"),
+                    "timestamp": search.get("timestamp", ""),
+                    "result_count": search.get("result_count", 0),
+                    "pmid_count": len(search.get("pmids", [])),
+                }
+                for offset, search in enumerate(session.search_history[start:])
+            ]
+        return summary

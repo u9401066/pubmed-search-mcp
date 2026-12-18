@@ -413,21 +413,92 @@ async def test_icd_expansion_keeps_pubmed_syntax_out_of_provider_query() -> None
     assert runner.await_args.args[0] == plan.provider_neutral_query
 
 
+class _EmptyPreprintSearcher:
+    async def search(self, *, sources: list[str], **_kwargs: object) -> dict[str, object]:
+        return {"by_source": {source: [] for source in sources}, "total": 0}
+
+    async def close(self) -> None:
+        return None
+
+
 @pytest.mark.asyncio
 async def test_non_pubmed_filters_are_never_silently_discarded() -> None:
-    request = normalize_unified_search_request(
-        query="hypertension",
-        sources="core",
-        filters="language:english,sex:female",
-        options="shallow",
+    """Every canonical non-PubMed runner reports the PubMed-only filters it did not apply."""
+    from pubmed_search.infrastructure.sources.unified_broker import build_default_search_functions
+
+    async def alternate(**kwargs: object) -> SourceAdapterResult[dict[str, object]]:
+        return SourceAdapterResult.empty(source=str(kwargs["source"]), operation="search")
+
+    runners = build_default_search_functions(AsyncMock())
+    with (
+        patch("pubmed_search.infrastructure.sources.unified_broker.search_alternate_source_adapter", alternate),
+        patch("pubmed_search.infrastructure.sources.preprints.PreprintSearcher", _EmptyPreprintSearcher),
+    ):
+        for source, runner in runners.items():
+            if source == "pubmed":
+                continue
+            result = await runner(
+                "hypertension", 5, None, None, {"_retrieval_mode": "auto", "language": "english", "sex": "female"}
+            )
+            assert result.status != "error", source
+            assert f"{source} does not apply PubMed-only filter(s): language, sex" in result.metadata["warnings"], (
+                source
+            )
+
+
+@pytest.mark.asyncio
+async def test_deep_search_with_preprints_reports_unapplied_filters() -> None:
+    """Deep search copies only runner warnings, so the preprint runners must report the filters themselves."""
+    import json
+
+    from pubmed_search.application.search.semantic_enhancer import SemanticEnhancer
+    from pubmed_search.infrastructure.sources.unified_broker import (
+        _search_arxiv_adapter,
+        _search_biorxiv_adapter,
+        _search_medrxiv_adapter,
     )
-    plan = await build_unified_search_plan(request, progress=_ignore_progress)
-    runner = AsyncMock(return_value=SourceAdapterResult.empty(source="core", operation="search"))
+    from pubmed_search.presentation.mcp_server.tools.tool_session import (
+        ToolSessionRuntime,
+        bind_tool_session_runtime,
+    )
+    from pubmed_search.presentation.mcp_server.tools.unified_runner import run_unified_search
 
-    result = await _search_single_source("core", plan, {"core": runner})
+    class _NoEntities:
+        async def resolve_entity(self, _text: str) -> None:
+            return None
 
-    assert result.status == "empty"
-    assert result.metadata["warnings"] == ["core does not apply PubMed-only filter(s): language, sex"]
+    query = "remimazolam sedation delirium"
+    analysis = AnalyzedQuery(
+        original_query=query,
+        normalized_query=query,
+        complexity=QueryComplexity.MODERATE,
+        intent=QueryIntent.EXPLORATION,
+    )
+    with (
+        bind_tool_session_runtime(ToolSessionRuntime()),
+        patch("pubmed_search.infrastructure.sources.preprints.PreprintSearcher", _EmptyPreprintSearcher),
+    ):
+        raw = await run_unified_search(
+            searcher=AsyncMock(),
+            query=query,
+            sources="pubmed",
+            filters="language:english",
+            output_format="json",
+            options="preprints,no_oa",
+            analyzer_factory=lambda: _StaticAnalyzer(analysis),
+            enhancer_factory=lambda: SemanticEnhancer(entity_resolver=_NoEntities()),
+            search_functions={
+                "pubmed": AsyncMock(return_value=SourceAdapterResult.empty(source="pubmed", operation="search")),
+                "arxiv": _search_arxiv_adapter,
+                "medrxiv": _search_medrxiv_adapter,
+                "biorxiv": _search_biorxiv_adapter,
+            },
+        )
+
+    metadata = json.loads(raw)["source_metadata"]
+    for source in ("arxiv", "medrxiv", "biorxiv"):
+        assert metadata[source]["provider_mode"] == "deep_strategy", source
+        assert f"{source} does not apply PubMed-only filter(s): language" in metadata[source]["warnings"], source
 
 
 @pytest.mark.asyncio

@@ -10,6 +10,124 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-18
+
+Screening a set larger than an agent's context, and an internal structure
+review. Prioritized evidence-ledger batches now report two stopping rules
+(a gain-curve budget rule and 100 consecutive excludes). Replayed on 12 CLEF
+TAR 2017 reviews of 64 to 5,220 records, stopping at the first rule met
+screened 38% of the records on average (18% on sets of 1,600 or more) and kept
+at least 98% of the final includes. `record` can return the next batch in the
+same reply, and tool descriptions now lead with the tasks they answer. A new
+harness round (R5, 16 Opus runs) used a 2,074-record screening task that does
+not fit in context. Ledger screening with the workflow named reached F2 0.651
+(recall 0.91) against 0.536 (recall 0.82) for Opus alone, in a third of the
+time but at 2.6 times the cost. Unprompted, Opus chose a title-only pass with
+`fetch_article_details` instead of the ledger. The research-history task's
+unprompted chronicle use went from 0/5 to 5/5. A three-part structure review
+of presentation, search and pipeline, and state handling fixed cross-process
+session races, hidden refusal reasons, unbudgeted replies and filters that
+were silently dropped, and removed the legacy pipeline search path. Report:
+[R5 beyond-context screening (繁中)](docs/reports/beyond_context_r5_2026-12-18.md);
+friction log: [memory-bank/frictionLog.md](memory-bank/frictionLog.md).
+
+**Upgrade note:** no MCP tool was added or removed (46). `evidence_ledger`
+`next_batch` replies gain a `stopping` block while screening is prioritized,
+including the last batch, which needs no sorting (rules `screening-stop/1`). The block is advice: nothing is excluded or closed
+for the agent. `record` takes an optional `next_limit` (1–50); `seed.pmids`
+and `seed_pmids` accept comma-, semicolon- or whitespace-separated text as
+well as lists. `unified_search`'s JSON analysis no longer carries
+`recommended_sources` or `recommended_strategies`. `PipelineExecutor` no
+longer takes `alternate_search_adapter`: pipeline search steps run only
+through the source runners. Sessions and pipeline stores now take file locks
+in the data directory (`.sessions.lock`, `.session_<id>.lock`, `.lock` per
+pipeline scope). The record cache file is written as compact JSON; older
+indented files still load.
+
+### Added
+
+- **Screening stopping rules** (`application/deciders/stopping.py`):
+  `budget` (Cormack and Grossman 2016: 75% screened, or a knee slope ratio of
+  at least 6 with at least 10 × candidates ÷ includes screened) and
+  `consecutive_excludes` (the last 100 decisions excluded, after an include).
+  The knee-only rule fired on 2 of 12 replayed reviews and 50 consecutive
+  excludes once fell to 0.94 recall, so neither ships. Prioritized
+  `next_batch` replies carry `stopping`: the rules met, records screened and
+  unscreened, includes, records since the last include, and a note saying
+  that stopping is the review team's call and that a stop is closed with
+  `force` and a note naming the rule and the records left unscreened.
+- **`record` returns the next batch** with `next_limit`, in the same reply,
+  when no decision was rejected.
+- **S12 harness task**: screening 2,074 candidates of CLEF TAR CD007431
+  (physical examination for lumbar radiculopathy), graded on the CLEF human
+  judgments; a guide arm that names the ledger's stopping signal.
+- **Harness friction trace** (`scripts/analyze_claude_code_harness.py`): each
+  tool call is classified from the transcript with fixed rules (error,
+  spilled, spill read, wasted repeat, empty, web fallback, large result) and
+  summarized per cell with the server tools each cell adopted. The memory bank
+  keeps a friction log (F1–F7) of evidence, hypothesis, fix and re-measurement.
+- `get_article_references` falls back to iCite references when PubMed has no
+  reference links, and says which source answered.
+- R5 report data and the stopping replay scripts (`docs/reports/r5-2026/`).
+
+### Changed
+
+- Tool descriptions lead with tasks: `build_research_chronicle` ("who was
+  first, what built on what, lines, gaps"), `read_research_chronicle`
+  (checking claims about a field's history) and `evidence_ledger` (screening a
+  candidate set of any size). The server instructions open with which tool to
+  pick for which task. The evidence-ledger skill covers large sets,
+  `next_limit` and stopping.
+- Citation, discovery and pipeline JSON replies stay within the response
+  budget; hints name at most 20 PMIDs; a limited `get_fulltext` text is sent
+  once; `read_session` commands carry `max_chars`.
+- One `pmids="last"` resolver for every tool; it never creates a session.
+- `/api/session/summary` and `read_session` share one summary; the HTTP route
+  adds `created_at`, `updated_at` and `recent_searches[].pmid_count`.
+- Pipelines: one validation rule set for steps; related, citing and
+  references run through one action; upstream results are shared
+  copy-on-write instead of deep-copied; one PubMed scope-filter vocabulary.
+- `analyze_search_query` shows the planner's actual dispatch, including ICD
+  expansion.
+- `SourceBrokerPort` is typed; hybrid broadening relaxes through the PubMed
+  runner.
+
+### Fixed
+
+- MCP processes that share a data directory no longer lose each other's
+  session updates or interrupt each other's live searches; a run left by a
+  dead process is recovered once its 15-minute lease has expired, on the next
+  read or write of the session. Pipeline index and
+  schedule writes are serialized across processes.
+- A refused first evidence-ledger write no longer leaves a ledger file without
+  tables.
+- Refusals written for the agent reach it instead of "could not be completed":
+  chronicle scope, OpenURL presets without `base_url`, pipeline validation and
+  `stop_at` typos, the executor's own dependency checks (`PublicRequestError`).
+- Source failures keep `retryable` and `retry_after`, and retry delays honour
+  `retry_after`.
+- Hybrid broadening is judged against the requested limit and reports
+  `channel_limit`; `deep_search` shows off when the plan runs a single pass;
+  each source of a pipeline search step has its own 25 s timeout; preprint and
+  library sources report PubMed-only filters they did not apply.
+- `/api/cached_article` and `/api/cached_articles` return 400 for invalid
+  PMIDs.
+
+### Performance
+
+- Sessions load about ten times faster without re-copying; session reads come
+  from targeted accessors.
+- Chronicle builds render Mermaid and audit once per revision, answer `list`
+  and `find` from a current `index.json`, and read independent iCite and
+  PubMed data concurrently.
+- Expired cache entries are deleted in one write; event-log SQLite I/O runs
+  off the event loop; the ledger maps reports to studies once per snapshot.
+
+### Removed
+
+- The legacy pipeline search path (`alternate_search_adapter`), uncalled
+  session and async helpers, and presentation helpers only tests called.
+
 ## [0.18.0] - 2026-12-09
 
 Research-gap candidates and a seed-paper entry point, each measured before it

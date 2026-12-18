@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -44,7 +43,6 @@ from .clinical_trials import (
     clinical_trials_error_payload,
     validate_clinical_trials_rows,
 )
-from .helpers import DispatchStrategy, RelaxationResult, SearchDepthMetrics
 from .mesh_agreement import concept_agreement
 from .mesh_correction import MESH_CORRECTED_SUFFIX, PubMedMeshCorrector, diagnostics_from_metadata
 from .policies import enrich_with_rank_percentiles, exclude_seen_articles, is_preprint, is_seen_article
@@ -57,14 +55,17 @@ from .tiering import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Mapping
+
     from pubmed_search.application.search.mesh_correction import MeshCorrectionService
     from pubmed_search.application.search.ranking_algorithms import SourceDisagreement
     from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan
     from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
 
+    from .helpers import RelaxationResult, SearchDepthMetrics
     from .planning import ProgressReporter, UnifiedSearchPlan
     from .request import UnifiedSearchRequest
-    from .use_case import EnrichmentPort, SourceBrokerPort
+    from .use_case import EnrichmentPort, SearchRunner, SourceBrokerPort
 
 logger = logging.getLogger(__name__)
 SOURCE_SEARCH_TIMEOUT_SECONDS = 25.0
@@ -73,11 +74,6 @@ TRANSIENT_SOURCE_FAILURE_SUGGESTION = (
     "Transient upstream failure, not a query problem: repeat the same unified_search call "
     "with the same arguments before changing the query."
 )
-
-SearchRunner = Callable[
-    [str, int, int | None, int | None, dict[str, Any]],
-    Awaitable[SourceAdapterResult[UnifiedArticle]],
-]
 
 
 def _rank_articles_deterministically(
@@ -227,11 +223,6 @@ async def _search_single_source(
         outcome.metadata.setdefault("physical_query", query)
         outcome.metadata.setdefault("provider_mode", runner_options.get("_retrieval_mode", "auto"))
     outcome.metadata.setdefault("requested_mode", plan.request.retrieval_mode)
-    if source != "pubmed" and plan.request.advanced_filters:
-        warnings = outcome.metadata.setdefault("warnings", [])
-        warning = f"{source} does not apply PubMed-only filter(s): {', '.join(sorted(plan.request.advanced_filters))}"
-        if isinstance(warnings, list) and warning not in warnings:
-            warnings.append(warning)
     return outcome
 
 
@@ -376,27 +367,20 @@ async def execute_unified_search(
                 source_errors.append(error_payload)
             logger.debug("Clinical trials adjunct startup failed (%s)", type(exc).__name__)
 
-    # Hybrid search keeps the default precision-first PubMed retrieval (exact
-    # query first, disclosed fill tiers) as its primary channel and runs the
-    # provider-neutral channels beside it, one ranked request each.
-    deep_strategies = (
-        [strategy for strategy in plan.deep_strategies if strategy.source == "pubmed"]
-        if request.hybrid
-        else plan.deep_strategies
-    )
-    use_deep = bool(request.deep_search and plan.enhanced_query and deep_strategies)
+    # The planner decided once whether the tiered deep search runs.
+    use_deep = plan.runs_deep
+    deep_strategies = plan.broker_strategies
+    # A hybrid channel is retrieved deeper than the requested limit so fusion
+    # has ranks to compare; every per-source field reports this depth.
+    channel_limit = hybrid_channel_limit(request.limit) if request.hybrid else request.limit
     try:
         if use_deep:
             enhanced_query = plan.enhanced_query
+            if enhanced_query is None:  # pragma: no cover - runs_deep requires a planned query
+                msg = "A deep-search plan must carry its enhanced query"
+                raise RuntimeError(msg)
             await progress(4, 10, f"Deep search: {len(plan.deep_strategies)} strategies...")
             logger.info("Executing DEEP SEARCH with %s strategies", len(plan.deep_strategies))
-            # Passed only when entity resolution is still running, so brokers
-            # without the option keep working for fully planned searches.
-            deferred_kwargs = (
-                {"deferred_strategies": _deferred_fill(plan, {strategy.source for strategy in deep_strategies})}
-                if plan.pending_enhancement is not None
-                else {}
-            )
             (
                 all_results,
                 deep_search_metrics,
@@ -405,7 +389,7 @@ async def execute_unified_search(
                 deep_source_errors,
             ) = await source_broker.execute_deep_search(
                 enhanced_query,
-                hybrid_channel_limit(request.limit) if request.hybrid else request.limit,
+                channel_limit,
                 plan.effective_min_year,
                 plan.effective_max_year,
                 request.advanced_filters,
@@ -414,8 +398,13 @@ async def execute_unified_search(
                 # The no_relax option opts out of every automatic broadening path;
                 # MeSH correction is separate (options="no_mesh_correction").
                 allow_broadening=request.auto_relax,
-                **({"exact_query_corrector": corrector} if corrector is not None else {}),
-                **deferred_kwargs,
+                exact_query_corrector=corrector,
+                # Fill tiers whose entity resolution is still running.
+                deferred_strategies=(
+                    _deferred_fill(plan, {strategy.source for strategy in deep_strategies})
+                    if plan.pending_enhancement is not None
+                    else None
+                ),
             )
             for error in deep_source_errors:
                 logger.warning("Deep search source warning: %s", format_source_adapter_error(error))
@@ -467,7 +456,7 @@ async def execute_unified_search(
                     "warnings": warnings,
                     "budget": {
                         "policy": "precision_first",
-                        "per_source_limit": request.limit,
+                        "per_source_limit": channel_limit,
                         "requested": requested,
                         # Deprecated alias kept for v0.10 consumers: the sum of
                         # provider request limits (skipped attempts request 0).
@@ -522,7 +511,7 @@ async def execute_unified_search(
                         source,
                         plan,
                         search_functions,
-                        limit_override=hybrid_channel_limit(request.limit) if request.hybrid else None,
+                        limit_override=channel_limit,
                     )
 
                 return SourceAdapterCall(source=source, operation="search", execute=_execute)
@@ -600,14 +589,6 @@ async def execute_unified_search(
                 else:
                     attempt_metadata.setdefault("provider_mode", request.retrieval_mode)
                 attempt_metadata.setdefault("requested_mode", request.retrieval_mode)
-                if result.source != "pubmed" and request.advanced_filters:
-                    warnings = attempt_metadata.setdefault("warnings", [])
-                    warning = (
-                        f"{result.source} does not apply PubMed-only filter(s): "
-                        f"{', '.join(sorted(request.advanced_filters))}"
-                    )
-                    if isinstance(warnings, list) and warning not in warnings:
-                        warnings.append(warning)
 
                 for error in result.errors:
                     log_method = logger.warning if error.retryable else logger.error
@@ -749,7 +730,7 @@ async def execute_unified_search(
         await progress(6, 10, "Enriching results...")
         include_crossref = "crossref" in plan.dispatch_sources
         include_journal_metrics = "openalex" in plan.dispatch_sources
-        include_unpaywall = request.include_oa_links and DispatchStrategy.should_enrich_with_unpaywall(analysis)
+        include_unpaywall = plan.enriches_open_access
         enrichment_requested = include_crossref or include_journal_metrics or include_unpaywall
         enrichment_candidates = (
             _rank_articles_deterministically(

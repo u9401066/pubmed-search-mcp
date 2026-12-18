@@ -135,6 +135,89 @@ def _validate_output(config: PipelineConfig, errors: list[str]) -> None:
         )
 
 
+def pipeline_config_errors(config: PipelineConfig, *, allow_variable_references: bool) -> list[str]:
+    """Return every structural, contract and budget error of a step-based pipeline.
+
+    This is the one rule set for a pipeline's steps. The store validates a
+    config with its ``${variable}`` references still in place and reports
+    every error; the executor checks the resolved config before it runs and
+    raises the first error.
+    """
+    if not config.steps:
+        return ["Pipeline must have at least one step (or use a template)"]
+    if len(config.steps) > MAX_PIPELINE_STEPS:
+        return [f"Pipeline has {len(config.steps)} steps, maximum is {MAX_PIPELINE_STEPS}"]
+
+    errors: list[str] = []
+
+    # ── Step IDs ─────────────────────────────────────────────────────────
+    seen_ids: set[str] = set()
+    for step in config.steps:
+        if not step.id:
+            errors.append("Every pipeline step must have a non-empty id")
+            continue
+        if step.id in seen_ids:
+            errors.append(f"Duplicate step id '{step.id}'")
+            continue
+        seen_ids.add(step.id)
+
+    # ── Actions ──────────────────────────────────────────────────────────
+    for step in config.steps:
+        if step.action not in VALID_ACTIONS:
+            errors.append(f"Step '{step.id}': unknown action '{step.action}'. Valid: {sorted(VALID_ACTIONS)}")
+
+    # ── Action budgets (before the typed contract: a plainer limit message) ─
+    for step in config.steps:
+        if (
+            step.action not in PIPELINE_ACTION_LIMITS
+            or "limit" not in step.params
+            or is_pipeline_variable_reference(step.params["limit"])
+        ):
+            continue
+        try:
+            action_limit(step.action, step.params["limit"])
+        except ValueError as exc:
+            errors.append(f"Step '{step.id}': {exc}")
+
+    # ── Action-specific params and globals ───────────────────────────────
+    try:
+        validate_pipeline_globals(config)
+    except ValueError as exc:
+        errors.append(str(exc))
+
+    for step in config.steps:
+        try:
+            validate_pipeline_step_action_contract(
+                step,
+                global_params=config.globals,
+                allow_variable_references=allow_variable_references,
+            )
+        except (TypeError, ValueError) as exc:
+            errors.append(f"Step '{step.id}': {exc}")
+
+    # ── Dependencies: inputs reference earlier steps only ────────────────
+    valid_step_ids = {s.id for s in config.steps}
+    for i, step in enumerate(config.steps):
+        earlier_ids = {config.steps[j].id for j in range(i)}
+        for inp in step.inputs:
+            if inp in earlier_ids:
+                continue
+            if inp in valid_step_ids:
+                errors.append(f"Step '{step.id}' references later step '{inp}'. Inputs must reference earlier steps.")
+            else:
+                errors.append(f"Step '{step.id}' references unknown step '{inp}'")
+
+    # ── on_error ─────────────────────────────────────────────────────────
+    for step in config.steps:
+        if step.on_error not in ("skip", "abort"):
+            errors.append(
+                f"Step '{step.id}': unknown on_error value '{step.on_error}'. Valid values: ['abort', 'skip']"
+            )
+
+    _validate_output(config, errors)
+    return errors
+
+
 def validate_pipeline_config(config: PipelineConfig) -> ValidationResult:
     """Validate a PipelineConfig without changing caller-provided values.
 
@@ -175,81 +258,7 @@ def validate_pipeline_config(config: PipelineConfig) -> ValidationResult:
         return ValidationResult(valid=True, config=config)
 
     # ── Step-based validation ────────────────────────────────────────────
-    if not config.steps:
-        errors.append("Pipeline must have at least one step (or use a template)")
-        return ValidationResult(valid=False, errors=errors)
-
-    if len(config.steps) > MAX_PIPELINE_STEPS:
-        errors.append(f"Pipeline has {len(config.steps)} steps, maximum is {MAX_PIPELINE_STEPS}")
-        return ValidationResult(valid=False, errors=errors)
-
-    # ── Validate step IDs ─────────────────────────────────────────────────
-    seen_ids: set[str] = set()
-    for step in config.steps:
-        if not step.id:
-            errors.append("Every pipeline step must have a non-empty id")
-            continue
-        if step.id in seen_ids:
-            errors.append(f"Duplicate step id '{step.id}'")
-            continue
-        seen_ids.add(step.id)
-
-    # ── Validate actions ──────────────────────────────────────────────────
-    for step in config.steps:
-        if step.action not in VALID_ACTIONS:
-            errors.append(f"Step '{step.id}': unknown action '{step.action}'. Valid: {sorted(VALID_ACTIONS)}")
-
-    # ── Reject malformed action-specific params and globals ─────────────
-    try:
-        validate_pipeline_globals(config)
-    except ValueError as exc:
-        errors.append(str(exc))
-
-    for step in config.steps:
-        try:
-            validate_pipeline_step_action_contract(
-                step,
-                global_params=config.globals,
-                allow_variable_references=True,
-            )
-        except (TypeError, ValueError) as exc:
-            errors.append(f"Step '{step.id}': {exc}")
-
-    # ── Enforce the same action budgets used by templates and executor ──
-    for step in config.steps:
-        if (
-            step.action not in PIPELINE_ACTION_LIMITS
-            or "limit" not in step.params
-            or is_pipeline_variable_reference(step.params["limit"])
-        ):
-            continue
-        try:
-            action_limit(step.action, step.params["limit"])
-        except ValueError as exc:
-            errors.append(f"Step '{step.id}': {exc}")
-
-    # ── Validate dependencies ─────────────────────────────────────────────
-    valid_step_ids = {s.id for s in config.steps}
-    for i, step in enumerate(config.steps):
-        # Steps can only reference earlier steps
-        earlier_ids = {config.steps[j].id for j in range(i)}
-        for inp in step.inputs:
-            if inp in earlier_ids:
-                continue
-            if inp in valid_step_ids:
-                errors.append(f"Step '{step.id}' references later step '{inp}'. Inputs must reference earlier steps.")
-            else:
-                errors.append(f"Step '{step.id}' references unknown step '{inp}'")
-
-    # ── Validate on_error field ──────────────────────────────────────────
-    for step in config.steps:
-        if step.on_error not in ("skip", "abort"):
-            errors.append(
-                f"Step '{step.id}': unknown on_error value '{step.on_error}'. Valid values: ['abort', 'skip']"
-            )
-
-    # ── Validate output config ───────────────────────────────────────────
-    _validate_output(config, errors)
+    errors.extend(pipeline_config_errors(config, allow_variable_references=True))
 
     # ── Final decision ───────────────────────────────────────────────────
     if errors:

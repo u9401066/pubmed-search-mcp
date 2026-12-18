@@ -553,7 +553,8 @@ sequenceDiagram
 適用時的 artifact locator。有效零結果是 journal
 `completed`、但 `search_status.state="empty"`；source-scoped failure 可形成
 `partial`；planning/execution exception 與 cancellation 也有 terminal record。重啟
-時尚未結束的 active run 只會轉成一次 `interrupted`。`read_session` 的
+時尚未結束的 active run，要等啟動它的 process 的 15 分鐘 lease 過期後，才會轉成一次
+`interrupted`；共用資料目錄的 process 會在 per-session lock 下重讀並寫回 session。`read_session` 的
 `search_runs`／`search_run`／`replay_search` actions 可檢視及取回已移除 credential
 的 exact kwargs；replay 本身不執行搜尋。非 dry-run saved pipeline 仍會額外寫入
 PipelineStore report/run history，描述 saved workflow 的長期執行；search-run journal

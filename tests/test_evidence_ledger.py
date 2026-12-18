@@ -282,6 +282,56 @@ def test_reading_an_unknown_tenant_creates_no_file(tmp_path: Path) -> None:
     assert not (tmp_path / "evidence_ledgers.sqlite").exists()
 
 
+def test_a_refused_first_write_leaves_a_usable_ledger_file(tmp_path: Path) -> None:
+    service = EvidenceLedgerService(SQLiteEvidenceLedgerStore(tmp_path), None)
+    with pytest.raises(EvidenceLedgerError, match="claim text"):
+        service.create("q1", "Does aspirin prevent stroke?", claims=[{"text": ""}])
+
+    assert service.list_ledgers() == {"ledgers": [], "next_offset": None}
+    with pytest.raises(EvidenceLedgerError, match="No ledger"):
+        service.read("q1")
+    assert service.create("q1", "Does aspirin prevent stroke?", ["Aspirin prevents stroke"])["created"] is True
+
+
+def test_a_ledger_file_left_without_tables_reads_as_empty_and_heals_on_write(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    with closing(sqlite3.connect(tmp_path / "evidence_ledgers.sqlite")) as db:
+        db.execute("PRAGMA journal_mode=WAL")  # what a rolled-back first write used to leave
+    service = EvidenceLedgerService(SQLiteEvidenceLedgerStore(tmp_path), None)
+
+    assert service.list_ledgers() == {"ledgers": [], "next_offset": None}
+    service.create("q", "Question?", ["Claim A"])
+    assert [row["ledger"] for row in service.list_ledgers()["ledgers"]] == ["q"]
+
+
+async def test_tool_logs_the_storage_error_it_hides_from_the_caller(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    from pubmed_search.presentation.mcp_server import create_server
+    from pubmed_search.shared.tenancy import TenantIdentity, bind_tenant
+
+    server = create_server(data_dir=str(tmp_path))
+    tenant = TenantIdentity.for_principal("ledger-owner", source="auth")
+    create = {"request": {"action": "create", "ledger": "q", "question": "Q?"}}
+    with bind_tenant(tenant):
+        assert not (await server.call_tool("evidence_ledger", create)).is_error
+    (ledger_file,) = tmp_path.rglob("evidence_ledgers.sqlite")
+    with closing(sqlite3.connect(ledger_file)) as db:
+        db.execute("PRAGMA user_version=99")
+
+    with bind_tenant(tenant), caplog.at_level("WARNING"):
+        failed = await server.call_tool("evidence_ledger", create)
+
+    assert failed.is_error
+    assert "Could not access evidence ledger storage" in failed.content[0].text
+    assert "DatabaseError" in caplog.text and "schema version 99" in caplog.text
+
+
 class PubMed(Records):
     def __init__(self, counts: dict[str, int]) -> None:
         super().__init__()
@@ -464,3 +514,66 @@ async def test_a_closed_ledger_takes_no_new_claims_but_replays_its_own(service: 
     assert replay["claims_added"] == []
     with pytest.raises(EvidenceLedgerError, match="takes no new claims"):
         service.create("delirium", "Does dexmedetomidine prevent delirium?", ["It shortens ICU stay"])
+
+
+def test_reports_of_groups_linked_reports_in_record_order_without_rescanning_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pubmed_search.application.evidence_ledger.service import LedgerState
+
+    calls: list[str] = []
+    study_of = LedgerState.study_of
+
+    def counting_study_of(self: LedgerState, pmid: str) -> str:
+        calls.append(pmid)
+        return study_of(self, pmid)
+
+    monkeypatch.setattr(LedgerState, "study_of", counting_study_of)
+    records = [{"pmid": str(pmid)} for pmid in range(1, 7)]
+    links = [{"report_pmid": "5", "study_pmid": "2"}, {"report_pmid": "3", "study_pmid": "5"}]
+    state = LedgerState({"reviews_per_record": 1}, [], records, [], [], links, [], [], [])
+    built_with = len(calls)
+
+    reports = {study: state.reports_of(study) for study in ("1", "2", "4", "6", "unknown")}
+
+    assert reports == {"1": ["1"], "2": ["2", "3", "5"], "4": ["4"], "6": ["6"], "unknown": []}
+    assert len(calls) == built_with <= len(records) * 2
+    state.reports_of("2").append("mutated")
+    assert state.reports_of("2") == ["2", "3", "5"]
+
+
+async def test_record_can_return_the_next_batch_and_seed_takes_a_pmid_string(tmp_path: Path) -> None:
+    """R3 friction F4/F5: one call per batch instead of two; PMIDs pasted as lines."""
+    from pydantic import TypeAdapter
+
+    from pubmed_search.presentation.mcp_server.tools import evidence_ledger as tool
+
+    adapter = TypeAdapter(tool.LedgerRequest)
+    service = EvidenceLedgerService(SQLiteEvidenceLedgerStore(tmp_path), Records())
+    await tool._execute(
+        service, None, adapter.validate_python({"action": "create", "ledger": "q", "question": "Q?"}), None
+    )  # type: ignore[arg-type]
+    seed = adapter.validate_python({"action": "seed", "ledger": "q", "agent": "a", "pmids": "1\n2, 3;4 5 5"})
+    assert seed.pmids == ["1", "2", "3", "4", "5"]  # type: ignore[union-attr]
+    await tool._execute(service, None, seed, None)  # type: ignore[arg-type]
+
+    first = json.loads(
+        await tool._execute(
+            service,
+            None,
+            adapter.validate_python({"action": "next_batch", "ledger": "q", "agent": "a", "limit": 2}),
+            None,
+        )
+    )  # type: ignore[arg-type]
+    decided = [{"pmid": item["pmid"], "decision": "exclude"} for item in first["items"]]
+    record = {"action": "record", "ledger": "q", "agent": "a", "dispositions": decided, "next_limit": 2}
+    combined = json.loads(await tool._execute(service, None, adapter.validate_python(record), None))  # type: ignore[arg-type]
+    assert combined["recorded"]["accepted"] == 2
+    assert len(combined["items"]) == 2
+    assert {item["pmid"] for item in combined["items"]}.isdisjoint({item["pmid"] for item in first["items"]})
+    assert combined["progress"]["decided"] == 2
+
+    # A rejected item stops the hand-off: fix it first.
+    bad = {**record, "dispositions": [{"pmid": "999", "decision": "include"}]}
+    refused = json.loads(await tool._execute(service, None, adapter.validate_python(bad), None))  # type: ignore[arg-type]
+    assert refused["rejected"] and "items" not in refused

@@ -2,12 +2,10 @@
 Async Utilities for Efficient API Calls.
 
 Python 3.10-compatible async patterns:
-- Deterministic parallel execution with explicit cancellation cleanup
 - TypeVar-based generic helpers
 - Modern async context managers
 
 Provides:
-- Parallel API calls with ordered results and structured cleanup
 - Rate limiting with token bucket
 - Connection pooling
 - Circuit breaker for fault tolerance
@@ -41,16 +39,20 @@ from .exceptions import (
     RateLimitError,
     is_retryable_error,
 )
-from .transient_errors import classify_transient_error, is_programming_error
+from .transient_errors import (
+    RETRYABLE_HTTP_STATUS_CODES,
+    TRANSIENT_MESSAGE_MARKERS,
+    classify_transient_error,
+    is_programming_error,
+)
 
 if TYPE_CHECKING:
     from asyncio import AbstractEventLoop
-    from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, MutableMapping, Sequence
+    from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, MutableMapping
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
-R = TypeVar("R")
 
 
 @dataclass(frozen=True)
@@ -63,19 +65,8 @@ class RetryPolicy:
     jitter: bool = True
     respect_retry_after: bool = True
     retry_after_cap: float = 120.0
-    retryable_status_codes: frozenset[int] = field(
-        default_factory=lambda: frozenset({408, 425, 429, 500, 502, 503, 504})
-    )
-    retryable_messages: tuple[str, ...] = (
-        "rate limit",
-        "too many requests",
-        "temporarily unavailable",
-        "service unavailable",
-        "backend failed",
-        "connection reset",
-        "timeout",
-        "database is not supported",
-    )
+    retryable_status_codes: frozenset[int] = RETRYABLE_HTTP_STATUS_CODES
+    retryable_messages: tuple[str, ...] = TRANSIENT_MESSAGE_MARKERS
     retry_on_timeouts: bool = True
     retry_on_transport_errors: bool = True
 
@@ -829,109 +820,6 @@ def get_transport_kernel() -> TransportExecutionKernel:
 
 
 # =============================================================================
-# Parallel Execution (Python 3.10+)
-# =============================================================================
-
-
-async def gather_with_errors(
-    *coros: Awaitable[T],
-    return_exceptions: bool = False,
-) -> list[T | Exception]:
-    """
-    Execute awaitables in parallel while preserving their input order.
-
-    This uses Python 3.10-compatible asyncio primitives with explicit structured
-    cleanup: if an error or caller cancellation is propagated, unfinished child
-    tasks are cancelled and drained before the error is re-raised. Normal
-    ``Exception`` instances are returned in place when ``return_exceptions`` is
-    enabled; cancellation is always propagated.
-
-    Args:
-        *coros: Coroutines to execute
-        return_exceptions: If True, return exceptions instead of raising
-
-    Returns:
-        List of results (or exceptions if return_exceptions=True)
-
-    Example:
-        results = await gather_with_errors(
-            fetch_pmid("123"),
-            fetch_pmid("456"),
-            return_exceptions=True
-        )
-    """
-    if not coros:
-        return []
-
-    async def run(coro: Awaitable[T]) -> T | Exception:
-        try:
-            return await coro
-        except Exception as error:
-            if return_exceptions:
-                return error
-            raise
-
-    tasks = [asyncio.ensure_future(run(coro)) for coro in coros]
-    try:
-        return list(await asyncio.gather(*tasks))
-    except BaseException:
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        raise
-
-
-async def batch_process(
-    items: Sequence[T],
-    processor: Callable[[T], Awaitable[R]],
-    batch_size: int = 10,
-    rate_limiter: RateLimiter | None = None,
-) -> list[R | Exception]:
-    """
-    Process items in batches with rate limiting.
-
-    Args:
-        items: Items to process
-        processor: Async function to process each item
-        batch_size: Number of items per batch
-        rate_limiter: Optional rate limiter
-
-    Returns:
-        List of results (exceptions for failed items)
-
-    Example:
-        results = await batch_process(
-            pmids,
-            fetch_article_details,
-            batch_size=10,
-            rate_limiter=ncbi_limiter
-        )
-    """
-    all_results: list[R | Exception] = []
-
-    if batch_size < 1:
-        raise ValueError("batch_size must be at least 1")
-
-    for i in range(0, len(items), batch_size):
-        batch = items[i : i + batch_size]
-
-        async def process_with_limit(item: T) -> R:
-            if rate_limiter:
-                await rate_limiter.acquire()
-            return await processor(item)
-
-        batch_results = await gather_with_errors(*[process_with_limit(item) for item in batch], return_exceptions=True)
-        all_results.extend(batch_results)
-
-        # Small delay between batches
-        if i + batch_size < len(items):
-            await asyncio.sleep(0.1)
-
-    return all_results
-
-
-# =============================================================================
 # Circuit Breaker Pattern
 # =============================================================================
 
@@ -1118,32 +1006,3 @@ def get_shared_async_client() -> Any:
 async def close_shared_async_client() -> None:
     """Close the HTTP client owned by the currently bound runtime."""
     await get_shared_async_client_runtime().close()
-
-
-# =============================================================================
-# Utility Functions
-# =============================================================================
-
-
-async def timeout_with_fallback(
-    coro: Awaitable[T],
-    timeout: float,
-    fallback: T | Callable[[], T],
-) -> T:
-    """
-    Execute coroutine with timeout and fallback.
-
-    Args:
-        coro: Coroutine to execute
-        timeout: Timeout in seconds
-        fallback: Value or callable to return on timeout
-
-    Returns:
-        Result or fallback value
-    """
-    try:
-        return await asyncio.wait_for(coro, timeout=timeout)
-    except asyncio.TimeoutError:
-        if callable(fallback):
-            return fallback()
-        return fallback

@@ -12,15 +12,35 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Awaitable, Callable, Mapping, Sequence
 
     from pubmed_search.application.search.mesh_correction import MeshCorrectionService
     from pubmed_search.application.search.query_analyzer import QueryAnalyzer
+    from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan
     from pubmed_search.domain.entities.article import UnifiedArticle
+    from pubmed_search.shared.source_contracts import SourceAdapterError, SourceAdapterResult
 
     from .execution import UnifiedSearchExecutionResult
+    from .helpers import RelaxationResult, SearchDepthMetrics
+    from .mesh_correction import ExactQueryCorrector
     from .planning import UnifiedSearchPlan
     from .request import UnifiedSearchRequest
+
+    #: ``runner(query, limit, min_year, max_year, options)``: one source search.
+    SearchRunner = Callable[
+        [str, int, int | None, int | None, dict[str, Any]],
+        Awaitable[SourceAdapterResult[UnifiedArticle]],
+    ]
+    #: Fill tiers whose entity resolution was still running when the exact tier started.
+    DeferredStrategies = Callable[[], Awaitable[tuple[EnhancedQuery, list[SearchPlan]] | None]]
+    #: ``(results, depth_metrics, pubmed_total, source_api_counts, source_errors)``.
+    DeepSearchOutcome = tuple[
+        list[list[UnifiedArticle]],
+        SearchDepthMetrics,
+        int | None,
+        dict[str, tuple[int, int | None]],
+        list[SourceAdapterError],
+    ]
 
 
 class ProgressPort(Protocol):
@@ -40,14 +60,34 @@ class PlanObserverPort(Protocol):
 class SourceBrokerPort(Protocol):
     """Execute source I/O through an outer-layer adapter."""
 
-    def build_search_functions(self) -> Any:
+    def build_search_functions(self) -> Mapping[str, SearchRunner]:
         """Return exact source-key to typed-runner bindings."""
 
-    async def execute_deep_search(self, *args: Any, **kwargs: Any) -> Any:
-        """Execute a bounded multi-strategy search."""
+    async def execute_deep_search(
+        self,
+        enhanced_query: EnhancedQuery,
+        limit: int,
+        min_year: int | None,
+        max_year: int | None,
+        advanced_filters: dict[str, Any],
+        *,
+        strategies: list[SearchPlan],
+        eligibility: Callable[[UnifiedArticle], bool] | None = None,
+        allow_broadening: bool = True,
+        exact_query_corrector: ExactQueryCorrector | None = None,
+        deferred_strategies: DeferredStrategies | None = None,
+    ) -> DeepSearchOutcome:
+        """Execute a bounded precision-first multi-strategy search."""
 
-    async def auto_relax(self, *args: Any, **kwargs: Any) -> Any:
-        """Execute bounded PubMed query relaxation."""
+    async def auto_relax(
+        self,
+        query: str,
+        limit: int,
+        min_year: int | None,
+        max_year: int | None,
+        advanced_filters: dict[str, Any],
+    ) -> RelaxationResult | None:
+        """Execute bounded PubMed query relaxation through the broker's PubMed runner."""
 
     async def search_related_trials(self, query: str, *, limit: int) -> list[dict[str, Any]]:
         """Execute the optional ClinicalTrials.gov adjunct."""
@@ -224,15 +264,13 @@ class UnifiedSearchUseCase:
         )
         if plan_observer is not None:
             await plan_observer(plan)
-        # Passed only when configured so executors without the option keep working.
-        mesh_kwargs = {"mesh_correction": self._mesh_correction} if self._mesh_correction is not None else {}
         execution = await self._executor(
             plan,
             progress=progress,
             source_broker=self._source_broker,
             enrichment=self._enrichment,
             source_registry=registry,
-            **mesh_kwargs,
+            mesh_correction=self._mesh_correction,
         )
         if request.fulltext == "prefetch" and self._fulltext_prefetch is not None:
             try:

@@ -14,7 +14,7 @@ The PubMed search code can be traced to November 25, 2025 in `med-paper-assistan
 
 | Choose a version | Start here |
 | --- | --- |
-| Published v0.18.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.18.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
+| Published v0.19.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.19.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
 | Development checkout | Build the plugin from this checkout with the command below to test local changes. |
 
 ```sh
@@ -25,7 +25,15 @@ Select the generated directory in your agent's plugin installer. Keep the checko
 
 Four blinded review cases tested whether MeSH previews improve search decisions. [Methods, screening costs and results](docs/reports/mesh-preflight-2017/README.md)
 
-## What's new in v0.18.0
+## What's new in v0.19.0
+
+- **Know when to stop screening**: prioritized `evidence_ledger` batches now carry a `stopping` block with two rules from the screening literature (a gain-curve budget and 100 consecutive excludes). Replayed on 12 CLEF TAR reviews of 64 to 5,220 records, stopping at the first rule met screened 38% of the records on average (18% on sets of 1,600 or more) and kept at least 98% of the final includes. Stopping stays the review team's call: nothing is excluded or closed for you, and records left unscreened are reported. [Report (繁中)](docs/reports/beyond_context_r5_2026-12-18.md)
+- **Fewer calls per batch**: `record(next_limit=...)` returns your next batch in the same reply, and a seed takes PMIDs pasted as text.
+- **R5: a task too large for one context**: screening 2,074 candidates for 15 final includes, ledger screening with the workflow named reached F2 0.651 and recall 0.91, against 0.536 and 0.82 for Opus alone. It took 5 minutes instead of 14 and cost 2.6 times as much. No include was lost to the stopping rules: every miss was a record the agent had read and excluded. Unprompted, Opus chose a title-only pass with `fetch_article_details` instead of the ledger, which is the next thing to fix.
+- **Tools named by the task they answer**: after the chronicle and ledger descriptions were rewritten to lead with their tasks, Opus built a research chronicle unprompted in 5 of 5 history tasks (0 of 5 before), in 8 calls and 60 s instead of 21 calls and 166 s alone, at the same score.
+- **Structure review fixes**: processes sharing a data directory no longer lose each other's session updates or cut each other's searches short; refusals reach the agent in their own words; citation, discovery and pipeline replies stay within the response budget; filters a source cannot apply are disclosed; and the legacy pipeline search path is gone.
+
+v0.18.0 added seed maps and research-gap candidates:
 
 - **Start a research map from papers you already know**: `build_research_chronicle(seed_pmids=[...])` takes 1–20 papers and adds their most related papers by co-citation, shared references and direct citation (iCite), then computes the usual main paths, research lines and front on that neighbourhood. One remimazolam trial expanded to 1,814 related papers in under a second; a two-seed build took 6.9 s. [Design (繁中)](docs/design/RESEARCH_GAPS.md)
 - **Research-gap candidates with the counts behind them**: every chronicle structure now has a `gaps` section: pairs of research lines that use the same words but rarely cite each other, lines whose primary studies slowed to a quarter of their earlier pace while still being cited, and gap sentences quoted verbatim from recent reviews. The server proposes; the agent judges and names. `check` gains `never_cocited` and `no_study_before`, and the `evidence_ledger` gap grid separates reviews from primary studies, so a cell full of reviews and no trials stands out.

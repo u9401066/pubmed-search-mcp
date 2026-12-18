@@ -148,47 +148,6 @@ class TestRateLimiter:
         assert limiter1 is not limiter3
 
 
-class TestGatherWithErrors:
-    """Tests for gather_with_errors."""
-
-    @pytest.mark.asyncio
-    async def test_gather_all_success(self):
-        """gather_with_errors should collect all successes."""
-        from pubmed_search.shared.async_utils import gather_with_errors
-
-        async def succeed(val: int) -> int:
-            return val * 2
-
-        results = await gather_with_errors(
-            succeed(1),
-            succeed(2),
-            succeed(3),
-        )
-
-        assert results == [2, 4, 6]
-
-    @pytest.mark.asyncio
-    async def test_gather_with_exceptions(self):
-        """gather_with_errors should collect exceptions when requested."""
-        from pubmed_search.shared.async_utils import gather_with_errors
-
-        async def succeed() -> str:
-            return "ok"
-
-        async def fail() -> str:
-            raise ValueError("bad")
-
-        results = await gather_with_errors(
-            succeed(),
-            fail(),
-            succeed(),
-            return_exceptions=True,
-        )
-
-        assert len(results) == 3
-        assert isinstance(results[1], ValueError)
-
-
 class TestCircuitBreaker:
     """Tests for CircuitBreaker."""
 
@@ -222,30 +181,6 @@ class TestCircuitBreaker:
         with pytest.raises(RateLimitError):
             async with breaker:
                 pass
-
-
-class TestBatchProcess:
-    """Tests for batch_process."""
-
-    @pytest.mark.asyncio
-    async def test_batch_process_basic(self):
-        """batch_process should process items in batches."""
-        from pubmed_search.shared.async_utils import batch_process
-
-        processed = []
-
-        async def processor(item: int) -> int:
-            processed.append(item)
-            return item * 2
-
-        results = await batch_process(
-            [1, 2, 3, 4, 5],
-            processor,
-            batch_size=2,
-        )
-
-        assert len(results) == 5
-        assert all(isinstance(r, int) for r in results)
 
 
 class TestErrorContext:

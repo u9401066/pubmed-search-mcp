@@ -12,6 +12,7 @@ import pytest
 
 from pubmed_search.application.search.query_analyzer import (
     AnalyzedQuery,
+    QueryAnalyzer,
     QueryComplexity,
     QueryIntent,
 )
@@ -232,6 +233,20 @@ class TestFormatAsJson:
         parsed = json.loads(result)
         assert "analysis" in parsed
         assert "articles" in parsed
+
+    async def test_analysis_omits_the_analyzers_own_source_suggestions(self):
+        # The analyzer suggests crossref here, but the planner runs only the
+        # three primary sources; the response must not report both.
+        analysis = QueryAnalyzer().analyze(
+            "remimazolam versus propofol for sedation in elderly patients: randomized controlled trials outcomes"
+        )
+        assert analysis.recommended_sources
+
+        parsed = json.loads(_format_as_json([], analysis, self._stats()))
+
+        assert parsed["analysis"]["intent"] == analysis.intent.value
+        assert "recommended_sources" not in parsed["analysis"]
+        assert "recommended_strategies" not in parsed["analysis"]
 
     async def test_structured_output_includes_artifact_manifest(self):
         manifest = {
@@ -1479,6 +1494,50 @@ class TestAnalyzeSearchQuery:
         tools = _capture_tools(mcp, searcher)
         result = await tools["analyze_search_query"](query="diabetes treatment")
         assert "Query Analysis" in result or "Complexity" in result
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("query", ["F32 depression", "I10"])
+    async def test_dispatch_is_what_the_search_would_run(self, query):
+        """ICD codes expand before planning, so the search adds CrossRef; the analysis must say so."""
+        from pubmed_search.application.unified.planning import build_unified_search_plan
+        from pubmed_search.application.unified.request import normalize_unified_search_request
+        from pubmed_search.infrastructure.sources.registry import get_source_registry
+
+        async def no_progress(*_args):
+            return None
+
+        class NoEntities:
+            async def enhance(self, _query):
+                return None
+
+        searched = await build_unified_search_plan(
+            normalize_unified_search_request(query=query),
+            progress=no_progress,
+            enhancer_factory=NoEntities,
+            source_registry_factory=get_source_registry,
+        )
+        searcher = AsyncMock()
+        tools = _capture_tools(MagicMock(), searcher)
+
+        result = await tools["analyze_search_query"](query=query)
+
+        assert "crossref" in searched.dispatch_sources
+        assert f"- **Sources**: {' → '.join(searched.dispatch_sources)}" in result
+        assert searcher.mock_calls == []
+
+    @pytest.mark.asyncio
+    async def test_decisions_match_the_plan_without_network(self):
+        tools = _capture_tools(MagicMock(), AsyncMock())
+
+        simple = await tools["analyze_search_query"](query="propofol")
+        compared = await tools["analyze_search_query"](
+            query="remimazolam versus propofol for sedation in elderly patients: randomized controlled trials outcomes"
+        )
+
+        assert "| deep_search | off |" in simple
+        assert "| semantic_enhancement | skipped |" in simple
+        assert "| deep_search | on |" in compared
+        assert "| semantic_enhancement | deferred |" in compared
 
     @pytest.mark.asyncio
     async def test_exception(self):

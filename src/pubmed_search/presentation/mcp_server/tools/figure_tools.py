@@ -22,7 +22,7 @@ from pubmed_search.domain.value_objects.article_identifiers import (
 )
 from pubmed_search.shared.markdown import escape_markdown_code, escape_markdown_text, safe_markdown_url
 
-from ._common import ResponseFormatter
+from ._common import ResponseFormatter, public_source_failure
 from .agent_output import (
     OutputFormat,
     finalize_next_tools,
@@ -97,7 +97,9 @@ def register_figure_tools(mcp: MCPServer):
             except Exception as exc:
                 logger.warning("PMID to PMCID resolution failed (%s)", type(exc).__name__)
                 return ResponseFormatter.error(
-                    error="PMC identifier resolution source unavailable.",
+                    error=public_source_failure(
+                        "PMC identifier resolution source unavailable.", exc, operation="get_article_figures"
+                    ),
                     suggestion="Retry later or provide a known PMC-prefixed PMCID.",
                     tool_name="get_article_figures",
                     output_format=normalized_output_format,
@@ -153,7 +155,9 @@ def register_figure_tools(mcp: MCPServer):
         except Exception as e:
             logger.warning("Figure extraction failed (%s)", type(e).__name__)
             return ResponseFormatter.error(
-                error="Figure extraction source unavailable.",
+                error=public_source_failure(
+                    "Figure extraction source unavailable.", e, operation="get_article_figures"
+                ),
                 suggestion="Retry later after confirming that the article is Open Access in PMC.",
                 tool_name="get_article_figures",
                 output_format=normalized_output_format,

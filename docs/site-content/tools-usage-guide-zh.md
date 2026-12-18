@@ -208,7 +208,7 @@ read_session(request={"action":"artifact","locator":{"kind":"artifact_uri","valu
 
 摘要最多列兩個有命中的改動。可提供最多 16 篇 `seed_pmids`，優先提醒找回指定文獻的改動，再依新增筆數排序。基準與差集最多六次查詢，有指定文獻時最多再做五次比對，共用 15 秒的供應端預算。遇到逾時或轉譯警告會標出未完成項目。兩個區塊的三個計數均可用時才推算 `either_total`。
 
-讀 `plan.json` 可見全部變體和原式。讀 `drop-<區塊>.json` 可見放寬後的檢索式、差集檢索式、查詢時間、PubMed 轉譯和最多三篇 PMID，再用 `fetch_article_details` 檢視。選定的式子可用 `save_pipeline` 保存，決定理由與 artifact URI 可記入 `research_workspace`。無持久儲存時直接回傳摘要所列差集的 PMID 樣本。單獨傳入 `query` 仍執行本機分析。
+讀 `plan.json` 可見全部變體和原式。讀 `drop-<區塊>.json` 可見放寬後的檢索式、差集檢索式、查詢時間、PubMed 轉譯和最多三篇 PMID，再用 `fetch_article_details` 檢視。選定的式子可用 `save_pipeline` 保存，決定理由與 artifact URI 可記入 `research_workspace`。無持久儲存時直接回傳摘要所列差集的 PMID 樣本。單獨傳入 `query` 仍執行本機分析：列出預設 `unified_search(query=...)` 會執行的來源、排序與規劃決策（含可改變各決策的參數），不會實際搜尋。`unified_search` JSON 的 `analysis` 區塊不再附上分析器自己的 `recommended_sources`／`recommended_strategies`；實際執行的內容以 `source_counts` 與規劃決策為準。
 
 通用文獻搜尋只有一個 tool。使用 `options` 選 retrieval policy，不要尋找
 provider-specific search tool：
@@ -321,6 +321,10 @@ Markdown 只對有通知的紀錄顯示 **Integrity** 行；摘要與精簡 JSON
 `fetch_article_details` 支援 Markdown、JSON、TOON。引用指標描述影響力；
 論文類型與期刊引用均值不能直接當成證據品質。明確設定零門檻時，缺少該指標的文章不會被當成零值通過。
 
+`get_article_references` 先讀 PubMed 的參考文獻連結，但這些連結只涵蓋存入 PMC 的參考文獻；
+PubMed 沒有時改由 NIH iCite 提供參考文獻 PMID，回覆會註明清單來源。探索類工具的回覆維持在
+`PUBMED_RESPONSE_BUDGET_CHARS` 之內，未列出的紀錄會以一個後續呼叫列出。
+
 ### 引用驗證
 
 ![引用驗證流程](images/reference-verification-workflow.svg)
@@ -366,8 +370,9 @@ evidence_check(
 `evidence_ledger` 把一個問題的證據保存在伺服器上，讓多個 agent（或同一個 agent 跨 session）分工處理而不重複、不遺失。帳本包含主張、候選紀錄、納入/排除決定、發現（每篇研究對每個主張的方向與逐字引文），以及每一次加入紀錄的搜尋。
 
 - **加入紀錄**：來自 PMID、已存 pipeline（`unified_search(options="all")` 存下的 PubMed 完整集合），或一個目的：`counter`（否定結果用語、評論與讀者來信、撤稿與勘誤公告、提前終止的試驗）、`conflict`（原始研究）、`consensus`（系統性回顧、統合分析、指引、試驗）、`evolution`、`related`（種子 PMID 的相似、被引與引用紀錄）或 `gap`（只計數的格狀搜尋）。每次搜尋都記錄筆數，「搜過、沒有找到」也是結果。
-- **分工**：用 `next_batch` 與 `record`。批次會以呼叫的 `agent` 為名租出，租期內其他 agent 不會拿到同一筆；租約到期的項目回到佇列，重複呼叫會先拿回自己持有的項目。`reviews_per_record: 2` 代表每筆需要兩個獨立 agent。附 `submission_id` 的提交重送時只會重放，不會重複計數。
+- **分工**：用 `next_batch` 與 `record`。批次會以呼叫的 `agent` 為名租出，租期內其他 agent 不會拿到同一筆；租約到期的項目回到佇列，重複呼叫會先拿回自己持有的項目。`reviews_per_record: 2` 代表每筆需要兩個獨立 agent。附 `submission_id` 的提交重送時只會重放，不會重複計數。`record` 帶 `next_limit`（1–50）時，若沒有判定被拒，同一個回應會帶回該 agent 的下一批。`seed` 的 PMID 可給清單，也可給以逗號、分號或空白分隔的文字。
 - **順序**：篩選批次會把可能納入的紀錄排在前面（`priority_rank`、`prioritized_by`）。帳本還沒有一筆納入和一筆排除時，依紀錄和帳本問題的字詞重疊（BM25）排序，有選用決策模型時與模型分數融合；之後改由依已記錄判定重新訓練的分類器單獨排序。在七個 CLEF TAR 回顧上重播，篩完前 10% 時找到 59% 的納入研究，依加入順序只有 9%。只改順序，不排除任何紀錄。`PUBMED_SCREENING_DECIDERS=off` 恢復加入順序；`pubmed://decisions/policies` 列出目前啟用的決策者。
+- **停止**：依優先序給的批次，以及其後的最後一批，附 `stopping`（規則版本 `screening-stop/1`）：`budget`（篩過 75%，或增益曲線膝點的斜率比達 6，且篩過的筆數 ≥ 10 × 候選數 ÷ 已找到的納入數）與 `consecutive_excludes`（出現納入後，最近 100 筆判定都是排除），並列出已篩與未篩的筆數。在 12 個 CLEF TAR 回顧（64–5,220 筆）上重播，在第一條規則成立時停止，平均篩 38%（1,600 筆以上為 18%），最終納入研究至少保留 98%（[R5 報告](reports/beyond_context_r5_2026-12-18.md)）。停不停由審查團隊決定：伺服器不排除也不結案。要停時，用 `force` 執行 `close`，附註寫明依據的規則與未篩的紀錄，並向使用者報告。
 - **寫入時檢查**：發現的引文必須逐字出自該紀錄的標題或摘要；宣告為 `full_text` 的引文會保留但標示未驗證。決定或方向不一致會成為衝突，用 `adjudicate` 裁決；`link` 把同一試驗的多篇報告合併為一個研究。
 - **完成**：`summary` 依主張與研究設計列出方向、引文、衝突與搜尋紀錄；`check` 以最新的 PubMed 紀錄重新比對每段引文並讀取撤稿狀態；仍有紀錄、發現或衝突未完成時 `close` 會拒絕，強制結案需附說明並標示為不完整。
   `summary` 另列 `integrity_events`：租戶事件紀錄（來自 chronicle build 或 ledger `check`）中，關於納入報告的撤稿或關切聲明，而 ledger 已存的中繼資料沒有顯示者。
@@ -627,8 +632,9 @@ Structured response 會附 handoff，Markdown 則加入精簡 run note。
 
 因此成功、零結果、partial、planning/execution failure 與 cancelled invocation 都能
 被檢查。合法零結果的 journal status 是 `completed`，同時
-`search_status.state` 是 `empty`；server restart 時，未完成的 active run 只會被轉成
-`interrupted` 一次。非 dry-run saved pipeline 還會另外保存 PipelineStore report/run
+`search_status.state` 是 `empty`；未完成的 active run 在啟動它的 process 超過 15
+分鐘（lease）未更新後，才會被轉成 `interrupted` 一次，因此共用同一資料目錄的多個
+process 不會中斷彼此仍在進行的搜尋。非 dry-run saved pipeline 還會另外保存 PipelineStore report/run
 history；PipelineStore history 與 invocation journal 是互補關係。
 
 ```python

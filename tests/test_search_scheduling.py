@@ -14,6 +14,7 @@ from pubmed_search.domain.entities.pipeline import PipelineConfig, PipelineStep
 from pubmed_search.infrastructure.ncbi.base import execute_entrez_operation
 from pubmed_search.infrastructure.sources.base_client import BaseAPIClient
 from pubmed_search.shared.async_utils import RequestExecutionPolicy, RetryPolicy, get_transport_kernel
+from tests.fixtures.pipeline_runners import pipeline_executor
 
 
 @pytest.mark.parametrize("provider,capacity", [("ncbi", 1), ("rest", 2)])
@@ -88,7 +89,7 @@ async def test_ready_descendant_runs_while_unrelated_root_is_waiting(reverse_roo
         steps=[*roots, search_step("child", ["fast"]), PipelineStep("merged", "merge", inputs=["slow", "child"])]
     )
     articles, results = await asyncio.wait_for(
-        PipelineExecutor(searcher=SimpleNamespace(search_page=search_page)).execute(config), timeout=1
+        pipeline_executor(SimpleNamespace(search_page=search_page)).execute(config), timeout=1
     )
     assert child_finished.is_set()
     assert len(calls) == 3
@@ -117,9 +118,7 @@ async def test_abort_cancels_other_branches_before_launching_descendants():
         steps=[search_step("fail", on_error="abort"), search_step("slow"), search_step("child", ["fail"])]
     )
     with pytest.raises(RuntimeError, match="aborted"):
-        await asyncio.wait_for(
-            PipelineExecutor(searcher=SimpleNamespace(search_page=search_page)).execute(config), timeout=1
-        )
+        await asyncio.wait_for(pipeline_executor(SimpleNamespace(search_page=search_page)).execute(config), timeout=1)
     assert slow_cancelled.is_set()
     assert sorted(calls) == ["fail", "slow"]
 
@@ -149,7 +148,7 @@ async def test_two_pipeline_instances_share_the_upstream_concurrency_budget():
 
     config = PipelineConfig(steps=[search_step("first"), search_step("second")])
     tasks = [
-        asyncio.create_task(PipelineExecutor(searcher=SimpleNamespace(search_page=search_page)).execute(config))
+        asyncio.create_task(pipeline_executor(SimpleNamespace(search_page=search_page)).execute(config))
         for _ in range(2)
     ]
     try:
@@ -163,3 +162,90 @@ async def test_two_pipeline_instances_share_the_upstream_concurrency_budget():
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def test_a_stalled_source_fails_alone_and_keeps_the_other_sources_page(monkeypatch):
+    """One provider that never answers must not cost the step its finished PubMed page."""
+    from pubmed_search.application.pipeline import executor as executor_module
+    from pubmed_search.application.pipeline.budgets import PipelineExecutionPolicy
+    from pubmed_search.domain.entities.article import UnifiedArticle
+    from pubmed_search.shared.source_contracts import SourceAdapterResult
+
+    monkeypatch.setattr(executor_module, "PIPELINE_SOURCE_SEARCH_TIMEOUT_SECONDS", 0.05)
+
+    async def pubmed(query, limit, min_year, max_year, filters):
+        article = UnifiedArticle(title=query, primary_source="pubmed", pmid="12345678")
+        return SourceAdapterResult(source="pubmed", operation="search", items=[article], total_count=1)
+
+    async def core(query, limit, min_year, max_year, filters):
+        await asyncio.Event().wait()
+
+    config = PipelineConfig(
+        steps=[PipelineStep("search", "search", {"query": "sepsis", "sources": ["pubmed", "core"]})]
+    )
+    executor = PipelineExecutor(
+        source_runners={"pubmed": pubmed, "core": core},
+        execution_policy=PipelineExecutionPolicy(run_timeout_seconds=5),
+    )
+    articles, results = await asyncio.wait_for(executor.execute(config), timeout=2)
+
+    result = results["search"]
+    assert result.ok
+    assert [article.pmid for article in articles] == ["12345678"]
+    assert result.metadata["source_api_counts"] == {"pubmed": 1, "core": 0}
+    assert [(error["source"], error["kind"]) for error in result.metadata["source_errors"]] == [("core", "timeout")]
+    assert result.metadata["run_budget"]["exhausted_reason"] is None
+
+
+async def test_a_downstream_step_cannot_change_the_upstream_result_another_step_reads():
+    """Enrichment and merging work on their own records; upstream results stay as produced."""
+    from unittest.mock import AsyncMock
+
+    from pubmed_search.domain.entities.article import UnifiedArticle
+    from tests.fixtures.pipeline_runners import article_runner
+
+    pubmed = UnifiedArticle(title="Sepsis trial", primary_source="pubmed", pmid="1", doi="10.1/a", keywords=["k1"])
+    openalex = UnifiedArticle(
+        title="Sepsis trial",
+        primary_source="openalex",
+        pmid="1",
+        doi="10.1/a",
+        abstract="From OpenAlex",
+        keywords=["k2"],
+    )
+    searcher = SimpleNamespace(get_citation_metrics=AsyncMock(return_value={"1": {"citation_count": 7}}))
+    executor = pipeline_executor(
+        searcher,
+        source_runners={
+            "pubmed": article_runner("pubmed", [pubmed]),
+            "openalex": article_runner("openalex", [openalex]),
+        },
+    )
+    config = PipelineConfig(
+        steps=[
+            PipelineStep("pub", "search", {"query": "sepsis", "sources": ["pubmed"]}),
+            PipelineStep("alt", "search", {"query": "sepsis", "sources": ["openalex"]}),
+            PipelineStep("metrics", "metrics", inputs=["pub"]),
+            PipelineStep("merged", "merge", {"method": "union"}, inputs=["pub", "alt"]),
+            PipelineStep("kept", "filter", {"min_year": 1900}, inputs=["pub"]),
+        ]
+    )
+
+    _articles, results = await executor.execute(config)
+
+    assert all(result.ok for result in results.values())
+    [enriched] = results["metrics"].articles
+    assert enriched.citation_metrics is not None and enriched.citation_metrics.citation_count == 7
+    [merged] = results["merged"].articles
+    assert merged.abstract == "From OpenAlex"
+    assert set(merged.keywords) == {"k1", "k2"}
+    # The search results the other steps read are exactly as their runners produced them.
+    [pub] = results["pub"].articles
+    [alt] = results["alt"].articles
+    assert (pub.citation_metrics, pub.abstract, pub.keywords) == (None, None, ["k1"])
+    assert (alt.citation_metrics, alt.keywords) == (None, ["k2"])
+    [kept] = results["kept"].articles
+    assert (kept.citation_metrics, kept.abstract, kept.keywords) == (None, None, ["k1"])
+    # Runner output is not edited in place either.
+    assert (pubmed.citation_metrics, pubmed.abstract, pubmed.keywords) == (None, None, ["k1"])
+    assert openalex.keywords == ["k2"]

@@ -10,7 +10,7 @@ Executes a PipelineConfig by:
 
 from __future__ import annotations
 
-import asyncio
+import copy
 import logging
 import math
 import re
@@ -19,13 +19,13 @@ from collections.abc import Callable, Coroutine, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any, Literal, cast
 
 from pubmed_search.application.pipeline.action_contracts import (
     PIPELINE_SEARCH_SOURCES,
     allowed_pipeline_action_param_keys,
     canonical_article_type_values,
-    validate_pipeline_action_contracts,
     validate_pipeline_details_pmids,
     validate_pipeline_discovery_pmid,
 )
@@ -36,12 +36,12 @@ from pubmed_search.application.pipeline.budgets import (
     PIPELINE_EXHAUSTIVE_PAGE_SIZE,
     PIPELINE_EXHAUSTIVE_RECORD_LIMIT,
     PIPELINE_SEED_LIMIT,
+    PIPELINE_SOURCE_SEARCH_TIMEOUT_SECONDS,
     PipelineBudgetExceededError,
     PipelineExecutionPolicy,
     PipelineRunBudget,
     action_limit,
     validate_bounded_limit,
-    validate_pipeline_budgets,
 )
 from pubmed_search.application.pipeline.exhaustive import (
     ExhaustiveCapExceededError,
@@ -66,59 +66,49 @@ from pubmed_search.application.pipeline.record_lineage import (
     record_lineage,
 )
 from pubmed_search.application.pipeline.scheduling import run_ready_steps
+from pubmed_search.application.pipeline.validator import pipeline_config_errors
 from pubmed_search.application.search.query_validator import pubmed_field_tags
-from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.domain.entities.article import CitationMetrics, UnifiedArticle
 from pubmed_search.domain.entities.pipeline import (
     ANALYSIS_ACTIONS,
-    MAX_PIPELINE_STEPS,
-    VALID_ACTIONS,
     PipelineConfig,
     PipelineStep,
     StepResult,
 )
 from pubmed_search.domain.services.article_mapper import (
-    article_from_core,
-    article_from_europe_pmc,
-    article_from_openalex,
     article_from_pubmed,
-    article_from_scopus,
-    article_from_semantic_scholar,
-    article_from_web_of_science,
 )
+from pubmed_search.domain.value_objects.pubmed_filters import PUBMED_SCOPE_FILTER_KEYS
 from pubmed_search.shared.article_identity import canonical_article_key
+from pubmed_search.shared.exceptions import PublicRequestError
 from pubmed_search.shared.source_contracts import (
+    SourceAdapterCall,
     SourceAdapterResult,
+    gather_source_adapter_calls,
     normalize_source_adapter_error,
-    validate_source_adapter_mapping_result,
     validate_source_adapter_result,
 )
 
-# Dependency-injection contracts for alternate-source search.
-#
-# ``AlternateSearchAdapterFn`` is the sole contract: items are provider DTOs and
-# are mapped exactly once below.
-AlternateSearchAdapterFn = Callable[
-    ...,
-    Coroutine[Any, Any, SourceAdapterResult[dict[str, Any]]],
-]
-
 # The canonical source runners of unified_search's broker:
 # ``runner(query, limit, min_year, max_year, filters)`` returns mapped articles.
-# When the composition root injects them, pipeline search steps run through the
-# same provider code, mapping and provenance as a normal unified_search.
+# They are the only route a pipeline search step takes to a provider, so a saved
+# strategy and a normal unified_search share provider code, mapping and provenance.
 SourceRunner = Callable[
     [str, int, "int | None", "int | None", dict[str, Any]],
     Coroutine[Any, Any, SourceAdapterResult[UnifiedArticle]],
 ]
 #: PubMed-only filters a search step may carry.
-_PUBMED_STEP_FILTERS = ("age_group", "sex", "species", "language", "clinical_query")
 
 logger = logging.getLogger(__name__)
 _VARIABLE_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_.-]*)\}")
 _FULL_VARIABLE_PATTERN = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_.-]*)\}$")
-_PIPELINE_ALTERNATE_SOURCES = frozenset(PIPELINE_SEARCH_SOURCES - {"pubmed"})
 PipelineOutcomeStatus = Literal["completed", "partial", "failed"]
+# The PubMed operation behind each link action, and its query-safe limit error.
+_LINK_OPERATIONS: dict[str, tuple[str, str]] = {
+    "related": ("get_related_articles", "Invalid pipeline related-article limit"),
+    "citing": ("get_citing_articles", "Invalid pipeline citing-article limit"),
+    "references": ("get_article_references", "Invalid pipeline reference limit"),
+}
 
 
 @dataclass
@@ -223,7 +213,6 @@ class PipelineExecutor:
     def __init__(
         self,
         searcher: Any = None,
-        alternate_search_adapter: AlternateSearchAdapterFn | None = None,
         execution_policy: PipelineExecutionPolicy | None = None,
         semantic_enhancer_factory: Callable[[], Any] | None = None,
         *,
@@ -238,17 +227,16 @@ class PipelineExecutor:
         corrections for MeSH clauses PubMed reports as not found; saved
         strategies are never rewritten.
 
-        ``source_runners`` are the canonical unified_search runners. The MCP
-        server always injects them, so a pipeline search step and a normal
-        search reach a provider through the same code; ``searcher`` and
-        ``alternate_search_adapter`` remain for embedders that run the
-        executor without the broker.
+        ``source_runners`` are the canonical unified_search runners and the
+        only route a bounded search step takes to a provider; a source without
+        a runner is reported unavailable. ``searcher`` serves the PubMed
+        operations that are not searches (exhaustive retrieval, details,
+        related, citing, references, metrics, block analysis).
         """
 
         self._searcher = searcher
         self._source_runners = dict(source_runners or {})
         self._mesh_correction = mesh_correction
-        self._alternate_search_adapter = alternate_search_adapter
         self._execution_policy = execution_policy or PipelineExecutionPolicy()
         self._semantic_enhancer_factory = semantic_enhancer_factory
         if exhaustive_page_size < 1 or exhaustive_metadata_batch_size < 1:
@@ -537,7 +525,7 @@ class PipelineExecutor:
 
     def prepare_config(self, config: PipelineConfig) -> PipelineConfig:
         """Apply globals and variable substitution to step parameters."""
-        validate_pipeline_action_contracts(config, allow_variable_references=True)
+        self._validate(config, allow_variable_references=True)
         variables = dict(config.variables or {})
         resolved_globals = self._resolve_value(dict(config.globals or {}), variables)
         variable_scope = {**variables, **resolved_globals}
@@ -602,40 +590,16 @@ class PipelineExecutor:
     # Validation
     # =====================================================================
 
-    def _validate(self, config: PipelineConfig) -> None:
-        if not config.steps:
-            msg = "Pipeline must have at least one step"
-            raise ValueError(msg)
-        if len(config.steps) > MAX_PIPELINE_STEPS:
-            msg = f"Pipeline exceeds maximum of {MAX_PIPELINE_STEPS} steps"
-            raise ValueError(msg)
-        validate_pipeline_budgets(config)
-        validate_pipeline_action_contracts(config)
-        if config.output.format not in {"markdown", "json"}:
-            raise ValueError("Pipeline output format must be markdown or json")
-        if config.output.ranking not in {"balanced", "impact", "recency", "quality"}:
-            raise ValueError("Unknown pipeline output ranking")
+    @staticmethod
+    def _validate(config: PipelineConfig, *, allow_variable_references: bool = False) -> None:
+        """Raise the first error the store's validator would report for ``config``.
 
-        seen_ids: set[str] = set()
-        for step in config.steps:
-            if step.on_error not in {"skip", "abort"}:
-                raise ValueError("Pipeline on_error must be skip or abort")
-            if not step.id:
-                msg = "Every step must have a non-empty 'id'"
-                raise ValueError(msg)
-            if step.id in seen_ids:
-                msg = f"Duplicate step id: '{step.id}'"
-                raise ValueError(msg)
-            seen_ids.add(step.id)
-
-            if step.action not in VALID_ACTIONS:
-                msg = f"Unknown action '{step.action}' in step '{step.id}'. Valid actions: {sorted(VALID_ACTIONS)}"
-                raise ValueError(msg)
-
-            for inp in step.inputs:
-                if inp == step.id or inp not in seen_ids:
-                    msg = f"Step '{step.id}' references unknown input '{inp}'. Inputs must reference earlier steps."
-                    raise ValueError(msg)
+        Checked once before variables are resolved and once after, when no
+        ``${variable}`` reference may remain.
+        """
+        errors = pipeline_config_errors(config, allow_variable_references=allow_variable_references)
+        if errors:
+            raise PublicRequestError(errors[0])
 
     @staticmethod
     def _validate_stop_at(config: PipelineConfig, stop_at: str | None) -> None:
@@ -643,7 +607,7 @@ class PipelineExecutor:
             return
         if stop_at not in {step.id for step in config.steps}:
             msg = f"stop_at step '{stop_at}' not found in pipeline"
-            raise ValueError(msg)
+            raise PublicRequestError(msg)
 
     @staticmethod
     def _steps_through_stop_at(steps: list[PipelineStep], stop_at: str | None) -> list[PipelineStep]:
@@ -692,7 +656,7 @@ class PipelineExecutor:
         executed_count = sum(len(b) for b in batches)
         if executed_count != len(steps):
             msg = "Pipeline contains a dependency cycle"
-            raise ValueError(msg)
+            raise PublicRequestError(msg)
 
         return batches
 
@@ -706,9 +670,9 @@ class PipelineExecutor:
             "pico": self._action_pico,
             "expand": self._action_expand,
             "details": self._action_details,
-            "related": self._action_related,
-            "citing": self._action_citing,
-            "references": self._action_references,
+            "related": self._action_link,
+            "citing": self._action_link,
+            "references": self._action_link,
             "metrics": self._action_metrics,
             "merge": self._action_merge,
             "filter": self._action_filter,
@@ -786,15 +750,7 @@ class PipelineExecutor:
                 },
             )
 
-        unavailable_sources = [
-            source
-            for source in source_list
-            if source not in self._source_runners
-            and (
-                (source == "pubmed" and self._searcher is None)
-                or (source in _PIPELINE_ALTERNATE_SOURCES and self._alternate_search_adapter is None)
-            )
-        ]
+        unavailable_sources = [source for source in source_list if source not in self._source_runners]
         if unavailable_sources:
             return StepResult(
                 step_id=step.id,
@@ -807,91 +763,68 @@ class PipelineExecutor:
                 },
             )
 
-        min_year = step.params.get("min_year")
-        max_year = step.params.get("max_year")
-        executed_at = _utc_now_iso()
-
-        all_articles: list[UnifiedArticle] = []
-        coros: list[Any] = []
-        source_order: list[str] = []
-
-        source_queries = {source: self._resolve_query(step, inputs, source=source) for source in source_list}
-        for source in source_list:
-            source_query = source_queries[source]
-            if source in self._source_runners:
-                coros.append(self._search_with_runner(source, source_query, limit, min_year, max_year, step.params))
-                source_order.append(source)
-                continue
-            if source == "pubmed" and self._searcher:
-                coros.append(self._search_pubmed(source_query, limit, min_year, max_year, step.params))
-                source_order.append("pubmed")
-                continue
-
-            if source in _PIPELINE_ALTERNATE_SOURCES and self._alternate_search_adapter:
-                coros.append(self._search_alternate(source, source_query, limit, min_year, max_year))
-                source_order.append(source)
-
-        # Track per-source API return counts
-        source_api_counts: dict[str, int] = {}
-        source_errors: list[dict[str, Any]] = []
-        source_results: dict[str, dict[str, Any]] = {}
-        failed_sources: set[str] = set()
-        if not coros:
+        if not source_list:
             return StepResult(
                 step_id=step.id,
                 action="search",
                 error="No runnable search sources were selected",
                 metadata={"source_api_counts": {}, "source_errors": []},
             )
-        outcomes = await asyncio.gather(*coros, return_exceptions=True)
-        for i, outcome in enumerate(outcomes):
-            src = source_order[i] if i < len(source_order) else "unknown"
-            if isinstance(outcome, BaseException):
-                if not isinstance(outcome, Exception):
-                    raise outcome
-                if isinstance(outcome, PipelineBudgetExceededError):
-                    source_api_counts[src] = 0
-                    failed_sources.add(src)
-                    source_errors.append(
-                        {
-                            "source": src,
-                            "operation": "pipeline_search",
-                            "message": str(outcome),
-                            "kind": "budget",
-                            "retryable": True,
-                            "status_code": None,
-                            "status": "budget_exhausted",
-                            "terminal_reason": outcome.reason,
-                        }
-                    )
-                    continue
-                normalized_error = normalize_source_adapter_error(src, "pipeline_search", outcome)
-                safe_message = (
-                    f"Unexpected upstream error ({type(outcome).__name__})"
-                    if normalized_error.kind == "unexpected"
-                    else normalized_error.message
-                )
-                logger.warning("Pipeline source %s failed (%s)", src, type(outcome).__name__)
-                source_api_counts[src] = 0
-                failed_sources.add(src)
+
+        min_year = step.params.get("min_year")
+        max_year = step.params.get("max_year")
+        executed_at = _utc_now_iso()
+
+        all_articles: list[UnifiedArticle] = []
+        source_queries = {source: self._resolve_query(step, inputs, source=source) for source in source_list}
+        source_api_counts: dict[str, int] = {}
+        source_errors: list[dict[str, Any]] = []
+        source_results: dict[str, dict[str, Any]] = {}
+        failed_sources: set[str] = set()
+
+        # Reserve every provider operation before any starts, so a run that
+        # cannot afford a source reports it without leaving work in flight.
+        calls: list[SourceAdapterCall[UnifiedArticle]] = []
+        for source in source_list:
+            try:
+                await self._reserve_external_call()
+            except PipelineBudgetExceededError as exc:
+                source_api_counts[source] = 0
+                failed_sources.add(source)
                 source_errors.append(
                     {
-                        "source": src,
-                        "operation": normalized_error.operation,
-                        "message": safe_message,
-                        "kind": normalized_error.kind,
-                        "retryable": normalized_error.retryable,
-                        "status_code": normalized_error.status_code,
-                        "status": "rate_limited" if normalized_error.status_code == 429 else "error",
+                        "source": source,
+                        "operation": "pipeline_search",
+                        "message": str(exc),
+                        "kind": "budget",
+                        "retryable": True,
+                        "status_code": None,
+                        "status": "budget_exhausted",
+                        "terminal_reason": exc.reason,
                     }
                 )
                 continue
-
-            adapter_result = validate_source_adapter_result(
-                outcome,
-                expected_source=src,
-                expected_operation="search",
+            calls.append(
+                SourceAdapterCall(
+                    source=source,
+                    operation="search",
+                    execute=partial(
+                        self._search_with_runner, source, source_queries[source], limit, min_year, max_year, step.params
+                    ),
+                )
             )
+
+        # Each provider gets its own bounded wait inside the run deadline: a
+        # stalled source fails alone and never costs another source's page.
+        budget = self._run_budget.get()
+        per_call_timeout = (
+            PIPELINE_SOURCE_SEARCH_TIMEOUT_SECONDS
+            if budget is None
+            else min(PIPELINE_SOURCE_SEARCH_TIMEOUT_SECONDS, budget.remaining_seconds())
+        )
+        outcomes = await gather_source_adapter_calls(calls, per_call_timeout=per_call_timeout)
+        for call, adapter_result in zip(calls, outcomes):
+            src = call.source
             all_articles.extend(adapter_result.items)
             source_api_counts[src] = len(adapter_result.items)
             source_results[src] = {
@@ -927,7 +860,7 @@ class PipelineExecutor:
             all_articles, _ = aggregator.aggregate([all_articles])
 
         pmids = [a.pmid for a in all_articles if a.pmid]
-        all_sources_failed = bool(source_order) and len(failed_sources) == len(source_order)
+        all_sources_failed = bool(source_list) and len(failed_sources) == len(source_list)
         metadata: dict[str, Any] = {
             "query": query,
             "source_queries": source_queries,
@@ -1225,138 +1158,12 @@ class PipelineExecutor:
         """Search one source through the canonical unified_search runner."""
         if source != "pubmed" and pubmed_field_tags(query):
             raise ValueError(f"Pipeline {source} search does not accept PubMed field syntax")
-        filters = {key: params[key] for key in _PUBMED_STEP_FILTERS if key in params} if source == "pubmed" else {}
-        await self._reserve_external_call()
+        filters = {key: params[key] for key in PUBMED_SCOPE_FILTER_KEYS if key in params} if source == "pubmed" else {}
         result = await self._source_runners[source](query, limit, min_year, max_year, filters)
         return cast(
             "SourceAdapterResult[UnifiedArticle]",
             validate_source_adapter_result(result, expected_source=source, expected_operation="search"),
         )
-
-    async def _search_pubmed(
-        self,
-        query: str,
-        limit: int,
-        min_year: int | None,
-        max_year: int | None,
-        params: dict[str, Any],
-    ) -> SourceAdapterResult[UnifiedArticle]:
-        kwargs: dict[str, Any] = {}
-        if min_year is not None:
-            kwargs["min_year"] = min_year
-        if max_year is not None:
-            kwargs["max_year"] = max_year
-        for key in _PUBMED_STEP_FILTERS:
-            if key in params:
-                kwargs[key] = params[key]
-
-        assert self._searcher is not None  # noqa: S101
-        await self._reserve_external_call()
-        page = await self._searcher.search_page(query=query, limit=limit, **kwargs)
-        if not isinstance(page, SourceSearchPage) or page.source != "pubmed":
-            raise TypeError("PubMed search must return a pubmed SourceSearchPage")
-        if any(not isinstance(item, dict) or not str(item.get("pmid") or "").strip() for item in page.items):
-            raise TypeError("PubMed search page contains an invalid article")
-        if page.total is not None and (
-            not isinstance(page.total, int) or isinstance(page.total, bool) or page.total < len(page.items)
-        ):
-            raise TypeError("PubMed search page contains an invalid total")
-        articles = [article_from_pubmed(record) for record in page.items]
-        physical_query = page.metadata.get("physical_query") or page.query
-        return SourceAdapterResult(
-            source="pubmed",
-            operation="search",
-            items=articles,
-            total_count=page.total if page.total is not None else len(articles),
-            status="ok" if articles else "empty",
-            metadata={
-                "total_available": page.total,
-                "provider_mode": page.mode,
-                "logical_query": query,
-                "physical_query": physical_query,
-                "query_executed": True,
-                "provider_metadata": dict(page.metadata),
-                "warnings": list(page.warnings),
-            },
-            next_token=page.next_token,
-            cursor=page.cursor,
-            cost=page.cost,
-            provenance={
-                "logical_query": query,
-                "physical_query": physical_query,
-                "provider_mode": page.mode,
-                "query_executed": True,
-                "provider_metadata": dict(page.metadata),
-            },
-        )
-
-    async def _search_alternate(
-        self,
-        source: str,
-        query: str,
-        limit: int,
-        min_year: int | None,
-        max_year: int | None,
-    ) -> SourceAdapterResult[UnifiedArticle]:
-        if pubmed_field_tags(query):
-            raise ValueError(f"Pipeline {source} search does not accept PubMed field syntax")
-        kwargs = {
-            "query": query,
-            "source": source,
-            "limit": limit,
-            "min_year": min_year,
-            "max_year": max_year,
-        }
-        if self._alternate_search_adapter is None:
-            return SourceAdapterResult.empty(source=source, operation="search")
-        await self._reserve_external_call()
-        raw_result = validate_source_adapter_mapping_result(
-            await self._alternate_search_adapter(**kwargs),
-            expected_source=source,
-            expected_operation="search",
-        )
-        mapped_items = self._map_provider_items(source, raw_result.items)
-        mapped = SourceAdapterResult(
-            source=raw_result.source,
-            operation=raw_result.operation,
-            items=mapped_items,
-            total_count=raw_result.total_count,
-            status=raw_result.status,
-            errors=list(raw_result.errors),
-            metadata=dict(raw_result.metadata),
-            next_token=raw_result.next_token,
-            cursor=raw_result.cursor,
-            cost=raw_result.cost,
-            provenance=dict(raw_result.provenance),
-        )
-        return cast(
-            "SourceAdapterResult[UnifiedArticle]",
-            validate_source_adapter_result(
-                mapped,
-                expected_source=source,
-                expected_operation="search",
-            ),
-        )
-
-    @staticmethod
-    def _map_provider_items(source: str, raw: list[dict[str, Any]]) -> list[UnifiedArticle]:
-        """Map provider DTOs from the validated adapter seam exactly once."""
-
-        if source == "openalex":
-            return [article_from_openalex(r) for r in raw]
-        if source == "semantic_scholar":
-            return [article_from_semantic_scholar(r) for r in raw]
-        if source == "scopus":
-            return [article_from_scopus(r) for r in raw]
-        if source == "web_of_science":
-            return [article_from_web_of_science(r) for r in raw]
-        if source == "core":
-            return [article_from_core(r) for r in raw]
-
-        if source == "europe_pmc":
-            return [article_from_europe_pmc(r) for r in raw]
-
-        return [article_from_pubmed(r) for r in raw]
 
     # =====================================================================
     # Actions — Intelligence (PICO, Expand)
@@ -1537,87 +1344,28 @@ class PipelineExecutor:
             pmids=[a.pmid for a in articles if a.pmid],
         )
 
-    async def _action_related(self, step: PipelineStep, inputs: dict[str, StepResult]) -> StepResult:
+    async def _action_link(self, step: PipelineStep, inputs: dict[str, StepResult]) -> StepResult:
+        """Follow one PubMed link (related, citing or references) from a PMID or upstream seeds."""
         if "seed_limit" in step.params:
             return await self._action_snowball(step, inputs)
+        action = step.action
+        operation, limit_error = _LINK_OPERATIONS[action]
         raw_pmid = step.params.get("pmid")
-        pmid = validate_pipeline_discovery_pmid(raw_pmid, action="related") if raw_pmid is not None else ""
+        pmid = validate_pipeline_discovery_pmid(raw_pmid, action=action) if raw_pmid is not None else ""
         try:
-            limit = action_limit("related", step.params.get("limit"))
+            limit = action_limit(action, step.params.get("limit"))
         except ValueError as exc:
-            message, metadata = _query_safe_action_failure(
-                "related",
-                exc,
-                unexpected_message="Invalid pipeline related-article limit",
-            )
-            return StepResult(step_id=step.id, action="related", error=message, metadata=metadata)
+            message, metadata = _query_safe_action_failure(action, exc, unexpected_message=limit_error)
+            return StepResult(step_id=step.id, action=action, error=message, metadata=metadata)
         if not pmid or not self._searcher:
-            return StepResult(step_id=step.id, action="related", error="No PMID or searcher")
+            return StepResult(step_id=step.id, action=action, error="No PMID or searcher")
 
         await self._reserve_external_call()
-        raw = await self._searcher.get_related_articles(pmid, limit)
-        articles = [
-            article_from_pubmed(row) for row in self._require_pubmed_rows(raw, operation="get_related_articles")
-        ]
+        raw = await getattr(self._searcher, operation)(pmid, limit)
+        articles = [article_from_pubmed(row) for row in self._require_pubmed_rows(raw, operation=operation)]
         return StepResult(
             step_id=step.id,
-            action="related",
-            articles=articles,
-            pmids=[a.pmid for a in articles if a.pmid],
-        )
-
-    async def _action_citing(self, step: PipelineStep, inputs: dict[str, StepResult]) -> StepResult:
-        if "seed_limit" in step.params:
-            return await self._action_snowball(step, inputs)
-        raw_pmid = step.params.get("pmid")
-        pmid = validate_pipeline_discovery_pmid(raw_pmid, action="citing") if raw_pmid is not None else ""
-        try:
-            limit = action_limit("citing", step.params.get("limit"))
-        except ValueError as exc:
-            message, metadata = _query_safe_action_failure(
-                "citing",
-                exc,
-                unexpected_message="Invalid pipeline citing-article limit",
-            )
-            return StepResult(step_id=step.id, action="citing", error=message, metadata=metadata)
-        if not pmid or not self._searcher:
-            return StepResult(step_id=step.id, action="citing", error="No PMID or searcher")
-
-        await self._reserve_external_call()
-        raw = await self._searcher.get_citing_articles(pmid, limit)
-        articles = [article_from_pubmed(row) for row in self._require_pubmed_rows(raw, operation="get_citing_articles")]
-        return StepResult(
-            step_id=step.id,
-            action="citing",
-            articles=articles,
-            pmids=[a.pmid for a in articles if a.pmid],
-        )
-
-    async def _action_references(self, step: PipelineStep, inputs: dict[str, StepResult]) -> StepResult:
-        if "seed_limit" in step.params:
-            return await self._action_snowball(step, inputs)
-        raw_pmid = step.params.get("pmid")
-        pmid = validate_pipeline_discovery_pmid(raw_pmid, action="references") if raw_pmid is not None else ""
-        try:
-            limit = action_limit("references", step.params.get("limit"))
-        except ValueError as exc:
-            message, metadata = _query_safe_action_failure(
-                "references",
-                exc,
-                unexpected_message="Invalid pipeline reference limit",
-            )
-            return StepResult(step_id=step.id, action="references", error=message, metadata=metadata)
-        if not pmid or not self._searcher:
-            return StepResult(step_id=step.id, action="references", error="No PMID or searcher")
-
-        await self._reserve_external_call()
-        raw = await self._searcher.get_article_references(pmid, limit)
-        articles = [
-            article_from_pubmed(row) for row in self._require_pubmed_rows(raw, operation="get_article_references")
-        ]
-        return StepResult(
-            step_id=step.id,
-            action="references",
+            action=action,
             articles=articles,
             pmids=[a.pmid for a in articles if a.pmid],
         )
@@ -1656,11 +1404,7 @@ class PipelineExecutor:
         if not self._searcher:
             return StepResult(step_id=step.id, action=step.action, error="No PMID or searcher")
 
-        operation = {
-            "related": "get_related_articles",
-            "citing": "get_citing_articles",
-            "references": "get_article_references",
-        }[step.action]
+        operation, _limit_error = _LINK_OPERATIONS[step.action]
         articles: dict[str, UnifiedArticle] = {}
         candidates = 0
         for pmid in seeds:
@@ -1711,10 +1455,11 @@ class PipelineExecutor:
             metrics_data = await self._searcher.get_citation_metrics(pmids)
             pmid_map = self._require_icite_mapping(metrics_data)
 
-            for article in articles:
+            for index, article in enumerate(articles):
                 if not article.pmid or article.pmid not in pmid_map:
                     continue
-                self._apply_icite_metrics(article, pmid_map[article.pmid])
+                # Upstream records are shared with other steps: enrich a copy.
+                articles[index] = self._with_icite_metrics(article, pmid_map[article.pmid])
                 metadata["metrics_enriched"] += 1
         except PipelineBudgetExceededError:
             raise
@@ -1743,9 +1488,10 @@ class PipelineExecutor:
         return normalized
 
     @classmethod
-    def _apply_icite_metrics(cls, article: UnifiedArticle, raw: dict[str, Any]) -> None:
-        """Merge one canonical iCite row into the article domain model."""
-        metrics = article.citation_metrics or CitationMetrics()
+    def _with_icite_metrics(cls, article: UnifiedArticle, raw: dict[str, Any]) -> UnifiedArticle:
+        """A copy of ``article`` with one canonical iCite row merged into its metrics."""
+        enriched = copy.copy(article)
+        metrics = copy.copy(article.citation_metrics) if article.citation_metrics else CitationMetrics()
         citation_count = cls._optional_int(raw.get("citation_count"))
         rcr = cls._optional_float(raw.get("relative_citation_ratio"))
         percentile = cls._optional_float(raw.get("nih_percentile"))
@@ -1761,7 +1507,8 @@ class PipelineExecutor:
             metrics.apt = apt
         if citations_per_year is not None:
             metrics.citations_per_year = citations_per_year
-        article.citation_metrics = metrics
+        enriched.citation_metrics = metrics
+        return enriched
 
     @staticmethod
     def _optional_int(value: Any) -> int | None:
@@ -1808,7 +1555,8 @@ class PipelineExecutor:
             )
 
             aggregator = ResultAggregator()
-            articles, _ = aggregator.aggregate(input_lists)
+            # Upstream records are shared with other steps: merge into copies.
+            articles, _ = aggregator.aggregate(input_lists, copy_merged_records=True)
         else:
             msg = "Pipeline merge method must be one of: intersection, rrf, union"
             raise ValueError(msg)
@@ -2147,24 +1895,14 @@ class PipelineExecutor:
     def _apply_ranking(
         articles: list[UnifiedArticle], config: PipelineConfig, query: str | None = None
     ) -> list[UnifiedArticle]:
-        from pubmed_search.application.search.result_aggregator import (
-            RankingConfig,
-            ResultAggregator,
-        )
+        from pubmed_search.application.search.result_aggregator import ResultAggregator
+        from pubmed_search.application.unified.helpers import ranking_config_for
 
-        preset_map = {
-            "balanced": RankingConfig.default,
-            "impact": RankingConfig.impact_focused,
-            "recency": RankingConfig.recency_focused,
-            "quality": RankingConfig.quality_focused,
-        }
-        factory = preset_map.get(config.output.ranking, RankingConfig.default)
-        return ResultAggregator().rank(articles, factory(), query=query)
+        return ResultAggregator().rank(articles, ranking_config_for(config.output.ranking), query=query)
 
 
 __all__ = [
     "FINAL_STEP_METADATA_KEY",
-    "AlternateSearchAdapterFn",
     "PipelineExecutor",
     "PipelineOutcomeStatus",
     "classify_pipeline_outcome",

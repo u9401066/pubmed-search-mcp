@@ -19,6 +19,16 @@ array/object 欄位也接受 JSON 字串，包含巢狀 request/source；純文�
 一起修正已列出的問題後重試，不要重送原錯誤參數。
 完整契約見 docs/guides/TOOLS_USAGE_GUIDE.md 的 Input formats and validation。
 
+Pick the tool by the task before you search:
+- How a field developed, who was first, what built on what, research lines,
+  gaps, or what is new since last time: build_research_chronicle, then
+  read_research_chronicle action "check" for claims about that history. It
+  computes over the topic's whole citation record, which search results do not show.
+- Screening a candidate set (hundreds to thousands of records) or an evidence
+  table that must cover every study: evidence_ledger, with prioritized
+  batches, recorded decisions and a stopping signal.
+- Finding studies: unified_search, as below.
+
 ═══════════════════════════════════════════════════════════════════════════════
 🎯 搜尋策略選擇指南 (IMPORTANT - 所有文獻搜尋統一使用 unified_search)
 ═══════════════════════════════════════════════════════════════════════════════
@@ -483,14 +493,14 @@ search_clinvar("BRCA1", limit=10)
 ### 引用驗證
 - verify_reference_list: Verify a plain-text reference list against PubMed evidence.
 - evidence_check: Check an answer's cited records, quotes and numbers before delivering it.
-- evidence_ledger: Shared evidence state for one research question, worked by one or several agents.
+- evidence_ledger: Screen a candidate set of any size, or build an evidence table covering every study, for one questio
 
 ### 圖表擷取
 - get_article_figures: Get structured figure metadata (label, caption, image URL) and PDF links from a PMC Open Access arti
 
 ### 研究編年史
-- build_research_chronicle: Build a persisted, versioned, evidence-backed Research Chronicle.
-- read_research_chronicle: Read stored Research Chronicles: load, list, diff, narrate, analyze, compare, check.
+- build_research_chronicle: Trace how a field developed from its citation record: who was first, what built on what, lines, gaps
+- read_research_chronicle: Check claims about a field's history (who was first, who cited whom) and read stored chronicles.
 
 ### 圖片搜尋
 - search_biomedical_images: Search biomedical images from NLM Open-i.

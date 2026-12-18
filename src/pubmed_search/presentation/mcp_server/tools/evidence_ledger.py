@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import sqlite3
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PlainValidator, TypeAdapter
 
 from pubmed_search.application.deciders.screening import ScreeningDeciders
 from pubmed_search.application.evidence_ledger import EvidenceLedgerError, EvidenceLedgerService
@@ -25,6 +26,8 @@ from .tool_response import ResponseFormatter
 from .tool_session import get_session_registry
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from mcp.server.mcpserver import MCPServer
 
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
@@ -44,6 +47,34 @@ Agent = Annotated[
     ),
 ]
 Pmid = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,9}$")]
+_PMID_TEXT = Annotated[str, Field(min_length=1, max_length=120_000)]
+
+
+def _pmid_list(maximum: int) -> Callable[[object], list[str]]:
+    """Validator for PMIDs as a list, or as one string separated by commas, semicolons or whitespace."""
+    items: TypeAdapter[list[str]] = TypeAdapter(Annotated[list[Pmid], Field(max_length=maximum)])
+
+    def validate(value: object) -> list[str]:
+        if isinstance(value, str):
+            value = [item for item in re.split(r"[\s,;]+", value.strip()) if item]
+        return list(dict.fromkeys(items.validate_python(value, strict=True)))
+
+    return validate
+
+
+_PMID_BATCH = Field(json_schema_extra={"x-pubmed-input": "pmid_batch"})
+SeedPmids = Annotated[
+    list[str],
+    PlainValidator(
+        _pmid_list(10_000), json_schema_input_type=_PMID_TEXT | Annotated[list[Pmid], Field(max_length=10_000)]
+    ),
+    _PMID_BATCH,
+]
+FewPmids = Annotated[
+    list[str],
+    PlainValidator(_pmid_list(10), json_schema_input_type=_PMID_TEXT | Annotated[list[Pmid], Field(max_length=10)]),
+    _PMID_BATCH,
+]
 SubmissionId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$")]
 Text = Annotated[str, Field(min_length=1, max_length=1000)]
 
@@ -74,7 +105,7 @@ class _Seed(_Request):
     action: Literal["seed"]
     ledger: LedgerId
     agent: Agent
-    pmids: Annotated[list[Pmid], Field(max_length=10_000)] | None = None
+    pmids: SeedPmids | None = None
     pipeline: Annotated[str, Field(min_length=1, max_length=128)] | None = Field(
         default=None, description="A saved pipeline whose latest run's records seed the ledger."
     )
@@ -84,7 +115,7 @@ class _Seed(_Request):
     query: Annotated[str, Field(min_length=1, max_length=4000)] | None = None
     min_year: Annotated[int, Field(ge=1800, le=2100)] | None = None
     max_year: Annotated[int, Field(ge=1800, le=2100)] | None = None
-    seed_pmids: Annotated[list[Pmid], Field(max_length=10)] | None = None
+    seed_pmids: FewPmids | None = None
     rows: Annotated[dict[str, Text], Field(max_length=12)] | None = None
     columns: Annotated[dict[str, Text], Field(max_length=12)] | None = None
 
@@ -122,6 +153,10 @@ class _Record(_Request):
     agent: Agent
     dispositions: Annotated[list[_Disposition], Field(max_length=200)] = []
     findings: Annotated[list[_Finding], Field(max_length=200)] = []
+    next_limit: Annotated[int, Field(ge=1, le=50)] | None = Field(
+        default=None,
+        description="Also return your next batch (as next_batch with this limit) when nothing was rejected.",
+    )
 
 
 class _Resolution(_Request):
@@ -185,6 +220,18 @@ def _dump(payload: dict[str, Any]) -> str:
     return json.dumps({"tool": "evidence_ledger", **payload}, ensure_ascii=False)
 
 
+def _fit_batch(batch: dict[str, Any], budget: int | None) -> str:
+    return fit_record_list_to_budget(
+        {"tool": "evidence_ledger", **batch},
+        key="items",
+        output_format="json",
+        budget_chars=budget,
+        remainder_call=lambda rest: (
+            f"{len(rest)} more leased items: call next_batch again with the same agent; items you hold come first"
+        ),
+    )
+
+
 def _pipeline_pmids(runtime: PipelineToolRuntime | None) -> Any:
     def latest(name: str) -> list[str]:
         store = runtime.store_for_current_tenant() if runtime is not None else None
@@ -242,24 +289,20 @@ async def _execute(
         )
     if isinstance(request, _NextBatch):
         batch = await service.next_batch(request.ledger, agent=request.agent, kind=request.kind, limit=request.limit)
-        return fit_record_list_to_budget(
-            {"tool": "evidence_ledger", **batch},
-            key="items",
-            output_format="json",
-            budget_chars=budget,
-            remainder_call=lambda rest: (
-                f"{len(rest)} more leased items: call next_batch again with the same agent; items you hold come first"
-            ),
-        )
+        return _fit_batch(batch, budget)
     if isinstance(request, _Record):
-        return _dump(
-            await service.record(
-                request.ledger,
-                agent=request.agent,
-                dispositions=[item.model_dump() for item in request.dispositions],
-                findings=[item.model_dump() for item in request.findings],
-            )
+        recorded = await service.record(
+            request.ledger,
+            agent=request.agent,
+            dispositions=[item.model_dump() for item in request.dispositions],
+            findings=[item.model_dump() for item in request.findings],
         )
+        if request.next_limit is None or recorded["rejected"]:
+            return _dump(recorded)
+        # One call instead of two: the agent's next batch, with what was just recorded.
+        batch = await service.next_batch(request.ledger, agent=request.agent, limit=request.next_limit)
+        recorded = {key: value for key, value in recorded.items() if key not in {"progress", "next"}}
+        return _fit_batch({**batch, "recorded": recorded}, budget)
     if isinstance(request, _Adjudicate):
         resolutions = [item.model_dump() for item in request.resolutions]
         return _dump(
@@ -293,9 +336,12 @@ def register_evidence_ledger_tools(
 
     @mcp.tool()
     async def evidence_ledger(request: LedgerRequest) -> str:
-        """Shared evidence state for one research question, worked by one or several agents.
+        """Screen a candidate set of any size, or build an evidence table covering every study, for one question.
 
-        The agents judge; the server keeps the books and checks. A ledger holds
+        Use it when the records will not fit in one reading: thousands of search
+        results to screen, an evidence table that must account for every study,
+        or work split across agents or sessions. The agents judge; the server
+        keeps the books and checks. A ledger holds
         claims, candidate records, include/exclude dispositions, findings (a
         direction per study and claim with a verbatim quote) and every search
         that seeded it.
@@ -313,7 +359,12 @@ def register_evidence_ledger_tools(
            batches come likely includes first (priority_rank, prioritized_by):
            ordered by the question until one include and one exclude exist,
            then by a classifier retrained on the recorded decisions. Order
-           only; every record needs a decision. Screen items
+           only; every record needs a decision unless you stop early. record
+           with next_limit returns your next batch in the same call. Prioritized
+           screen batches carry stopping: the rules met (budget, 100
+           consecutive excludes) and the records left. Stopping early is your
+           call: close with force and a note, and report what was left
+           unscreened. Screen items
            need dispositions; extract items need a finding per listed claim.
            A quote must be verbatim from the title or abstract (checked), or
            quote_field "full_text" (kept as unverified).
@@ -346,7 +397,8 @@ def register_evidence_ledger_tools(
             return await _execute(service, searcher, request, load_settings().response_budget_chars or None)
         except EvidenceLedgerError as exc:
             return ResponseFormatter.error(exc, tool_name="evidence_ledger", output_format="json")
-        except (OSError, sqlite3.Error):
+        except (OSError, sqlite3.Error) as exc:
+            logger.warning("Evidence ledger storage failure (%s): %s", type(exc).__name__, exc)
             return ResponseFormatter.error(
                 "Could not access evidence ledger storage",
                 suggestion="Check data directory availability and retry the same request; submissions are idempotent.",

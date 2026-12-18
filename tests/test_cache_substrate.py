@@ -180,3 +180,27 @@ class TestCacheStore:
         removed = backend.clear()
         assert removed == len(keys)
         assert backend.keys() == []
+
+
+def test_many_expired_entries_cost_one_file_rewrite_and_the_file_is_compact(tmp_path, monkeypatch):
+    from pubmed_search.shared import cache_substrate
+
+    path = tmp_path / "cache.json"
+    store = CacheStore[str](JsonFileCacheBackend(path), default_ttl=-1.0)  # every entry already expired
+    store.warmup({f"key-{index}": f"value-{index}" for index in range(50)} | {"live": "kept"})
+    store.set("live", "kept", ttl=3600.0)
+    assert "\n" not in path.read_text(encoding="utf-8")
+
+    writes: list[object] = []
+    real_write = cache_substrate.atomic_write_json
+    monkeypatch.setattr(
+        cache_substrate,
+        "atomic_write_json",
+        lambda *args, **kwargs: writes.append(args[0]) or real_write(*args, **kwargs),
+    )
+    found, missing = store.get_many([f"key-{index}" for index in range(30)] + ["live"])
+    assert (list(found), len(missing), len(writes)) == (["live"], 30, 1)
+
+    assert store.cleanup_expired() == 20
+    assert len(writes) == 2
+    assert list(json.loads(path.read_text(encoding="utf-8"))) == ["live"]

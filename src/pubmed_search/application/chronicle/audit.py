@@ -26,6 +26,7 @@ from .highlights import verify_highlight
 from .ordering import chronicle_time_status, chronology_key, definitely_precedes, parse_chronicle_time
 
 if TYPE_CHECKING:
+    from pubmed_search.application.visualization.mermaid import MermaidRenderResult
     from pubmed_search.domain.entities.chronicle import ChronicleSnapshot
 
 #: Files a persisted chronicle artifact must always contain.
@@ -50,7 +51,12 @@ _IDENTIFIER_FAIL_RATIO = 0.5
 _LINEAGE_OVERLAP_WARN_RATIO = 0.2
 
 
-def audit_chronicle(snapshot: ChronicleSnapshot, *, artifact_files: list[str] | None = None) -> ChronicleAudit:
+def audit_chronicle(
+    snapshot: ChronicleSnapshot,
+    *,
+    artifact_files: list[str] | None = None,
+    mermaid: MermaidRenderResult | None = None,
+) -> ChronicleAudit:
     """Audit *snapshot* for evidence, branch, graph, and chronology integrity.
 
     Args:
@@ -58,6 +64,8 @@ def audit_chronicle(snapshot: ChronicleSnapshot, *, artifact_files: list[str] | 
         artifact_files: File names prepared for the artifact bundle. When
             provided, missing required payload names are reported; this does not
             prove that persistence succeeded.
+        mermaid: The snapshot's Mermaid rendering when the caller already has
+            it; rendered here otherwise.
 
     Returns:
         A :class:`ChronicleAudit` whose ``status`` is the worst finding status.
@@ -71,7 +79,7 @@ def audit_chronicle(snapshot: ChronicleSnapshot, *, artifact_files: list[str] | 
         _audit_lineage_semantics(snapshot),
         _audit_study_design_labels(snapshot),
         _audit_extractive_highlights(snapshot),
-        _audit_mermaid_validation(snapshot),
+        _audit_mermaid_validation(snapshot, mermaid),
         _audit_graph(snapshot),
         _audit_chronology(snapshot),
         _audit_narrative_citations(snapshot),
@@ -729,11 +737,14 @@ def _nonnegative_diagnostic_count(value: object) -> int:
     return max(0, int(value))
 
 
-def _audit_mermaid_validation(snapshot: ChronicleSnapshot) -> ChronicleAuditFinding:
+def _audit_mermaid_validation(
+    snapshot: ChronicleSnapshot, result: MermaidRenderResult | None = None
+) -> ChronicleAuditFinding:
     """Report deterministic Mermaid normalization and fallback status."""
     from .projectors import render_chronicle_mermaid_result
 
-    result = render_chronicle_mermaid_result(snapshot)
+    if result is None:
+        result = render_chronicle_mermaid_result(snapshot)
     details = result.to_dict()
     correction_codes = {
         str(correction.get("code")) for correction in result.corrections if isinstance(correction, dict)

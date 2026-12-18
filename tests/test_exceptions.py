@@ -239,9 +239,36 @@ class TestGetRetryDelay:
         d = get_retry_delay(e, 0)
         assert d >= 5.0
 
+    def test_uses_transport_retry_after(self):
+        from pubmed_search.shared.async_utils import RetryableOperationError
+
+        error = RetryableOperationError("429", retry_after=7.0, status_code=429)
+        assert 7.0 <= get_retry_delay(error, 0) <= 7.7
+        assert get_retry_delay(RetryableOperationError("429", retry_after=float("nan")), 0) <= 1.1
+
     async def test_includes_jitter(self):
         e = RuntimeError("fail")
         delays = {get_retry_delay(e, 0) for _ in range(10)}
         # With jitter, not all delays should be identical
         # (statistically very unlikely, but possible)
         assert len(delays) >= 1
+
+
+class TestPublicRequestError:
+    def test_module_refusals_share_the_public_marker(self):
+        from pubmed_search.application.chronicle.service import ChronicleScopeError
+        from pubmed_search.application.evidence_ledger.service import EvidenceLedgerError
+        from pubmed_search.application.fulltext.supplied import SuppliedFulltextError
+        from pubmed_search.application.reference_verification.service import ReferenceVerificationInputError
+        from pubmed_search.shared.exceptions import PublicRequestError
+
+        for error_type in (
+            ChronicleScopeError,
+            EvidenceLedgerError,
+            SuppliedFulltextError,
+            ReferenceVerificationInputError,
+        ):
+            assert issubclass(error_type, PublicRequestError)
+        # Existing ``except ValueError`` handlers keep catching the refusals.
+        assert issubclass(PublicRequestError, ValueError)
+        assert is_retryable_error(PublicRequestError("max_year must be an integer")) is False

@@ -47,8 +47,7 @@ class TestSessionScalability:
 
         manager = SessionManager()
         started = time.perf_counter()
-        for index in range(100):
-            manager.create_session(topic=f"topic-{index}")
+        sessions = [manager.create_session(topic=f"topic-{index}") for index in range(100)]
 
         assert time.perf_counter() - started < 1.0
-        assert len(manager.list_sessions()) >= 100
+        assert len({session.session_id for session in sessions}) == 100

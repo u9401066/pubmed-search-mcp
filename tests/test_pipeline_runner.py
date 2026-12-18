@@ -136,11 +136,11 @@ class TestStoredPipelineRunner:
             scope="workspace",
         )
 
-        adapter_search = AsyncMock()
+        source_runners = {"pubmed": AsyncMock()}
         runner = StoredPipelineRunner(
             store=pipeline_store,
             searcher=MagicMock(),
-            alternate_search_adapter=adapter_search,
+            source_runners=source_runners,
         )
 
         with patch("pubmed_search.application.pipeline.runner.PipelineExecutor") as MockExec:
@@ -153,7 +153,7 @@ class TestStoredPipelineRunner:
         assert executed_config.name == "weekly_remi_template"
         assert len(executed_config.steps) > 0
         assert executed_config.steps[0].action == "pico"
-        assert MockExec.call_args.kwargs["alternate_search_adapter"] is adapter_search
+        assert MockExec.call_args.kwargs["source_runners"] is source_runners
         assert run.pipeline_name == "weekly_remi_template"
         assert run.status == "success"
         assert len(pipeline_store.get_history("weekly_remi_template")) == 1

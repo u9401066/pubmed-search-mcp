@@ -13,7 +13,7 @@ from pubmed_search.application.fulltext.cache import FulltextCache, FulltextCach
 from pubmed_search.application.unified.request import normalize_unified_search_request
 from pubmed_search.domain.entities.article import UnifiedArticle
 from pubmed_search.presentation.mcp_server.tools.fulltext_runtime import (
-    get_cached_fulltext_xml,
+    bind_cached_fulltext_fetcher,
     prefetch_search_fulltext,
 )
 from pubmed_search.presentation.mcp_server.tools.tool_session import ToolSessionRuntime, bind_tool_session_runtime
@@ -321,13 +321,13 @@ async def test_two_server_runtimes_and_tenants_never_share_xml() -> None:
     fetch = AsyncMock(side_effect=["first-a", "first-b", "second-a"])
     try:
         with bind_tool_session_runtime(first), bind_tenant(TenantIdentity.for_principal("a")):
-            assert await get_cached_fulltext_xml("PMC1", fetch) == "first-a"
+            assert await bind_cached_fulltext_fetcher(fetch)("PMC1") == "first-a"
         with bind_tool_session_runtime(first), bind_tenant(TenantIdentity.for_principal("b")):
-            assert await get_cached_fulltext_xml("PMC1", fetch) == "first-b"
+            assert await bind_cached_fulltext_fetcher(fetch)("PMC1") == "first-b"
         with bind_tool_session_runtime(second), bind_tenant(TenantIdentity.for_principal("a")):
-            assert await get_cached_fulltext_xml("PMC1", fetch) == "second-a"
+            assert await bind_cached_fulltext_fetcher(fetch)("PMC1") == "second-a"
         with bind_tool_session_runtime(first), bind_tenant(TenantIdentity.for_principal("a")):
-            assert await get_cached_fulltext_xml("PMC1", fetch) == "first-a"
+            assert await bind_cached_fulltext_fetcher(fetch)("PMC1") == "first-a"
         assert fetch.await_count == 3
     finally:
         await first.fulltext_cache.aclose()

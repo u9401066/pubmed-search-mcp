@@ -232,7 +232,7 @@ On 2026-11-20 this example returned 12 baseline records. Dropping C added 190 an
 
 The preview returns up to two nonempty differences. Optional `seed_pmids` (up to 16) prioritize differences containing a named reference, followed by added count. A run makes at most six baseline/difference requests and up to five further seed checks within a shared 15-second provider deadline. A partial response identifies unavailable or warned probes. The two-block `either_total` is derived only when all three counts are usable.
 
-Read `plan.json` for all changes and the original query, or `drop-<block>.json` for the relaxed query, difference query, observation time, provider translation and up to three sampled PMIDs. Use `fetch_article_details` to inspect those papers. Save the selected query with `save_pipeline` and link the artifact URI from a `research_workspace` record to preserve the rationale. Without durable storage, the compact response includes sample PMIDs inline. Plain `analyze_search_query(query=...)` continues to run locally.
+Read `plan.json` for all changes and the original query, or `drop-<block>.json` for the relaxed query, difference query, observation time, provider translation and up to three sampled PMIDs. Use `fetch_article_details` to inspect those papers. Save the selected query with `save_pipeline` and link the artifact URI from a `research_workspace` record to preserve the rationale. Without durable storage, the compact response includes sample PMIDs inline. Plain `analyze_search_query(query=...)` continues to run locally: it shows the sources, ranking and plan decisions (with the argument that changes each) that a default `unified_search(query=...)` would run, without searching. The `analysis` block of `unified_search` JSON no longer carries the analyzer's own `recommended_sources`/`recommended_strategies`; `source_counts` and the plan decisions report what ran.
 
 There is exactly one generic literature-search tool. Choose its retrieval
 policy with `options` instead of looking for provider-specific search tools:
@@ -242,7 +242,7 @@ policy with `options` instead of looking for provider-specific search tools:
 | Default | `unified_search(query="sepsis biomarkers")` | Relevance/keyword routing across the normal capable source plan. |
 | Native semantic | `unified_search(query="mechanisms of resistance", sources="openalex", options="native_semantic")` | OpenAlex title/abstract semantic retrieval; provider maximum 50. |
 | Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | Deterministic, bounded provider execution: OpenAlex cursor and Semantic Scholar bulk. PubMed is keyword-only and is rejected in this mode; the refusal names `options="all"` for the same query. |
-| Hybrid (experimental) | `unified_search(query='"Delirium"[Mesh] AND dexmedetomidine', options="hybrid")` | Your query runs on PubMed as written (default precision-first tiers); a tag-free translation runs on Europe PMC full text and OpenAlex (semantic, keyword fallback). Records are ordered by reciprocal-rank fusion and list `found_by`; the `hybrid` block shows each channel's query and failures. `breadth_quota` reserves slots for records PubMed did not return. In a six-topic live pilot it did not improve recall over the default and the quota lowered it ([pilot](../reports/hybrid_search_pilot_2026-11-26.md)); use it to explore, not as the default. |
+| Hybrid (experimental) | `unified_search(query='"Delirium"[Mesh] AND dexmedetomidine', options="hybrid")` | Your query runs on PubMed as written (default precision-first tiers); a tag-free translation runs on Europe PMC full text and OpenAlex (semantic, keyword fallback). Records are ordered by reciprocal-rank fusion and list `found_by`; the `hybrid` block shows each channel's query and failures. Each channel is read deeper than `limit`; `broadening.channel_limit` names that depth, while `broadening.filled` is still judged against `limit`. `breadth_quota` reserves slots for records PubMed did not return. In a six-topic live pilot it did not improve recall over the default and the quota lowered it ([pilot](../reports/hybrid_search_pilot_2026-11-26.md)); use it to explore, not as the default. |
 
 **Review the plan before searching.** `unified_search(query=..., dry_run=true)`
 returns the plan without searching any source: the sources, the strategies and
@@ -431,6 +431,12 @@ Use this path once you have one or more seed PMIDs. It covers `fetch_article_det
 impact; publication types and journal citation means do not establish evidence
 quality. Unknown metrics do not pass an explicitly requested zero threshold.
 
+`get_article_references` reads PubMed's reference links first; those exist only
+for references deposited in PMC. When PubMed has none, the reference PMIDs come
+from NIH iCite, and the reply names which source listed them. Discovery replies
+stay within `PUBMED_RESPONSE_BUDGET_CHARS` and name the records they left out as
+one follow-up call.
+
 ### Reference Verification
 
 ![Reference verification workflow](../images/reference-verification-workflow.svg)
@@ -518,6 +524,9 @@ search that seeded it.
   a repeated call returns the items the agent already holds. With
   `reviews_per_record: 2` each record needs two independent agents.
   Submissions with a `submission_id` replay instead of double counting.
+  `record` with `next_limit` (1–50) returns the agent's next batch in the
+  same reply when no decision was rejected. `seed` takes PMIDs as a list or
+  as comma-, semicolon- or whitespace-separated text.
 - **Order.** Screening batches come likely includes first (`priority_rank`,
   `prioritized_by`). Until the ledger holds one include and one exclude the
   order is word overlap (BM25) with the ledger question, fused with an optional
@@ -526,6 +535,17 @@ search that seeded it.
   found 59% of includes in the first 10% screened, against 9% in insertion
   order. Order only: nothing is excluded. `PUBMED_SCREENING_DECIDERS=off`
   restores insertion order; `pubmed://decisions/policies` shows what runs.
+- **Stopping.** Prioritized batches, and the last batch after them, carry `stopping` (rules
+  `screening-stop/1`): `budget` (75% screened, or the gain curve's knee slope
+  ratio reached 6 with at least 10 × candidates ÷ includes screened) and
+  `consecutive_excludes` (the last 100 decisions excluded, after an include),
+  with the records screened and unscreened. Replayed on 12 CLEF TAR reviews
+  of 64 to 5,220 records, stopping at the first rule met screened 38% of the
+  records on average (18% on sets of 1,600 or more) and kept at least 98% of
+  the final includes ([R5 report, 繁中](../reports/beyond_context_r5_2026-12-18.md)).
+  Stopping is the review team's decision: the server excludes nothing and
+  closes nothing. To stop, `close` with `force` and a note naming the rule and
+  the records left unscreened, and report them.
 - **Checks at write time.** A finding's quote must be verbatim in the record's
   title or abstract; a quote declared as `full_text` is kept and shown as
   unverified. Disagreeing dispositions or directions become conflicts for
@@ -834,7 +854,9 @@ responses attach the handoff and Markdown adds a compact run note.
 Successful, zero-result, partial, planning/execution failure, and cancelled
 invocations therefore leave inspectable state. A valid zero-result run has
 journal status `completed` while `search_status.state` is `empty`; an unfinished
-active run is changed to `interrupted` once during restart recovery. A non-dry-
+active run is changed to `interrupted` once its owning process has not updated it
+for 15 minutes (a lease), so processes that share one data directory never
+interrupt each other's live searches. A non-dry-
 run saved pipeline additionally keeps its PipelineStore report/run history.
 PipelineStore history and the invocation journal are complementary.
 

@@ -1,5 +1,24 @@
 # Decision Log
 
+## [2026-12-18] v0.19.0 stopping rules and R5
+
+- Stopping is advice in the batch reply, never an action: the server does not
+  exclude or close; the agent closes with `force` and a note naming the rule
+  and the unscreened records. Rules chosen by replay (12 CLEF topics): budget
+  or 100 consecutive excludes; the knee-only rule (2/12 fired) and 50
+  consecutive excludes (recall 0.94 once) were rejected.
+- Agent experience enters through transcripts, not self-report: fixed-rule
+  friction classification in the analyzer and a friction log of evidence,
+  hypothesis, fix and re-measurement. A fix closes only when a re-run moves
+  its number.
+- F4's round-trip hypothesis was refuted by its own re-measurement (calls -43%,
+  cost flat); the context-accumulation hypothesis replaces it and R6 tests it
+  with subagent screening and a title-only first pass.
+- The prospective research-gap study announced as R5 in the R4 report is
+  renamed R7; R5 is the beyond-context round.
+- Structure review applied as three isolated agents (presentation, search and
+  pipeline, state), merged one by one with the full suite between merges.
+
 ## [2026-12-09] v0.18.0 research-gap candidates
 
 - Gaps are candidates computed from absences the record shows (unlinked

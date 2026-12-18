@@ -18,6 +18,13 @@ so runs of a changed plugin version stay separate from the baseline.
 ``--regrade S8`` re-runs a task's grader on the stored answers (live E-utilities),
 so runs graded under an earlier rule are scored under the current one; the
 stored grade is kept as ``grade_at_run``.
+
+Every run also gets a friction trace (``friction_trace``): each tool call is
+classified from the transcript alone with fixed rules, never by asking a model.
+The summary's ``friction`` section gives, per cell, the mean count per run of
+each kind, which server tools the runs adopted, and the tools behind each kind.
+It is where agent-facing problems (spilled or empty results, web fallbacks,
+errors) show up as numbers that a fix must move.
 """
 
 from __future__ import annotations
@@ -27,6 +34,7 @@ import json
 import re
 import statistics
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +42,13 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.benchmark_claude_code_harness import TASKS, aggregate_cells, clef_gold, leak_markers_found
+from scripts.benchmark_claude_code_harness import (
+    MCP_SERVER_NAME,
+    TASKS,
+    aggregate_cells,
+    clef_gold,
+    leak_markers_found,
+)
 
 RECALL_TOPICS = {"S2a": "CD010023", "S2b": "CD009551"}
 _PMID = re.compile(r"(?<!\d)(\d{7,8})(?!\d)")
@@ -53,6 +67,140 @@ def _transcript_events(run_dir: Path) -> list[dict[str, Any]]:
             except json.JSONDecodeError:
                 continue
     return events
+
+
+SERVER_PREFIX = f"mcp__{MCP_SERVER_NAME}__"
+FRICTION_KINDS = ("error", "spilled", "spill_read", "wasted_repeat", "empty", "web_fallback")
+LARGE_RESULT_CHARS = 40_000
+# Claude Code replaces an over-long tool result with a pointer to a saved file.
+_SPILLED = re.compile(r"exceeds maximum allowed tokens|Output has been saved to")
+_SAVED_PATH = re.compile(r"saved to (\S+?)\.?\s")
+_EMPTY = re.compile(r'"(?:total|count|returned|total_count)":\s*0\b|No (?:results|articles) found', re.IGNORECASE)
+_ERROR_PAYLOAD = re.compile(r'^\s*\{\s*"(?:success":\s*false|error")|^\s*(?:Error|\u274c)', re.IGNORECASE)
+_WEB_COMMAND = re.compile(r"\bcurl\b|\bwget\b|https?://")
+
+
+def _result_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(str(item.get("text", "")) if isinstance(item, dict) else str(item) for item in content)
+    return json.dumps(content, ensure_ascii=False)
+
+
+def _tool_family(name: str, tool_input: dict[str, Any]) -> str:
+    if name.startswith(SERVER_PREFIX):
+        return "server"
+    if name in {"WebFetch", "WebSearch"} or (
+        name == "Bash" and _WEB_COMMAND.search(str(tool_input.get("command", "")))
+    ):
+        return "web"
+    if name in {"Read", "Grep", "Glob"}:
+        return "file"
+    return "other"
+
+
+def friction_trace(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Classify every tool call of one run with fixed rules (no model judges).
+
+    A call can have several kinds:
+
+    - ``error``: the host marked the result an error, or the payload is one.
+      A result the host saved to disk is ``spilled``, not an error.
+    - ``spilled``: the host saved the result to a file instead of showing it.
+    - ``spill_read``: a Read/Grep/Glob call on such a saved result.
+    - ``wasted_repeat``: the same tool, input and result as an earlier call.
+      Cursor-style calls (``next_batch``) repeat their input, not their result.
+    - ``empty``: the result reports zero records.
+    - ``web_fallback``: a web call (WebFetch, WebSearch, curl) in a run that
+      also called this server, i.e. the agent went around the server.
+
+    ``large_results`` counts shown results over ``LARGE_RESULT_CHARS``: a cost
+    signal, not a failure.
+    """
+    uses: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    results: dict[str, dict[str, Any]] = {}
+    for event in events:
+        message = event.get("message")
+        if event.get("type") not in {"assistant", "user"} or not isinstance(message, dict):
+            continue
+        for block in message.get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use" and block.get("id"):
+                if block["id"] not in uses:
+                    order.append(block["id"])
+                uses[block["id"]] = block
+            elif block.get("type") == "tool_result" and block.get("tool_use_id"):
+                results[block["tool_use_id"]] = block
+    server_used = any(str(uses[call_id].get("name", "")).startswith(SERVER_PREFIX) for call_id in order)
+    saved_paths: set[str] = set()
+    seen: set[tuple[str, str, str]] = set()
+    calls: list[dict[str, Any]] = []
+    large = 0
+    for call_id in order:
+        use = uses[call_id]
+        name = str(use.get("name", ""))
+        raw_input = use.get("input")
+        tool_input: dict[str, Any] = raw_input if isinstance(raw_input, dict) else {}
+        result = results.get(call_id, {})
+        text = _result_text(result.get("content"))
+        kinds: list[str] = []
+        if _SPILLED.search(text[:500]):
+            kinds.append("spilled")
+            saved_paths.update(_SAVED_PATH.findall(text[:500]))
+        elif result.get("is_error") or _ERROR_PAYLOAD.search(text[:200]):
+            kinds.append("error")
+        elif len(text) > LARGE_RESULT_CHARS:
+            large += 1
+        key = (name, json.dumps(tool_input, sort_keys=True, ensure_ascii=False), text)
+        if key in seen:
+            kinds.append("wasted_repeat")
+        seen.add(key)
+        family = _tool_family(name, tool_input)
+        if family == "file" and any(path in json.dumps(tool_input) for path in saved_paths):
+            kinds.append("spill_read")
+        if not kinds and _EMPTY.search(text[:2000]):
+            kinds.append("empty")
+        if family == "web" and server_used:
+            kinds.append("web_fallback")
+        calls.append({"tool": name.removeprefix(SERVER_PREFIX), "family": family, "chars": len(text), "kinds": kinds})
+    counts = Counter(kind for call in calls for kind in call["kinds"])
+    return {
+        "calls": len(calls),
+        "by_family": dict(Counter(call["family"] for call in calls)),
+        "server_tools": sorted({call["tool"] for call in calls if call["family"] == "server"}),
+        "friction": {kind: counts.get(kind, 0) for kind in FRICTION_KINDS},
+        "friction_tools": {
+            kind: dict(Counter(call["tool"] for call in calls if kind in call["kinds"]))
+            for kind in FRICTION_KINDS
+            if counts.get(kind)
+        },
+        "large_results": large,
+        "result_chars": sum(call["chars"] for call in calls),
+    }
+
+
+def friction_summary(items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Mean friction per run for one cell, with server-tool adoption."""
+    traces = [item["friction"] for item in items if item.get("friction")]
+    if not traces:
+        return {"runs": 0}
+    runs = len(traces)
+    adoption = Counter(tool for trace in traces for tool in trace["server_tools"])
+    tools: dict[str, Counter[str]] = {}
+    for trace in traces:
+        for kind, by_tool in trace["friction_tools"].items():
+            tools.setdefault(kind, Counter()).update(by_tool)
+    return {
+        "runs": runs,
+        "calls_per_run": round(sum(trace["calls"] for trace in traces) / runs, 1),
+        "per_run": {kind: round(sum(trace["friction"][kind] for trace in traces) / runs, 2) for kind in FRICTION_KINDS},
+        "large_results_per_run": round(sum(trace["large_results"] for trace in traces) / runs, 2),
+        "runs_using_server_tool": dict(adoption.most_common()),
+        "tools_by_kind": {kind: dict(counter.most_common(5)) for kind, counter in tools.items()},
+    }
 
 
 def recall_trace(run_dir: Path, gold: set[str], answered: set[str]) -> dict[str, Any]:
@@ -101,6 +249,8 @@ def load_rows(runs: list[tuple[str | None, Path]], regrade: frozenset[str] = fro
             if task in RECALL_TOPICS:
                 answered = set(row["grade"].get("returned_pmids") or [])
                 row["trace"] = recall_trace(row_path.parent, clef_gold(RECALL_TOPICS[task]), answered)
+            events = _transcript_events(row_path.parent)
+            row["friction"] = friction_trace(events) if events else None
             rows.append(row)
     return rows
 
@@ -122,8 +272,12 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     cells = aggregate_cells(rows)
     comparisons: dict[str, Any] = {}
     traces: dict[str, Any] = {}
+    friction: dict[str, Any] = {}
     for model, tasks in cells.items():
         for task, arms in tasks.items():
+            for arm in arms:
+                items = [r for r in rows if (r["model"], r["task"], r["arm"]) == (model, task, arm)]
+                friction.setdefault(model, {}).setdefault(task, {})[arm] = friction_summary(items)
             scores = {
                 arm: [
                     float(r["grade"]["score"]) for r in rows if (r["model"], r["task"], r["arm"]) == (model, task, arm)
@@ -153,7 +307,14 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
                         "runs_paging_full_set": sum(r["trace"]["used_record_pages"] for r in items),
                     }
     total_cost = round(sum(r["cost_usd"] for r in rows), 2)
-    return {"runs": len(rows), "cost_usd": total_cost, "cells": cells, "differences": comparisons, "recall": traces}
+    return {
+        "runs": len(rows),
+        "cost_usd": total_cost,
+        "cells": cells,
+        "differences": comparisons,
+        "recall": traces,
+        "friction": friction,
+    }
 
 
 def main() -> None:

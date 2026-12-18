@@ -222,7 +222,7 @@ get_institutional_link(source={"kind":"pmid","value":"12345678"})
 
 | 這次取得的資料 | Agent 可交給下一步的紀錄 |
 | --- | --- |
-| `get_fulltext` 的 JSON 回應含正文 | 核對 `content_sections` 或 `content` 的實際文字，保存 PMID／DOI、來源（`section_provenance`）、可辨認的文章版本及段落／表格位置。有截斷時讀回傳的 artifact。 |
+| `get_fulltext` 的 JSON 回應含正文 | 核對 `content_sections` 或 `content` 的實際文字，保存 PMID／DOI、來源（`section_provenance`）、可辨認的文章版本及段落／表格位置。有截斷時正文只在 `content`，`content_sections` 只列章節標題與字數（`chars`）；其餘讀回傳的 artifact。 |
 | 已取得 XML，但指定章節缺失 | 依 `section_selection.available` 修正一次章節名稱，或省略 `sections`；仍缺少時標明哪個章節尚待核對。 |
 | 僅有摘要、索引命中或連結 | 逐篇標明實際可讀範圍；照 `fulltext_plan` 補取單篇並 `register_fulltext`；保留文章在 Chronicle／篩選清單，將需要方法或結果佐證的陳述標為待核讀。 |
 | `fulltext_origin` 為 `agent_supplied`／`user_supplied` | 註明取得方式（`fulltext_retrieval.retrieval_method`、`source_url`、`retrieved_at`）與未經 provider 驗證；PDF 需要逐句引用時改用 asset-aware-mcp 的 spans。 |

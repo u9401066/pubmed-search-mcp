@@ -439,7 +439,7 @@ def test_s11_reads_its_qrels_only_when_its_command_is_built(tmp_path: Path, monk
 
     assert callable(TASKS["S11"].prompt)  # importing the harness reads nothing
     calls: list[str] = []
-    monkeypatch.setattr(harness, "s11_candidates", lambda: calls.append("read") or ["111", "222"])
+    monkeypatch.setattr(harness, "screening_candidates", lambda _topic: calls.append("read") or ["111", "222"])
 
     build_command(TASKS["T2"], "A", "claude-haiku-5-5", tmp_path, None)
     assert calls == []
@@ -469,3 +469,110 @@ def test_guided_arms_are_opt_in_and_checked_before_any_run(tmp_path: Path, monke
     with pytest.raises(SystemExit):
         harness.main()
     assert "no guide for: T2/P-guided" in capsys.readouterr().err
+
+
+def _call(call_id: str, name: str, tool_input: dict, result: str, *, is_error: bool = False) -> list[dict]:
+    return [
+        {
+            "type": "assistant",
+            "message": {"content": [{"type": "tool_use", "id": call_id, "name": name, "input": tool_input}]},
+        },
+        {
+            "type": "user",
+            "message": {
+                "content": [{"type": "tool_result", "tool_use_id": call_id, "content": result, "is_error": is_error}]
+            },
+        },
+    ]
+
+
+def test_friction_trace_classifies_calls_with_fixed_rules() -> None:
+    from scripts import analyze_claude_code_harness as analysis
+
+    server = f"mcp__{MCP_SERVER_NAME}__"
+    saved = "/root/.claude/projects/x/tool-results/mcp-build-1.txt"
+    events = [
+        *_call(
+            "1",
+            f"{server}build_research_chronicle",
+            {"topic": "t"},
+            f"Error: result (74,977 characters) exceeds maximum allowed tokens. Output has been saved to {saved}.\n",
+        ),
+        *_call("2", "Read", {"file_path": saved, "offset": 0}, "line 1"),
+        *_call("3", f"{server}get_article_references", {"pmid": "1"}, "🔍 **No results found**"),
+        *_call("4", "WebFetch", {"url": "https://eutils.ncbi.nlm.nih.gov/x"}, "ok"),
+        *_call("5", "WebFetch", {"url": "https://eutils.ncbi.nlm.nih.gov/x"}, "ok"),
+        *_call("6", "WebFetch", {"url": "https://example.org"}, "No data for 30s.", is_error=True),
+        # A cursor call repeats its input but returns new work: not wasted.
+        *_call("7", f"{server}evidence_ledger", {"request": {"action": "next_batch"}}, "batch 1"),
+        *_call("8", f"{server}evidence_ledger", {"request": {"action": "next_batch"}}, "batch 2"),
+        *_call("9", f"{server}fetch_article_details", {"pmids": "1"}, "x" * 50_000),
+    ]
+
+    trace = analysis.friction_trace(events)
+
+    # The spilled result is not also counted as an error.
+    assert trace["friction"] == {
+        "error": 1,
+        "spilled": 1,
+        "spill_read": 1,
+        "wasted_repeat": 1,
+        "empty": 1,
+        "web_fallback": 3,
+    }
+    assert trace["friction_tools"]["empty"] == {"get_article_references": 1}
+    assert trace["large_results"] == 1
+    assert trace["server_tools"] == [
+        "build_research_chronicle",
+        "evidence_ledger",
+        "fetch_article_details",
+        "get_article_references",
+    ]
+    assert trace["by_family"] == {"server": 5, "file": 1, "web": 3}
+
+
+def test_web_calls_are_not_a_fallback_in_a_run_without_the_server() -> None:
+    from scripts import analyze_claude_code_harness as analysis
+
+    trace = analysis.friction_trace(_call("1", "WebFetch", {"url": "https://a"}, "ok"))
+    assert trace["friction"]["web_fallback"] == 0
+    assert trace["server_tools"] == []
+
+
+def test_analysis_summarizes_friction_and_adoption_per_cell(tmp_path: Path) -> None:
+    from scripts import analyze_claude_code_harness as analysis
+
+    server = f"mcp__{MCP_SERVER_NAME}__"
+    for index, used in enumerate((True, False)):
+        run_dir = tmp_path / "claude-opus-5-5" / f"S10-P-{index}"
+        run_dir.mkdir(parents=True)
+        name = f"{server}build_research_chronicle" if used else f"{server}get_article_references"
+        result = "chronicle" if used else "No results found"
+        (run_dir / "transcript.jsonl").write_text("\n".join(json.dumps(e) for e in _call("1", name, {}, result)))
+        row = {
+            "task": "S10",
+            "arm": "P",
+            "model": "claude-opus-5-5",
+            "answer": {},
+            "grade": {"score": 1.0},
+            # The usage fields every harness row carries.
+            "is_error": False,
+            "returncode": 0,
+            "tool_calls": {},
+            "tool_call_count": 1,
+            "turns": 1,
+            "duration_s": 1.0,
+            "wall_s": 1.0,
+            "cost_usd": 0.1,
+            "input_tokens": 10,
+            "output_tokens": 10,
+        }
+        (run_dir / "row.json").write_text(json.dumps(row))
+
+    rows = analysis.load_rows([(None, tmp_path)])
+    cell = analysis.summarize(rows)["friction"]["claude-opus-5-5"]["S10"]["P"]
+
+    assert cell["runs"] == 2
+    assert cell["per_run"]["empty"] == 0.5
+    assert cell["runs_using_server_tool"] == {"build_research_chronicle": 1, "get_article_references": 1}
+    assert cell["tools_by_kind"] == {"empty": {"get_article_references": 1}}

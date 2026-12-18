@@ -37,7 +37,7 @@ from pubmed_search.shared.source_contracts import (
 from .dates import parse_publication_month, parse_publication_year
 from .diagnostics import build_timeline_diagnostics
 from .landmark_scorer import LandmarkScorer, evidence_level_to_score
-from .milestone_detector import MilestoneDetector
+from .milestone_detector import MilestoneDetector, earliest_observed_metadata
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -862,52 +862,10 @@ class TimelineBuilder:
         earliest_observed_in_scope: bool = False,
     ) -> TimelineEvent:
         """Create a generic event for non-milestone articles."""
-        pmid = str(article.get("pmid", ""))
-
-        raw_year = article.get("year") or article.get("pub_year")
-        year = parse_publication_year(raw_year) or 0
-
-        # Parse month (may be string like "Jan" or int)
-        raw_month = article.get("month") or article.get("pub_month")
-        month = parse_publication_month(raw_month)
-
-        authors = article.get("authors", [])
-        first_author = None
-        if authors:
-            if isinstance(authors[0], dict):
-                first_author = authors[0].get("name") or authors[0].get("full_name")
-            else:
-                first_author = str(authors[0])
-
-        metadata = self.detector.article_context_metadata(article)
-        metadata["background_event"] = True
+        metadata: dict[str, Any] = {"background_event": True}
         if earliest_observed_in_scope:
-            metadata.update(
-                {
-                    "earliest_observed_in_scope": True,
-                    "earliest_observed_scope_note": (
-                        "Earliest dated article in the retrieved candidate scope; "
-                        "this does not establish the first publication in the field."
-                    ),
-                }
-            )
-
-        return TimelineEvent(
-            pmid=pmid,
-            year=year,
-            month=month,
-            milestone_type=MilestoneType.OTHER,
-            title=str(article.get("title") or ""),
-            milestone_label="Study",
-            description=str(article.get("abstract") or "")[:200] or None,
-            evidence_level=self.detector.infer_evidence_level(article),
-            journal=article.get("journal") or article.get("source"),
-            first_author=first_author,
-            doi=article.get("doi"),
-            citation_count=metadata["observed_citation_count"] or 0,
-            confidence_score=0.0,
-            metadata=metadata,
-        )
+            metadata.update(earliest_observed_metadata())
+        return self.detector.create_event(article, MilestoneType.OTHER, "Study", 0.0, metadata)
 
     @classmethod
     def _article_sort_key(cls, article: dict[str, Any]) -> tuple[int, int, str]:
