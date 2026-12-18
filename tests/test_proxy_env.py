@@ -8,9 +8,12 @@ bracketed entry when a client is created, which made every
 
 from __future__ import annotations
 
+import os
+
 import httpx
 import pytest
 
+from pubmed_search.api import PubMedSearchClient
 from pubmed_search.shared.async_utils import create_async_http_client
 from pubmed_search.shared.proxy_env import sanitize_no_proxy_env, sanitize_no_proxy_value
 
@@ -63,16 +66,21 @@ def test_httpx_client_accepts_sanitized_no_proxy(monkeypatch: pytest.MonkeyPatch
     with pytest.raises(httpx.InvalidURL):
         httpx.AsyncClient()
 
-    sanitize_no_proxy_env()
+    sanitize_no_proxy_env(os.environ)
 
     client = httpx.AsyncClient()
     assert client is not None
 
 
-def test_create_async_http_client_tolerates_bracketed_no_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_sdk_client_cleans_no_proxy_before_its_http_clients_exist(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The SDK is the library entry point; the shared factory stays free of
+    # environment access (inner layers do not read os.environ).
     monkeypatch.setenv("NO_PROXY", "localhost,[::1]")
     monkeypatch.setenv("no_proxy", "localhost,[::1]")
 
+    PubMedSearchClient()
+
+    assert os.environ["NO_PROXY"] == "localhost,::1"
     client = create_async_http_client()
 
     assert client is not None

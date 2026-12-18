@@ -94,6 +94,10 @@ for stated gaps. Gap-grid cells in `evidence_ledger` gain `secondary` and
   no tag yet, `release-tag.yml` tags that commit and starts `publish.yml` on the
   tag. A tag pushed by hand still works and makes the workflow skip that
   version.
+- `NO_PROXY` cleanup (bracketed IPv6 entries) runs at the entry points only:
+  the MCP server, the HTTP and MeSH CLIs, the browser broker and the Python SDK
+  client. The shared HTTP client factory no longer touches `os.environ`, which
+  inner layers must not read.
 
 ### Fixed
 

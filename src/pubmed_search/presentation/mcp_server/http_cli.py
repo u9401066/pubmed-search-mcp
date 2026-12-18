@@ -320,7 +320,7 @@ def main() -> None:
     from pubmed_search.shared.logging_utils import harden_http_client_logging
     from pubmed_search.shared.proxy_env import sanitize_no_proxy_env
 
-    sanitize_no_proxy_env()
+    sanitize_no_proxy_env(os.environ)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
     harden_http_client_logging()
     parser = build_parser()
