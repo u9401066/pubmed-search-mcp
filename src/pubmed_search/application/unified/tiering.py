@@ -370,13 +370,14 @@ def _failed_phrase(action: str, rows: Sequence[StrategyResult]) -> str:
     return f" → {action} {names} {verb} ({details})"
 
 
-def _exact_phrase(rows: Sequence[StrategyResult], count: int, limit: int) -> str:
+def _exact_phrase(rows: Sequence[StrategyResult], count: int, limit: int, *, channel_depth: bool = False) -> str:
+    target = f"channel depth {limit}" if channel_depth else f"requested {limit}"
     exact_rows = _executed(rows, "exact")
     if not exact_rows:
-        return f"no exact-tier query ran ({count} of requested {limit})"
+        return f"no exact-tier query ran ({count} of {target})"
     if len(exact_rows) == 1:
         row = exact_rows[0]
-        phrase = f"{row.strategy_name} returned {count} of requested {limit}"
+        phrase = f"{row.strategy_name} returned {count} of {target}"
         if row.status == "error":
             return phrase + f" ({source_label(row.source)} request failed)"
         if row.total_available is not None:
@@ -391,26 +392,34 @@ def _exact_phrase(rows: Sequence[StrategyResult], count: int, limit: int) -> str
         )
         for row in exact_rows
     )
-    return f"exact-tier queries returned {count} unique of requested {limit} ({details})"
+    return f"exact-tier queries returned {count} unique of {target} ({details})"
 
 
-def _not_needed_phrase(rows: Sequence[StrategyResult], outcome: DeepTierOutcome) -> str:
+def _not_needed_phrase(rows: Sequence[StrategyResult], outcome: DeepTierOutcome, *, channel_depth: bool) -> str:
     limit = outcome.requested_limit
+    target = f"channel depth {limit}" if channel_depth else f"limit {limit}"
     exact_rows = _executed(rows, "exact")
     single = exact_rows[0] if len(exact_rows) == 1 else None
     if single is not None and single.total_available is not None and single.total_available >= limit:
-        phrase = f"no broadening needed ({single.strategy_name} total {single.total_available} ≥ limit {limit}"
+        phrase = f"no broadening needed ({single.strategy_name} total {single.total_available} ≥ {target}"
     else:
-        phrase = f"no broadening needed (exact-tier queries returned {outcome.eligible_unique} eligible unique ≥ limit {limit}"
+        phrase = (
+            f"no broadening needed (exact-tier queries returned {outcome.eligible_unique} eligible unique ≥ {target}"
+        )
     if outcome.deepened_records:
         phrase += f"; fetched {outcome.deepened_records} more record(s) from the exact query after exclusions"
     return phrase + ")"
 
 
-def _deep_summary(metrics: SearchDepthMetrics, outcome: DeepTierOutcome) -> str:
+def _deep_summary(metrics: SearchDepthMetrics, outcome: DeepTierOutcome, *, channel_depth: bool = False) -> str:
+    """Describe the deep tiers against the limit they filled.
+
+    ``channel_depth`` marks a hybrid PubMed channel that was filled to its
+    channel depth rather than to the caller's requested limit.
+    """
     rows = metrics.strategy_results
     if not outcome.broadening_needed:
-        summary = _not_needed_phrase(rows, outcome)
+        summary = _not_needed_phrase(rows, outcome, channel_depth=channel_depth)
         skipped = list(
             dict.fromkeys(row.strategy_name for row in rows if row.skip_reason == SKIP_LIMIT_FILLED and row.tier_rank)
         )
@@ -418,7 +427,7 @@ def _deep_summary(metrics: SearchDepthMetrics, outcome: DeepTierOutcome) -> str:
             summary += f"; skipped lower-precision strategies: {', '.join(skipped)}"
         return summary
 
-    summary = _exact_phrase(rows, outcome.exact_eligible_unique, outcome.requested_limit)
+    summary = _exact_phrase(rows, outcome.exact_eligible_unique, outcome.requested_limit, channel_depth=channel_depth)
     if outcome.deepened_records:
         summary += f" → fetched {outcome.deepened_records} more record(s) from the exact query"
     failed_deepening = _failed(rows, "deepen")
@@ -564,6 +573,11 @@ def build_broadening_disclosure(
     of them survive the exclude_seen / detected-preprint policy (defaults to
     all of them).
 
+    ``filled`` is always judged against ``requested_limit``.  A hybrid PubMed
+    channel fills its deep tiers to a channel depth above the requested limit;
+    that depth is reported separately as ``channel_limit`` and the tier
+    summary is phrased against it.
+
     Returns ``None`` when no MeSH correction was applied and neither tiered
     deep search nor auto-relaxation ran.
     """
@@ -583,6 +597,7 @@ def build_broadening_disclosure(
     failed_attempts = 0
     filled = False
     summary = ""
+    channel_limit: int | None = None
 
     if deep_metrics is not None and outcome is not None:
         rows = deep_metrics.strategy_results
@@ -597,8 +612,10 @@ def build_broadening_disclosure(
         eligible = outcome.eligible_unique
         deepened = outcome.deepened_records
         broadened = outcome.broadened_records
-        filled = outcome.filled
-        summary = _deep_summary(deep_metrics, outcome)
+        filled = eligible >= requested_limit
+        if outcome.requested_limit != requested_limit:
+            channel_limit = outcome.requested_limit
+        summary = _deep_summary(deep_metrics, outcome, channel_depth=channel_limit is not None)
 
     if corrected and outcome is None and mesh_correction is not None:
         corrected_eligible = pubmed_returned if pubmed_eligible is None else min(pubmed_eligible, pubmed_returned)
@@ -655,7 +672,7 @@ def build_broadening_disclosure(
         mechanisms.insert(0, MECHANISM_MESH_CORRECTION)
         summary = f"{correction_summary(mesh_correction)} → {summary}"
     applied = bool(mechanisms)
-    return {
+    disclosure: dict[str, Any] = {
         "schema_version": BROADENING_SCHEMA_VERSION,
         "policy": BROADENING_POLICY,
         "requested_limit": requested_limit,
@@ -673,6 +690,9 @@ def build_broadening_disclosure(
         "summary": summary,
         "attempts": attempts,
     }
+    if channel_limit is not None:
+        disclosure["channel_limit"] = channel_limit
+    return disclosure
 
 
 def compact_broadening(disclosure: dict[str, Any] | None) -> dict[str, Any] | None:

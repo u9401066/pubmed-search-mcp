@@ -385,6 +385,9 @@ async def execute_unified_search(
         else plan.deep_strategies
     )
     use_deep = bool(request.deep_search and plan.enhanced_query and deep_strategies)
+    # A hybrid channel is retrieved deeper than the requested limit so fusion
+    # has ranks to compare; every per-source field reports this depth.
+    channel_limit = hybrid_channel_limit(request.limit) if request.hybrid else request.limit
     try:
         if use_deep:
             enhanced_query = plan.enhanced_query
@@ -405,7 +408,7 @@ async def execute_unified_search(
                 deep_source_errors,
             ) = await source_broker.execute_deep_search(
                 enhanced_query,
-                hybrid_channel_limit(request.limit) if request.hybrid else request.limit,
+                channel_limit,
                 plan.effective_min_year,
                 plan.effective_max_year,
                 request.advanced_filters,
@@ -467,7 +470,7 @@ async def execute_unified_search(
                     "warnings": warnings,
                     "budget": {
                         "policy": "precision_first",
-                        "per_source_limit": request.limit,
+                        "per_source_limit": channel_limit,
                         "requested": requested,
                         # Deprecated alias kept for v0.10 consumers: the sum of
                         # provider request limits (skipped attempts request 0).
@@ -522,7 +525,7 @@ async def execute_unified_search(
                         source,
                         plan,
                         search_functions,
-                        limit_override=hybrid_channel_limit(request.limit) if request.hybrid else None,
+                        limit_override=channel_limit,
                     )
 
                 return SourceAdapterCall(source=source, operation="search", execute=_execute)
