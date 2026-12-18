@@ -10,6 +10,7 @@ Executes a PipelineConfig by:
 
 from __future__ import annotations
 
+import copy
 import logging
 import math
 import re
@@ -1453,10 +1454,11 @@ class PipelineExecutor:
             metrics_data = await self._searcher.get_citation_metrics(pmids)
             pmid_map = self._require_icite_mapping(metrics_data)
 
-            for article in articles:
+            for index, article in enumerate(articles):
                 if not article.pmid or article.pmid not in pmid_map:
                     continue
-                self._apply_icite_metrics(article, pmid_map[article.pmid])
+                # Upstream records are shared with other steps: enrich a copy.
+                articles[index] = self._with_icite_metrics(article, pmid_map[article.pmid])
                 metadata["metrics_enriched"] += 1
         except PipelineBudgetExceededError:
             raise
@@ -1485,9 +1487,10 @@ class PipelineExecutor:
         return normalized
 
     @classmethod
-    def _apply_icite_metrics(cls, article: UnifiedArticle, raw: dict[str, Any]) -> None:
-        """Merge one canonical iCite row into the article domain model."""
-        metrics = article.citation_metrics or CitationMetrics()
+    def _with_icite_metrics(cls, article: UnifiedArticle, raw: dict[str, Any]) -> UnifiedArticle:
+        """A copy of ``article`` with one canonical iCite row merged into its metrics."""
+        enriched = copy.copy(article)
+        metrics = copy.copy(article.citation_metrics) if article.citation_metrics else CitationMetrics()
         citation_count = cls._optional_int(raw.get("citation_count"))
         rcr = cls._optional_float(raw.get("relative_citation_ratio"))
         percentile = cls._optional_float(raw.get("nih_percentile"))
@@ -1503,7 +1506,8 @@ class PipelineExecutor:
             metrics.apt = apt
         if citations_per_year is not None:
             metrics.citations_per_year = citations_per_year
-        article.citation_metrics = metrics
+        enriched.citation_metrics = metrics
+        return enriched
 
     @staticmethod
     def _optional_int(value: Any) -> int | None:
@@ -1550,7 +1554,8 @@ class PipelineExecutor:
             )
 
             aggregator = ResultAggregator()
-            articles, _ = aggregator.aggregate(input_lists)
+            # Upstream records are shared with other steps: merge into copies.
+            articles, _ = aggregator.aggregate(input_lists, copy_merged_records=True)
         else:
             msg = "Pipeline merge method must be one of: intersection, rrf, union"
             raise ValueError(msg)

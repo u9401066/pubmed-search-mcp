@@ -8,7 +8,6 @@ remain in the shared transport; a pipeline contains at most 20 steps.
 from __future__ import annotations
 
 import asyncio
-import copy
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -48,7 +47,9 @@ async def run_ready_steps(
                 break
             for step_id, step in list(waiting.items()):
                 if all(input_id in results for input_id in step.inputs):
-                    inputs = copy.deepcopy({input_id: results[input_id] for input_id in step.inputs})
+                    # Steps read upstream results and never edit them: an action
+                    # that changes a record works on its own copy (copy-on-write).
+                    inputs = {input_id: results[input_id] for input_id in step.inputs}
                     task = asyncio.ensure_future(execute_step(step, inputs))
                     task.add_done_callback(consume_outcome)
                     active[task] = step

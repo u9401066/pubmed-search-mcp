@@ -31,6 +31,7 @@ Example:
 
 from __future__ import annotations
 
+import copy
 import math
 import re
 from dataclasses import dataclass, field
@@ -511,6 +512,8 @@ class ResultAggregator:
         self,
         article_lists: list[list[UnifiedArticle]],
         dedup_strategy: DeduplicationStrategy | None = None,
+        *,
+        copy_merged_records: bool = False,
     ) -> tuple[list[UnifiedArticle], AggregationStats]:
         """
         Aggregate articles from multiple sources.
@@ -521,6 +524,10 @@ class ResultAggregator:
         Args:
             article_lists: List of article lists from different sources
             dedup_strategy: Override default deduplication strategy
+            copy_merged_records: Merge duplicates into a deep copy of the
+                primary record instead of the record itself, for callers whose
+                input lists are shared (a pipeline step's upstream results).
+                Unduplicated records are returned as they are.
 
         Returns:
             Tuple of (deduplicated articles, aggregation statistics)
@@ -542,7 +549,9 @@ class ResultAggregator:
             return [], stats
 
         # Deduplicate using Union-Find
-        unique_articles = self._deduplicate_union_find(all_articles, strategy, stats)
+        unique_articles = self._deduplicate_union_find(
+            all_articles, strategy, stats, copy_merged_records=copy_merged_records
+        )
 
         stats.unique_articles = len(unique_articles)
         stats.duplicates_removed = stats.total_input - stats.unique_articles
@@ -728,6 +737,8 @@ class ResultAggregator:
         articles: list[UnifiedArticle],
         strategy: DeduplicationStrategy,
         stats: AggregationStats,
+        *,
+        copy_merged_records: bool = False,
     ) -> list[UnifiedArticle]:
         """
         Deduplicate articles using Union-Find for O(n) complexity.
@@ -760,13 +771,14 @@ class ResultAggregator:
                 continue
             # Multiple duplicates - select primary and merge
             duplicates = [articles[i] for i in member_indices]
-            primary = self._select_primary(duplicates)
+            selected = self._select_primary(duplicates)
+            primary = copy.deepcopy(selected) if copy_merged_records else selected
             # The component was checked for conflicting identifiers before
             # every union. Transitive identity evidence is therefore
             # sufficient even without a direct pair match.
             merge_identifiers = bool(index.identity_of(member_indices[0]))
             for dup in duplicates:
-                if dup is not primary:
+                if dup is not selected:
                     primary.merge_from(dup, merge_identifiers=merge_identifiers)
                     stats.merged_records += 1
             unique.append(primary)

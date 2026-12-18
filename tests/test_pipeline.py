@@ -599,11 +599,14 @@ class TestActionMetrics:
         result = await executor._action_metrics(step, inputs)
 
         assert result.metadata == {"metrics_requested": 1, "metrics_enriched": 1}
-        assert article.citation_metrics.citation_count == 42
-        assert article.citation_metrics.relative_citation_ratio == 2.5
-        assert article.citation_metrics.nih_percentile == 91.0
-        assert article.citation_metrics.apt == 0.7
-        assert article.citation_metrics.citations_per_year == 4.2
+        [enriched] = result.articles
+        assert enriched.citation_metrics.citation_count == 42
+        assert enriched.citation_metrics.relative_citation_ratio == 2.5
+        assert enriched.citation_metrics.nih_percentile == 91.0
+        assert enriched.citation_metrics.apt == 0.7
+        assert enriched.citation_metrics.citations_per_year == 4.2
+        # The upstream record other steps read is not enriched in place.
+        assert article.citation_metrics is None
 
     async def test_metrics_rejects_the_retired_list_shape_safely(self, mock_searcher):
         article = _make_articles(1)[0]

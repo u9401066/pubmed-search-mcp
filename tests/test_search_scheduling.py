@@ -195,3 +195,57 @@ async def test_a_stalled_source_fails_alone_and_keeps_the_other_sources_page(mon
     assert result.metadata["source_api_counts"] == {"pubmed": 1, "core": 0}
     assert [(error["source"], error["kind"]) for error in result.metadata["source_errors"]] == [("core", "timeout")]
     assert result.metadata["run_budget"]["exhausted_reason"] is None
+
+
+async def test_a_downstream_step_cannot_change_the_upstream_result_another_step_reads():
+    """Enrichment and merging work on their own records; upstream results stay as produced."""
+    from unittest.mock import AsyncMock
+
+    from pubmed_search.domain.entities.article import UnifiedArticle
+    from tests.fixtures.pipeline_runners import article_runner
+
+    pubmed = UnifiedArticle(title="Sepsis trial", primary_source="pubmed", pmid="1", doi="10.1/a", keywords=["k1"])
+    openalex = UnifiedArticle(
+        title="Sepsis trial",
+        primary_source="openalex",
+        pmid="1",
+        doi="10.1/a",
+        abstract="From OpenAlex",
+        keywords=["k2"],
+    )
+    searcher = SimpleNamespace(get_citation_metrics=AsyncMock(return_value={"1": {"citation_count": 7}}))
+    executor = pipeline_executor(
+        searcher,
+        source_runners={
+            "pubmed": article_runner("pubmed", [pubmed]),
+            "openalex": article_runner("openalex", [openalex]),
+        },
+    )
+    config = PipelineConfig(
+        steps=[
+            PipelineStep("pub", "search", {"query": "sepsis", "sources": ["pubmed"]}),
+            PipelineStep("alt", "search", {"query": "sepsis", "sources": ["openalex"]}),
+            PipelineStep("metrics", "metrics", inputs=["pub"]),
+            PipelineStep("merged", "merge", {"method": "union"}, inputs=["pub", "alt"]),
+            PipelineStep("kept", "filter", {"min_year": 1900}, inputs=["pub"]),
+        ]
+    )
+
+    _articles, results = await executor.execute(config)
+
+    assert all(result.ok for result in results.values())
+    [enriched] = results["metrics"].articles
+    assert enriched.citation_metrics is not None and enriched.citation_metrics.citation_count == 7
+    [merged] = results["merged"].articles
+    assert merged.abstract == "From OpenAlex"
+    assert set(merged.keywords) == {"k1", "k2"}
+    # The search results the other steps read are exactly as their runners produced them.
+    [pub] = results["pub"].articles
+    [alt] = results["alt"].articles
+    assert (pub.citation_metrics, pub.abstract, pub.keywords) == (None, None, ["k1"])
+    assert (alt.citation_metrics, alt.keywords) == (None, ["k2"])
+    [kept] = results["kept"].articles
+    assert (kept.citation_metrics, kept.abstract, kept.keywords) == (None, None, ["k1"])
+    # Runner output is not edited in place either.
+    assert (pubmed.citation_metrics, pubmed.abstract, pubmed.keywords) == (None, None, ["k1"])
+    assert openalex.keywords == ["k2"]
