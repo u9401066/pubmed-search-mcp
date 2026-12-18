@@ -1,4 +1,18 @@
-# Progress (Updated: 2026-12-09)
+# Progress (Updated: 2026-12-18)
+
+## 2026-12-18 — v0.19.0 stopping rules, structure review, R5
+
+- Done: ledger stopping rules (`stopping` in prioritized batches), `record`
+  `next_limit`, PMID text in seeds, task-led tool descriptions.
+- Done: structure review fixes (cross-process sessions, verbatim refusals,
+  budgeted replies, disclosed unapplied filters, legacy pipeline path removed,
+  performance of sessions, chronicle, cache and event log).
+- Done: R5 (16 Opus runs): S12 2,074-record screening, guided ledger F2 0.651
+  vs native 0.536 at 2.6x cost; unprompted Opus screened titles instead of
+  using the ledger (F7); S10 chronicle adoption 0/5 -> 5/5; F4 hypothesis
+  refuted. v0.18.0 was the first release tagged and published on merge.
+- Next: R6 (title-only first pass and subagent screening, then unprompted
+  ledger adoption on S12); R7 prospective research-gap study (formerly R5).
 
 ## 2026-12-09 — v0.18.0 research-gap candidates, seed expansion, R4
 

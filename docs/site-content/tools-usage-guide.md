@@ -528,6 +528,9 @@ search that seeded it.
   a repeated call returns the items the agent already holds. With
   `reviews_per_record: 2` each record needs two independent agents.
   Submissions with a `submission_id` replay instead of double counting.
+  `record` with `next_limit` (1–50) returns the agent's next batch in the
+  same reply when no decision was rejected. `seed` takes PMIDs as a list or
+  as comma-, semicolon- or whitespace-separated text.
 - **Order.** Screening batches come likely includes first (`priority_rank`,
   `prioritized_by`). Until the ledger holds one include and one exclude the
   order is word overlap (BM25) with the ledger question, fused with an optional
@@ -536,6 +539,17 @@ search that seeded it.
   found 59% of includes in the first 10% screened, against 9% in insertion
   order. Order only: nothing is excluded. `PUBMED_SCREENING_DECIDERS=off`
   restores insertion order; `pubmed://decisions/policies` shows what runs.
+- **Stopping.** Prioritized batches carry `stopping` (rules
+  `screening-stop/1`): `budget` (75% screened, or the gain curve's knee slope
+  ratio reached 6 with at least 10 × candidates ÷ includes screened) and
+  `consecutive_excludes` (the last 100 decisions excluded, after an include),
+  with the records screened and unscreened. Replayed on 12 CLEF TAR reviews
+  of 64 to 5,220 records, stopping at the first rule met screened 38% of the
+  records on average (18% on sets of 1,600 or more) and kept at least 98% of
+  the final includes ([R5 report, 繁中](reports/beyond_context_r5_2026-12-18.md)).
+  Stopping is the review team's decision: the server excludes nothing and
+  closes nothing. To stop, `close` with `force` and a note naming the rule and
+  the records left unscreened, and report them.
 - **Checks at write time.** A finding's quote must be verbatim in the record's
   title or abstract; a quote declared as `full_text` is kept and shown as
   unverified. Disagreeing dispositions or directions become conflicts for
