@@ -303,9 +303,14 @@ the journal checkpoints:
 Terminal journal states are `completed`, `partial`, `failed`, `cancelled`, and
 restart-recovered `interrupted`. A valid empty response is a `completed` journal
 run whose `search_status.state` is `empty`. Malformed requests are retained as
-failed validation runs rather than disappearing. On restart, an active
-`started` / `planned` / `running` run is marked `interrupted` once so an agent
-can distinguish process loss from an upstream empty result. A non-dry-run saved
+failed validation runs rather than disappearing. An active `started` /
+`planned` / `running` run belongs to the process that started it, and each
+update renews its 15-minute lease. Once the lease has expired, the next process
+that loads or writes the session marks the run `interrupted` once, so an agent
+can distinguish process loss from an upstream empty result; a process that
+starts while another process's run is live leaves it alone. Processes sharing a
+data directory reload the session file and write it under a per-session lock
+file, so none overwrites another's update. A non-dry-run saved
 pipeline additionally writes the normal PipelineStore report/run history;
 PipelineStore history describes the saved workflow over time, while the search
 journal describes this particular `unified_search` invocation.

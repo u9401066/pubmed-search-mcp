@@ -834,7 +834,9 @@ responses attach the handoff and Markdown adds a compact run note.
 Successful, zero-result, partial, planning/execution failure, and cancelled
 invocations therefore leave inspectable state. A valid zero-result run has
 journal status `completed` while `search_status.state` is `empty`; an unfinished
-active run is changed to `interrupted` once during restart recovery. A non-dry-
+active run is changed to `interrupted` once its owning process has not updated it
+for 15 minutes (a lease), so processes that share one data directory never
+interrupt each other's live searches. A non-dry-
 run saved pipeline additionally keeps its PipelineStore report/run history.
 PipelineStore history and the invocation journal are complementary.
 

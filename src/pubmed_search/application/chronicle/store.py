@@ -10,20 +10,18 @@ rather than mutating history.
 from __future__ import annotations
 
 import errno
-import importlib
 import json
 import logging
 import os
 import re
 import tempfile
-import threading
-import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from pubmed_search.domain.entities.chronicle import ChronicleSnapshot
+from pubmed_search.shared.locking import InterprocessLock
 
 from .assembler import canonical_topic_key
 
@@ -31,10 +29,6 @@ _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _REVISION_FILE_RE = re.compile(r"^revision-(\d+)\.json$")
 _LOCK_FILE_NAME = ".revision.lock"
 _LOCK_TIMEOUT_SECONDS = 30.0
-_LOCK_POLL_SECONDS = 0.01
-_PLATFORM_LOCK = importlib.import_module("msvcrt" if os.name == "nt" else "fcntl")
-_THREAD_LOCKS: dict[Path, threading.Lock] = {}
-_THREAD_LOCKS_GUARD = threading.Lock()
 
 SnapshotFactory = Callable[[int, ChronicleSnapshot | None], ChronicleSnapshot]
 logger = logging.getLogger(__name__)
@@ -44,30 +38,6 @@ def _as_of_year(snapshot: ChronicleSnapshot) -> int | None:
     """Return the snapshot's valid-time cut, or ``None`` for a live chronicle."""
     value = snapshot.input_scope.filters.get("as_of_year")
     return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def _thread_lock_for(path: Path) -> threading.Lock:
-    """Return the process-local lock paired with one chronicle lock file."""
-    with _THREAD_LOCKS_GUARD:
-        return _THREAD_LOCKS.setdefault(path, threading.Lock())
-
-
-def _try_platform_lock(file_descriptor: int) -> None:
-    """Attempt a non-blocking exclusive lock, raising when it is busy."""
-    if os.name == "nt":
-        os.lseek(file_descriptor, 0, os.SEEK_SET)
-        _PLATFORM_LOCK.locking(file_descriptor, _PLATFORM_LOCK.LK_NBLCK, 1)
-        return
-    _PLATFORM_LOCK.flock(file_descriptor, _PLATFORM_LOCK.LOCK_EX | _PLATFORM_LOCK.LOCK_NB)
-
-
-def _release_platform_lock(file_descriptor: int) -> None:
-    """Release a lock acquired by :func:`_try_platform_lock`."""
-    if os.name == "nt":
-        os.lseek(file_descriptor, 0, os.SEEK_SET)
-        _PLATFORM_LOCK.locking(file_descriptor, _PLATFORM_LOCK.LK_UNLCK, 1)
-        return
-    _PLATFORM_LOCK.flock(file_descriptor, _PLATFORM_LOCK.LOCK_UN)
 
 
 def _fsync_directory(directory: Path) -> None:
@@ -435,34 +405,8 @@ class ChronicleStore:
     @contextmanager
     def _revision_lock(self, chronicle_dir: Path) -> Iterator[None]:
         """Hold the per-chronicle thread and inter-process revision lock."""
-        lock_path = chronicle_dir / _LOCK_FILE_NAME
-        thread_lock = _thread_lock_for(lock_path)
-        with thread_lock:
-            file_descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
-            locked = False
-            try:
-                if os.name == "nt" and os.fstat(file_descriptor).st_size == 0:
-                    os.write(file_descriptor, b"\0")
-                    os.fsync(file_descriptor)
-
-                deadline = time.monotonic() + _LOCK_TIMEOUT_SECONDS
-                while True:
-                    try:
-                        _try_platform_lock(file_descriptor)
-                        locked = True
-                        break
-                    except OSError as exc:
-                        if exc.errno not in {errno.EACCES, errno.EAGAIN}:
-                            raise
-                        if time.monotonic() >= deadline:
-                            msg = f"Timed out waiting for chronicle revision lock: {lock_path}"
-                            raise TimeoutError(msg) from exc
-                        time.sleep(_LOCK_POLL_SECONDS)
-                yield
-            finally:
-                if locked:
-                    _release_platform_lock(file_descriptor)
-                os.close(file_descriptor)
+        with InterprocessLock(chronicle_dir / _LOCK_FILE_NAME, timeout=_LOCK_TIMEOUT_SECONDS):
+            yield
 
     def _chronicle_dir(self, chronicle_id: str) -> Path:
         """Return the directory for *chronicle_id*, rejecting unsafe names."""

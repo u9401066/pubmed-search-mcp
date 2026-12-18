@@ -43,7 +43,7 @@ from pubmed_search.domain.entities.pipeline import (
 )
 from pubmed_search.shared.credential_sanitizer import contains_credential_material
 from pubmed_search.shared.file_io import atomic_write_json, atomic_write_text
-from pubmed_search.shared.locking import synchronized
+from pubmed_search.shared.locking import InterprocessLock, LockGroup, synchronized
 
 logger = logging.getLogger(__name__)
 
@@ -52,12 +52,13 @@ _MAX_HISTORY = 100
 _RUN_RECORDS_FILE = "records.jsonl"
 _SAFE_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
-# MCP SDK v2 runs synchronous tools in AnyIO worker threads. Pipeline metadata
-# uses read-modify-write JSON transactions, so every store instance in this
-# process must share one re-entrant transaction boundary. Service deployments
-# intentionally remain single-process/single-replica until this file storage is
-# replaced with a transactional shared backend.
+# MCP SDK v2 runs synchronous tools in AnyIO worker threads, and several MCP
+# processes can share one data directory. Pipeline metadata (``_index.json``,
+# ``schedules.json``) uses read-modify-write JSON transactions, so every store
+# method holds this process-wide re-entrant lock plus a re-entrant lock file
+# per scope directory that serializes the transactions across processes.
 _PIPELINE_PERSISTENCE_LOCK = threading.RLock()
+_SCOPE_LOCK_FILE = ".lock"
 
 
 class PipelineHistoryError(RuntimeError):
@@ -169,9 +170,12 @@ class PipelineStore:
         global_data_dir: str | Path,
         workspace_dir: str | Path | None = None,
     ) -> None:
-        self._lock = _PIPELINE_PERSISTENCE_LOCK
         self._global_dir = Path(global_data_dir)
         self._workspace_dir = Path(workspace_dir) if workspace_dir else None
+        scope_locks = [InterprocessLock(self._global_pipelines_dir / _SCOPE_LOCK_FILE)]
+        if self._workspace_dir:
+            scope_locks.append(InterprocessLock(self._workspace_pipelines_dir / _SCOPE_LOCK_FILE))
+        self._lock = LockGroup(_PIPELINE_PERSISTENCE_LOCK, *scope_locks)
         # Set only on views returned by pinned_to(): name lookups use this scope.
         self._pinned_scope: PipelineScope | None = None
 
