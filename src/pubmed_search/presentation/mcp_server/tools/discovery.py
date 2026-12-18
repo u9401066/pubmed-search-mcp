@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field
@@ -33,11 +34,14 @@ from ._common import InputNormalizer, ResponseFormatter, format_search_results
 from .agent_output import (
     OutputFormat,
     finalize_next_tools,
+    fit_markdown_records_to_budget,
     fit_record_list_to_budget,
+    hint_pmids,
     is_structured_output_format,
     make_next_tool,
     make_section_provenance,
     make_source_count_row,
+    markdown_budget_note,
     normalize_output_format,
     preferred_structured_output_format,
     serialize_structured_payload,
@@ -45,6 +49,8 @@ from .agent_output import (
 from .tool_input import ExplicitPMIDBatchInput, PMIDBatchInput, PMIDText  # noqa: TC001 - runtime MCP schema annotations
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from mcp.server.mcpserver import MCPServer
 
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
@@ -237,7 +243,7 @@ def _format_fetch_article_details_json(
     """Format fetch_article_details as an agent-oriented JSON envelope."""
     structured_output_format = preferred_structured_output_format(output_format)
     lead_pmid = next((str(article.get("pmid")) for article in articles if article.get("pmid")), None)
-    pmid_csv = ",".join(str(article.get("pmid")) for article in articles if article.get("pmid"))
+    pmid_csv, pmid_note = hint_pmids([article.get("pmid") for article in articles], listed_in="pmids_requested")
 
     next_tool_candidates: list[dict[str, str]] = []
     if lead_pmid:
@@ -262,7 +268,7 @@ def _format_fetch_article_details_json(
         next_tool_candidates.append(
             make_next_tool(
                 "get_citation_metrics",
-                "Rank these detailed records by impact before exporting or narrowing further.",
+                "Rank these detailed records by impact before exporting or narrowing further." + pmid_note,
                 f'get_citation_metrics(pmids="{pmid_csv}")',
             )
         )
@@ -270,7 +276,8 @@ def _format_fetch_article_details_json(
             next_tool_candidates.append(
                 make_next_tool(
                     "prepare_export",
-                    "You already have multiple resolved records; export them once you are ready to shortlist offline.",
+                    "You already have multiple resolved records; export them once you are ready to shortlist offline."
+                    + pmid_note,
                     f'prepare_export(pmids="{pmid_csv}", format="ris")',
                 )
             )
@@ -325,24 +332,15 @@ def _format_fetch_article_details_json(
 
 def _format_fetch_article_details_markdown(results: list[dict[str, Any]]) -> str:
     """Markdown records within the response budget; the omitted tail is named as one call."""
-    text = format_search_results(results, include_doi=True)
     budget = load_settings().response_budget_chars or None
-    if not budget or len(text) <= budget or len(results) <= 1:
-        return text
-    low, high, best = 1, len(results), None
-    while low <= high:
-        middle = (low + high) // 2
-        rest = ",".join(str(row.get("pmid")) for row in results[middle:] if row.get("pmid"))
-        rendered = format_search_results(results[:middle], include_doi=True) + (
-            f"\n\n> **Response budget:** {middle} of {len(results)} records shown to stay within {budget:,} "
-            f'characters. The rest: `fetch_article_details(pmids="{rest}")`'
+
+    def render(shown: int) -> str:
+        rest = ",".join(str(row.get("pmid")) for row in results[shown:] if row.get("pmid"))
+        return format_search_results(results[:shown], include_doi=True) + markdown_budget_note(
+            shown, len(results), budget, f'fetch_article_details(pmids="{rest}")'
         )
-        if len(rendered) <= budget or middle == 1:
-            best = rendered
-            low = middle + 1
-        else:
-            high = middle - 1
-    return best or text
+
+    return fit_markdown_records_to_budget(len(results), render, budget_chars=budget)
 
 
 def _format_citation_metrics_structured(
@@ -377,14 +375,14 @@ def _format_citation_metrics_structured(
         )
 
     lead_pmid = next((article["pmid"] for article in normalized_articles if article.get("pmid")), None)
-    pmid_csv = ",".join(article["pmid"] for article in normalized_articles if article.get("pmid"))
+    pmid_csv, pmid_note = hint_pmids([article["pmid"] for article in normalized_articles], listed_in="pmids_resolved")
 
     next_tool_candidates: list[dict[str, str]] = []
     if pmid_csv:
         next_tool_candidates.append(
             make_next_tool(
                 "fetch_article_details",
-                "Hydrate the ranked PMIDs with richer PubMed metadata before deeper review or export.",
+                "Hydrate the ranked PMIDs with richer PubMed metadata before deeper review or export." + pmid_note,
                 f'fetch_article_details(pmids="{pmid_csv}", output_format="{structured_output_format}")',
             )
         )
@@ -410,7 +408,7 @@ def _format_citation_metrics_structured(
         next_tool_candidates.append(
             make_next_tool(
                 "prepare_export",
-                "Export the ranked citation set once you are ready to compare it offline.",
+                "Export the ranked citation set once you are ready to compare it offline." + pmid_note,
                 f'prepare_export(pmids="{pmid_csv}", format="ris")',
             )
         )
@@ -468,7 +466,180 @@ def _format_citation_metrics_structured(
             ),
         },
     }
-    return serialize_structured_payload(payload, output_format)
+    rest_call = _citation_metrics_rest_call(
+        sort_by=sort_by,
+        filters=filters,
+        output_format=structured_output_format,
+    )
+    return fit_record_list_to_budget(
+        payload,
+        key="articles",
+        output_format=output_format,
+        budget_chars=load_settings().response_budget_chars or None,
+        remainder_call=lambda rest: rest_call([str(row.get("pmid")) for row in rest if row.get("pmid")]),
+    )
+
+
+def _citation_metrics_rest_call(
+    *, sort_by: str, filters: dict[str, Any], output_format: str | None = None
+) -> Callable[[list[str]], str]:
+    """The get_citation_metrics call that returns the given PMIDs with the same sort, filters and format."""
+    options = "".join(f", {name}={value!r}" for name, value in filters.items() if value is not None)
+    fmt = f', output_format="{output_format}"' if output_format else ""
+
+    def call(pmids: list[str]) -> str:
+        return f'get_citation_metrics(pmids="{",".join(pmids)}", sort_by="{sort_by}"{options}{fmt})'
+
+    return call
+
+
+def _format_citation_metrics_markdown(
+    articles: list[dict[str, Any]],
+    *,
+    sort_by: str,
+    min_citations: int | None,
+    min_rcr: float | None,
+    min_percentile: float | None,
+) -> str:
+    """Markdown citation rows within the response budget; the omitted tail is named as one call."""
+    header = f"📊 **Citation Metrics** ({len(articles)} articles)\nSorted by: {sort_by}\n"
+    if any(value is not None for value in (min_citations, min_rcr, min_percentile)):
+        filters = []
+        if min_citations is not None:
+            filters.append(f"citations≥{min_citations}")
+        if min_rcr is not None:
+            filters.append(f"RCR≥{min_rcr}")
+        if min_percentile is not None:
+            filters.append(f"percentile≥{min_percentile}")
+        header += f"Filters: {', '.join(filters)}\n"
+    header += "\n"
+
+    rows: list[str] = []
+    for i, article in enumerate(articles, 1):
+        icite = article["icite"]
+        pmid = icite.get("pmid", article["pmid"])
+        title = escape_markdown_text(str(icite.get("title") or "Unknown")[:80])
+        year = escape_markdown_text(icite.get("year") or "?")
+        journal = escape_markdown_text(icite.get("journal") or "Unknown")
+
+        citations = icite.get("citation_count", 0) or 0
+        rcr = icite.get("relative_citation_ratio")
+        percentile = icite.get("nih_percentile")
+        cpy = icite.get("citations_per_year")
+        apt = icite.get("apt")
+
+        row = f"**{i}. [{pmid}]** {title}...\n"
+        row += f"   📅 {year} | 📰 {journal}\n"
+        row += f"   📈 Citations: **{citations}**"
+        if rcr is not None:
+            row += f" | RCR: **{rcr:.2f}**"
+        if percentile is not None:
+            row += f" | Percentile: **{percentile:.1f}%**"
+        if cpy is not None:
+            row += f" | {cpy:.1f}/yr"
+        if apt is not None and apt > 0.5:
+            row += f" | 🏥 APT: {apt:.2f}"
+        rows.append(row + "\n\n")
+
+    legend = (
+        "---\n**Legend**: RCR=Relative Citation Ratio (1.0=field average), "
+        "APT=Approximate Potential to Translate (clinical relevance)\n"
+    )
+    budget = load_settings().response_budget_chars or None
+    rest_call = _citation_metrics_rest_call(
+        sort_by=sort_by,
+        filters={"min_citations": min_citations, "min_rcr": min_rcr, "min_percentile": min_percentile},
+    )
+
+    def render(shown: int) -> str:
+        rest = [str(article["pmid"]) for article in articles[shown:]]
+        note = markdown_budget_note(shown, len(articles), budget, rest_call(rest))
+        return header + "".join(rows[:shown]) + legend + (note.lstrip("\n") + "\n" if note else "")
+
+    return fit_markdown_records_to_budget(len(articles), render, budget_chars=budget)
+
+
+@dataclass(frozen=True, slots=True)
+class _LinkedRecords:
+    """Records a citation-link lookup returned, with optional reply notes."""
+
+    articles: list[dict[str, Any]]
+    note: str = ""
+    no_result_note: str = ""
+
+
+def _plain_lookup(
+    method: Callable[[str, int], Awaitable[list[dict[str, Any]]]],
+) -> Callable[[str, int], Awaitable[_LinkedRecords]]:
+    async def lookup(pmid: str, limit: int) -> _LinkedRecords:
+        return _LinkedRecords(await method(pmid, limit))
+
+    return lookup
+
+
+def _format_linked_records(heading: str, records: _LinkedRecords, *, pmid: str) -> str:
+    """Records within the response budget; the omitted tail is named as one fetch_article_details call."""
+    articles = records.articles
+    budget = load_settings().response_budget_chars or None
+    header = heading.format(pmid=pmid, count=len(articles)) + (f"{records.note}\n\n" if records.note else "")
+
+    def render(shown: int) -> str:
+        rest = ",".join(str(row.get("pmid")) for row in articles[shown:] if row.get("pmid"))
+        return (
+            header
+            + format_search_results(articles[:shown])
+            + markdown_budget_note(shown, len(articles), budget, f'fetch_article_details(pmids="{rest}")')
+        )
+
+    return fit_markdown_records_to_budget(len(articles), render, budget_chars=budget)
+
+
+async def _citation_link_reply(
+    *,
+    tool_name: str,
+    pmid: object,
+    limit: object,
+    maximum: int,
+    lookup: Callable[[str, int], Awaitable[_LinkedRecords]],
+    heading: str,
+    no_result_suggestions: list[str],
+    failure: str,
+) -> str:
+    """Validate, look up and render one citation-link tool (related, citing, references)."""
+    try:
+        normalized_pmid = _normalize_public_pmid(pmid)
+        normalized_limit = _validate_limit(limit, maximum=maximum)
+    except (IdentifierValidationError, ValueError) as exc:
+        return ResponseFormatter.error(
+            error=exc,
+            suggestion=f"Provide one PMID string and a limit between 1 and {maximum}",
+            example=f'{tool_name}(pmid="12345678")',
+            tool_name=tool_name,
+        )
+
+    logger.info("%s for one PMID", tool_name)
+    try:
+        records = await lookup(normalized_pmid, normalized_limit)
+    except PubMedSearchError as exc:
+        logger.warning("%s failed (%s)", tool_name, type(exc).__name__)
+        return ResponseFormatter.error(
+            error=_public_source_failure(failure, exc, operation=tool_name),
+            suggestion="Check PMID format and try again",
+            tool_name=tool_name,
+        )
+    except Exception as exc:
+        logger.warning("%s failed (%s)", tool_name, type(exc).__name__)
+        return ResponseFormatter.error(
+            error=failure,
+            suggestion="Check PMID format and try again",
+            tool_name=tool_name,
+        )
+    if not records.articles:
+        return ResponseFormatter.no_results(
+            query=f"PMID {normalized_pmid}",
+            suggestions=[*([records.no_result_note] if records.no_result_note else []), *no_result_suggestions],
+        )
+    return _format_linked_records(heading, records, pmid=normalized_pmid)
 
 
 def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
@@ -527,52 +698,20 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
         Returns:
             List of related articles with details.
         """
-        try:
-            normalized_pmid = _normalize_public_pmid(pmid)
-            normalized_limit = _validate_limit(limit, maximum=50)
-        except (IdentifierValidationError, ValueError) as exc:
-            return ResponseFormatter.error(
-                error=exc,
-                suggestion="Provide one PMID string and a limit between 1 and 50",
-                example='find_related_articles(pmid="12345678")',
-                tool_name="find_related_articles",
-            )
-
-        logger.info("Finding related articles for one PMID")
-        try:
-            results = await searcher.get_related_articles(normalized_pmid, normalized_limit)
-
-            if not results:
-                return ResponseFormatter.no_results(
-                    query=f"PMID {normalized_pmid}",
-                    suggestions=[
-                        "Check if the PMID is correct",
-                        "Try find_citing_articles to see papers citing this article",
-                        "Try get_article_references to see this article's bibliography",
-                    ],
-                )
-
-            output = f"📚 **Related Articles for PMID {normalized_pmid}** ({len(results)} found)\n\n"
-            output += format_search_results(results)
-            return output
-        except PubMedSearchError as exc:
-            logger.warning("Related-article lookup failed (%s)", type(exc).__name__)
-            return ResponseFormatter.error(
-                error=_public_source_failure(
-                    "PubMed related-article lookup failed",
-                    exc,
-                    operation="find_related_articles",
-                ),
-                suggestion="Check PMID format and try again",
-                tool_name="find_related_articles",
-            )
-        except Exception as exc:
-            logger.warning("Related-article lookup failed (%s)", type(exc).__name__)
-            return ResponseFormatter.error(
-                error="PubMed related-article lookup failed",
-                suggestion="Check PMID format and try again",
-                tool_name="find_related_articles",
-            )
+        return await _citation_link_reply(
+            tool_name="find_related_articles",
+            pmid=pmid,
+            limit=limit,
+            maximum=50,
+            lookup=_plain_lookup(searcher.get_related_articles),
+            heading="📚 **Related Articles for PMID {pmid}** ({count} found)\n\n",
+            no_result_suggestions=[
+                "Check if the PMID is correct",
+                "Try find_citing_articles to see papers citing this article",
+                "Try get_article_references to see this article's bibliography",
+            ],
+            failure="PubMed related-article lookup failed",
+        )
 
     @mcp.tool()
     async def find_citing_articles(pmid: PMIDText, limit: CitationLinkLimit = 10) -> str:
@@ -617,53 +756,21 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
         Returns:
             List of citing articles with details.
         """
-        try:
-            normalized_pmid = _normalize_public_pmid(pmid)
-            normalized_limit = _validate_limit(limit, maximum=100)
-        except (IdentifierValidationError, ValueError) as exc:
-            return ResponseFormatter.error(
-                error=exc,
-                suggestion="Provide one PMID string and a limit between 1 and 100",
-                example='find_citing_articles(pmid="12345678")',
-                tool_name="find_citing_articles",
-            )
-
-        logger.info("Finding citing articles for one PMID")
-        try:
-            results = await searcher.get_citing_articles(normalized_pmid, normalized_limit)
-
-            if not results:
-                return ResponseFormatter.no_results(
-                    query=f"PMID {normalized_pmid}",
-                    suggestions=[
-                        "Article may not be indexed in PMC",
-                        "Article may have no citations yet",
-                        "Try find_related_articles for similar papers",
-                        "Try get_article_references to see its bibliography",
-                    ],
-                )
-
-            output = f"📖 **Articles Citing PMID {normalized_pmid}** ({len(results)} found)\n\n"
-            output += format_search_results(results)
-            return output
-        except PubMedSearchError as exc:
-            logger.warning("Citing-article lookup failed (%s)", type(exc).__name__)
-            return ResponseFormatter.error(
-                error=_public_source_failure(
-                    "PubMed citing-article lookup failed",
-                    exc,
-                    operation="find_citing_articles",
-                ),
-                suggestion="Check PMID format and try again",
-                tool_name="find_citing_articles",
-            )
-        except Exception as exc:
-            logger.warning("Citing-article lookup failed (%s)", type(exc).__name__)
-            return ResponseFormatter.error(
-                error="PubMed citing-article lookup failed",
-                suggestion="Check PMID format and try again",
-                tool_name="find_citing_articles",
-            )
+        return await _citation_link_reply(
+            tool_name="find_citing_articles",
+            pmid=pmid,
+            limit=limit,
+            maximum=100,
+            lookup=_plain_lookup(searcher.get_citing_articles),
+            heading="📖 **Articles Citing PMID {pmid}** ({count} found)\n\n",
+            no_result_suggestions=[
+                "Article may not be indexed in PMC",
+                "Article may have no citations yet",
+                "Try find_related_articles for similar papers",
+                "Try get_article_references to see its bibliography",
+            ],
+            failure="PubMed citing-article lookup failed",
+        )
 
     @mcp.tool()
     async def get_article_references(pmid: PMIDText, limit: CitationLinkLimit = 20) -> str:
@@ -711,53 +818,23 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
         Returns:
             List of referenced articles with details.
         """
-        try:
-            normalized_pmid = _normalize_public_pmid(pmid)
-            normalized_limit = _validate_limit(limit, maximum=100)
-        except (IdentifierValidationError, ValueError) as exc:
-            return ResponseFormatter.error(
-                error=exc,
-                suggestion="Provide one PMID string and a limit between 1 and 100",
-                example='get_article_references(pmid="12345678")',
-                tool_name="get_article_references",
-            )
-
-        logger.info("Getting references for one PMID")
-        try:
-            results = await searcher.get_article_references(normalized_pmid, normalized_limit)
-
-            if not results:
-                return ResponseFormatter.no_results(
-                    query=f"PMID {normalized_pmid}",
-                    suggestions=[
-                        "Article may not be indexed in PMC",
-                        "References may not be available for this article",
-                        "Try find_citing_articles to see papers citing this article",
-                    ],
-                )
-
-            output = f"📚 **References of PMID {normalized_pmid}** ({len(results)} found)\n\n"
-            output += "These are the papers cited BY this article (its bibliography):\n\n"
-            output += format_search_results(results)
-            return output
-        except PubMedSearchError as exc:
-            logger.warning("Article-reference lookup failed (%s)", type(exc).__name__)
-            return ResponseFormatter.error(
-                error=_public_source_failure(
-                    "PubMed article-reference lookup failed",
-                    exc,
-                    operation="get_article_references",
-                ),
-                suggestion="Check PMID format and try again",
-                tool_name="get_article_references",
-            )
-        except Exception as exc:
-            logger.warning("Article-reference lookup failed (%s)", type(exc).__name__)
-            return ResponseFormatter.error(
-                error="PubMed article-reference lookup failed",
-                suggestion="Check PMID format and try again",
-                tool_name="get_article_references",
-            )
+        return await _citation_link_reply(
+            tool_name="get_article_references",
+            pmid=pmid,
+            limit=limit,
+            maximum=100,
+            lookup=_plain_lookup(searcher.get_article_references),
+            heading=(
+                "📚 **References of PMID {pmid}** ({count} found)\n\n"
+                "These are the papers cited BY this article (its bibliography):\n\n"
+            ),
+            no_result_suggestions=[
+                "Article may not be indexed in PMC",
+                "References may not be available for this article",
+                "Try find_citing_articles to see papers citing this article",
+            ],
+            failure="PubMed article-reference lookup failed",
+        )
 
     @mcp.tool()
     async def fetch_article_details(
@@ -1047,56 +1124,13 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                     output_format=normalized_output_format,
                 )
 
-            # Format output
-            output = f"📊 **Citation Metrics** ({len(articles)} articles)\n"
-            output += f"Sorted by: {sort_by}\n"
-
-            if any(value is not None for value in (min_citations, min_rcr, min_percentile)):
-                filters = []
-                if min_citations is not None:
-                    filters.append(f"citations≥{min_citations}")
-                if min_rcr is not None:
-                    filters.append(f"RCR≥{min_rcr}")
-                if min_percentile is not None:
-                    filters.append(f"percentile≥{min_percentile}")
-                output += f"Filters: {', '.join(filters)}\n"
-
-            output += "\n"
-
-            for i, article in enumerate(articles, 1):
-                icite = article["icite"]
-                pmid = icite.get("pmid", article["pmid"])
-                title = escape_markdown_text(str(icite.get("title") or "Unknown")[:80])
-                year = escape_markdown_text(icite.get("year") or "?")
-                journal = escape_markdown_text(icite.get("journal") or "Unknown")
-
-                citations = icite.get("citation_count", 0) or 0
-                rcr = icite.get("relative_citation_ratio")
-                percentile = icite.get("nih_percentile")
-                cpy = icite.get("citations_per_year")
-                apt = icite.get("apt")
-
-                output += f"**{i}. [{pmid}]** {title}...\n"
-                output += f"   📅 {year} | 📰 {journal}\n"
-                output += f"   📈 Citations: **{citations}**"
-
-                if rcr is not None:
-                    output += f" | RCR: **{rcr:.2f}**"
-                if percentile is not None:
-                    output += f" | Percentile: **{percentile:.1f}%**"
-                if cpy is not None:
-                    output += f" | {cpy:.1f}/yr"
-                if apt is not None and apt > 0.5:
-                    output += f" | 🏥 APT: {apt:.2f}"
-
-                output += "\n\n"
-
-            # Add legend
-            output += "---\n"
-            output += "**Legend**: RCR=Relative Citation Ratio (1.0=field average), "
-            output += "APT=Approximate Potential to Translate (clinical relevance)\n"
-
-            return output
+            return _format_citation_metrics_markdown(
+                articles,
+                sort_by=sort_by,
+                min_citations=min_citations,
+                min_rcr=min_rcr,
+                min_percentile=min_percentile,
+            )
 
         except ServiceUnavailableError as exc:
             logger.warning("Citation-metrics lookup failed (%s)", type(exc).__name__)
