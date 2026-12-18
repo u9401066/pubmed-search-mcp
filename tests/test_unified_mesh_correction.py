@@ -94,11 +94,13 @@ class _FakePubMed:
         corrected_total: int = CORRECTED_TOTAL,
         preprint_hits: int = 0,
         corrected_fails: bool = False,
+        relaxed_hits: int = 0,
     ) -> None:
         self.corrected_hits = corrected_hits
         self.corrected_total = corrected_total
         self.preprint_hits = preprint_hits
         self.corrected_fails = corrected_fails
+        self.relaxed_hits = relaxed_hits
         self.calls: list[str] = []
 
     async def __call__(
@@ -122,6 +124,10 @@ class _FakePubMed:
         elif BROAD_MARKER in query:
             items = [_article(str(9000 + index)) for index in range(limit)]
             total = 9_999
+        elif self.relaxed_hits and "[tiab]" not in query:
+            # Auto-relaxation drops the [tiab] tags the caller's and the corrected query carry.
+            items = [_article(str(7000 + index)) for index in range(self.relaxed_hits)][:limit]
+            total = self.relaxed_hits
         else:
             items = [_article(str(1000 + index)) for index in range(self.corrected_hits)][:limit]
             for article in items[: self.preprint_hits]:
@@ -164,7 +170,6 @@ async def _search(
     output_format: str = "json",
     options: str = "no_oa",
     limit: int = 10,
-    searcher: Any | None = None,
 ) -> str:
     runners: dict[str, Any] = {"pubmed": pubmed}
     with (
@@ -176,7 +181,7 @@ async def _search(
         ),
     ):
         return await run_unified_search(
-            searcher=searcher or _empty_searcher(),
+            searcher=_empty_searcher(),
             query=query,
             limit=limit,
             sources=",".join(runners),
@@ -249,21 +254,11 @@ async def test_relaxed_records_after_an_empty_corrected_query_are_not_counted_as
     fake_entrez: FakeEntrez,
 ) -> None:
     """Single pass: the corrected query returns 0, auto-relaxation returns 4 -- 4 relaxed, 0 exact."""
-    relaxed_page = SourceSearchPage(
-        source="pubmed",
-        items=[{"pmid": str(7000 + index), "title": f"Relaxed {index}", "authors": ["A B"]} for index in range(4)],
-        total=4,
-        query="relaxed",
-    )
-    searcher = MagicMock()
-    searcher.search_page = AsyncMock(return_value=relaxed_page)
-
     payload = json.loads(
         await _search(
-            _FakePubMed(corrected_hits=0, corrected_total=0),
+            _FakePubMed(corrected_hits=0, corrected_total=0, relaxed_hits=4),
             service=make_service(),
             options="shallow,no_oa",
-            searcher=searcher,
         )
     )
 

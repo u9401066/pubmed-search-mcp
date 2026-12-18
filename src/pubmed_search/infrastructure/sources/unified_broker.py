@@ -12,7 +12,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, Protocol, cast
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
 
 from pubmed_search.application.search.library_search import library_runner
 from pubmed_search.application.search.source_models import SourceSearchPage
@@ -70,13 +70,13 @@ from pubmed_search.shared.source_contracts import (
 from pubmed_search.shared.transient_errors import classify_transient_error
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping
+    from collections.abc import Callable, Mapping
 
     from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan
+    from pubmed_search.application.unified.mesh_correction import ExactQueryCorrector
+    from pubmed_search.application.unified.use_case import DeepSearchOutcome, DeferredStrategies, SearchRunner
     from pubmed_search.domain.entities.article import UnifiedArticle
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
-
-    DeferredStrategies = Callable[[], Awaitable[tuple[EnhancedQuery, list[SearchPlan]] | None]]
 
 logger = logging.getLogger(__name__)
 DEEP_SEARCH_STRATEGY_TIMEOUT_SECONDS = 25.0
@@ -165,7 +165,7 @@ def _require_result_list(value: object, *, service: str) -> list[Any]:
 
 
 async def _auto_relax_search(
-    searcher: LiteratureSearcher,
+    search: SearchRunner,
     query: str,
     limit: int,
     min_year: int | None,
@@ -174,7 +174,8 @@ async def _auto_relax_search(
 ) -> RelaxationResult | None:
     """Progressively relax search query until results are found.
 
-    Only re-searches PubMed (primary source) for efficiency.
+    Only re-searches PubMed (primary source) for efficiency, through ``search``:
+    the PubMed runner of the broker's source catalog.
 
     Returns:
         RelaxationResult if relaxation was attempted, None if no steps available.
@@ -195,8 +196,7 @@ async def _auto_relax_search(
     for step in steps:
         try:
             adapter_result = validate_source_adapter_result(
-                await _search_pubmed_adapter(
-                    searcher,
+                await search(
                     step.query,
                     limit,
                     step.min_year,
@@ -276,26 +276,6 @@ def build_default_search_functions(searcher: LiteratureSearcher) -> dict[str, An
     return runners
 
 
-class ExactQueryCorrector(Protocol):
-    """Application hook that may replace a PubMed exact-tier query (MeSH correction).
-
-    ``propose`` sees the exact attempt's query, adapter metadata and total and
-    returns a corrected query or ``None``; ``timeout`` is the remaining deep
-    search budget it must finish within (``None`` = its own limit). The broker
-    re-runs the exact tier with it and reports the outcome through
-    ``record_rerun``; ``rewrite`` applies the accepted correction to
-    lower-precision PubMed fill queries.
-    """
-
-    async def propose(
-        self, query: str, metadata: Mapping[str, Any] | None, total: int | None, *, timeout: float | None = None
-    ) -> str | None: ...
-
-    def record_rerun(self, *, status: str, total: int | None, metadata: Mapping[str, Any] | None) -> None: ...
-
-    def rewrite(self, query: str) -> str: ...
-
-
 @dataclass(slots=True)
 class UnifiedSourceBroker:
     """Canonical source-runner adapter for :class:`UnifiedSearchUseCase`."""
@@ -328,13 +308,7 @@ class UnifiedSourceBroker:
         allow_broadening: bool = True,
         exact_query_corrector: ExactQueryCorrector | None = None,
         deferred_strategies: DeferredStrategies | None = None,
-    ) -> tuple[
-        list[list[UnifiedArticle]],
-        SearchDepthMetrics,
-        int | None,
-        dict[str, tuple[int, int | None]],
-        list[SourceAdapterError],
-    ]:
+    ) -> DeepSearchOutcome:
         """Execute the canonical precision-first deep-search strategy set."""
         return await _execute_deep_search(
             self.searcher,
@@ -359,9 +333,9 @@ class UnifiedSourceBroker:
         max_year: int | None,
         advanced_filters: dict[str, Any],
     ) -> RelaxationResult | None:
-        """Run the bounded PubMed relaxation policy through this broker."""
+        """Run the bounded PubMed relaxation policy through this broker's PubMed runner."""
         return await _auto_relax_search(
-            self.searcher,
+            self.build_search_functions()["pubmed"],
             query,
             limit,
             min_year,

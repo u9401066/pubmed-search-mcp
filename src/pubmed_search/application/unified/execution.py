@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -57,6 +56,8 @@ from .tiering import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Mapping
+
     from pubmed_search.application.search.mesh_correction import MeshCorrectionService
     from pubmed_search.application.search.ranking_algorithms import SourceDisagreement
     from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan
@@ -64,7 +65,7 @@ if TYPE_CHECKING:
 
     from .planning import ProgressReporter, UnifiedSearchPlan
     from .request import UnifiedSearchRequest
-    from .use_case import EnrichmentPort, SourceBrokerPort
+    from .use_case import EnrichmentPort, SearchRunner, SourceBrokerPort
 
 logger = logging.getLogger(__name__)
 SOURCE_SEARCH_TIMEOUT_SECONDS = 25.0
@@ -73,11 +74,6 @@ TRANSIENT_SOURCE_FAILURE_SUGGESTION = (
     "Transient upstream failure, not a query problem: repeat the same unified_search call "
     "with the same arguments before changing the query."
 )
-
-SearchRunner = Callable[
-    [str, int, int | None, int | None, dict[str, Any]],
-    Awaitable[SourceAdapterResult[UnifiedArticle]],
-]
 
 
 def _rank_articles_deterministically(
@@ -385,13 +381,6 @@ async def execute_unified_search(
                 raise RuntimeError(msg)
             await progress(4, 10, f"Deep search: {len(plan.deep_strategies)} strategies...")
             logger.info("Executing DEEP SEARCH with %s strategies", len(plan.deep_strategies))
-            # Passed only when entity resolution is still running, so brokers
-            # without the option keep working for fully planned searches.
-            deferred_kwargs = (
-                {"deferred_strategies": _deferred_fill(plan, {strategy.source for strategy in deep_strategies})}
-                if plan.pending_enhancement is not None
-                else {}
-            )
             (
                 all_results,
                 deep_search_metrics,
@@ -409,8 +398,13 @@ async def execute_unified_search(
                 # The no_relax option opts out of every automatic broadening path;
                 # MeSH correction is separate (options="no_mesh_correction").
                 allow_broadening=request.auto_relax,
-                **({"exact_query_corrector": corrector} if corrector is not None else {}),
-                **deferred_kwargs,
+                exact_query_corrector=corrector,
+                # Fill tiers whose entity resolution is still running.
+                deferred_strategies=(
+                    _deferred_fill(plan, {strategy.source for strategy in deep_strategies})
+                    if plan.pending_enhancement is not None
+                    else None
+                ),
             )
             for error in deep_source_errors:
                 logger.warning("Deep search source warning: %s", format_source_adapter_error(error))
