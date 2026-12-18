@@ -540,3 +540,40 @@ def test_reports_of_groups_linked_reports_in_record_order_without_rescanning_rec
     assert len(calls) == built_with <= len(records) * 2
     state.reports_of("2").append("mutated")
     assert state.reports_of("2") == ["2", "3", "5"]
+
+
+async def test_record_can_return_the_next_batch_and_seed_takes_a_pmid_string(tmp_path: Path) -> None:
+    """R3 friction F4/F5: one call per batch instead of two; PMIDs pasted as lines."""
+    from pydantic import TypeAdapter
+
+    from pubmed_search.presentation.mcp_server.tools import evidence_ledger as tool
+
+    adapter = TypeAdapter(tool.LedgerRequest)
+    service = EvidenceLedgerService(SQLiteEvidenceLedgerStore(tmp_path), Records())
+    await tool._execute(
+        service, None, adapter.validate_python({"action": "create", "ledger": "q", "question": "Q?"}), None
+    )  # type: ignore[arg-type]
+    seed = adapter.validate_python({"action": "seed", "ledger": "q", "agent": "a", "pmids": "1\n2, 3;4 5 5"})
+    assert seed.pmids == ["1", "2", "3", "4", "5"]  # type: ignore[union-attr]
+    await tool._execute(service, None, seed, None)  # type: ignore[arg-type]
+
+    first = json.loads(
+        await tool._execute(
+            service,
+            None,
+            adapter.validate_python({"action": "next_batch", "ledger": "q", "agent": "a", "limit": 2}),
+            None,
+        )
+    )  # type: ignore[arg-type]
+    decided = [{"pmid": item["pmid"], "decision": "exclude"} for item in first["items"]]
+    record = {"action": "record", "ledger": "q", "agent": "a", "dispositions": decided, "next_limit": 2}
+    combined = json.loads(await tool._execute(service, None, adapter.validate_python(record), None))  # type: ignore[arg-type]
+    assert combined["recorded"]["accepted"] == 2
+    assert len(combined["items"]) == 2
+    assert {item["pmid"] for item in combined["items"]}.isdisjoint({item["pmid"] for item in first["items"]})
+    assert combined["progress"]["decided"] == 2
+
+    # A rejected item stops the hand-off: fix it first.
+    bad = {**record, "dispositions": [{"pmid": "999", "decision": "include"}]}
+    refused = json.loads(await tool._execute(service, None, adapter.validate_python(bad), None))  # type: ignore[arg-type]
+    assert refused["rejected"] and "items" not in refused

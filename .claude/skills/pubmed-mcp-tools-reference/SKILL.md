@@ -155,7 +155,7 @@ PMID 格式、JSON 容器字串與整批驗證，依該指南的「輸入格式�
 |------|------|
 | `verify_reference_list` | Verify a plain-text reference list against PubMed evidence. |
 | `evidence_check` | Check an answer's cited records, quotes and numbers before delivering it. |
-| `evidence_ledger` | Shared evidence state for one research question, worked by one or several agents. |
+| `evidence_ledger` | Screen a candidate set of any size, or build an evidence table covering every study, for one questio |
 
 ## 圖表擷取
 *文章圖表與視覺資料擷取*
