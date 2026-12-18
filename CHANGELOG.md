@@ -90,6 +90,10 @@ for stated gaps. Gap-grid cells in `evidence_ledger` gain `secondary` and
   count the same papers as secondary.
 - A seed-mode structure that hits `seed_limit` says to raise it, instead of
   asking to narrow a topic.
+- Releases start from a merge: when master CI passes on a version bump that has
+  no tag yet, `release-tag.yml` tags that commit and starts `publish.yml` on the
+  tag. A tag pushed by hand still works and makes the workflow skip that
+  version.
 
 ### Fixed
 

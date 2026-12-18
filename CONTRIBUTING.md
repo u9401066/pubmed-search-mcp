@@ -180,6 +180,13 @@ workflows and one fresh installation shared across tests. Lint, types, generated
 docs and the full regression suite belong to local pretest. Release-branch pushes
 do not duplicate PR runs; merged master/main revisions still receive CI.
 
+Releases start from a merge. A pull request that bumps the version in
+`pyproject.toml` and `src/pubmed_search/__init__.py`, with its CHANGELOG entry,
+releases that version once it is merged and master CI passes:
+`release-tag.yml` tags the merged commit and starts `publish.yml` on the tag.
+A maintainer can still push `vX.Y.Z` by hand; the workflow then skips that
+version. Require a reviewer on the `pypi` environment to approve each upload.
+
 Tag verification tests the **exact wheel/sdist pair uploaded to PyPI**, including
 sdist rebuild parity, installed stdio/HTTP calls, process restart and data
 isolation. It also starts the non-root container and exercises health, MCP and

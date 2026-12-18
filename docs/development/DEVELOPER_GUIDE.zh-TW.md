@@ -308,3 +308,6 @@ Live site 由 GitHub Pages 發布 `docs/` artifact。如果 deployed site 看起
 3. 檢查 `git status --short`，只 stage intentional files。
 4. 確認需要 generation 的 source changes 有對應 generated files。
 5. Push 後檢查 GitHub Actions，docs changed 時尤其要看 Pages workflow。
+6. 發版就是合併一個升版的 PR（pyproject、`__version__`、CHANGELOG）。master 的 CI
+   通過後，`release-tag.yml` 會替那個 commit 建立 tag，並在 tag 上啟動
+   `publish.yml`。仍可手動推送 tag，workflow 會跳過已有 tag 的版本。
