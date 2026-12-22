@@ -25,3 +25,6 @@ the chronicle reply fix; they cost money and call the Claude API, PubMed and
 iCite.
 
 Retain these files unchanged; a new measurement belongs in a new dated report.
+
+On 2026-12-22 the model label in `r3/` was shortened to the family name, as in
+the R5 data, before the manuscript pinned these files. No measurement changed.

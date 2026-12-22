@@ -2,7 +2,7 @@
   "runs": 35,
   "cost_usd": 33.21,
   "cells": {
-    "claude-opus-5-5": {
+    "opus": {
       "S10": {
         "A": {
           "runs": 5,
@@ -303,7 +303,7 @@
     }
   },
   "differences": {
-    "claude-opus-5-5": {
+    "opus": {
       "S10": {
         "P-A": {
           "diff": 0.007,

@@ -108,3 +108,15 @@ transcript count is.
   screening.
 - **Re-measure:** S12 P ledger adoption unprompted; S12 P-guided cost and
   recall against R5 (`docs/reports/beyond_context_r5_2026-12-18.md`).
+
+### F8 - screening losses are judgments the agent never revisits (open)
+
+- **Evidence:** all 12 final includes missed in 11 guided ledger runs (R3 and
+  R5) had been read and excluded. Ranking each run's exclusions by a
+  cross-fitted learner put 9 of 12 in the first 20 (0.6 expected by chance);
+  they are three distinct studies, and PMID 9877135 ranked 113-319.
+- **Hypothesis:** showing at most 20 doubtful exclusions before closing
+  recovers part of the loss at small cost.
+- **Fix candidate (R6):** a second-look list at close.
+- **Re-measure:** S12 P-guided F2 and cost with and without the list
+  (`docs/reports/second_look_2026-12-22.md`).

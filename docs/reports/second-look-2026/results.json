@@ -1,0 +1,199 @@
+{
+ "folds": 10,
+ "summary": {
+  "runs": 11,
+  "missed_final_includes": 12,
+  "distinct_missed_studies": 3,
+  "found_within": {
+   "10": 7,
+   "20": 9,
+   "30": 9,
+   "50": 9
+  },
+  "expected_at_random": {
+   "10": 0.31,
+   "20": 0.62,
+   "30": 0.92,
+   "50": 1.54
+  }
+ },
+ "runs": [
+  {
+   "run": "R5-S12-0",
+   "topic": "CD007431",
+   "included": 72,
+   "excluded": 638,
+   "missed_final_includes": {
+    "9877135": 113
+   },
+   "missed_abstract_includes": 2,
+   "abstract_found_within": {
+    "10": 0,
+    "20": 0,
+    "30": 0,
+    "50": 0
+   }
+  },
+  {
+   "run": "R5-S12-1",
+   "topic": "CD007431",
+   "included": 71,
+   "excluded": 742,
+   "missed_final_includes": {
+    "11931063": 19,
+    "9877135": 139
+   },
+   "missed_abstract_includes": 3,
+   "abstract_found_within": {
+    "10": 0,
+    "20": 1,
+    "30": 1,
+    "50": 1
+   }
+  },
+  {
+   "run": "R5-S12-2",
+   "topic": "CD007431",
+   "included": 71,
+   "excluded": 617,
+   "missed_final_includes": {
+    "9877135": 319
+   },
+   "missed_abstract_includes": 2,
+   "abstract_found_within": {
+    "10": 0,
+    "20": 0,
+    "30": 0,
+    "50": 0
+   }
+  },
+  {
+   "run": "R5-S11-0",
+   "topic": "CD010542",
+   "included": 27,
+   "excluded": 321,
+   "missed_final_includes": {
+    "18691352": 12
+   },
+   "missed_abstract_includes": 7,
+   "abstract_found_within": {
+    "10": 0,
+    "20": 2,
+    "30": 2,
+    "50": 4
+   }
+  },
+  {
+   "run": "R5-S11-1",
+   "topic": "CD010542",
+   "included": 33,
+   "excluded": 315,
+   "missed_final_includes": {
+    "18691352": 5
+   },
+   "missed_abstract_includes": 5,
+   "abstract_found_within": {
+    "10": 2,
+    "20": 2,
+    "30": 2,
+    "50": 2
+   }
+  },
+  {
+   "run": "R5-S11-2",
+   "topic": "CD010542",
+   "included": 24,
+   "excluded": 324,
+   "missed_final_includes": {
+    "18691352": 1
+   },
+   "missed_abstract_includes": 7,
+   "abstract_found_within": {
+    "10": 1,
+    "20": 1,
+    "30": 1,
+    "50": 4
+   }
+  },
+  {
+   "run": "R3-S11-0",
+   "topic": "CD010542",
+   "included": 30,
+   "excluded": 318,
+   "missed_final_includes": {
+    "18691352": 2
+   },
+   "missed_abstract_includes": 6,
+   "abstract_found_within": {
+    "10": 1,
+    "20": 1,
+    "30": 2,
+    "50": 3
+   }
+  },
+  {
+   "run": "R3-S11-1",
+   "topic": "CD010542",
+   "included": 26,
+   "excluded": 322,
+   "missed_final_includes": {
+    "18691352": 1
+   },
+   "missed_abstract_includes": 6,
+   "abstract_found_within": {
+    "10": 1,
+    "20": 2,
+    "30": 2,
+    "50": 3
+   }
+  },
+  {
+   "run": "R3-S11-2",
+   "topic": "CD010542",
+   "included": 29,
+   "excluded": 319,
+   "missed_final_includes": {
+    "18691352": 1
+   },
+   "missed_abstract_includes": 6,
+   "abstract_found_within": {
+    "10": 2,
+    "20": 2,
+    "30": 2,
+    "50": 2
+   }
+  },
+  {
+   "run": "R3-S11-3",
+   "topic": "CD010542",
+   "included": 26,
+   "excluded": 322,
+   "missed_final_includes": {
+    "18691352": 1
+   },
+   "missed_abstract_includes": 6,
+   "abstract_found_within": {
+    "10": 1,
+    "20": 1,
+    "30": 1,
+    "50": 2
+   }
+  },
+  {
+   "run": "R3-S11-4",
+   "topic": "CD010542",
+   "included": 19,
+   "excluded": 329,
+   "missed_final_includes": {
+    "18691352": 3
+   },
+   "missed_abstract_includes": 9,
+   "abstract_found_within": {
+    "10": 1,
+    "20": 2,
+    "30": 2,
+    "50": 3
+   }
+  }
+ ]
+}

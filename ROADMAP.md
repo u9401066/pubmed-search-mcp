@@ -1,5 +1,21 @@
 # Research roadmap / 研究路線
 
+## Next: from tool to capability amplifier / 下一波：能力放大器
+
+判斷交給 agent，伺服器提供模型變強之後仍然拿不到的東西：即時、完整、可查核、可重現、可跨 agent 共用的證據。每個方向都要先有一個能推翻它的測試，沒通過就不出貨。依現有證據的強弱排序：
+
+| 順序 | 方向 | 放大什麼 | 現有證據 | 什麼結果會推翻它 |
+| --- | --- | --- | --- | --- |
+| 1 | **便宜的第一輪**：ledger 先只給標題，每批交給新 context 的 subagent（R6） | 同樣的 context 能讀更多紀錄 | S12 照指引時成本是單獨作業的 2.6 倍；沒有指引時 0/2 選用 ledger | S12 成本沒降，或召回率低於 0.91 |
+| 2 | **小模型篩、大模型裁決**：Haiku 篩整批，Opus 只看意見不一與邊緣的紀錄 | 大模型的判斷只用在需要的地方 | R1：Haiku 加外掛後 S8、S9 達到 0.99 以上，5 題成本全降 | S12 的 F2 低於、或成本高於 Opus 單獨作業 |
+| 3 | **預設工具變少**：量每輪工具說明的 token，新模型已能自己做好的功能退出預設 | 留給研究內容的 context | R1：Sonnet 與 Opus 的 10 格全部比單獨作業貴 | 精簡與完整工具集成本相同，或精簡後分數下降 |
+| 4 | **二次檢視**：關閉 ledger 前，列出最多 20 筆最像納入研究的排除紀錄 | 抓出自己的誤判 | 12 次漏失中有 9 次排在前 20 名，但只涉及 3 篇論文。[報告](docs/reports/second_look_2026-12-22.md) | 重看後 F2 沒有提高 |
+| 5 | **整批計算、不必讀**：對數千筆直接計數、分組、比較，回傳數字與 PMID | 能回答的問題規模 | 欄位投影讓 Sonnet 的 S7 成本降 82% | S7 擴大到 2,000 筆時，F1 相同但沒有省成本 |
+| 6 | **結論失效提醒**：論文被撤稿時，指出哪些既有判定與主張受影響 | 結論的有效期限 | 尚無；事件紀錄與撤稿檢查已具備 | 植入撤稿後漏報或誤報 |
+| 7 | **人能快速查核的證據包**：主張 → 紀錄 → 原文段落 | 使用者的查核時間 | 尚無 | 讀者沒有更快，或找到的植入錯誤更少 |
+
+第 1、2、4 項都用 S12 量，可以共用同一組單獨作業的對照。R7（研究缺口的前瞻查核）的結果要靠時間累積，和上表並行。方法與論證見[論文工作稿](docs/publication/README.md)。
+
 ## Available in v0.19.0
 
 Prioritized evidence-ledger screening reports two stopping rules (a gain-curve budget and 100 consecutive excludes): replayed on 12 CLEF TAR reviews they stopped after 38% of the records on average (18% on sets of 1,600 or more) and kept at least 98% of the final includes. `record` can return the next batch, and tool descriptions lead with the tasks they answer. R5 measured a 2,074-record screening that does not fit in one context: guided ledger screening reached F2 0.651 (recall 0.91) against 0.536 (0.82) for Opus alone, in a third of the time at 2.6 times the cost; unprompted, Opus screened titles with `fetch_article_details` instead. Unprompted chronicle use on the history task went from 0/5 to 5/5. A structure review fixed cross-process session races, hidden refusals, unbudgeted replies and silently dropped filters, and removed the legacy pipeline search path ([report, 繁中](docs/reports/beyond_context_r5_2026-12-18.md), [friction log](memory-bank/frictionLog.md)). Next: R6, cutting the ledger's context cost with a title-only first pass and screening each batch in a fresh subagent context, then measuring unprompted ledger adoption on the same task; the prospective research-gap study (announced as R5 in the R4 report, renamed R7 because this round took the name) and the remaining R4 follow-ups below.

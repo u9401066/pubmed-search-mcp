@@ -10,6 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The working manuscript now describes v0.19.0 and argues for the server as a
+  capability amplifier. It reports the R1 to R5 agent experiments, including the
+  cells without a gain, the higher cost for larger models and four refuted
+  hypotheses. The builder generates its figure, tables and main numbers from
+  pinned evidence.
+
+### Added
+
+- Report on a second look at screening exclusions, replaying 11 real Opus runs.
+  Ranking each run's exclusions by likeness to its inclusions placed 9 of 12
+  missed inclusions in the first 20, but these were only three distinct studies.
+- Roadmap table of seven amplifier directions, each with the result that would
+  reject it.
+
 ## [0.19.0] - 2026-12-18
 
 Screening a set larger than an agent's context, and an internal structure

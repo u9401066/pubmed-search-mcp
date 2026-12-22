@@ -1,40 +1,49 @@
 # Claim-to-evidence map
 
-Reviewed September 21, 2026. This map separates measured observations from
+Reviewed December 22, 2026. This map separates measured observations from
 implementation descriptions and proposed work. The [machine manifest](evidence.json)
-pins the existing JSON records; the [builder](../../scripts/build_publication.py)
-verifies those bytes before generating the manuscript tables.
+pins the evidence files; the [builder](../../scripts/build_publication.py) verifies
+those bytes, then generates the tables, the figure and the main numbers in the text.
 
 | Manuscript claim | Evidence and scope | Limits |
 | --- | --- | --- |
-| Historical lexical ranking changed on NFCorpus | [JSON](../reports/academic_retrieval_benchmark_2026-09-09.json); 3,633 documents, dev 324 / test 323 queries; per-query paired comparisons and 10,000 bootstrap resamples | A lexical component, no LLM or full MCP; linear-gain nDCG and available qrels; test recall interval crosses zero |
-| Dependency-ready execution reduced avoidable waiting in the staggered fixture | [Execution report](../reports/search_execution_2026-09-18.md), [before](../reports/search_execution_2026-09-18_before.json), [after](../reports/search_execution_2026-09-18_after.json); five scenarios, 20 repetitions, identical work signatures | Fixed-delay providers; no WAN, LLM, real cooldown or process startup; serial MCP case regressed; session growth prevents treating the timing gap as pure protocol cost |
-| A paired agent runner can execute native/package conditions | [JSON](../reports/native_codex_product_benchmark_2026-09-09.json); three pairs, one repetition; native web search in both | No frozen corpus or enforced token/backend budgets; 2/3 answer EM and 1/3 source hit in both; no inferential precision from a three-pair zero difference |
-| v0.7.4 passed documented release checks | [Release receipt](../reports/release_v074_2026-09-18.md), [JSON](../reports/release_v074_2026-09-18.json); local Python 3.10/3.13, actual stdio/HTTP/wheel tool checks | Test counts concern software contracts, not relevance; local/cloud skip counts differ because environment capabilities differ |
-| 41 tools / 16 registry categories; host/service separation | [Registry](../../src/pubmed_search/presentation/mcp_server/tool_registry.py), [architecture](../../ARCHITECTURE.md), [tool guide](../guides/TOOLS_USAGE_GUIDE.md) | An implemented interface, not evidence that more tools improve research |
-| Provider protection and ownership boundaries | [Source contracts](../architecture/SOURCE_CONTRACTS.md), [pipeline budgets](../../src/pubmed_search/application/pipeline/budgets.py), [installation contract](../../AGENTS.md) | Documented process/event-loop scope; no distributed quota guarantee; user-owned installed harness assets remain preserved |
-| Full native/original/current package comparison | [Proposed protocol](evaluation-protocol.md) | Not executed or preregistered; the 5,000-query benchmark is not reported as complete |
+| The gain and cost of the plugin depend on the model (R1) | [R1 report](../reports/claude_code_harness_r1_2026-12-01.md), result table, arms A and P; five tasks, three models, ten runs per cell | Published as rounded means and intervals; transcripts are not in the repository. Interval half-widths are combined in quadrature. No multiplicity correction. Five of ten native Haiku S2a runs reached the source review |
+| Opus gained on the 2,074-record screen when guided (R5) | [Report](../reports/beyond_context_r5_2026-12-18.md), [summary](../reports/r5-2026/data/harness/summary.json), [runs](../reports/r5-2026/data/harness/runs.jsonl) | One topic; three runs per arm (two unguided); 2.6 times the cost |
+| No detectable difference on S10 and S11 (R3) | [Report](../reports/local_deciders_and_r3_2026-12-09.md), [summary](../reports/local-deciders-2026/r3/summary.json) | Both tasks fit in Opus's context |
+| Checked histories had no wrong links | Same R3 records | The check and the grader both read iCite |
+| Task-led descriptions raised unguided chronicle use from 0/5 to 5/5 | R3 and R5 records | One task; other changes shipped in the same release |
+| Learned order and stopping rules reduce screening | [Order](../reports/local-deciders-2026/replay_local_deciders_content_b15.json), [stopping](../reports/r5-2026/data/stopping_b25.json) | Replays with reviewers' decisions; diagnostic-accuracy reviews only |
+| Unbridged pairs are usually bridged later | [R4 report](../reports/research_gaps_r4_2026-12-09.md), [summary](../reports/research-gaps-2026/r4/summary.json) | 17 candidates in seven topics; measures convergence, not importance |
+| Doubtful exclusions can be ranked | [Report](../reports/second_look_2026-12-22.md), [results](../reports/second-look-2026/results.json) | Three distinct missed studies; whether an agent would change its decision is untested; not released |
+| Refuted hypotheses | R1 (notice, team coordination), R5 (round trips), [decision-model report](../reports/decision_model_difference_2026-12-09.md) (untrained model) | R2 team runs: one or two per arm |
+| Lexical ranking and scheduling (appendix) | [Lexical JSON](../reports/academic_retrieval_benchmark_2026-09-09.json); scheduling [before](../reports/search_execution_2026-09-18_before.json), [after](../reports/search_execution_2026-09-18_after.json) | Components of earlier revisions; no agent, no live latency |
+| 46 tools / 16 registry categories; host and service separation | [Registry](../../src/pubmed_search/presentation/mcp_server/tool_registry.py), [architecture](../../ARCHITECTURE.md) | An implemented interface, not evidence that more tools help |
+| Table 1 (limits a better model does not remove) | Argument from design; R1 and R5 test scale, state and verifiability in part | Freshness, completeness and access were not measured against native tools |
+| Table 6 (directions) | Proposed work | Not executed |
+
+Numbers in the prose that no pinned JSON holds (for example 6.4 wrong links per
+run, 33–39% screened, 27% accuracy) were copied from the dated reports above and
+need a manual check when those reports change.
 
 ## Revision identity
 
-The lexical report's baseline commit starts `dbcf0c8`; its `production_files`
-contains before/after hashes. The execution reports contain `executor_sha256`
-and `script_sha256`, and the after-record pins the before-record. Their Git label
-alone does not identify the measured uncommitted change. The pilot names its
-historical package revision, source fingerprint, runner, model and CLI version.
-These different histories must remain visible; none is silently renamed
-“the v0.7.4 full-product benchmark.”
+R1 pins its server commits in the report. R3 ran on 0.17.0, R4 on 0.18.0 and R5 on
+0.19.0 before release. The lexical report's baseline commit starts `dbcf0c8`, and the
+scheduling reports contain executor and script hashes. On December 22, 2026 the
+model label in the R3 files was shortened to the family name before they were
+pinned; no measurement changed.
 
-## Claims removed from the old draft
+## Claims removed from earlier drafts
 
-- “Novel” BM25+/RRF/MMR algorithms: replaced with attribution to original work.
+- "Novel" BM25+/RRF/MMR algorithms: replaced with attribution to original work.
 - An established research-maturity score, clinical evidence grade or scientific
   disruption detector: not supported by the available validation.
-- A causal end-to-end MCP gain: not established by the small pilot.
 - Live API throughput or a guarantee against throttling: not tested by synthetic
-  timing fixtures; aggregate deployment load still matters.
+  timing fixtures.
 - Bibliography verification as proof of claim support: these are separate tasks.
+- The three-question agent pilot and the v0.7.4 release receipt (September 2026
+  version): superseded by R1 to R5. Their reports stay in `docs/reports/`.
 
-The old sources are retained [as historical originals](../archive/publication/README.md).
+The January 2026 sources are retained [as historical originals](../archive/publication/README.md).
 Hash checking establishes input identity, not correctness of an experimental
 design. Human scientific review remains necessary before submission.
