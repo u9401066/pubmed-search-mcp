@@ -1,4 +1,11 @@
-# Progress (Updated: 2026-12-18)
+# Progress (Updated: 2026-12-22)
+
+## 2026-12-22 — Manuscript revision and amplifier directions
+
+- Done: manuscript for v0.19.0, evidence map, bibliography review, builder
+  figure and tables, second-look probe (9 of 12 misses in the first 20; three
+  distinct studies), roadmap table of seven falsifiable directions.
+- Open: R6; author review of the manuscript before any submission.
 
 ## 2026-12-18 — v0.19.0 stopping rules, structure review, R5
 

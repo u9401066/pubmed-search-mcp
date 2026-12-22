@@ -1,5 +1,15 @@
 # Active Context
 
+## Current focus — capability amplifier framing (2026-12-22)
+
+Manuscript `docs/publication/main.tex` rewritten for v0.19.0 (amplifier thesis;
+R1, R3, R4, R5, replays, refuted hypotheses). `scripts/build_publication.py`
+parses the pinned R1 report table and generates the figure (pgfplots), tables
+and prose macros; Tectonic from conda-forge compiles it in cloud containers.
+Second-look probe: `docs/reports/second_look_2026-12-22.md`. Next work, in
+order, is the table at the top of `ROADMAP.md`; R6 (title-only first pass,
+fresh-context batches) is first and has not started.
+
 ## Release record — v0.19.0 Stopping rules, structure review, R5 (2026-12-18)
 
 `application/deciders/stopping.py`: `stop_signal(decisions, candidates)` over

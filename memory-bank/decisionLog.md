@@ -1,5 +1,13 @@
 # Decision Log
 
+## [2026-12-22] Capability amplifier as the selection rule
+
+- Build only what a stronger model still cannot supply for itself; measure it
+  as native versus plugin on score and cost; retire what native matches at
+  lower cost. Each roadmap direction names the result that would reject it.
+- The manuscript names an R1 effect only when the approximate interval clears
+  zero by more than the published rounding (3 gains, 1 loss, 11 none of 15).
+
 ## [2026-12-18] v0.19.0 stopping rules and R5
 
 - Stopping is advice in the batch reply, never an action: the server does not

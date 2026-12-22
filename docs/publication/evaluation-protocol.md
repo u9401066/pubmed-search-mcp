@@ -1,9 +1,18 @@
 # Proposed controlled evaluation
 
-Status: design for a future run, **not preregistered and not fully executed**.
-Existing pilot results are linked in the [evidence map](evidence.md). A previous
-5,000-query setup is not permission to start a costly run; this revision performs
-local preparation and verification only.
+Status: design, **not preregistered and only partly executed**. A previous
+5,000-query setup is not permission to start a costly run.
+
+What the December 2026 rounds in the [evidence map](evidence.md) carried out, and
+what is still open:
+
+| Part of this design | Done | Open |
+| --- | --- | --- |
+| Native (A) against current package (C) | R1 (three models, five tasks), R3 and R5 (Opus) | Original package (B); server without its skills |
+| Live-service track | R1, R3, R5, with arms not always interleaved | Fixed-corpus track |
+| Screening endpoints | F2, recall and precision on two CLEF TAR topics | More topics, other review types |
+| Resource accounting | Tokens, calls, time and cost per run | Provider requests below the MCP interface |
+| Claim-to-passage support | None | Independent human annotation |
 
 The [four-review MeSH pilot](../reports/mesh-preflight-2017/README.md) tests a narrower paired decision and has its own frozen protocol.
 
@@ -99,5 +108,5 @@ per-process limits alone do not enforce an account-wide quota.
 - A signed-off interpretation that separates component, harness and live-provider
   effects and identifies all deviations from the plan.
 
-The present manuscript reports existing measurements and this proposed design.
-It does not fill unexecuted experimental cells with estimates.
+The manuscript reports the executed rounds and lists next tests in its directions
+table. It does not fill unexecuted experimental cells with estimates.

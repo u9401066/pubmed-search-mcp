@@ -4,12 +4,20 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import zipfile
 from pathlib import Path
 
 import pytest
 import yaml
-from scripts.build_publication import load_evidence, prepare, source_bundle, validate_citations
+from scripts.build_publication import (
+    baseline_comparisons,
+    load_evidence,
+    prepare,
+    source_bundle,
+    stopping_summary,
+    validate_citations,
+)
 from scripts.check_repository_layout import inventory, write_document_catalog
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,6 +98,51 @@ def test_current_manuscript_build_packages_only_portable_sources(tmp_path: Path)
         return  # Windows installations may not grant symlink creation.
     with pytest.raises(ValueError, match="unsafe"):
         source_bundle(tmp_path)
+
+
+def test_manuscript_uses_every_generated_number(tmp_path: Path) -> None:
+    prepare(ROOT, tmp_path)
+    manuscript = (ROOT / "docs/publication/main.tex").read_text(encoding="utf-8")
+    macros = re.findall(r"\\newcommand\{\\(\w+)\}", (tmp_path / "evidence.tex").read_text(encoding="utf-8"))
+    assert len(macros) == len(set(macros)) > 0
+    assert [name for name in macros if f"\\{name}{{}}" not in manuscript] == []
+
+
+def test_baseline_comparison_names_only_effects_beyond_rounding() -> None:
+    cells = {
+        ("S8", "Haiku"): "0.47 ±0.31 · $0.026 | 1.00 ±0.00 · $0.016",
+        ("S8", "Sonnet"): "0.98 ±0.01 · $0.100 | 1.00 ±0.00 · $0.200",
+        ("S2b", "Sonnet"): "0.64 ±0.04 · $0.089 | 0.30 ±0.10 · $0.249",
+    }
+    lines = [
+        f"| {task} | {model} | {cells.get((task, model), '0.50 ±0.10 · $0.100 | 0.55 ±0.10 · $0.100')} | – |"
+        for task in ("S2a", "S2b", "S7", "S8", "S9")
+        for model in ("Haiku", "Sonnet", "Opus")
+    ]
+    rows = {(row["task"], row["model"]): row for row in baseline_comparisons("\n".join(lines))}
+    assert rows["S8", "Haiku"]["effect"] == "gain"
+    assert rows["S2b", "Sonnet"]["effect"] == "loss"
+    assert rows["S8", "Sonnet"]["effect"] == "none"  # 0.02 ± 0.01 could be rounding alone
+    assert rows["S8", "Sonnet"]["cost_ratio"] == pytest.approx(2.0)
+    with pytest.raises(ValueError, match="Expected 15"):
+        baseline_comparisons("\n".join(lines[1:]))
+
+
+def test_stopping_summary_takes_the_earlier_rule_and_counts_unstopped_topics_as_fully_read() -> None:
+    topics = {
+        "both": {
+            "candidates": 2000,
+            "stops": {
+                "budget": {"screened": 800, "fraction": 0.4, "recall": 1.0},
+                "run100": {"screened": 400, "fraction": 0.2, "recall": 0.9},
+            },
+        },
+        "neither": {"candidates": 60, "stops": {"run50": {"screened": 55, "fraction": 0.9, "recall": 0.5}}},
+    }
+    summary = stopping_summary({"topics": topics})
+    assert summary["mean"] == pytest.approx(0.6)
+    assert summary["large_topics"] == 1 and summary["large_mean"] == pytest.approx(0.2)
+    assert summary["min_recall"] == pytest.approx(0.9)
 
 
 def test_author_and_archive_identity_remain_consistent() -> None:

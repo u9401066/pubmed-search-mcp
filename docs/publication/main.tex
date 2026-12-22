@@ -3,333 +3,490 @@
 \usepackage[margin=1in]{geometry}
 \usepackage{booktabs}
 \usepackage{amsmath}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage[hidelinks]{hyperref}
 \usepackage{url}
 \setlength{\emergencystretch}{3em}
+\definecolor{seriesblue}{HTML}{257DE0}
+\definecolor{seriesorange}{HTML}{F47230}
+\definecolor{seriesaqua}{HTML}{00B894}
 \input{evidence.tex}
-\title{PubMed Search MCP: An Auditable Integration Layer for\newline Agent-Assisted Biomedical Literature Retrieval}
+\title{PubMed Search MCP as a Capability Amplifier:\\ When an Auditable Evidence Layer Helps\\ Literature-Research Agents, and When It Does Not}
 \author{Tz-Ping Gau\\Kaohsiung Medical University Hospital}
-\date{September 21, 2026\\\small Working manuscript; not submitted}
+\date{December 22, 2026\\\small Working manuscript; not submitted}
 
 \begin{document}
 \maketitle
 \begin{abstract}
-Language-model agents can already search the web and call biomedical APIs. The
-engineering question is whether a dedicated integration layer improves the
-reliability, efficiency, and inspectability of that work. We describe PubMed
-Search MCP, a biomedical retrieval service that exposes search, article access,
-reference verification, persistent sessions, and reproducible pipelines through
-the Model Context Protocol. The service separates host-agent decisions from
-retrieval execution and preserves source failures, provenance, and provider
-budgets. We distinguish three kinds of existing evidence. A historical lexical
-ranking experiment on the BEIR distribution of NFCorpus improved test nDCG@10
-from \NdcgBefore{} to \NdcgAfter{}, while the recall@100 interval included zero.
-A five-scenario offline scheduling experiment reduced median in-memory MCP
-latency by \StaggeredReduction\% in the staggered-dependency case, with unchanged
-provider-operation counts and output signatures; other scenarios include a
-regression. A three-question native-agent versus packaged-MCP pilot found equal
-answer and source-hit scores. These measurements support bounded component and
-workflow observations, not an established end-to-end agent advantage. We provide
-an evidence-linked manuscript build and a proposed controlled evaluation that
-separates server capabilities, client instructions, and provider access.
+Language-model agents already write queries, read abstracts, and call biomedical
+APIs, and each model generation does so better. What should a dedicated
+literature tool still provide? We describe PubMed Search MCP, an open-source
+Model Context Protocol server that leaves judgment to the agent and supplies
+what judgment needs: complete retrieval, computation over whole citation
+networks, checks against records, and state shared across sessions and agents.
+We treat the server as an amplifier and measure its gain: the change in task
+score, and in cost, when the same agent works with and without it. Across
+\RoneCells{} model-task cells with ten runs per arm, the server improved
+\RoneGains{}, worsened \RoneLosses{}, and left \RoneUnchanged{} without a
+detectable difference. Two of the three gains went to the smallest model, whose
+runs also became cheaper; the two larger models paid \LargerCostLow{} to
+\LargerCostHigh{} times the native cost. The largest model gained on the
+one task too big for its context: when it screened 2,074 records, guided use of
+the server's evidence ledger raised F2 by \GuidedGain{} $\pm$ \GuidedGainCI{} over native
+tools at \GuidedCostRatio{} times the cost; without guidance the difference was
+not detectable. These results rest on few tasks and one agent host. They
+support a narrow design rule: build what a stronger model still cannot supply
+for itself, measure it against that model, and retire the rest.
 \end{abstract}
 
 \section{Introduction}
-Biomedical literature retrieval combines several distinct activities: translating
-a question into queries, locating records, accessing available text, following
-references, selecting evidence, and reporting what was searched. A language-model
-host can perform these activities using general web search or direct provider
-APIs. Adding a domain-specific service therefore requires a comparison with an
-already capable baseline, rather than with an agent that has no search tools.
+A literature-research agent needs two kinds of ability. One is judgment:
+turning a question into queries, reading an abstract, deciding whether a study
+belongs. The other is access to facts about the literature: which records a
+query matches today, what each paper cites, whether one has been retracted, and
+what a colleague already decided. Models acquire the first kind through training,
+and improve at it with every release. They cannot acquire the second kind that way,
+because the facts change, exceed what fits in a context window, or belong to
+somebody else.
 
-PubMed Search MCP addresses the integration work around retrieval. It provides
-consistent article representations, bounded source operations, reusable query
-pipelines, and records that a host can inspect after a search. The host remains
-responsible for research questions, inclusion criteria, interpretation, and final
-claims. The service does not run an autonomous scientific investigation or certify
-that a retrieved article supports a clinical conclusion.
+This difference decides what a literature tool is for. A tool that restates what
+the model can already do adds tokens and no information. A tool that supplies
+facts the model lacks can raise the quality of every judgment made with them. We
+call the second kind an \emph{amplifier}: its value
+depends on the judgment that is fed in, and it earns its cost only where it changes
+the result.
 
-This paper makes three engineering contributions: an explicit boundary between
-agent reasoning and biomedical retrieval services; inspectable execution and
-source-state contracts across search, reading, and export; and a reproducibility
-structure that separates component measurements from the unproven causal effect
-of the complete agent package. The described software surface is version 0.7.4.
-Historical measurements retain their original revision and file fingerprints;
-they are not relabeled as measurements of every current capability.
+PubMed Search MCP is a biomedical literature server for the Model Context
+Protocol (MCP) \citep{mcp2026}. An earlier version of this manuscript described it
+as an integration layer and reported that no end-to-end advantage over native
+tools had been established. This version reports the experiments that followed.
+Some of them found no advantage either, and those results shaped the design as
+much as the positive ones.
 
-\section{Related work and evaluation targets}
-The Model Context Protocol standardizes communication between hosts and tool
-servers \citep{mcp2026}. Interoperable transport alone does not determine query
-quality, relevance, or appropriate use of evidence. A host can use the same
-protocol to access services with substantially different retrieval policies.
+The paper makes three contributions:
+\begin{itemize}
+\item a division of labor between agent and server, derived from the limits that
+better models do not remove (Section~\ref{sec:principles});
+\item an open implementation of that division, including an evidence ledger for
+shared screening and a chronicle that checks historical claims against citation
+records (Section~\ref{sec:system});
+\item paired measurements of the gain and the cost of adding the server to three
+sizes of model, with the refuted hypotheses included (Section~\ref{sec:results}).
+\end{itemize}
 
-The implementation uses established retrieval ideas. BM25 supplies lexical
-relevance signals \citep{robertson2009bm25}; reciprocal rank fusion combines ranked
-lists \citep{cormack2009rrf}; maximal marginal relevance motivates balancing
-relevance and redundancy \citep{carbonell1998mmr}. Their use or combination here is
-an implementation choice, not a claim to invent these methods. A scoring option
-must also be distinguished from a signal that was actually available and applied
-in a particular execution.
+\section{Related work}
+\paragraph{Do tools and skills help agents?}
+Paired evaluations give mixed answers. SkillsBench reports that curated skills
+raised the mean pass rate over 87 tasks from 33.9\% to 50.5\%, and that smaller
+models with skills can match larger models without them \citep{li2026skillsbench}.
+SWE-Skills-Bench found no statistically significant effect for 92 of 98 public
+software-engineering skills \citep{han2026sweskills}. MCPGAUGE evaluates tool use
+through MCP along proactivity, compliance, effectiveness, and overhead, and
+reports findings that challenge the assumption that MCP integration improves
+performance \citep{song2025helphurdle}. We ask the same question of one
+biomedical server, and add cost and unprompted adoption as outcomes.
 
-Literature search and systematic-review screening have different endpoints.
-PRISMA-S specifies reporting considerations for search methods
-\citep{rethlefsen2021prismas}; retaining queries and source states can assist that
-reporting, but does not establish compliance with the full checklist. ASReview
-uses machine learning to prioritize screening within a set of candidate records
-\citep{vandeschoot2021asreview}. PubMed Search MCP primarily integrates discovery
-and access, and cannot infer systematic-review completeness from a short ranked
-result list.
+\paragraph{Screening for systematic reviews.}
+Automation for citation screening is long established. \citet{cohen2006workload}
+introduced work saved over sampling (WSS), the measure used here. Continuous
+active learning retrains a classifier on each reviewer decision
+\citep{cormack2014cal}, and ASReview offers an open implementation for reviewers
+\citep{vandeschoot2021asreview}. When to stop is a separate problem with its own
+rules \citep{cormack2016knee,yang2021stopping}. The evidence ledger applies these
+methods with an agent in the reviewer's position. PRISMA-S specifies what a review
+should report about its searches \citep{rethlefsen2021prismas}; the server's run
+records assist that reporting and do not establish compliance.
 
-Public benchmarks test different units. BEIR supports retrieval comparisons
-across datasets \citep{thakur2021beir}; NFCorpus supplies a medical retrieval task
-\citep{nfcorpus}. LitSearch contains 597 scientific literature queries in machine
-learning and natural language processing \citep{ajith2024litsearch}, making domain
-transfer an explicit concern for a biomedical service. ScholarGym separates query
-planning, tool invocation, and relevance assessment in a static environment with
-approximately 570,000 papers and 2,536 queries \citep{shen2026scholargym}.
-PaperSearchQA studies scientific search and question answering
-\citep{burgess2026papersearchqa}. An adapted tool interface or corpus changes the
-evaluation setting and must be disclosed rather than presented as an official
-leaderboard result.
+\paragraph{Citation structure and undiscovered links.}
+Main path analysis traces the routes that carry a field's development
+\citep{hummon1989mainpath,liu2012mainpath}. Co-citation \citep{small1973cocitation}
+and bibliographic coupling \citep{kessler1963coupling} relate papers through
+shared citations, and modularity-based methods divide a network into communities
+\citep{blondel2008louvain}. \citet{swanson1986fishoil} showed that two literatures
+that do not cite each other can together hold an unrecognized connection. The
+chronicle computes these structures from the NIH Open Citation Collection
+\citep{hutchins2019icite}.
 
-OpenResearch offers a broader workspace for agent-driven research and experimental
-artifacts \citep{openresearch2026}. Its emphasis on inspectable artifacts is useful
-context for integration design. Its scope differs from a retrieval service, and
-we report no head-to-head quality comparison with it.
+\paragraph{Retrieval components and benchmarks.}
+The server combines BM25 \citep{robertson2009bm25}, reciprocal rank fusion
+\citep{cormack2009rrf}, and maximal marginal relevance
+\citep{carbonell1998mmr}. None of these is new here. BEIR
+\citep{thakur2021beir}, which redistributes NFCorpus \citep{nfcorpus}, evaluates
+rankers. LitSearch \citep{ajith2024litsearch}, ScholarGym
+\citep{shen2026scholargym}, and PaperSearchQA \citep{burgess2026papersearchqa}
+evaluate scientific search with increasing agent involvement. We report no score
+on the last three.
 
-\section{Service design}
-\subsection{Host and service responsibilities}
-Version 0.7.4 exposes 41 MCP tools organized into 16 registry categories through
-the MCP SDK v2 \texttt{MCPServer}. Presentation wrappers validate requests and
-delegate to application services. Domain models represent articles, pipelines,
-and research artifacts; infrastructure adapters implement external providers
-and storage. Keeping this direction of dependency allows transport checks and
-retrieval checks to exercise separate contracts.
+\section{Design principles}\label{sec:principles}
+Two established ideas guide the design. Information foraging theory describes
+people as weighing the value of information against the cost of obtaining it, and
+as choosing paths by cues to what lies along them \citep{pirolli1999foraging}. An
+agent faces the same trade: every record it reads occupies context that is
+processed again on later turns, and it selects a tool from the cues in a short
+description. The second idea is counterfactual comparison. A tool's contribution
+is the difference between the same agent with and without it, not the score that
+the combination reaches.
 
-The host supplies a query or a pipeline specification. For a PICO workflow, the
-host supplies the population, intervention, comparison, and outcome fields; the
-backend does not silently infer those fields from an unrestricted question.
-Likewise, host instructions and optional skills can guide tool use, but are
-separate from the server implementation. Their contribution must be isolated in
-an evaluation intended to explain an observed package-level gain.
+Table~\ref{tab:limits} lists the limits that remain when judgment improves, and
+what the server does about each. The list is an argument, not a measurement. It
+predicts where a gain should appear, and the experiments test part of it.
 
 \begin{table}[htbp]
 \centering\small
-\begin{tabular}{p{0.23\linewidth}p{0.68\linewidth}}
+\begin{tabular}{p{0.15\linewidth}p{0.36\linewidth}p{0.39\linewidth}}
 \toprule
-Boundary & Responsibility and observable output \\
+Limit & Why a better model does not remove it & Server mechanism \\
 \midrule
-Host agent & Plans queries, chooses articles, interprets findings, writes claims. \\
-MCP presentation & Validates parameters, exposes the registry, serializes results. \\
-Application services & Execute searches and pipelines, aggregate articles, manage sessions and exports. \\
-Domain and infrastructure & Represent evidence objects; access providers and storage under provider-specific constraints. \\
+Freshness & Publications, retractions, and citations change after training ends. & Live PubMed and iCite queries; fresh retraction status; dated records. \\
+\addlinespace
+Completeness & A review needs the full matching set and its count. & Complete-set retrieval; saved pipelines with run records. \\
+\addlinespace
+Scale & Reading cost grows with every record kept in context. & Computation over the whole network; prioritized batches; stopping rules. \\
+\addlinespace
+Verifiability & A model's recollection cannot serve as its own evidence. & Verbatim quote checks; claim checks against citation records. \\
+\addlinespace
+State & A new session or a second agent starts without earlier decisions. & Evidence ledger, workspace, and versioned chronicles. \\
+\addlinespace
+Access & Licensed text belongs to the user or institution. & Registration of text the user already holds, with provenance. \\
 \bottomrule
 \end{tabular}
-\caption{Responsibility boundaries. A successful tool call does not validate the host's scientific conclusion.}
+\caption{Limits that remain as models improve, and the mechanism the server offers for each.}\label{tab:limits}
 \end{table}
 
-\subsection{Retrieval, access, and provenance}
-Multi-source retrieval must reconcile identifiers and metadata without turning
-provider-specific absence into a universal assertion. A result may lack an
-abstract, a citation metric, or accessible full text. Source diagnostics separate
-an empty response from an unavailable, failed, or unrequested source. Ranking
-provenance distinguishes the requested configuration from effective signals.
-For example, a citation-based ordering should not be reported as applied when
-the metric provider returned no usable values.
+Three rules follow. The agent makes every judgment about relevance, meaning, and
+direction of effect. The server computes, records, and checks, and it reports what
+it could not establish. A capability that the unaided agent matches at lower cost
+is a candidate for removal from the default tool set.
 
-Article access and reference verification remain separate operations. Resolving
-an identifier or matching bibliographic fields checks identity and consistency;
-it does not establish support for a statement. Claim validation requires access
-to the relevant passage, its context, and a judgment about the claim. Similarly,
-exporting a note or a CSL record preserves metadata rather than completing
-scientific verification. Unverified status and the option to omit abstracts must
-survive export.
+\section{System}\label{sec:system}
+\subsection{Structure}
+Version 0.19.0 exposes 46 MCP tools organized into 16 registry categories through
+the MCP SDK v2 \texttt{MCPServer}. Presentation wrappers validate requests and
+delegate to application services; domain models represent articles, pipelines, and
+research artifacts; infrastructure adapters reach providers and storage. An
+automated test enforces the direction of these dependencies.
 
-Persistent sessions and pipeline artifacts let a host revisit search decisions
-without reconstructing them from conversational text alone. Research-chronicle
-views organize articles and relationships over time. Their importance signals,
-milestones, and inferred relationships are descriptive heuristics: they are not
-validated measures of research maturity, causal influence, or clinical evidence
-strength. A citation graph also does not by itself identify support, contradiction,
-or the reason one article cites another.
+For a PICO question, the host agent supplies the population, intervention,
+comparison, and outcome. The server validates that plan and does not infer the
+fields from free text. The packaged plugin adds 13 written skills to the server.
+Our plugin arms install both, so they measure tools and instructions together.
 
-\subsection{Dependency scheduling and provider protection}
-A pipeline describes steps and dependencies. A dependency-ready scheduler can
-start an eligible child after its prerequisites finish, without waiting for an
-unrelated slow branch at the same nominal level. The useful optimization is less
-avoidable waiting, not unrestricted growth in request concurrency.
+\subsection{Search and access}
+A search passes through one broker that calls the selected sources, reconciles
+identifiers, and reports each source as answered, empty, failed, or not requested.
+Every choice the broker makes is recorded with its value, origin, and the argument
+that would change it. A dry run returns this plan without searching, so the agent
+can amend it first. Full text that a user registers is searched as a source of
+its own. Complete-set retrieval returns every PubMed match up to a stated limit
+of 10,000 records.
 
-Provider protection combines applicable rate admission, bounded in-flight
-operations, shared cooldown behavior, retry handling, and cancellation cleanup.
-The documented scope matters: limits coordinated within a process or event loop
-do not constitute a distributed quota across independently deployed workers.
-An operator sharing one provider account across processes needs an appropriate
-shared admission mechanism or a deployment-wide conservative allocation.
-No result in this paper demonstrates permission to exceed an upstream quota.
+Provider protection combines request admission, bounded concurrency, shared
+cooldown, and retry limits. These controls work within one process. Separate
+deployments that share a provider account need their own coordination.
 
-Transport and artifact ownership also affect safe integration. Local and service
-deployments have different authentication and filesystem boundaries. Client
-harness installation preserves existing user-owned instruction files and whole
-skill directories by default. Repository updates to canonical instructions are
-not authorization to replace a user's customized installed copy.
+\subsection{Evidence ledger}
+The ledger holds one research question, its candidate records, and the decisions
+made about them. Agents lease batches, so a team does not screen a record twice.
+Open records are ordered by BM25 against the question until the ledger holds one
+inclusion and one exclusion; a logistic-regression classifier retrained on the
+agents' own decisions then takes over. The order never excludes a record.
 
-\section{Evidence and methods}
-We use four existing evidence records: lexical retrieval, offline execution,
-a small agent pilot, and release validation. An evidence manifest pins their
-SHA-256 hashes. The manuscript builder reads numerical tables from these records
-and rejects modified inputs. This protects against transcription drift; it does
-not independently validate the original experiments or eliminate bias.
+The ledger also reports when stopping is defensible, by either of two rules: a
+budget rule derived from the shape of the gain curve \citep{cormack2016knee}, or
+100 consecutive exclusions. The agent decides whether to stop, and the ledger
+stores the rule it relied on with the number of records left unread.
 
-\subsection{Historical lexical retrieval experiment}
-The September 9 experiment evaluated the production lexical scorer against a
-baseline revision beginning \texttt{dbcf0c8}. It used the BEIR distribution of
-NFCorpus: 3,633 documents, 324 development queries, and 323 test queries. Full-corpus
-document frequencies and average length were available in both conditions, with
-deterministic identifier tie-breaking. The recorded protocol uses linear-gain
-nDCG and treats unjudged documents as zero gain. Recall is consequently recall
-against the available judgments, not an exhaustive measure of all relevant
-biomedical literature.
+\subsection{Research chronicle}
+A chronicle describes how a topic developed. From the topic's PubMed set, or from
+papers the user already knows, the server computes main paths, citation
+communities, influential papers outside the query, and retracted papers on a path.
+Each version is stored and never rewritten. The agent names the communities and
+writes the history. A check operation then compares its claims with the
+records, such as which paper came first or which cites which, and answers
+\emph{supported}, \emph{contradicted}, \emph{not supported}, or
+\emph{unverifiable}. No model takes part in that check.
 
-The experiment did not invoke an LLM, external search APIs, full-text reading,
-or the complete MCP package. Its paired bootstrap intervals use 10,000 resamples
-and seed 20260909. Original data hashes, per-query values, baseline commit, and
-before/after production-file hashes remain in the report. This is historical
-component evidence, not a fresh evaluation of all version 0.7.4 behavior.
+The chronicle also proposes candidate research gaps. One type is an
+\emph{unbridged pair}: two communities that use similar vocabulary and rarely cite
+each other. Such structures are descriptive. They do not measure the importance of
+a field or establish that a question is unanswered.
 
-\subsection{Offline execution experiment}
-The September 18 execution benchmark used the real pipeline executor and an
-in-memory MCP client, replacing providers with fixed-delay fixtures. Twenty
-repetitions per condition covered no-I/O, single-step, balanced-branch,
-staggered-branch, and serial-dependency scenarios. The fixture records provider
-operations, successful steps, output identifiers, and latency samples. Comparing
-signatures checks that a timing change did not omit required work.
+\subsection{Optional decision models}
+A small local decision model can be attached to order screening or fill missing
+study designs. It is off by default. When it was tested without training, it was
+less accurate than a classifier trained on the ledger's own decisions, which
+therefore became the default.
 
-This setup excludes live provider latency, host-model planning, network transport,
-process startup, and real rate-limit incidents. Session history grows within the
-fixture, so the difference between executor and MCP timings is not a clean estimate
-of protocol overhead alone. The result records include executor and script hashes;
-the shared recorded Git revision alone does not identify the uncommitted change
-that was measured.
+\section{Evaluation methods}\label{sec:methods}
+\subsection{Agent experiments}
+Each run starts Claude Code without a user interface, in a fresh directory, with
+no user settings and a required structured answer. The arms are:
+\begin{description}
+\item[Native] the host's own web and file tools, which can call the PubMed and
+iCite web services directly.
+\item[Plugin] native tools plus the server and its skills, with the same task text.
+\item[Plugin, guided] the plugin arm plus one paragraph naming the relevant server
+workflow. This arm tests the workflow itself rather than whether the agent
+finds it.
+\end{description}
 
-\subsection{Exploratory agent pilot and release checks}
-The September 9 agent pilot selected three queries from the 5,000-query
-PaperSearchQA test split, with one run per condition. Both conditions used
-\texttt{gpt-6-astra}, xhigh reasoning effort, and native web search; the package
-condition additionally had the historical MCP package. The corpus was not frozen
-and token and backend-call budgets were not enforced. This pilot checks that
-comparative execution and scoring are possible, with substantial confounding and
-insufficient sample size for a general performance claim.
+The first round (R1) crossed five tasks with three model sizes (Haiku, Sonnet, and
+Opus, in the versions available in December 2026), with ten runs per cell. Later
+rounds used only Opus. Table~\ref{tab:tasks} defines the tasks. Graders are
+deterministic programs, and no model judged an answer. Failed runs stay in the
+denominator.
 
-Release validation provides a different kind of evidence. The version 0.7.4
-receipt records 4,758 passing local tests, 23 skips, and 30 deselections under
-Python 3.10 and 3.13. It also records actual stdio, Streamable HTTP, and installed-wheel
-checks of the 41-tool surface. These are software-contract checks, not measures
-of scientific relevance. Counts alone do not measure test value; maintaining
-public contracts and concrete regression coverage is the objective.
+\begin{table}[htbp]
+\centering\small
+\begin{tabular}{lp{0.53\linewidth}p{0.29\linewidth}}
+\toprule
+Task & Assignment & Score \\
+\midrule
+S2a, S2b & Find the studies eligible for a diagnostic-accuracy review (14 and 16 included reports). & Recall of included reports \\
+\addlinespace
+S7 & Among 62 records, list the retracted papers and the randomized trials. & Mean F1 \\
+\addlinespace
+S8 & Build an evidence table for 15 trials with verbatim quotes. & Mean of coverage and two quote checks \\
+\addlinespace
+S9 & Screen records, then resume in a new session. & Mean of fidelity, progress, and no repeats \\
+\addlinespace
+S10 & Reconstruct the history of remimazolam with its citation links. & Mean of six record checks \\
+\addlinespace
+S11 & Screen 348 candidates; 8 were finally included. & F2 \\
+\addlinespace
+S12 & Screen 2,074 candidates; 15 were finally included. & F2 \\
+\bottomrule
+\end{tabular}
+\caption{Agent tasks. The dated reports give the sources and grading rules. S2, S11, and S12 use reviews and judgments from CLEF TAR 2017 \citep{kanoulas2017cleftar}.}\label{tab:tasks}
+\end{table}
 
-\section{Results}
-\subsection{Lexical relevance}
-Table~\ref{tab:retrieval} reports the historical lexical comparison. Test nDCG@10
-increased by \NdcgDelta{} (paired 95\% bootstrap interval
-[\NdcgLow{}, \NdcgHigh{}]). Of 323 queries, 49 improved, 33 regressed, and 241 were
-unchanged. The absolute change is small and specific to this corpus and scorer.
-Test recall@100 changed by \RecallDelta{}, with interval
-[\RecallLow{}, \RecallHigh{}], which includes zero. We therefore do not infer a
-recall improvement, clinical coverage improvement, or agent-level benefit from
-this experiment.
-\input{retrieval-table.tex}
+R1 results were published as a table rounded to two decimals; its transcripts are
+not in the repository. We combine the two arms' interval half-widths in
+quadrature, which is approximate, and name an effect only when the resulting
+interval excludes zero by more than the rounding error. Later rounds retain
+per-run records, and their differences use Welch's interval. We did not correct for
+multiple comparisons.
 
-\subsection{Execution latency}
-Table~\ref{tab:execution} includes every measured scenario. In the staggered case,
-the median executor time fell from 202.067 to 121.889 ms, and median MCP time fell
-from 391.957 to 314.257 ms (\StaggeredReduction\% reduction). Both conditions
-performed four provider operations and returned the same output signature. The
-serial case became slower at the MCP level; performance is not uniformly improved.
-These observations support an implementation-level reduction in waiting for this
-fixture, without predicting the same percentage for a live literature search.
-\input{execution-table.tex}
+\subsection{Component replays}
+Three experiments call no model. The screening replay reveals reviewers' decisions
+batch by batch to the shipped ranking code and measures how soon the included
+studies appear. The stopping replay records where each rule would have ended the
+work. The gap experiment cuts citation records at 2015 and 2018 for seven topics,
+computes candidates from what was visible, and examines the following seven years.
+Its protocol was written before the evaluation, and its thresholds were set on two
+other topics.
 
-\subsection{Agent-level uncertainty}
-Both pilot conditions answered two of three queries exactly and retrieved the
-gold source PMID for one of three. The observed paired differences were zero.
-With three pairs, neither equality of the systems nor a positive MCP effect is
-established. We omit the degenerate bootstrap intervals stored for this pilot
-because they would invite unjustified precision. No complete 5,000-query run,
-current-package comparison, or official benchmark submission is reported.
+\subsection{Evidence control}
+A manifest pins each evidence file by SHA-256. The build program reads every
+generated table, the figure, and the main results quoted in the text from those
+files, and stops if one has changed. This prevents transcription errors. It does
+not validate the experiments.
 
-\section{Proposed controlled evaluation}
-The key estimand is the difference between a capable native host and that same
-host with the integration package under comparable information and resource
-access. A proposed three-arm evaluation uses (A) native search and direct PubMed
-access, (B) the original MCP package, and (C) the current package. The model,
-reasoning configuration, task text, and availability of native search should be
-matched. Arm B must be identified by an immutable revision, and C must be built
-from a pinned revision rather than a changing working tree.
+\section{Results}\label{sec:results}
+\subsection{The gain depends on the model}
+Figure~\ref{fig:amplification} and Table~\ref{tab:amplification} show R1. Haiku
+gained most: its evidence tables became complete and quotable (S8), and it resumed
+work with correct identifiers (S9). Its costs fell in all five tasks, to between
+\HaikuCostLow{} and \HaikuCostHigh{} of the native cost. Sonnet gained on S9, where some
+native runs lost their state. It lost on S2b, where its plugin searches read ranked
+samples and never retrieved two thirds of the included reports. Opus showed no
+detectable difference on any task.
 
-Two tracks answer different questions. A frozen-corpus track supplies all arms
-with the same article and reference snapshot through instrumented adapters. It
-estimates the benefit of planning support, aggregation, state, and tool design
-conditional on that snapshot. An ecological live-search track retains actual
-web and provider access and measures the whole deployment experience, including
-coverage differences. The tracks must be reported separately; replacing a native
-search backend with a fixture changes the evaluated product.
+\input{amplification-figure.tex}
 
-The main retrieval endpoints should be preregistered for the selected task:
-for ranked retrieval, nDCG@10 and judged recall@100; for high-recall screening,
-recall and work saved at a prespecified sensitivity; for question answering,
-answer and supporting-source scores. A claim-support subset requires passages
-and an adjudication rubric that distinguishes support, contradiction, insufficient
-context, and inaccessible evidence. Bibliographic matches cannot substitute for
-that annotation.
+Both larger models paid more in every task, by a factor of \LargerCostLow{} to
+\LargerCostHigh{}. The native web tool gives the agent a short summary of each page,
+whereas the server's replies stayed in context in full. The same mechanism explains
+part of Haiku's gain on S8, because a summary cannot be quoted verbatim. Returning
+only the requested fields later cut Sonnet's cost on S7 from \$0.289 to \$0.052 per
+run, against \$0.039 with native tools.
+\input{amplification-table.tex}
 
-Resource accounting must occur below the MCP interface. One bundled tool call
-may issue several searches, reads, or retries. Record provider requests, unique
-documents read, returned text volume, model tokens, latency, failures, and cache
-hits. Pair questions across arms, isolate sessions and caches, randomize execution
-order, and include failed or timed-out runs in the denominator. Analyze paired
-differences with uncertainty estimates and disclose any development-set tuning.
-An additional server-only versus server-plus-instructions ablation separates
-service utility from prompt guidance.
+\subsection{The largest model gained on the task that exceeded its context}
+Table~\ref{tab:frontier} gives the results for Opus. On the history task (S10) and
+the 348-record screen (S11), every arm scored close to the native one. Both tasks
+fit in the model's context.
 
-All executions must respect provider-specific admission and cooldown policies.
-A repeatable benchmark should use frozen fixtures for broad sweeps and a small,
-separately budgeted live validation for provider contracts. The proposed protocol
-is documented in the repository but has not been preregistered or fully executed.
-This paper does not claim results for that future experiment.
+The 2,074-record screen (S12) does not. There, guided use of the ledger raised F2 by
+\GuidedGain{} $\pm$ \GuidedGainCI{}, with recall of \GuidedRecall{} against
+\NativeRecall{}. The three guided runs stopped after reading 33--39\% of the
+records, and none lost an included study by stopping. The cost was
+\GuidedCostRatio{} times native and the input \GuidedTokenRatio{} times, because
+abstracts read early were processed again on every later turn.
 
-\section{Limitations and reproducibility}
-The existing evidence is heterogeneous in revision, scope, and environment. The
-retrieval judgments are incomplete; the timing fixture is synthetic; the pilot
-is small and uses live search. None establishes improved systematic-review recall,
-reliable citation sentiment, or more accurate scientific conclusions. Provider
-availability and model behavior can change after a release. Loop-local admission
-does not guarantee safety across a distributed fleet, and local software tests
-cannot prove that an external service will never throttle a request.
+Without guidance the difference was \UnguidedGain{} $\pm$ \UnguidedGainCI{} over
+only two runs. Both runs loaded the ledger's description, then screened titles
+through a different tool. That choice was cheap and fast. It also shows that the
+ledger lacked an inexpensive first pass.
+\input{frontier-table.tex}
 
-The repository publishes software under Apache-2.0 and records its release in
-\texttt{CITATION.cff}. The current manuscript, reviewed bibliography, evidence
-manifest, and build script are maintained in one publication workspace. Builds
-generate tables from pinned evidence and produce a self-contained TeX source
-archive with the resolved bibliography. Historical drafts are archived separately
-and are not evidence for present claims. The manuscript has no assigned arXiv
-identifier or publication DOI at the time of writing.
+\subsection{Adoption depends on the description}
+In R3, no unguided Opus run chose the chronicle for the history task. We then
+rewrote the tool descriptions to begin with the question that each tool answers
+instead of its storage features. In R5, \ChronicleAdopted{} of \ChronicleRuns{}
+unguided runs used it, with 8.0 calls per run against 20.8 for native tools. The
+score did not change.
 
-Software and evidence are available at
-\url{https://github.com/u9401066/pubmed-search-mcp}. Relevant reproducibility
-entry points are \path{scripts/build_publication.py},
-\path{docs/publication/evidence.json}, and the dated records in
-\path{docs/reports/}. Build receipts identify the source and input hashes;
-they do not imply that a later commit reproduces historical experiments unchanged.
+\subsection{Checking claims against records}
+In R3, native Opus histories contained an average of 6.4 wrong ``builds on'' links
+per run, a link precision of \NativeLinkPrecision{}. Guided runs that checked each
+link before reporting it reached \GuidedLinkPrecision{}, while link recall fell
+from \NativeLinkRecall{} to \GuidedLinkRecall{} because the agent dropped
+unconfirmed links. The check and the grader read the same citation source. The
+result shows that agents used the check and obeyed it. It is not independent
+evidence that the histories were more accurate.
+
+\subsection{Screening order and stopping}
+Unordered screening saves no work (Table~\ref{tab:screening}). The learner alone
+reaches a high WSS@95 but starts slowly, since it needs both an inclusion and an
+exclusion before it can rank. BM25 fills that interval. Fusing BM25 with the learner after
+that point lowered WSS@95 to 0.627, so the learner ranks alone.
+\input{screening-table.tex}
+
+Across \StopTopics{} reviews, the shipped stopping rules ended screening after
+\StopMean{}\% of the records on average, and after \StopLargeMean{}\% in the
+\StopLargeTopics{} reviews with at least 1,600. The lowest recall of finally
+included studies was \StopMinRecall{}. An agent's decisions are noisier than the
+reviewers' decisions used here, so live runs can stop earlier or later.
+
+\subsection{Research-gap candidates}
+Of \GapCandidates{} unbridged pairs, \GapBridged{} were cited together by at least
+one later paper within seven years. The same was true of \GapComparisonBridged{}\% of
+\GapComparison{} comparison pairs that also rarely cited each other but shared
+little vocabulary. The mean bridging rate was \GapRate{} against
+\GapComparisonRate{}, and candidates led in \GapWins{} of the \GapCompared{}
+topic-year networks that could be compared. An unbridged pair therefore marks where
+a field is likely to converge, and does not show that nobody will study it. A
+second candidate type, the stalled line, never occurred in the seven topics and
+remains unvalidated.
+
+\subsection{What the ledger cannot yet recover}
+Every included study that S12 runs missed had been shown to the agent, which
+excluded it. Reading more records would not have helped. We therefore asked whether
+the server could point to doubtful exclusions. For \SecondRuns{} guided runs, we
+ranked each run's exclusions by their similarity to its own inclusions. Of
+\SecondMisses{} missed inclusions, \SecondFound{} ranked in the first 20, where
+\SecondRandom{} would be expected by chance. These misses involve only
+\SecondStudies{} distinct studies, and one of them never ranked above 113th. We did not
+test whether an agent would change its decision. This feature is not in the
+released version.
+
+\subsection{Refuted hypotheses}
+Four expectations failed, and each changed the design:
+\begin{itemize}
+\item A notice explaining how to retrieve the complete set did not lead smaller
+models to do so. A single argument that returns the set replaced it, and Opus used
+that argument in all 20 of its recall runs; Sonnet used it in one of 20.
+\item Letting one ledger call return the next batch cut calls in S11 by more than 40\%
+and barely changed the cost. Retained abstracts, not round trips, drive that cost.
+\item Three screening agents coordinated through files as well as through the
+ledger on 316 records, in one or two runs per arm. At that size the ledger's
+guarantees added cost and no score.
+\item An untrained external decision model filled missing study designs with 27\%
+accuracy, so it is not used by default.
+\end{itemize}
+
+\section{Discussion}
+\subsection{When to expect amplification}
+The measurements suggest three conditions. The agent must lack something, as Haiku
+lacked quotable text and Opus lacked room for 2,074 abstracts. The tool must supply
+it in fewer tokens than the agent would otherwise spend. And the agent must choose
+the tool, which depends on whether its description names the task. When the first
+condition fails, a tool is overhead, and most of our Sonnet and Opus cells are
+examples.
+
+The first condition moves as models improve. We therefore treat a paired rerun on
+each new model generation as part of maintenance. Capabilities that the unaided
+model has absorbed should leave the default tool set, since each tool description
+occupies context whether or not the tool is used.
+
+\subsection{Directions and how each could fail}
+Table~\ref{tab:directions} lists candidate next steps in the order of the evidence
+behind them. Each comes with a test that could reject it. None is a reported result.
+
+\begin{table}[htbp]
+\centering\small
+\begin{tabular}{p{0.25\linewidth}p{0.30\linewidth}p{0.35\linewidth}}
+\toprule
+Direction & Evidence so far & Test that could reject it \\
+\midrule
+Title-only first pass; each batch in a fresh context & Guided S12 cost \GuidedCostRatio{} times native; the ledger went unused without guidance & S12: cost not lower, or recall below \GuidedRecall{} \\
+\addlinespace
+Small models screen, a large model decides borderline records & Haiku gained most and became cheaper in R1 & S12: F2 below, or cost above, Opus working alone \\
+\addlinespace
+Fewer default tools & Larger models paid more in all ten R1 cells & Core and full tool sets: no saving, or a lower score \\
+\addlinespace
+Second look at doubtful exclusions & \SecondFound{} of \SecondMisses{} misses ranked in the first 20 & S12: F2 not higher after the agent rereads them \\
+\addlinespace
+Answers computed over a set without reading it & Field projection cut Sonnet's S7 cost by 82\% & S7 at 2,000 records: no saving at equal F1 \\
+\addlinespace
+Alerts naming the conclusions that a retraction affects & None & Seeded retractions: missed claims or false alarms \\
+\addlinespace
+Evidence packages that a person can audit quickly & None & Timed readers: no faster, or fewer planted errors found \\
+\bottomrule
+\end{tabular}
+\caption{Candidate directions, ordered by existing evidence.}\label{tab:directions}
+\end{table}
+
+\section{Limitations}
+\begin{itemize}
+\item \textbf{Few tasks and one host.} S11 and S12 are one review each, with two to five
+runs per cell. All agent runs used one host and one model family.
+\item \textbf{Bundled treatment.} The plugin arms combine tools, descriptions, and skills.
+We did not separate them.
+\item \textbf{Shared source.} S10 is graded on the citation records that the chronicle
+also reads.
+\item \textbf{Published answers.} The source reviews are public. Five of ten native
+Haiku runs on S2a reached the review itself, and all arms may recall included
+studies from training.
+\item \textbf{Moving conditions.} Runs used live services with a shared rate limit, and
+software versions changed between rounds.
+\item \textbf{Idealized replays.} The replays use reviewers' decisions. All screening
+topics concern diagnostic accuracy, so other review types are untested.
+\item \textbf{Conflict of interest.} The author develops the software. AI coding agents
+from the model family under evaluation helped to write the software, run the
+experiments, and draft this manuscript. Deterministic grading and pinned records
+limit this influence and do not remove it. Independent replication is needed.
+\end{itemize}
+Nothing here shows improved clinical decisions or a complete systematic review.
+
+\section{Availability}
+The software (\url{https://github.com/u9401066/pubmed-search-mcp}) is released
+under Apache-2.0. The repository contains the build program (\path{scripts/build_publication.py}),
+the evidence manifest (\path{docs/publication/evidence.json}), and the dated
+reports (\path{docs/reports/}). The agent experiments call paid model services and live
+databases, so a repeated run will not reproduce every value. This manuscript has
+no arXiv identifier or DOI.
 
 \section{Conclusion}
-PubMed Search MCP packages biomedical retrieval as an inspectable service for a
-host agent. Its contribution is integration: explicit responsibility boundaries,
-source-state reporting, reusable execution, and bounded provider operations.
-Existing records show a small lexical-ranking change and a scenario-dependent
-scheduling improvement, while the agent pilot establishes no overall advantage.
-A controlled, resource-accounted comparison is still needed to quantify what the
-complete package adds over native search.
+A literature server does not make a capable model better at judgment. In our
+measurements it helped where the agent lacked something specific: verbatim text and
+stable identifiers for a small model, and a way through 2,074 records for a large
+one. Elsewhere it mostly added cost. We think that is the right way to assess such
+tools: by the difference they make to an agent that is already capable, at a stated
+cost, and again whenever the agent improves.
+
+\appendix
+\section{Component measurements from earlier versions}
+These records predate the agent experiments and keep the revision they measured.
+
+\paragraph{Lexical ranking.}
+On September 9, 2026, a change to the lexical scorer was tested on the BEIR
+distribution of NFCorpus (3,633 documents; 324 development and 323 test queries).
+Test nDCG@10 changed by \NdcgDelta{} (paired 95\% bootstrap interval
+[\NdcgLow{}, \NdcgHigh{}]). Recall@100 changed by \RecallDelta{}
+[\RecallLow{}, \RecallHigh{}], an interval that includes zero.
+\input{retrieval-table.tex}
+
+\paragraph{Pipeline scheduling.}
+On September 18, 2026, a scheduler that starts each step as soon as its inputs are
+ready was compared with one that waits for whole levels, using simulated providers
+with fixed delays. The staggered case became \StaggeredReduction{}\% faster with the
+same provider operations and outputs, and the serial case became slower. Live
+latency was not measured.
+\input{execution-table.tex}
 
 \bibliographystyle{plainnat}
 \bibliography{references}

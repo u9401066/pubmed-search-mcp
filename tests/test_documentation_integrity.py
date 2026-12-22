@@ -302,7 +302,8 @@ def test_runtime_docs_keep_local_http_durable_and_service_fail_closed() -> None:
 
     paper_draft = (REPO_ROOT / "docs/paper-draft.md").read_text(encoding="utf-8")
     assert "35+ MCP" not in paper_draft
-    assert "41 MCP tools" in paper_draft
+    # The pointer page names the release that the current manuscript describes.
+    assert "It describes v0.19.0" in paper_draft
 
 
 def test_runtime_docs_explain_mcp_v2_and_service_filesystem_boundaries() -> None:
@@ -349,9 +350,9 @@ def test_runtime_docs_explain_mcp_v2_and_service_filesystem_boundaries() -> None
     assert "FastMCP" not in sdk_design
 
     paper = (REPO_ROOT / "docs/publication/main.tex").read_text(encoding="utf-8")
-    assert "41 MCP tools organized into 16 registry categories" in paper
+    # The manuscript describes one fixed release, so this pair changes only when the manuscript does.
+    assert "Version 0.19.0 exposes 46 MCP tools organized into 16 registry categories" in paper
     assert "MCP SDK v2 \\texttt{MCPServer}" in paper
-    assert "With 40 MCP tools" not in paper
 
 
 def test_public_copilot_docs_require_service_auth_and_one_canonical_registry() -> None:
