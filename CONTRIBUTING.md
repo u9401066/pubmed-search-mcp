@@ -192,7 +192,8 @@ sdist rebuild parity, installed stdio/HTTP calls, process restart and data
 isolation. It also starts the non-root container and exercises health, MCP and
 writes. It does not rerun the entire unit suite. Manual `run_extended_checks`
 retains the full compatibility matrix, Mermaid rendering and container checks;
-manual `run_live_integrations` covers actual providers.
+manual `run_live_integrations` covers actual providers, and
+`provider-contracts.yml` runs the same probes every Monday.
 
 See [Testing and release gates](docs/development/TESTING.md) for exact commands,
 smoke boundaries, limitations and test-removal rules. New current docs belong in
@@ -215,7 +216,9 @@ on a machine with Docker. These environment-specific checks complement the
 full Python gate; a Python-only pass does not claim they were exercised.
 
 Live-provider probes require `PUBMED_RUN_LIVE_TESTS=1 uv run pytest -m integration`.
-CI exposes them only via manual `run_live_integrations`.
+CI runs them weekly (`provider-contracts.yml`) and via manual
+`run_live_integrations`. When a provider changes its format, fix the adapter and
+add today's payload to the offline fixture; do not loosen the live assertion.
 
 For repository review coverage:
 

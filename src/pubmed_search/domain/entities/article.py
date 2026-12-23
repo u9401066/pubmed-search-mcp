@@ -1132,7 +1132,7 @@ class UnifiedArticle:
         """
         from pubmed_search.shared.article_identity import normalize_article_identifier
 
-        matched = False
+        matched = differs = shares_primary = False
         for attr, kind in (
             ("doi", "doi"),
             ("pmid", "pmid"),
@@ -1153,10 +1153,16 @@ class UnifiedArticle:
                 else normalize_article_identifier(kind, getattr(other, attr))
             )
             if left and right:
-                if left != right:
+                if left == right:
+                    if kind in {"doi", "pmid"}:
+                        shares_primary = True
+                    matched = True
+                elif kind in {"doi", "pmid"}:
                     return False
-                matched = True
-        return matched
+                else:
+                    differs = True
+        # A source's own id does not separate records that share a DOI or PMID.
+        return matched and (shares_primary or not differs)
 
     @staticmethod
     def _normalize_doi(doi: str) -> str:

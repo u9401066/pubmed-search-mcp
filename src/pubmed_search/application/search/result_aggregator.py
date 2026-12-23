@@ -396,7 +396,8 @@ class ArticleIdentityIndex:
     that registered one of its keys -- DOI, PMID, provider identifiers, and,
     only for a record without any identifier, its normalized title of at
     least ``title_min_length`` characters -- unless the two groups carry
-    different values for the same identifier kind. ``ResultAggregator``
+    different DOIs or PMIDs, or share neither and differ in a provider
+    identifier. ``ResultAggregator``
     deduplicates through this index, so a caller counting with it (the
     precision-first ``DeepFillTracker``) sees exactly the unique records the
     aggregator will keep.
@@ -433,7 +434,12 @@ class ArticleIdentityIndex:
 
     @staticmethod
     def _compatible(left: dict[str, str], right: dict[str, str]) -> bool:
-        return not any(key in left and left[key] != value for key, value in right.items())
+        differing = {key for key, value in right.items() if key in left and left[key] != value}
+        if differing & {"doi", "pmid"}:
+            return False
+        # Sources assign their own work ids and sometimes hold one article twice,
+        # so those ids do not separate records that share a DOI or PMID.
+        return not differing or any(left.get(key) == right.get(key) is not None for key in ("doi", "pmid"))
 
     def add(self, article: UnifiedArticle) -> list[str]:
         """Index ``article``; return the reason (doi/pmid/identifier/title) of each merge it caused."""

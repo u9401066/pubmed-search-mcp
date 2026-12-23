@@ -123,6 +123,7 @@ async def test_pmid_lookup_checks_returned_identity(reference_searcher, citation
         ("doi", "DOI: https://doi.org/10.1000/Example", "10.1000/example"),
         ("pmid", " 12345678 ", "12345678"),
         ("pmc", "https://pmc.ncbi.nlm.nih.gov/articles/PMC12345/", "PMC12345"),
+        ("pmc", "https://www.ncbi.nlm.nih.gov/pmc/articles/12345", "PMC12345"),
     ],
 )
 def test_cross_source_identity_agrees_with_deduplication(field, first_id, second_id):
@@ -133,6 +134,33 @@ def test_cross_source_identity_agrees_with_deduplication(field, first_id, second
     papers, stats = ResultAggregator().aggregate([[first], [second]])
     assert len(papers) == 1
     assert stats.duplicates_removed == 1
+
+
+@pytest.mark.parametrize(
+    ("field", "first_id", "second_id"),
+    [
+        # A malformed PMCID, and one article held twice by the same source.
+        ("pmc", "PMChttps://www.ncbi.nlm.nih.gov/pmc/articles/12345", "PMC12345"),
+        ("openalex_id", "W1", "W2"),
+        ("s2_id", "a1", "b2"),
+    ],
+)
+def test_a_source_id_does_not_split_records_that_share_a_pmid(field, first_id, second_id):
+    first = UnifiedArticle(title="Metadata record", primary_source="pubmed", pmid="1", **{field: first_id})
+    second = UnifiedArticle(title="Metadata record", primary_source="openalex", pmid="1", **{field: second_id})
+    assert first.matches_identifier(second)
+    papers, stats = ResultAggregator().aggregate([[first], [second]])
+    assert len(papers) == 1
+    assert stats.duplicates_removed == 1
+
+
+@pytest.mark.parametrize(("first_doi", "second_doi"), [("10.1000/a", "10.1000/b")])
+def test_different_dois_still_separate_records_that_share_a_source_id(first_doi, second_doi):
+    first = UnifiedArticle(title="Preprint", primary_source="openalex", doi=first_doi, openalex_id="W1")
+    second = UnifiedArticle(title="Article", primary_source="openalex", doi=second_doi, openalex_id="W1")
+    assert not first.matches_identifier(second)
+    papers, _ = ResultAggregator().aggregate([[first], [second]])
+    assert len(papers) == 2
 
 
 def test_empty_doi_prefix_does_not_merge_unrelated_papers():

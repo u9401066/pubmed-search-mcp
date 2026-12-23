@@ -29,6 +29,10 @@ _DOI_PREFIXES = (
     "doi:",
 )
 
+_PMCID = re.compile(
+    r"(?:https?://(?:pmc\.ncbi\.nlm\.nih\.gov|(?:www\.)?ncbi\.nlm\.nih\.gov/pmc)/articles/)?(?:pmc)?([1-9][0-9]*)/*"
+)
+
 
 def normalize_article_doi(doi: str | None) -> str:
     """Normalize a DOI for identity comparisons.
@@ -80,17 +84,10 @@ def normalize_article_identifier(kind: str, value: str | int | None) -> str:
     kind = kind.strip().lower()
     lowered = normalized.lower()
     if kind == "pmc":
-        for prefix in (
-            "https://pmc.ncbi.nlm.nih.gov/articles/",
-            "http://pmc.ncbi.nlm.nih.gov/articles/",
-            "https://www.ncbi.nlm.nih.gov/pmc/articles/",
-            "http://www.ncbi.nlm.nih.gov/pmc/articles/",
-        ):
-            lowered = lowered.removeprefix(prefix)
-        lowered = lowered.strip("/")
-        if not lowered:
-            return ""
-        return lowered.upper() if lowered.upper().startswith("PMC") else f"PMC{lowered.upper()}"
+        # Anything but a PMCID is no identity: a malformed value would make two
+        # copies of one article look like two articles.
+        match = _PMCID.fullmatch(lowered)
+        return f"PMC{match.group(1)}" if match else ""
     if kind == "openalex":
         return lowered.removeprefix("https://openalex.org/").upper()
     if kind == "arxiv":

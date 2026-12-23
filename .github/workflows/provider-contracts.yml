@@ -1,0 +1,44 @@
+name: Provider contracts
+
+# Providers change their response formats without notice, and offline fixtures
+# keep passing when they do. Once a week, ask the real services. GitHub mails
+# the maintainer when a scheduled run fails.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  live-contracts:
+    name: Live provider payloads
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PUBMED_RUN_LIVE_TESTS: "1"
+      NCBI_EMAIL: ${{ vars.NCBI_EMAIL || 'pubmed-search@example.com' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.11.24"
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Sync dependencies
+        run: uv sync --frozen --dev --python 3.13
+
+      - name: Run every live probe
+        run: uv run --frozen pytest -q -m integration -rs
