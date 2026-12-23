@@ -500,8 +500,8 @@ class TestPubTatorModels:
         )
 
         term = entity.to_search_term()
-        assert "BRCA1" in term
-        assert "[Gene Name]" in term
+        # EInfo lists no "Gene Name" field; PubMed searched it as All Fields.
+        assert term == '"BRCA1"[Title/Abstract]'
 
     async def test_relation_match(self):
         """Test RelationMatch model."""

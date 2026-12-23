@@ -6,12 +6,47 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any
 
+from pubmed_search.application.reference_verification.queries import PUBMED_STOPWORDS
+from pubmed_search.domain.services.pubmed_boolean import boolean_operator, resembles_operator
+
 from .mesh_correction import cooccurrence_candidate_entry
 
 if TYPE_CHECKING:
     from .mesh_correction import MeshCorrectionService
 
 logger = logging.getLogger(__name__)
+
+_QUERY_SYNTAX_RE = re.compile(r'[()[\]"]')
+#: Comparison words that carry no topic of their own, beyond PubMed's stopwords.
+_COMPARISON_WORDS = frozenset({"vs", "versus"})
+
+
+def topic_terms(topic: str) -> list[str] | None:
+    """Split a plain topic into searchable words, or ``None`` when it must stay as written.
+
+    Topics with Boolean operators, quotes, brackets or parentheses are not
+    split. Stopwords are dropped because PubMed finds nothing for a tagged
+    stopword (``of[ti]``).
+    """
+    words = topic.split()
+    if _QUERY_SYNTAX_RE.search(topic) or any(boolean_operator(word) for word in words):
+        return None
+    ignored = PUBMED_STOPWORDS | _COMPARISON_WORDS
+    terms = [
+        term
+        for word in words
+        if (term := word.strip(".,;:?!")) and term.casefold() not in ignored and not resembles_operator(term)
+    ]
+    return list(dict.fromkeys(terms)) or None
+
+
+def all_terms_query(terms: list[str], tag: str) -> str:
+    """Require every term in one PubMed field.
+
+    PubMed applies a tag after a parenthesised group to the last phrase only,
+    so ``(a b c)[ti]`` is not a title search for all three words.
+    """
+    return " AND ".join(f"{term}[{tag}]" for term in terms)
 
 
 def build_fallback_query_materials(
@@ -24,31 +59,31 @@ def build_fallback_query_materials(
     """Offer unverified candidates for a validated topic without rewriting Boolean syntax."""
     queries: list[dict[str, Any]] = []
     if include_suggestions:
-        if re.search(r'[()[\]"]|\b(?:AND|OR|NOT)\b', topic, re.IGNORECASE):
+        terms = topic_terms(topic)
+        if terms is None:
             queries.append({"id": "q_original", "query": topic, "purpose": "Original query, unverified", "priority": 1})
         else:
             queries.extend(
                 [
                     {
                         "id": "q1_title",
-                        "query": f"({topic})[Title]",
-                        "purpose": "Title terms, not exact title identity",
+                        "query": all_terms_query(terms, "ti"),
+                        "purpose": "All terms in title",
                         "priority": 1,
                     },
                     {
                         "id": "q2_tiab",
-                        "query": f"({topic})[Title/Abstract]",
-                        "purpose": "Title or abstract",
+                        "query": all_terms_query(terms, "tiab"),
+                        "purpose": "All terms in title or abstract",
                         "priority": 2,
                     },
                 ]
             )
-            words = topic.lower().split()
-            if len(words) > 1:
+            if len(terms) > 1:
                 queries.append(
                     {
                         "id": "q3_and",
-                        "query": "(" + " AND ".join(words) + ")",
+                        "query": "(" + " AND ".join(term.lower() for term in terms) + ")",
                         "purpose": "All keywords required",
                         "priority": 2,
                     }

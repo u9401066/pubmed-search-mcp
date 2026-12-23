@@ -64,7 +64,7 @@ class ResolvedEntity:
         if self.mesh_id:
             return f'"{self.resolved_name}"[{self.search_field or "MeSH Terms"}]'
         if self.entity_type == "gene" and self.ncbi_id:
-            return f"{self.resolved_name}[Gene Name]"
+            return f'"{self.resolved_name}"[Title/Abstract]'
         return f'"{self.resolved_name}"'
 
 

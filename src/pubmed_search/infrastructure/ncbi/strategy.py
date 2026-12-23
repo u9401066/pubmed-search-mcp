@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from Bio import Entrez
 from cachetools import TTLCache
 
+from pubmed_search.application.search.query_materials import all_terms_query, topic_terms
 from pubmed_search.domain.services.mesh_phrase_matching import (
     MeshRecord,
     RecordType,
@@ -754,30 +755,42 @@ class SearchStrategyGenerator:
         queries = []
         query_id = 1
 
-        # Basic queries
-        queries.append(
-            {
-                "id": f"q{query_id}_title",
-                "query": f"({working_topic})[Title]",
-                "purpose": "Exact title match - highest precision",
-                "priority": 1,
-            }
-        )
-        query_id += 1
+        # Basic queries. A topic written with query syntax is offered unchanged.
+        terms = topic_terms(working_topic)
+        if terms is None:
+            queries.append(
+                {
+                    "id": f"q{query_id}_original",
+                    "query": working_topic,
+                    "purpose": "Original query",
+                    "priority": 1,
+                }
+            )
+            query_id += 1
+        else:
+            queries.append(
+                {
+                    "id": f"q{query_id}_title",
+                    "query": all_terms_query(terms, "ti"),
+                    "purpose": "All terms in title - highest precision",
+                    "priority": 1,
+                }
+            )
+            query_id += 1
 
-        queries.append(
-            {
-                "id": f"q{query_id}_tiab",
-                "query": f"({working_topic})[Title/Abstract]",
-                "purpose": "Title or abstract - balanced",
-                "priority": 2,
-            }
-        )
-        query_id += 1
+            queries.append(
+                {
+                    "id": f"q{query_id}_tiab",
+                    "query": all_terms_query(terms, "tiab"),
+                    "purpose": "All terms in title or abstract - balanced",
+                    "priority": 2,
+                }
+            )
+            query_id += 1
 
         # AND query with all words
-        if len(words) > 1:
-            and_query = " AND ".join(words)
+        if terms and len(terms) > 1:
+            and_query = " AND ".join(terms)
             queries.append(
                 {
                     "id": f"q{query_id}_and",
@@ -810,7 +823,7 @@ class SearchStrategyGenerator:
                     queries.append(
                         {
                             "id": f"q{query_id}_syn",
-                            "query": f"({syn})[Title/Abstract]",
+                            "query": f'"{syn}"[Title/Abstract]',
                             "purpose": f"MeSH synonym: {mesh['input']} → {syn}",
                             "priority": 3,
                         }
@@ -830,12 +843,12 @@ class SearchStrategyGenerator:
             )
             query_id += 1
 
-        if strategy == "exploratory" and len(words) >= 2:
+        if strategy == "exploratory" and terms and len(terms) > 1:
             # Broader search
             queries.append(
                 {
                     "id": f"q{query_id}_broad",
-                    "query": f"({words[0]})[Title] AND ({' OR '.join(words[1:])})",
+                    "query": f"{terms[0]}[ti] AND ({' OR '.join(terms[1:])})",
                     "purpose": "Broader: main term + any modifier",
                     "priority": 4,
                 }
@@ -916,7 +929,7 @@ class SearchStrategyGenerator:
                     result["queries"].append(
                         {
                             "id": qid,
-                            "query": f"({syn})[Title/Abstract]",
+                            "query": f'"{syn}"[Title/Abstract]',
                             "purpose": f"Expanded synonym: {syn}",
                             "priority": 4,
                         }
@@ -931,6 +944,7 @@ class SearchStrategyGenerator:
                 if word_mesh:
                     for syn in word_mesh.get("synonyms", [])[:2]:
                         new_topic = topic.replace(word, syn)
+                        new_terms = topic_terms(new_topic)
                         while f"q{query_id}_exp_word" in existing_set:
                             query_id += 1
                         qid = f"q{query_id}_exp_word"
@@ -938,7 +952,7 @@ class SearchStrategyGenerator:
                             result["queries"].append(
                                 {
                                     "id": qid,
-                                    "query": f"({new_topic})[Title/Abstract]",
+                                    "query": all_terms_query(new_terms, "tiab") if new_terms else new_topic,
                                     "purpose": f"Word expansion: {word} → {syn}",
                                     "priority": 4,
                                 }

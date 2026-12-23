@@ -11,6 +11,8 @@ from typing import Any, cast
 
 from Bio import Entrez
 
+from pubmed_search.shared.article_identity import plain_title
+
 from .base import (
     DEFAULT_ENTREZ_TOOL,
     NCBIProviderSchemaError,
@@ -226,7 +228,7 @@ class BatchMixin:
                     medline_citation = article["MedlineCitation"]
                     article_data = medline_citation["Article"]
 
-                    title = article_data.get("ArticleTitle", "No title")
+                    title = plain_title(article_data.get("ArticleTitle", "No title"))
                     pmid = str(medline_citation.get("PMID", ""))
 
                     # Extract basic info
@@ -248,6 +250,10 @@ class BatchMixin:
                             "year": year,
                         }
                     )
+            # Book chapters arrive in a separate list; the row parser is SearchMixin's (via MRO).
+            for book in papers.get("PubmedBookArticle") or []:
+                row = cast("Any", self)._parse_pubmed_book(book)
+                results.append({key: row[key] for key in ("pmid", "title", "authors", "journal", "year")})
 
             return results
         except Exception as exc:

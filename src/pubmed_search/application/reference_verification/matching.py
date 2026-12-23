@@ -28,7 +28,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from pubmed_search.shared.article_identity import normalize_article_doi, normalize_article_title
+from pubmed_search.shared.article_identity import normalize_article_doi, normalize_article_title, plain_title
 
 from .parsing import first_page_token
 
@@ -100,7 +100,7 @@ def title_tokens(title: object) -> list[str]:
     different Chinese or Cyrillic titles no longer both reduce to ``[]``.
     """
     tokens: list[str] = []
-    for word in _TITLE_WORD_RE.findall(fold_text(title)):
+    for word in _TITLE_WORD_RE.findall(fold_text(plain_title(title))):
         folded = word.replace("ae", "e").replace("oe", "e")
         tokens.append(_IZE_RE.sub(r"iz\1", folded))
     return tokens
@@ -198,8 +198,8 @@ def build_comparison(parsed: ParsedReference, article: dict[str, Any] | None) ->
     if parsed.title:
         # Same words in the same order; punctuation, hyphenation, diacritics and
         # British/American spelling are not citation errors.
-        cited_title = normalize_article_title(fold_text(parsed.title))
-        record_title = article.get("title", "")
+        cited_title = normalize_article_title(fold_text(plain_title(parsed.title)))
+        record_title = plain_title(article.get("title", ""))
         cited_tokens = title_tokens(parsed.title)
         comparisons["title"] = cited_title == normalize_article_title(fold_text(record_title)) or (
             bool(cited_tokens) and cited_tokens == title_tokens(record_title)

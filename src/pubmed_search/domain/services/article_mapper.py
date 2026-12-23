@@ -31,6 +31,7 @@ from pubmed_search.domain.entities.article import (
 )
 from pubmed_search.domain.services.study_design import BASIS_PUBLICATION_TYPE, classify_study_design
 from pubmed_search.domain.value_objects.article_identifiers import try_normalize_pmcid
+from pubmed_search.shared.article_identity import plain_title
 
 
 def _authors(value: Any) -> list[Author]:
@@ -96,6 +97,8 @@ def article_from_pubmed(data: dict[str, Any]) -> UnifiedArticle:
     # The NCBI parser emits ``publication_types`` and ``pmc_id``; ``article_type``
     # and ``pmc`` are older/normalized spellings (Europe PMC sets ``pmc``).
     article_type = _pubmed_article_type(_pubmed_publication_types(data))
+    if article_type == ArticleType.UNKNOWN and data.get("book_accession"):
+        article_type = ArticleType.BOOK_CHAPTER
     pmc = _normalize_pmc_identifier(data.get("pmc") or data.get("pmc_id"))
 
     oa_status = OpenAccessStatus.UNKNOWN
@@ -115,7 +118,7 @@ def article_from_pubmed(data: dict[str, Any]) -> UnifiedArticle:
         )
 
     return UnifiedArticle(
-        title=data.get("title", "Unknown Title"),
+        title=plain_title(data.get("title", "Unknown Title")),
         primary_source="pubmed",
         pmid=data.get("pmid") or data.get("uid"),
         doi=data.get("doi"),
@@ -123,7 +126,7 @@ def article_from_pubmed(data: dict[str, Any]) -> UnifiedArticle:
         authors=authors,
         abstract=data.get("abstract"),
         journal=data.get("journal") or data.get("fulljournalname"),
-        journal_abbrev=data.get("source"),
+        journal_abbrev=data.get("journal_abbrev") or data.get("source"),
         volume=data.get("volume"),
         issue=data.get("issue"),
         pages=data.get("pages"),
@@ -509,9 +512,9 @@ def article_from_europe_pmc(data: dict[str, Any]) -> UnifiedArticle:
     normalized = dict(data)
     if "pmc_id" in normalized and not normalized.get("pmc"):
         normalized["pmc"] = normalized["pmc_id"]
-    if "journal_abbrev" in normalized and not normalized.get("source"):
-        normalized["source"] = normalized["journal_abbrev"]
     article = article_from_pubmed(normalized)
+    # Europe PMC's ``source`` is a provider code such as "MED", never a journal.
+    article.journal_abbrev = data.get("journal_abbrev") or None
     article.primary_source = "europe_pmc"
     article.sources = [SourceMetadata(source="europe_pmc", raw_data=normalized)]
     return article

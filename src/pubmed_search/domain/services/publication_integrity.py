@@ -54,8 +54,16 @@ _PUBMED_INBOUND_REFTYPES: Mapping[str, str] = {
     "expressionofconcernin": STATUS_EXPRESSION_OF_CONCERN,
     "erratumin": STATUS_CORRECTED,
     "correctedandrepublishedin": STATUS_CORRECTED,
+    "retractedandrepublishedin": STATUS_RETRACTED,
     "updatein": STATUS_UPDATED,
     "republishedin": STATUS_UPDATED,
+    # The replacement article itself, not a notice about the retracted version.
+    "retractedandrepublishedfrom": STATUS_UPDATED,
+}
+# Links whose PMID is the other version of the article rather than a notice.
+_PUBMED_VERSION_LINK_LABELS: Mapping[str, str] = {
+    "retractedandrepublishedin": "replaced by PMID",
+    "retractedandrepublishedfrom": "replaces PMID",
 }
 _PUBMED_NOTICE_REFTYPES = frozenset(
     {
@@ -76,7 +84,9 @@ _PUBMED_STATUS_TYPES: Mapping[str, str] = {
     "retracted publication": STATUS_RETRACTED,
     "expression of concern": STATUS_EXPRESSION_OF_CONCERN,
 }
-_PUBMED_NOTICE_TYPES = frozenset({"retraction of publication", "published erratum"})
+# NLM renamed "Retraction of Publication" to "Retraction Notice"; cached and
+# Europe PMC records may still carry the old name.
+_PUBMED_NOTICE_TYPES = frozenset({"retraction notice", "retraction of publication", "published erratum"})
 
 # Crossref ``updated-by[].type`` (Crossmark / Retraction Watch vocabulary).
 _CROSSREF_UPDATE_TYPES: Mapping[str, str] = {
@@ -141,9 +151,13 @@ class PublicationIntegrity:
         if self.status == STATUS_NONE_FOUND:
             return "[NOTICE RECORD]" if self.is_notice else None
         label = self.status.replace("_", " ").upper()
-        pmids = [notice.pmid for notice in self.notices if notice.pmid and notice.status == self.status]
-        if pmids:
-            label += f": notice PMID {', '.join(dict.fromkeys(pmids))}"
+        linked: dict[str, list[str]] = {}
+        for notice in self.notices:
+            if notice.pmid and notice.status == self.status:
+                relation = _PUBMED_VERSION_LINK_LABELS.get(notice.kind.casefold(), "notice PMID")
+                linked.setdefault(relation, []).append(notice.pmid)
+        if linked:
+            label += ": " + "; ".join(f"{name} {', '.join(dict.fromkeys(pmids))}" for name, pmids in linked.items())
         return f"[{label}]"
 
     def to_dict(self) -> dict[str, Any]:

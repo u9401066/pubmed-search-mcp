@@ -191,7 +191,7 @@ def register_strategy_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                         "unmapped_phrases with text words"
                     ),
                     "example_mesh_query": '"{preferred}"[{search_field}]',
-                    "example_synonym_query": "({synonym})[Title/Abstract]",
+                    "example_synonym_query": '"{synonym}"[Title/Abstract]',
                     "note": 'Check pubmed_translation. To preview combined blocks use analyze_search_query(query=fixed_scope, comparison={"blocks": named_clauses}).',
                 }
 
