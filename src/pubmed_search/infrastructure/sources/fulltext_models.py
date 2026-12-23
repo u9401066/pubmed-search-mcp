@@ -36,6 +36,7 @@ LinkDiscoveryErrorKind = Literal["http", "timeout", "transport", "retryable", "v
 class PDFSource(Enum):
     """PDF/fulltext source ordered by preference."""
 
+    PMC_OPEN_ACCESS = ("pmc_open_access", 0, "PMC Open Access Subset")
     EUROPE_PMC = ("europe_pmc", 1, "Europe PMC")
     UNPAYWALL_PUBLISHER = ("unpaywall_publisher", 2, "Publisher (via Unpaywall)")
     PMC = ("pmc", 3, "PubMed Central")

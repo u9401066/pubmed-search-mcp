@@ -23,6 +23,7 @@ from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
+from pubmed_search.domain.value_objects import preprint_server_for_doi
 from pubmed_search.shared.async_utils import RequestExecutionPolicy, create_async_http_client, get_transport_kernel
 from pubmed_search.shared.source_contracts import (
     SourceAdapterCall,
@@ -189,6 +190,14 @@ class FulltextDownloader:
                 )
             )
 
+        if pmcid:
+            calls.append(
+                self._build_link_collection_call(
+                    "pmc_open_access",
+                    partial(self._discovery_phase.get_pmc_open_access_links, pmcid),
+                )
+            )
+
         if pmid:
             calls.append(
                 self._build_link_collection_call(
@@ -237,7 +246,7 @@ class FulltextDownloader:
                     )
                 )
 
-            if "10.1101/" in doi or "biorxiv" in doi.lower() or "medrxiv" in doi.lower():
+            if preprint_server_for_doi(doi) or "biorxiv" in doi.lower() or "medrxiv" in doi.lower():
                 calls.append(
                     self._build_optional_link_call(
                         "preprints",

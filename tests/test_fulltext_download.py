@@ -34,6 +34,7 @@ from pubmed_search.infrastructure.sources.fulltext_download import (
     PDFSource,
 )
 from pubmed_search.shared.source_contracts import SourceAdapterError, SourceAdapterResult
+from tests.fixtures.pmc_live_shapes import pmc_oa_listing
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -191,7 +192,10 @@ class TestGetPdfLinks:
     @pytest.mark.asyncio
     async def test_with_pmcid(self):
         d = FulltextDownloader()
-        with patch.object(d._discovery_phase, "get_pmc_links", new_callable=AsyncMock) as mock_pmc:
+        with (
+            patch.object(d._discovery_phase, "get_pmc_links", new_callable=AsyncMock) as mock_pmc,
+            patch.object(d._discovery_phase, "get_pmc_open_access_links", new_callable=AsyncMock, return_value=[]),
+        ):
             mock_pmc.return_value = [
                 PDFLink(url="https://epmc.org/pdf1", source=PDFSource.EUROPE_PMC),
             ]
@@ -294,14 +298,46 @@ class TestGetPdfLinks:
     @pytest.mark.asyncio
     async def test_exception_in_task(self):
         d = FulltextDownloader()
-        with patch.object(d._discovery_phase, "get_pmc_links", new_callable=AsyncMock) as mock_pmc:
+        with (
+            patch.object(d._discovery_phase, "get_pmc_links", new_callable=AsyncMock) as mock_pmc,
+            patch.object(d._discovery_phase, "get_pmc_open_access_links", new_callable=AsyncMock) as mock_storage,
+        ):
             mock_pmc.side_effect = Exception("network error")
+            mock_storage.side_effect = Exception("network error")
             discovery = await d.get_pdf_links(pmcid="PMC123")
 
         assert discovery.links == ()
         assert discovery.coverage_status == "unavailable"
         assert discovery.completed_sources == ()
-        assert discovery.source_errors == (LinkDiscoverySourceError(source="pmc", kind="unexpected"),)
+        assert discovery.source_errors == (
+            LinkDiscoverySourceError(source="pmc", kind="unexpected"),
+            LinkDiscoverySourceError(source="pmc_open_access", kind="unexpected"),
+        )
+
+    @pytest.mark.asyncio
+    async def test_open_access_storage_pdf_is_tried_before_the_challenged_pmc_urls(self):
+        d = FulltextDownloader()
+        listing = pmc_oa_listing("PMC12049116.", "PMC12049116.1/PMC12049116.1.pdf")
+        response = httpx.Response(200, text=listing, request=httpx.Request("GET", "https://provider.example/"))
+        with patch.object(d._discovery_phase, "_request_bounded", new_callable=AsyncMock, return_value=response):
+            discovery = await d.get_pdf_links(pmcid="PMC12049116")
+
+        ordered = d._order_links_for_download(list(discovery.links))
+        assert [link.source for link in ordered] == [
+            PDFSource.PMC_OPEN_ACCESS,
+            PDFSource.EUROPE_PMC,
+            PDFSource.PMC,
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("doi", "attempted"),
+        [("10.64898/2026.11.28.768704", True), ("10.1101/gr.107524.110", False)],
+    )
+    async def test_preprint_source_runs_only_for_openrxiv_dois(self, doi, attempted):
+        calls = FulltextDownloader()._build_link_source_calls(None, None, doi)
+
+        assert ("preprints" in [call.source for call in calls]) is attempted
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -589,6 +625,38 @@ class TestGetPreprintLink:
         d = FulltextDownloader()
         link = await d._discovery_phase.get_preprint_link("10.1101/2024.01.01.123456medrxiv")
         assert link is not None
+        assert link.source == PDFSource.MEDRXIV
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("doi", "url", "source"),
+        [
+            (
+                "10.64898/2026.11.28.768704",
+                "https://www.biorxiv.org/content/10.64898/2026.11.28.768704.full.pdf",
+                PDFSource.BIORXIV,
+            ),
+            (
+                "10.64898/2026.11.27.26369149",
+                "https://www.medrxiv.org/content/10.64898/2026.11.27.26369149.full.pdf",
+                PDFSource.MEDRXIV,
+            ),
+            (
+                "https://doi.org/10.1101/2024.01.09.24301042",
+                "https://www.medrxiv.org/content/10.1101/2024.01.09.24301042.full.pdf",
+                PDFSource.MEDRXIV,
+            ),
+        ],
+    )
+    async def test_live_doi_prefixes_link_to_the_issuing_server(self, doi, url, source):
+        link = await FulltextDownloader()._discovery_phase.get_preprint_link(doi)
+
+        assert link is not None
+        assert (link.url, link.source) == (url, source)
+
+    @pytest.mark.asyncio
+    async def test_cold_spring_harbor_journal_doi_is_not_a_preprint(self):
+        assert await FulltextDownloader()._discovery_phase.get_preprint_link("10.1101/gr.107524.110") is None
 
     @pytest.mark.asyncio
     async def test_no_match(self):

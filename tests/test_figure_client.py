@@ -14,6 +14,8 @@ from pubmed_search.infrastructure.sources.figure_client import (
     _normalize_pmcid,
     validate_image_url,
 )
+from tests.fixtures.pmc_html import PMC_CHALLENGE_PAGE
+from tests.fixtures.pmc_live_shapes import BIOC_FIGURES, EUROPE_PMC_CONVERTED, pmc_oa_listing
 
 # =========================================================================
 # Sample fixtures
@@ -267,15 +269,39 @@ class TestFigureClient:
     # ----- BioC JSON Parsing -----
 
     def test_parse_bioc_figures(self, client):
-        figures = client._parse_bioc_figures(SAMPLE_BIOC_JSON)
+        figures = client._parse_bioc_figures(SAMPLE_BIOC_JSON, "PMC123")
         assert len(figures) == 2
         assert figures[0].label == "Figure 1"
-        assert "results of the study" in figures[0].caption_text
-        assert figures[0].image_url is None  # BioC lacks image URLs
+        assert "results of the study" in figures[0].caption_title  # a fig_title_caption passage is the title
+        assert figures[0].image_url is None  # no infons.file, so no image name
+        assert figures[1].label == "Figure 2"
+        assert figures[1].caption_text == "Additional analysis panel"
+
+    def test_parse_bioc_groups_the_passages_of_one_figure(self, client):
+        figures = client._parse_bioc_figures(BIOC_FIGURES[0], "PMC7092803")
+
+        assert [(f.figure_id, f.label, f.caption_title, f.caption_text, f.graphic_href) for f in figures] == [
+            (
+                "f1",
+                "Figure 1",
+                "Chest Radiographs.",
+                "Shown are chest radiographs from Patient 2.",
+                "NEJMoa2001017_f1.jpg",
+            ),
+            (
+                "F2",
+                "Figure 2",
+                None,
+                "Forest plot for the incidence of hypotension. (a) Remimazolam decreased the risk.",
+                "ejanet-41-738-g002.jpg",
+            ),
+            # The label is never derived from document order.
+            ("sch1", "", None, "Synthesis route.", "scheme.jpg"),
+        ]
 
     def test_parse_bioc_empty(self, client):
-        assert client._parse_bioc_figures({}) == []
-        assert client._parse_bioc_figures({"documents": []}) == []
+        assert client._parse_bioc_figures({}, "PMC123") == []
+        assert client._parse_bioc_figures({"documents": []}, "PMC123") == []
 
     # ----- URL Resolution -----
 
@@ -309,6 +335,8 @@ class TestFigureClient:
         def enrich(figures: list[ArticleFigure]) -> list[ArticleFigure]:
             figures[0].image_url = "https://cdn.ncbi.nlm.nih.gov/pmc/blobs/abc/article-fig1.jpg"
             figures[1].image_url = "https://cdn.ncbi.nlm.nih.gov/pmc/blobs/xyz/article-fig2.gif"
+            for figure in figures:
+                figure.image_url_unverified = False
             return figures
 
         with (
@@ -444,6 +472,71 @@ class TestFigureClient:
             assert "super-secret" not in caplog.text
             assert "private.example" not in caplog.text
             assert "ConnectionError" in caplog.text
+
+    # ----- Exact image URLs, today's provider shapes -----
+
+    async def test_converted_xml_names_exact_cdn_files_without_a_page_read(self, client):
+        requested: list[str] = []
+
+        async def answer(url, **kwargs):
+            requested.append(url)
+            return EUROPE_PMC_CONVERTED
+
+        with patch.object(client, "_make_request", side_effect=answer):
+            result = await client.get_article_figures("PMC11377052")
+
+        assert [f.image_url for f in result.figures] == [
+            "https://cdn.ncbi.nlm.nih.gov/pmc/blobs/596b/11377052/6718411b0916/ejanet-41-738-g001.jpg",
+            "https://cdn.ncbi.nlm.nih.gov/pmc/blobs/596b/11377052/f5e036221092/ejanet-41-738-g002.jpg",
+        ]
+        assert not any(f.image_url_unverified for f in result.figures)
+        assert result.figures[1].caption_text.endswith(
+            "(a) Remimazolam significantly decreased the risk of postinduction hypotension."
+        )
+        assert len(requested) == 1
+
+    async def test_bot_challenge_page_falls_through_to_the_open_access_listing(self, client):
+        listing = pmc_oa_listing("PMC123.", "PMC123.1/article-fig1.jpg", "PMC123.2/article-fig1.jpg")
+
+        async def answer(url, **kwargs):
+            if "s3.amazonaws.com" in url:
+                assert url == "https://pmc-oa-opendata.s3.amazonaws.com/?list-type=2&prefix=PMC123."
+                return listing
+            return PMC_CHALLENGE_PAGE if "pmc.ncbi.nlm.nih.gov" in url else SAMPLE_JATS_XML
+
+        with patch.object(client, "_make_request", side_effect=answer):
+            result = await client.get_article_figures("PMC123")
+
+        exact, guessed = result.figures
+        assert exact.image_url == "https://pmc-oa-opendata.s3.amazonaws.com/PMC123.2/article-fig1.jpg"
+        assert "image_url_unverified" not in exact.to_dict()
+        assert guessed.image_url == "https://europepmc.org/articles/PMC123/bin/article-fig2.jpg"
+        assert guessed.to_dict()["image_url_unverified"] is True
+
+    async def test_bioc_fallback_resolves_its_file_names(self, client):
+        listing = pmc_oa_listing("PMC7092803.", "PMC7092803.1/NEJMoa2001017_f1.jpg")
+
+        async def answer(url, **kwargs):
+            if "BioC_json" in url:
+                return BIOC_FIGURES
+            if "s3.amazonaws.com" in url:
+                return listing
+            raise ConnectionError("Down")
+
+        with patch.object(client, "_make_request", side_effect=answer):
+            result = await client.get_article_figures("PMC7092803")
+
+        assert result.source == "bioc"
+        assert result.total_figures == 3
+        assert result.figures[0].image_url == (
+            "https://pmc-oa-opendata.s3.amazonaws.com/PMC7092803.1/NEJMoa2001017_f1.jpg"
+        )
+        assert [f.image_url_unverified for f in result.figures] == [False, True, True]
+
+    def test_declared_webp_file_name_is_not_given_a_second_extension(self, client):
+        url = client._resolve_image_url("PMC13875121", "jamanetwopen-e2649055-g001.webp")
+
+        assert url == "https://europepmc.org/articles/PMC13875121/bin/jamanetwopen-e2649055-g001.webp"
 
     # ----- Singleton -----
 

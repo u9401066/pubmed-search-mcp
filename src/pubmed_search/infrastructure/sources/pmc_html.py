@@ -153,7 +153,8 @@ _DROP_TAGS = frozenset(
 _BLOCK_TAGS = _P_CLOSERS | frozenset({"li", "tr", "td", "th", "dt", "dd", "caption", "figcaption", "br"})
 _HEADING_TAGS = ("h2", "h3", "h4", "h5", "h6")
 # Sections of the PMC body that are not article body text in the shared model
-# (JATS keeps them in <back> or outside <body>).
+# (JATS keeps them in <back> or outside <body>). Table wraps ("tw") are not
+# sections of their own; their parent section renders them.
 _NON_BODY_SECTION_CLASSES = frozenset(
     {
         "abstract",
@@ -169,6 +170,7 @@ _NON_BODY_SECTION_CLASSES = frozenset(
         "tw",
     }
 )
+_TABLE_CONTAINER_TAGS = frozenset({"table", "tbody", "tfoot", "thead"})
 _PARAGRAPH_TAGS = frozenset({"p", "ul", "ol", "dl", "blockquote", "pre"})
 _PMCID_IN_URL_RE = re.compile(r"/articles/(PMC\d+)", re.IGNORECASE)
 _PUBMED_LINK_RE = re.compile(r"pubmed\.ncbi\.nlm\.nih\.gov/(\d+)")
@@ -415,12 +417,40 @@ def _section_title(section: _Element) -> str:
     return ""
 
 
+def _table_wrap_text(table_wrap: _Element) -> str:
+    """Title, caption, rows (cells joined by `` | ``) and footnotes, one per line."""
+    lines: list[str] = []
+    pending = list(reversed(list(table_wrap.elements())))
+    while pending:
+        node = pending.pop()
+        if _is_dropped(node) or _is_viewer_link(node):
+            continue
+        if node.tag == "tr":
+            cells = [_text(cell) for cell in node.elements() if cell.tag in {"td", "th"}]
+            # Empty cells stay so that every value keeps its column.
+            lines.append(" ".join(" | ".join(cells).split()) if any(cells) else "")
+        elif node.tag in _TABLE_CONTAINER_TAGS or _has_class(node, "tbl-box", "tw-foot"):
+            pending.extend(reversed(list(node.elements())))
+        else:
+            lines.append(_text(node))
+    return "\n".join(line for line in lines if line)
+
+
+def _is_viewer_link(node: _Element) -> bool:
+    """The "Open in a new tab" control PMC adds below tables and figures."""
+    return node.tag == "div" and _has_class(node, "text-right")
+
+
 def _section_paragraphs(section: _Element) -> list[str]:
     paragraphs: list[str] = []
     for child in section.elements():
         if _is_dropped(child):
             continue
-        if child.tag in _PARAGRAPH_TAGS or (child.tag == "div" and "p" in child.classes):
+        if child.tag == "section" and "tw" in child.classes:
+            table = _table_wrap_text(child)
+            if table:
+                paragraphs.append(table)
+        elif child.tag in _PARAGRAPH_TAGS or (child.tag == "div" and "p" in child.classes):
             text = _block_text(child)
             if text:
                 paragraphs.append(text)
@@ -463,6 +493,15 @@ def _walk_body_sections(container: _Element, sections: list[dict[str, Any]]) -> 
         _walk_body_sections(child, sections)
 
 
+def _panel_descriptions(figure: _Element, caption: _Element | None) -> list[str]:
+    """The figure's own paragraphs after its caption (panel texts, not the image or its links)."""
+    children = list(figure.elements())
+    if caption not in children:
+        return []
+    following = children[children.index(caption) + 1 :]
+    return [_text(child) for child in following if child.tag == "p" and "img-box" not in child.classes]
+
+
 def _parse_figures(body: _Element) -> list[dict[str, Any]]:
     figures: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -482,7 +521,7 @@ def _parse_figures(body: _Element) -> list[dict[str, Any]]:
             figure, lambda node: node.tag == "figcaption" or "caption" in node.classes, _SHORT_SEARCH_DEPTH
         )
         image = _find_within(figure, lambda node: node.tag == "img", _SHORT_SEARCH_DEPTH)
-        caption_text = _text(caption)
+        caption_text = " ".join(filter(None, (_text(caption), *_panel_descriptions(figure, caption))))
         graphic_href = image.attrs.get("src", "") if image is not None else ""
         if not (label or caption_text or graphic_href):
             continue
@@ -630,6 +669,10 @@ def parse_pmc_article_html(html: str, *, pmcid: str | None = None, page_url: str
     try:
         abstract = _parse_abstract(body)
         sections: list[dict[str, Any]] = []
+        # Corrections, letters and unheaded introductions have no section element.
+        unheaded = _section_paragraphs(body)
+        if unheaded:
+            sections.append({"title": "Body", "content": "\n\n".join(unheaded)})
         _walk_body_sections(body, sections)
         figures = _parse_figures(body)
         references = _parse_references(body)

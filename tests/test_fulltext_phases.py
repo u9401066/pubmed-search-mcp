@@ -16,16 +16,19 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 
 from pubmed_search.infrastructure.sources import fulltext_discovery as fulltext_discovery_module
+from pubmed_search.infrastructure.sources.base_client import ProviderSchemaError
 from pubmed_search.infrastructure.sources.fulltext_discovery import FulltextDiscoveryPhase
 from pubmed_search.infrastructure.sources.fulltext_extract import FulltextExtractPhase
 from pubmed_search.infrastructure.sources.fulltext_fetch import FulltextFetchPhase
 from pubmed_search.infrastructure.sources.fulltext_models import PDFSource
+from tests.fixtures.pmc_live_shapes import LINKOUT, pmc_oa_listing
 
 
 async def _public_resolver(_host: str, _port: int) -> tuple[str, ...]:
@@ -238,6 +241,83 @@ async def test_fetch_phase_rejects_private_html_candidate_before_recursive_trans
     assert result.success is False
     assert result.error and result.error.startswith("Unsafe outbound URL")
     assert len(requests) == 1
+
+
+def _discovery_answering(payload: httpx.Response) -> FulltextDiscoveryPhase:
+    phase = FulltextDiscoveryPhase(AsyncMock())
+    payload.request = httpx.Request("GET", "https://provider.example/")
+    phase._request_bounded = AsyncMock(return_value=payload)
+    return phase
+
+
+async def test_pmid_lookup_marks_the_challenged_pmc_url_as_a_landing_page(monkeypatch):
+    payload = (
+        b"<eLinkResult><LinkSet><DbFrom>pubmed</DbFrom><LinkSetDb><DbTo>pmc</DbTo><LinkName>pubmed_pmc</LinkName>"
+        b"<Link><Id>12049116</Id></Link></LinkSetDb></LinkSet></eLinkResult>"
+    )
+    monkeypatch.setattr(fulltext_discovery_module.urllib.request, "urlopen", lambda *_args, **_kwargs: BytesIO(payload))
+
+    links = await FulltextDiscoveryPhase(AsyncMock()).get_pmc_links("40322031", None)
+
+    assert [(link.url, link.is_direct_pdf) for link in links] == [
+        ("https://www.ncbi.nlm.nih.gov/pmc/articles/PMC12049116/pdf/", False)
+    ]
+
+
+async def test_open_access_listing_yields_the_newest_article_pdf_only():
+    listing = pmc_oa_listing(
+        "PMC7092803.",
+        "PMC7092803.1/NEJMoa2001017_appendix.pdf",
+        "PMC7092803.1/PMC7092803.1.pdf",
+        "PMC7092803.10/PMC7092803.10.pdf",
+        "PMC7092803.2/PMC7092803.2.pdf",
+    )
+    phase = _discovery_answering(httpx.Response(200, text=listing))
+
+    links = await phase.get_pmc_open_access_links("PMC7092803")
+
+    assert [(link.url, link.source, link.is_direct_pdf) for link in links] == [
+        (
+            "https://pmc-oa-opendata.s3.amazonaws.com/PMC7092803.10/PMC7092803.10.pdf",
+            PDFSource.PMC_OPEN_ACCESS,
+            True,
+        )
+    ]
+    phase._request_bounded.assert_awaited_once_with(
+        "https://pmc-oa-opendata.s3.amazonaws.com/?list-type=2&prefix=PMC7092803."
+    )
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [(), ("PMC13875121.1/PMC13875121.1.xml", "PMC13875121.1/jamanetwopen-e2649055-s001.pdf")],
+    ids=["not-in-subset", "supplement-pdf-only"],
+)
+async def test_open_access_listing_without_an_article_pdf_adds_no_link(keys: tuple[str, ...]):
+    phase = _discovery_answering(httpx.Response(200, text=pmc_oa_listing("PMC13875121.", *keys)))
+
+    assert await phase.get_pmc_open_access_links("PMC13875121") == []
+
+
+async def test_open_access_answer_that_is_not_a_listing_is_a_provider_failure():
+    phase = _discovery_answering(httpx.Response(200, text="<html><body>sign in</body></html>"))
+
+    with pytest.raises(ProviderSchemaError):
+        await phase.get_pmc_open_access_links("PMC13875121")
+
+
+async def test_linkout_keeps_full_text_sources_only():
+    links = await _discovery_answering(httpx.Response(200, json=LINKOUT)).get_pubmed_linkout("40322031")
+
+    assert [link.url for link in links] == ["https://doi.org/10.2147/DDDT.S510431"]
+
+
+async def test_linkout_without_categories_is_still_used():
+    payload = {"linksets": [{"idurllist": [{"objurls": [{"url": {"value": "https://publisher.example/a"}}]}]}]}
+
+    links = await _discovery_answering(httpx.Response(200, json=payload)).get_pubmed_linkout("40322031")
+
+    assert [link.url for link in links] == ["https://publisher.example/a"]
 
 
 @pytest.mark.asyncio

@@ -1123,7 +1123,8 @@ def register_europe_pmc_tools(mcp: MCPServer):
                 if fig.get("caption_text"):
                     output += f"{escape_markdown_block(fig['caption_text'])}\n\n"
                 if fig.get("image_url"):
-                    output += f"**Image URL:** {markdown_link('Open image', fig['image_url'])}\n\n"
+                    note = " (unverified, may not open)" if fig.get("image_url_unverified") else ""
+                    output += f"**Image URL:** {markdown_link('Open image', fig['image_url'])}{note}\n\n"
 
         artifact = None
         if artifact_persistence_enabled():

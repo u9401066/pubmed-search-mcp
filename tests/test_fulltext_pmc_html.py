@@ -62,7 +62,6 @@ _CHROME_MARKERS = (
     "footer text",
     "Find articles by",
     "Open in a new tab",
-    "Table-only cell",
     "Figure caption text",
     "Supplement 1",
     "Click here for additional data file",
@@ -168,6 +167,11 @@ def test_parser_projects_a_pmc_page_onto_the_shared_section_model() -> None:
     assert sections["Methods"] == ""
     assert "- Inclusion item one." in sections["Trial Design"]
     assert "11 of 100 patients" in sections["Primary Outcome"]
+    # A table belongs to the section it stands in, with its columns kept apart.
+    assert sections["Results"].split("\n\n") == [
+        "Synthetic results overview paragraph.",
+        "Table 1. Fixture Baseline Characteristics.\nArm | No.\nTable-only cell Arm A | 100\nTable footnote text.",
+    ]
     assert "Abstract-only result" not in json.dumps(parsed["sections"])
     body_text = json.dumps(parsed["sections"])
     for marker in _CHROME_MARKERS:
@@ -195,6 +199,49 @@ def test_parser_projects_a_pmc_page_onto_the_shared_section_model() -> None:
     assert parsed["doi"] == FIXTURE_DOI.lower()
     assert parsed["courtesy_note"].endswith("courtesy of Fixture Press")
     assert parsed["pdf_url"] == ""
+
+
+def test_paragraphs_outside_any_section_become_a_body_section() -> None:
+    # PMC10500000: a correction without headings, which used to be reported as PDF-only.
+    body = """<hr class="headless">
+<p id="Par1"><strong>Correction to: Adv Ther</strong> 10.1007/s12325-023-02583-1</p>
+<p id="Par2">In the original article, the superscript letters were missing.</p>
+<p id="Par3">The original article has been corrected.</p>"""
+    page = pmc_article_page(body=body, pdf_url="https://pmc.ncbi.nlm.nih.gov/articles/PMC7000001/pdf/f.pdf")
+
+    parsed = parse_pmc_article_html(page, pmcid=FIXTURE_PMCID)
+
+    assert parsed["pdf_only"] is False
+    assert [section["title"] for section in parsed["sections"]] == ["Body"]
+    assert parsed["sections"][0]["content"].split("\n\n") == [
+        "Correction to: Adv Ther 10.1007/s12325-023-02583-1",
+        "In the original article, the superscript letters were missing.",
+        "The original article has been corrected.",
+    ]
+
+
+def test_table_and_panel_text_from_a_live_page_shape() -> None:
+    # PMC11377052, trimmed.
+    body = """<section id="sec16"><h3 class="pmc_sec_title">Study selection</h3> <p>Table 1 summarises the studies.</p>
+<section class="tw xbox font-sm" id="T1"><h4 class="obj_head">Table 1.</h4> <div class="caption p"><p>Baseline characteristics</p></div> <div class="tbl-box p" tabindex="0"><table class="content" frame="hsides" rules="groups" border="0"> <thead><tr> <td align="left" rowspan="1" colspan="1">Ref.</td> <td align="left" rowspan="1" colspan="1">Age (years)<br><br>Remi vs. Pro</td> <td align="left" rowspan="1" colspan="1">Flumazenil</td> <td align="left" rowspan="1" colspan="1">ASA status</td> </tr></thead> <tbody> <tr> <td align="left" rowspan="1" colspan="1">Zhang <em>et al</em>.<sup><a href="#R24" class="usa-link" aria-describedby="R24">24</a></sup> </td> <td align="left" rowspan="1" colspan="1">74.3 ± 10.6<br>vs.<br>75.0 ± 9.9 <sup>a</sup> </td> <td align="left" rowspan="1" colspan="1"></td> <td align="left" rowspan="1" colspan="1">II - III</td> </tr> </tbody> </table></div> <div class="p text-right font-secondary"><a href="table/T1/" class="usa-link" target="_blank" rel="noopener noreferrer">Open in a new tab</a></div> <div class="tw-foot p"> <div class="fn" id="T1fn1"> <sup>a</sup><p class="display-inline">Mean ± standard deviation.</p> </div> </div></section><p>The risk of bias is shown in SDC 2.</p>
+<figure class="fig xbox font-sm" id="F2"><h4 class="obj_head">Fig. 2.</h4> <figcaption><p>Forest plot for the incidence of hypotension.</p></figcaption><p class="img-box line-height-none text-center"><a class="tileshop" target="_blank" href="https://www.ncbi.nlm.nih.gov/core/lw/2.0/html/tileshop_pmc/tileshop_pmc_inline.html"><img class="graphic zoom-in" src="https://cdn.ncbi.nlm.nih.gov/pmc/blobs/596b/11377052/f5e036221092/ejanet-41-738-g002.jpg" alt="Fig. 2"></a></p> <p>(a) Remimazolam decreased the risk.</p> <div class="p text-right font-secondary"><a href="figure/F2/" class="usa-link" target="_blank" rel="noopener noreferrer">Open in a new tab</a></div></figure></section>"""
+
+    parsed = parse_pmc_article_html(pmc_article_page(body=body), pmcid=FIXTURE_PMCID)
+
+    assert parsed["sections"] == [
+        {
+            "title": "Study selection",
+            "content": "Table 1 summarises the studies.\n\n"
+            "Table 1.\nBaseline characteristics\n"
+            "Ref. | Age (years) Remi vs. Pro | Flumazenil | ASA status\n"
+            "Zhang et al.24 | 74.3 ± 10.6 vs. 75.0 ± 9.9 a | | II - III\n"
+            "a Mean ± standard deviation.\n\n"
+            "The risk of bias is shown in SDC 2.",
+        }
+    ]
+    assert parsed["figures"][0]["caption_text"] == (
+        "Forest plot for the incidence of hypotension. (a) Remimazolam decreased the risk."
+    )
 
 
 def test_parser_keeps_a_declared_open_license_verbatim_with_its_link() -> None:

@@ -131,7 +131,7 @@ class _FakePubMed:
         else:
             items = [_article(str(1000 + index)) for index in range(self.corrected_hits)][:limit]
             for article in items[: self.preprint_hits]:
-                article.doi = f"10.1101/2024.01.{article.pmid}"  # a detected (excluded) preprint
+                article.doi = f"10.1101/2024.01.15.57{article.pmid}"  # a detected (excluded) preprint
             total = self.corrected_total
         return SourceAdapterResult(
             source="pubmed",

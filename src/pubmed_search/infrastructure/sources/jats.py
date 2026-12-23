@@ -8,6 +8,11 @@ Only the main article is extracted. JATS nests decision letters, author
 replies and other reviews as ``<sub-article>`` / ``<response>`` elements with
 their own ``<body>``, figures and references; none of that is the article's
 fulltext, so it never becomes a section, figure or reference here.
+
+Europe PMC serves two JATS dialects. Newer records are converted: ``<back>``
+matter is repeated as typed ``<sec>`` elements inside ``<body>``, figure files
+sit in ``<alternatives>``, and reference identifiers are ``<ext-link>`` targets
+instead of ``<pub-id>``. Both dialects parse to the same shape here.
 """
 
 from __future__ import annotations
@@ -15,6 +20,7 @@ from __future__ import annotations
 import logging
 import re
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 # TreeBuilder only assembles elements; parsing stays inside defusedxml.
 from xml.etree.ElementTree import TreeBuilder
@@ -29,7 +35,7 @@ from pubmed_search.domain.value_objects.article_identifiers import (
 from pubmed_search.shared.exceptions import ParseError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from xml.etree.ElementTree import Element
 
 logger = logging.getLogger(__name__)
@@ -38,6 +44,87 @@ _XML_DECLARATION_RE = re.compile(r"<\?xml[^>]*\?>")
 _DOCTYPE_RE = re.compile(r"<!DOCTYPE[^>]*>")
 _XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
 _NESTED_ARTICLE_TAGS = frozenset({"sub-article", "response"})
+_WHITESPACE_RE = re.compile(r"[ \t\r\n]+")
+
+# Elements that start and end a line; everything else runs inline.
+_BLOCK_TAGS = frozenset(
+    {
+        "attrib",
+        "boxed-text",
+        "caption",
+        "def-list",
+        "disp-formula-group",
+        "disp-quote",
+        "fig",
+        "fig-group",
+        "fn-group",
+        "label",
+        "license_ref",
+        "list",
+        "p",
+        "preformat",
+        "sec",
+        "statement",
+        "table",
+        "table-wrap",
+        "table-wrap-foot",
+        "title",
+    }
+)
+# Blocks whose label belongs on the same line as their text.
+_LABELLED_BLOCK_TAGS = frozenset({"def-item", "disp-formula", "fn", "list-item"})
+# Machine copies of a formula that is already rendered.
+_SILENT_TAGS = frozenset({"annotation", "annotation-xml"})
+_PERSON_TAGS = frozenset({"anonymous", "collab", "etal", "name", "string-name"})
+_TITLE_TAGS = ("article-title", "chapter-title", "part-title", "data-title")
+
+# Direct children of <body>, <sec> and <boxed-text> that carry article content.
+# <fig> is reported by the figure list, and nested <sec>s are their own sections.
+_SECTION_CONTENT_TAGS = frozenset(
+    {
+        "def-list",
+        "disp-formula",
+        "disp-formula-group",
+        "disp-quote",
+        "list",
+        "p",
+        "preformat",
+        "statement",
+        "table-wrap",
+        "table-wrap-group",
+    }
+)
+# Back matter that the converted Europe PMC dialect repeats inside <body>.
+_BACK_MATTER_SEC_TYPES = frozenset(
+    {
+        "ack",
+        "app",
+        "app-group",
+        "associated-data",
+        "contrib-info",
+        "fn-group",
+        "glossary",
+        "ref-list",
+        "supplementary-materials",
+    }
+)
+# Short companions of the abstract; used only when no full abstract exists.
+_SHORT_ABSTRACT_TYPES = frozenset(
+    {
+        "editor",
+        "editor-summary",
+        "executive-summary",
+        "graphical",
+        "key-points",
+        "plain-language-summary",
+        "precis",
+        "summary",
+        "synopsis",
+        "teaser",
+        "toc",
+        "video",
+    }
+)
 
 
 def parse_jats_article(
@@ -94,18 +181,16 @@ def parse_jats_article(
 
         title_elem = _first_in_main(front_scope, "article-title")
         if title_elem is not None:
-            result["title"] = element_text(title_elem)
+            result["title"] = inline_text(title_elem)
 
-        abstract_elem = _first_in_main(front_scope, "abstract")
-        if abstract_elem is not None:
-            result["abstract"] = element_text(abstract_elem)
+        result["abstract"] = _parse_abstract(front_scope)
 
         body = article.find("body")
         if body is not None:
-            body_paragraphs = [element_text(p) for p in body.findall("p")]
-            if any(body_paragraphs):
-                result["sections"].append({"title": "Body", "content": "\n\n".join(body_paragraphs)})
-            for sec in body.findall(".//sec"):
+            body_blocks = _content_blocks(body)
+            if body_blocks:
+                result["sections"].append({"title": "Body", "content": "\n\n".join(body_blocks)})
+            for sec in _iter_body_sections(body):
                 section = _parse_section(sec)
                 if section:
                     result["sections"].append(section)
@@ -135,8 +220,113 @@ def parse_jats_article(
 
 
 def element_text(elem: Element) -> str:
-    """Recursively get all text from an element (comments are not text)."""
-    return "".join(_iter_text(elem)).strip()
+    """Readable text of an element: one line per block, table cells joined by `` | ``.
+
+    Inline markup stays unspaced, comments are not text, and a formula offered
+    in several notations is rendered once.
+    """
+    parts: list[str] = []
+    _render(elem, parts)
+    return _clean_lines(parts)
+
+
+def inline_text(elem: Element) -> str:
+    """:func:`element_text` on a single line, for titles, labels and captions."""
+    return " ".join(element_text(elem).split("\n"))
+
+
+def _clean_lines(parts: list[str]) -> str:
+    lines = (_WHITESPACE_RE.sub(" ", line).strip() for line in "".join(parts).split("\n"))
+    return "\n".join(line for line in lines if line)
+
+
+def _render(elem: Element, parts: list[str]) -> None:
+    """Append the element's text to ``parts``; a line break is always an explicit ``\\n``."""
+    tag = elem.tag
+    if not isinstance(tag, str) or tag in _SILENT_TAGS:
+        # A comment or processing instruction; its tail belongs to the parent.
+        return
+    if tag == "break":
+        parts.append(" ")
+    elif tag == "tex-math":
+        parts.append(_tex_math_text(elem))
+    elif tag == "alternatives":
+        parts.append(_alternatives_text(elem))
+    elif tag == "tr":
+        cells = [inline_text(cell) for cell in elem if cell.tag in {"td", "th"}]
+        # Empty cells stay so that every value keeps its column.
+        parts.append("\n" + " | ".join(cells) + "\n" if any(cells) else "\n")
+    elif tag in _LABELLED_BLOCK_TAGS:
+        parts.append(f"\n{_labelled_block_text(elem)}\n")
+    elif tag in _BLOCK_TAGS:
+        parts.append("\n")
+        _render_content(elem, parts)
+        parts.append("\n")
+    else:
+        if tag == "pub-id" and _ends_in_text(parts):
+            # Identifiers often follow the page range without a space.
+            parts.append(" ")
+        _render_content(elem, parts)
+
+
+def _ends_in_text(parts: list[str]) -> bool:
+    last = parts[-1][-1:] if parts else ""
+    return last.isalnum() or last in {".", ",", ";"}
+
+
+def _render_content(elem: Element, parts: list[str], *, skip: Element | None = None) -> None:
+    if elem.tag == "etal" and not (elem.text or "").strip():
+        parts.append("et al")
+        return
+    if elem.text:
+        parts.append(_WHITESPACE_RE.sub(" ", elem.text))
+    children = list(elem)
+    for index, child in enumerate(children):
+        if child is not skip:
+            _render(child, parts)
+        tail = _WHITESPACE_RE.sub(" ", child.tail or "")
+        if not tail.strip() and index + 1 < len(children):
+            # Citation fields may carry no punctuation or space between them.
+            if child.tag in _PERSON_TAGS and children[index + 1].tag in _PERSON_TAGS:
+                tail = ", "
+            elif elem.tag in {"name", "string-name"}:
+                tail = " "
+        if tail:
+            parts.append(tail)
+
+
+def _labelled_block_text(elem: Element) -> str:
+    label = elem.find("term" if elem.tag == "def-item" else "label")
+    parts: list[str] = []
+    _render_content(elem, parts, skip=label)
+    text = _clean_lines(parts)
+    marker = inline_text(label) if label is not None else ""
+    if elem.tag == "disp-formula":
+        return f"{text} ({marker.strip('()')})" if text and marker else text
+    if elem.tag == "def-item":
+        return f"{marker}: {text}" if marker else text
+    if elem.tag == "list-item":
+        marker = marker or "-"
+    return f"{marker} {text}".strip() if text else ""
+
+
+def _tex_math_text(elem: Element) -> str:
+    """The formula itself, without the LaTeX document preamble publishers wrap around it."""
+    source = "".join(_iter_text(elem))
+    _, wrapped, document = source.partition("\\begin{document}")
+    formula = (document if wrapped else source).partition("\\end{document}")[0]
+    return _WHITESPACE_RE.sub(" ", formula).strip().strip("$").strip()
+
+
+def _alternatives_text(elem: Element) -> str:
+    """Text of one representation; the others repeat the same content."""
+    preference = {"tex-math": 0, "math": 1, "table": 2}
+    candidates = [child for child in elem if isinstance(child.tag, str)]
+    for child in sorted(candidates, key=lambda node: preference.get(node.tag, len(preference))):
+        text = element_text(child)
+        if text:
+            return f"\n{text}\n" if child.tag == "table" else text
+    return ""
 
 
 def _iter_text(elem: Element, *, skip_nested: bool = False) -> Iterator[str]:
@@ -182,22 +372,60 @@ def _main_article_mentions(article: Element, pattern: re.Pattern[str]) -> bool:
     return any(pattern.search(node.text or "") for node in _iter_main(article) if not isinstance(node.tag, str))
 
 
+def _parse_abstract(scope: Element) -> str:
+    """The full abstract; a teaser or key-points block only when nothing else exists."""
+    abstracts = [node for node in _iter_main(scope) if node.tag == "abstract"]
+    if not abstracts:
+        return ""
+
+    def rank(node: Element) -> int:
+        kind = (node.get("abstract-type") or "").strip().lower()
+        return 0 if not kind else 2 if kind in _SHORT_ABSTRACT_TYPES else 1
+
+    abstract = min(abstracts, key=rank)
+    text = element_text(abstract)
+    title = abstract.find("title")
+    if title is not None and inline_text(title).lower() == "abstract":
+        text = text.partition("\n")[2]
+    return text
+
+
+def _iter_body_sections(body: Element) -> Iterator[Element]:
+    """Every ``<sec>`` in document order, without converted back matter."""
+    stack = [body]
+    while stack:
+        node = stack.pop()
+        if node.tag == "sec":
+            if (node.get("sec-type") or "").strip().lower() in _BACK_MATTER_SEC_TYPES:
+                continue
+            yield node
+        stack.extend(reversed(node))
+
+
+def _content_blocks(container: Element) -> list[str]:
+    """Text of the content placed directly under a section, in document order."""
+    blocks: list[str] = []
+    for child in container:
+        if child.tag == "boxed-text":
+            blocks.extend(_content_blocks(child))
+        elif child.tag in _SECTION_CONTENT_TAGS or (
+            container.tag == "boxed-text" and child.tag in {"label", "caption", "title"}
+        ):
+            blocks.append(element_text(child))
+    return [block for block in blocks if block]
+
+
 def _parse_section(sec_elem: Element) -> dict[str, Any] | None:
     title_elem = sec_elem.find("title")
-    title = element_text(title_elem) if title_elem is not None else ""
+    title = inline_text(title_elem) if title_elem is not None else ""
+    blocks = _content_blocks(sec_elem)
 
-    paragraphs = []
-    for p in sec_elem.findall("p"):
-        text = element_text(p)
-        if text:
-            paragraphs.append(text)
-
-    if not title and not paragraphs:
+    if not title and not blocks:
         return None
 
     return {
         "title": title,
-        "content": "\n\n".join(paragraphs),
+        "content": "\n\n".join(blocks),
     }
 
 
@@ -211,11 +439,58 @@ def _parse_reference(ref_elem: Element) -> dict[str, Any] | None:
         return None
 
     return {
-        "label": element_text(label) if label is not None else "",
-        "text": element_text(mixed_citation),
-        "pmid": mixed_citation.findtext(".//pub-id[@pub-id-type='pmid']", ""),
-        "doi": mixed_citation.findtext(".//pub-id[@pub-id-type='doi']", ""),
+        "label": inline_text(label) if label is not None else "",
+        "text": _citation_text(mixed_citation),
+        "pmid": _citation_id(mixed_citation, "pmid", try_normalize_pmid),
+        "doi": _citation_id(mixed_citation, "doi", try_normalize_doi),
     }
+
+
+def _citation_id(citation: Element, kind: str, normalize: Callable[[object], str | None]) -> str:
+    """A ``<pub-id>``, or the ``<ext-link>`` target the converted dialect uses instead."""
+    declared = citation.findtext(f".//pub-id[@pub-id-type='{kind}']", "")
+    if declared:
+        return declared
+    linked = (
+        normalize(link.get(_XLINK_HREF) or "")
+        for link in citation.iter("ext-link")
+        if link.get("ext-link-type") == kind
+    )
+    return next((value for value in linked if value), "")
+
+
+def _citation_text(citation: Element) -> str:
+    """One readable line; ``<element-citation>`` has fields but no punctuation."""
+    if citation.tag != "element-citation":
+        return inline_text(citation)
+
+    def field(tag: str) -> str:
+        return " ".join(filter(None, map(inline_text, citation.findall(tag))))
+
+    people = [inline_text(node) for node in citation if node.tag == "person-group" or node.tag in _PERSON_TAGS]
+    issue = field("issue")
+    volume = field("volume") + (f"({issue})" if issue else "")
+    pages = "-".join(filter(None, (field("fpage"), field("lpage")))) or field("elocation-id")
+    imprint = ";".join(filter(None, (field("year"), volume)))
+    used = {
+        *_PERSON_TAGS,
+        *_TITLE_TAGS,
+        *("person-group", "source", "year", "volume", "issue", "fpage", "lpage", "elocation-id"),
+    }
+    # The PMID and DOI are returned as their own fields.
+    others = [
+        inline_text(node)
+        for node in citation
+        if node.tag not in used and node.get("pub-id-type") not in {"pmid", "doi"}
+    ]
+    pieces = [
+        ", ".join(filter(None, people)),
+        *(field(tag) for tag in _TITLE_TAGS),
+        field("source"),
+        ":".join(filter(None, (imprint, pages))),
+        *others,
+    ]
+    return " ".join(piece if piece[-1] in ".?!" else f"{piece}." for piece in pieces if piece)
 
 
 def _parse_article_ids(scope: Element) -> dict[str, str]:
@@ -256,14 +531,57 @@ def _parse_license(scope: Element) -> dict[str, str] | None:
         return None
     license_ref = license_elem.find(".//license_ref")
     ref_text = element_text(license_ref) if license_ref is not None else ""
-    url = license_elem.get(_XLINK_HREF) or license_elem.get("href") or ref_text
+    url = license_elem.get(_XLINK_HREF) or license_elem.get("href") or ref_text or _creative_commons_link(license_elem)
     declared = {
         "type": (license_elem.get("license-type") or "").strip(),
         "url": url.strip(),
-        "text": " ".join(element_text(license_elem).split())[:500],
+        "text": inline_text(license_elem)[:500],
     }
     cleaned = {key: value for key, value in declared.items() if value}
     return cleaned or None
+
+
+def _creative_commons_link(license_elem: Element) -> str:
+    """The Creative Commons deed linked from the license text; other links are not the license."""
+    links = [(link.get(_XLINK_HREF) or "").strip() for link in license_elem.iter("ext-link")]
+    for path_prefix in ("/licenses/", "/publicdomain/"):
+        for link in links:
+            try:
+                parsed = urlsplit(link)
+            except ValueError:
+                continue
+            if parsed.hostname in {"creativecommons.org", "www.creativecommons.org"} and parsed.path.startswith(
+                path_prefix
+            ):
+                return link
+    return ""
+
+
+def figure_caption(fig_elem: Element) -> tuple[str, str]:
+    """Return a figure's caption title and text.
+
+    Panel descriptions may follow the graphic as direct ``<p>`` children of
+    ``<fig>``; they belong to the caption.
+    """
+    title = ""
+    paragraphs: list[Element] = []
+    caption_elem = fig_elem.find("caption")
+    if caption_elem is not None:
+        title_elem = caption_elem.find("title")
+        title = inline_text(title_elem) if title_elem is not None else ""
+        paragraphs.extend(caption_elem.findall("p"))
+    paragraphs.extend(fig_elem.findall("p"))
+    return title, " ".join(filter(None, map(inline_text, paragraphs)))
+
+
+def graphic_reference(elem: Element) -> str:
+    """The image file an element points to, preferring the full image over its thumbnail."""
+    graphic = elem.find("graphic")
+    if graphic is not None:
+        return graphic.get(_XLINK_HREF) or graphic.get("href") or ""
+    ranks = {"image": 0, "thumb": 2}
+    graphics = sorted(elem.findall("alternatives/graphic"), key=lambda node: ranks.get(node.get("content-type", ""), 1))
+    return next(filter(None, (node.get(_XLINK_HREF) or node.get("href") for node in graphics)), "")
 
 
 def _parse_figures(article: Element) -> list[dict[str, Any]]:
@@ -279,26 +597,9 @@ def _parse_figures(article: Element) -> list[dict[str, Any]]:
             seen_ids.add(fig_id)
 
         label_elem = fig_elem.find("label")
-        label = element_text(label_elem) if label_elem is not None else ""
-
-        caption_elem = fig_elem.find("caption")
-        caption_title = ""
-        caption_text = ""
-        if caption_elem is not None:
-            title_elem = caption_elem.find("title")
-            if title_elem is not None:
-                caption_title = element_text(title_elem)
-            p_parts = []
-            for p in caption_elem.findall("p"):
-                text = element_text(p)
-                if text:
-                    p_parts.append(text)
-            caption_text = " ".join(p_parts)
-
-        graphic_href = ""
-        graphic = fig_elem.find("graphic")
-        if graphic is not None:
-            graphic_href = graphic.get(_XLINK_HREF, "") or graphic.get("href", "")
+        label = inline_text(label_elem) if label_elem is not None else ""
+        caption_title, caption_text = figure_caption(fig_elem)
+        graphic_href = graphic_reference(fig_elem)
 
         if not label and not graphic_href and not caption_text:
             continue
@@ -316,4 +617,4 @@ def _parse_figures(article: Element) -> list[dict[str, Any]]:
     return figures
 
 
-__all__ = ["element_text", "parse_jats_article"]
+__all__ = ["element_text", "figure_caption", "graphic_reference", "inline_text", "parse_jats_article"]

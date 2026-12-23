@@ -23,6 +23,9 @@ _PMID_RE = re.compile(rf"[1-9][0-9]{{0,{MAX_PMID_DIGITS - 1}}}")
 _PMID_PREFIX_RE = re.compile(r"^(?:pmid|pubmed)\s*:\s*", re.IGNORECASE)
 _PMCID_RE = re.compile(rf"(?:pmcid\s*:\s*)?(?:pmc)?([1-9][0-9]{{0,{MAX_PMID_DIGITS - 1}}})", re.IGNORECASE)
 _DOI_RE = re.compile(r"10\.[0-9]{4,9}/[-._;()/:A-Z0-9]+", re.IGNORECASE)
+# 10.64898 replaced 10.1101 for new bioRxiv and medRxiv preprints.
+_OPENRXIV_DOI_RE = re.compile(r"10\.(?:1101|64898)/(?:[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.)?([0-9]{8}|[0-9]{6})(?:v[0-9]+)?")
+_MEDRXIV_NUMBER_DIGITS = 8
 _PMID_BATCH_ITEM = rf"(?:(?:pmid|pubmed)\s*:\s*)?[1-9][0-9]{{0,{MAX_PMID_DIGITS - 1}}}"
 _PMID_BATCH_RE = re.compile(rf"{_PMID_BATCH_ITEM}(?:[,;|，；、\s]+{_PMID_BATCH_ITEM})*", re.IGNORECASE)
 _PMID_BATCH_ITEM_RE = re.compile(_PMID_BATCH_ITEM, re.IGNORECASE)
@@ -169,6 +172,20 @@ def try_normalize_doi(value: object) -> str | None:
         return normalize_doi(value)
     except IdentifierValidationError:
         return None
+
+
+def preprint_server_for_doi(value: object) -> Literal["biorxiv", "medrxiv"] | None:
+    """Return which openRxiv server issued a DOI, or ``None`` for any other DOI.
+
+    Both registrant prefixes are shared, so the suffix decides: ``10.1101`` is
+    also the Cold Spring Harbor Laboratory Press journal prefix (for example
+    ``10.1101/gr.107524.110``), and medRxiv numbers have 8 digits where
+    bioRxiv numbers have 6.
+    """
+    match = _OPENRXIV_DOI_RE.fullmatch(try_normalize_doi(value) or "")
+    if match is None:
+        return None
+    return "medrxiv" if len(match.group(1)) == _MEDRXIV_NUMBER_DIGITS else "biorxiv"
 
 
 def normalize_pmid_batch(value: object, *, allow_last: bool = True) -> list[str]:

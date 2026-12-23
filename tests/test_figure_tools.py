@@ -337,6 +337,21 @@ class TestFormatFiguresOutput:
         assert "pdf" in output.lower() or "PDF" in output
         assert "Results" in output
 
+    def test_guessed_image_url_is_marked_unverified(self):
+        from pubmed_search.presentation.mcp_server.tools.figure_tools import _format_figures_output
+
+        def render(*, unverified: bool) -> str:
+            figure = ArticleFigure(
+                figure_id="f1",
+                label="Figure 1",
+                image_url="https://europepmc.org/articles/PMC123/bin/f1.jpg",
+                image_url_unverified=unverified,
+            )
+            return _format_figures_output(ArticleFiguresResult(pmcid="PMC123", total_figures=1, figures=[figure]))
+
+        assert "**Image URL** (unverified" in render(unverified=True)
+        assert "**Image URL**: https" in render(unverified=False)
+
     def test_format_empty_figures(self):
         from pubmed_search.presentation.mcp_server.tools.figure_tools import (
             _format_figures_output,
