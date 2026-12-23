@@ -20,6 +20,8 @@ from typing import Literal
 AccessType = Literal[
     "open_access",
     "green_oa",
+    "green",
+    "diamond",
     "gold",
     "bronze",
     "hybrid",

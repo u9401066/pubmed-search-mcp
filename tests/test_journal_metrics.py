@@ -209,6 +209,22 @@ class TestExtractOpenAlexSourceId:
         result = _extract_openalex_source_id(article)
         assert result == "https://openalex.org/S12345"
 
+    def test_repository_is_not_a_journal(self):
+        from pubmed_search.infrastructure.sources.unified_enrichment import _extract_openalex_source_id
+
+        pubmed = {"id": "https://openalex.org/S4306525036", "display_name": "PubMed", "type": "repository"}
+        journal = {"id": "https://openalex.org/S62468778", "display_name": "NEJM", "type": "journal"}
+        article = UnifiedArticle(
+            title="Test",
+            primary_source="openalex",
+            sources=[SourceMetadata(source="openalex", raw_data={"primary_location": {"source": pubmed}})],
+        )
+        assert _extract_openalex_source_id(article) is None
+
+        # A later duplicate published in a journal still supplies its source.
+        article.sources.append(SourceMetadata(source="openalex", raw_data={"primary_location": {"source": journal}}))
+        assert _extract_openalex_source_id(article) == "https://openalex.org/S62468778"
+
     def test_no_openalex_source(self):
         from pubmed_search.infrastructure.sources.unified_enrichment import _extract_openalex_source_id
 

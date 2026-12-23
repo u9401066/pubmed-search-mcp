@@ -14,6 +14,7 @@ Maintenance:
 from __future__ import annotations
 
 import contextlib
+import html
 from datetime import date
 from typing import Any
 
@@ -29,6 +30,7 @@ from pubmed_search.domain.entities.article import (
     _parse_pubmed_date,
 )
 from pubmed_search.domain.services.study_design import BASIS_PUBLICATION_TYPE, classify_study_design
+from pubmed_search.domain.value_objects.article_identifiers import try_normalize_pmcid
 
 
 def _authors(value: Any) -> list[Author]:
@@ -228,14 +230,37 @@ def _openalex_abstract(data: dict[str, Any]) -> str | None:
 def _normalize_pmc_identifier(value: object) -> str | None:
     """Return a stable ``PMC...`` identifier from provider URL or ID forms."""
 
-    if not isinstance(value, str) or not value.strip():
+    return try_normalize_pmcid(value)
+
+
+# OpenAlex sources that index or archive articles from many journals: PubMed,
+# PubMed Central and Europe PMC. Their name is never the article's journal.
+_OPENALEX_INDEX_SOURCE_IDS = frozenset({"S4306525036", "S2764455111", "S4306400806"})
+
+
+def openalex_journal_name(work: dict[str, Any]) -> str | None:
+    """Return the journal of an OpenAlex work, not the index that supplied the record."""
+
+    location = work.get("primary_location") or {}
+    source = location.get("source") or {}
+    raw_name = location.get("raw_source_name")
+    raw_journal = html.unescape(raw_name).strip() or None if isinstance(raw_name, str) else None
+    if not source:
+        # Other raw types put session titles or repository names in this field.
+        return raw_journal if location.get("raw_type") == "journal-article" else None
+    if str(source.get("id") or "").removeprefix("https://openalex.org/") in _OPENALEX_INDEX_SOURCE_IDS:
+        return raw_journal
+    return source.get("display_name")
+
+
+def openalex_pages(work: dict[str, Any]) -> str | None:
+    """Return the page range of an OpenAlex work, or its single page."""
+
+    biblio = work.get("biblio") or {}
+    first, last = biblio.get("first_page"), biblio.get("last_page")
+    if not first:
         return None
-    normalized = value.strip().rstrip("/")
-    marker = normalized.upper().rfind("PMC")
-    if marker >= 0:
-        suffix = normalized[marker + 3 :]
-        return f"PMC{suffix}" if suffix else None
-    return f"PMC{normalized}"
+    return f"{first}-{last}" if last and last != first else str(first)
 
 
 def article_from_openalex(data: dict[str, Any]) -> UnifiedArticle:
@@ -251,7 +276,8 @@ def article_from_openalex(data: dict[str, Any]) -> UnifiedArticle:
 
     year = data.get("publication_year")
     pub_date = None
-    if data.get("publication_date"):
+    # OpenAlex fills an unknown month or day with 01 and says so in the precision field.
+    if data.get("publication_date") and data.get("publication_date_precision") not in {"month", "year"}:
         with contextlib.suppress(ValueError):
             pub_date = date.fromisoformat(data["publication_date"])
 
@@ -273,6 +299,7 @@ def article_from_openalex(data: dict[str, Any]) -> UnifiedArticle:
     oa_url = open_access.get("oa_url") or best_oa_location.get("landing_page_url") or best_oa_location.get("pdf_url")
     oa_status_str = open_access.get("oa_status", "unknown")
     oa_status_map = {
+        "diamond": OpenAccessStatus.DIAMOND,
         "gold": OpenAccessStatus.GOLD,
         "green": OpenAccessStatus.GREEN,
         "hybrid": OpenAccessStatus.HYBRID,
@@ -292,19 +319,18 @@ def article_from_openalex(data: dict[str, Any]) -> UnifiedArticle:
             )
         )
 
-    journal = None
-    location = data.get("primary_location") or {}
-    source = location.get("source") or {}
-    if source:
-        journal = source.get("display_name")
-
     oa_type = data.get("type", "").lower()
+    # The catch-all type "other" stays UNKNOWN so that another source can still supply the type.
     openalex_type_map = {
         "article": ArticleType.JOURNAL_ARTICLE,
         "review": ArticleType.REVIEW,
         "preprint": ArticleType.PREPRINT,
         "book-chapter": ArticleType.BOOK_CHAPTER,
-        "proceedings-article": ArticleType.CONFERENCE_PAPER,
+        "conference-paper": ArticleType.CONFERENCE_PAPER,
+        "conference-abstract": ArticleType.CONFERENCE_PAPER,
+        "proceedings-article": ArticleType.CONFERENCE_PAPER,  # Stored payloads; no longer sent
+        "data-paper": ArticleType.JOURNAL_ARTICLE,
+        "software-paper": ArticleType.JOURNAL_ARTICLE,
         "dissertation": ArticleType.THESIS,
         "dataset": ArticleType.DATASET,
         "editorial": ArticleType.EDITORIAL,
@@ -313,11 +339,21 @@ def article_from_openalex(data: dict[str, Any]) -> UnifiedArticle:
         "paratext": ArticleType.OTHER,
         "peer-review": ArticleType.OTHER,
         "reference-entry": ArticleType.OTHER,
+        "book": ArticleType.OTHER,
+        "book-review": ArticleType.OTHER,
+        "report": ArticleType.OTHER,
+        "standard": ArticleType.OTHER,
+        "software": ArticleType.OTHER,
+        "supplementary-materials": ArticleType.OTHER,
+        "study-registration": ArticleType.OTHER,
+        "retraction": ArticleType.OTHER,
     }
     article_type = openalex_type_map.get(oa_type, ArticleType.UNKNOWN)
 
+    biblio = data.get("biblio") or {}
+
     return UnifiedArticle(
-        title=data.get("title") or data.get("display_name", "Unknown Title"),
+        title=data.get("title") or data.get("display_name") or "Unknown Title",
         primary_source="openalex",
         openalex_id=data.get("id", "").replace("https://openalex.org/", ""),
         doi=doi,
@@ -325,7 +361,10 @@ def article_from_openalex(data: dict[str, Any]) -> UnifiedArticle:
         pmc=pmc,
         authors=authors,
         abstract=_openalex_abstract(data),
-        journal=journal,
+        journal=openalex_journal_name(data),
+        volume=biblio.get("volume"),
+        issue=biblio.get("issue"),
+        pages=openalex_pages(data),
         year=year,
         publication_date=pub_date,
         article_type=article_type,
@@ -559,4 +598,6 @@ __all__ = [
     "article_from_scopus",
     "article_from_semantic_scholar",
     "article_from_web_of_science",
+    "openalex_journal_name",
+    "openalex_pages",
 ]

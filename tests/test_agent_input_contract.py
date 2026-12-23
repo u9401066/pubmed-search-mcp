@@ -36,6 +36,7 @@ PrivateValidatedText = Annotated[str, BeforeValidator(_reject_private_context)]
         (PMCIDText, "pmcid: pmc12345", "PMC12345"),
         (PMCIDText, "https://pmc.ncbi.nlm.nih.gov/articles/PMC12345/", "PMC12345"),
         (PMCIDText, "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC12345/", "PMC12345"),
+        (PMCIDText, "https://www.ncbi.nlm.nih.gov/pmc/articles/11842237", "PMC11842237"),
         (DOIText, "`https://doi.org/10.1000/EXAMPLE`", "10.1000/example"),
         (PMIDBatchInput, "- `33053718`\n- PMID:36170657", ["33053718", "36170657"]),
         (PMIDBatchInput, "1. 33053718\n2) 36170657", ["33053718", "36170657"]),

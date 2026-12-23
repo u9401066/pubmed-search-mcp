@@ -117,7 +117,9 @@ def normalize_pmcid(value: object) -> str:
         if not path.startswith(prefix):
             raise IdentifierValidationError("PMC URL must identify exactly one article")
         text = path.removeprefix(prefix).removesuffix("/")
-        if not text.startswith("PMC"):
+        # The legacy path also names an article by its bare number, e.g. OpenAlex ``ids.pmcid``.
+        bare_legacy_number = prefix == "/pmc/articles/" and text.isdigit()
+        if not text.startswith("PMC") and not bare_legacy_number:
             raise IdentifierValidationError("PMC URL must contain a PMC identifier")
     match = _PMCID_RE.fullmatch(text.strip())
     if match is None:

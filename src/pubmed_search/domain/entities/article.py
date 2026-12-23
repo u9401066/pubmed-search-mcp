@@ -214,6 +214,7 @@ class ArticleType(Enum):
 class OpenAccessStatus(Enum):
     """Open access status categories (Unpaywall taxonomy)."""
 
+    DIAMOND = "diamond"  # Published in OA journal without author charges (OpenAlex)
     GOLD = "gold"  # Published in OA journal
     GREEN = "green"  # Archived in repository
     HYBRID = "hybrid"  # OA in subscription journal
@@ -594,6 +595,7 @@ class UnifiedArticle:
         if self.is_open_access is True:
             return True
         if self.oa_status in (
+            OpenAccessStatus.DIAMOND,
             OpenAccessStatus.GOLD,
             OpenAccessStatus.GREEN,
             OpenAccessStatus.HYBRID,

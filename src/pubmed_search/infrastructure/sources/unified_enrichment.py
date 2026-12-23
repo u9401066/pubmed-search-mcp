@@ -397,7 +397,8 @@ def _extract_openalex_source_id(article: UnifiedArticle) -> str | None:
 
     Checks:
     1. raw_data._openalex_source_id (set by OpenAlex _normalize_work)
-    2. raw_data.primary_location.source.id (direct OpenAlex response)
+    2. raw_data.primary_location.source.id (direct OpenAlex response), except
+       repositories such as PubMed or bioRxiv, whose averages are not journal metrics
     """
     for source_meta in article.sources:
         if source_meta.source == "openalex" and source_meta.raw_data:
@@ -410,7 +411,8 @@ def _extract_openalex_source_id(article: UnifiedArticle) -> str | None:
             location = raw.get("primary_location", {})
             if isinstance(location, dict):
                 source = location.get("source", {})
-                source_id = source.get("id") if isinstance(source, dict) else None
+                is_journal = isinstance(source, dict) and source.get("type") != "repository"
+                source_id = source.get("id") if is_journal else None
                 if isinstance(source_id, str) and source_id:
                     return source_id
     return None

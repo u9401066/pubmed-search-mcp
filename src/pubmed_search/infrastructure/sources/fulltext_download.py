@@ -739,7 +739,7 @@ class FulltextDownloader:
         Open-access links are tried before unknown links, which are tried before
         subscription/institutional landing pages.
         """
-        if access_type in {"open_access", "gold", "green_oa", "bronze", "hybrid"}:
+        if access_type in {"open_access", "diamond", "gold", "green", "green_oa", "bronze", "hybrid"}:
             return 0
         if access_type == "unknown":
             return 1
