@@ -67,6 +67,8 @@ from pubmed_search.application.pipeline.record_lineage import (
 )
 from pubmed_search.application.pipeline.scheduling import run_ready_steps
 from pubmed_search.application.pipeline.validator import pipeline_config_errors
+from pubmed_search.application.records import read_metrics
+from pubmed_search.application.search.citation_counts import ICITE_SOURCE, apply_icite_metrics
 from pubmed_search.application.search.query_validator import pubmed_field_tags
 from pubmed_search.domain.entities.article import CitationMetrics, UnifiedArticle
 from pubmed_search.domain.entities.pipeline import (
@@ -100,6 +102,7 @@ SourceRunner = Callable[
 #: PubMed-only filters a search step may carry.
 
 logger = logging.getLogger(__name__)
+_CITATION_FILL_SECONDS = 10.0
 _VARIABLE_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_.-]*)\}")
 _FULL_VARIABLE_PATTERN = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_.-]*)\}$")
 PipelineOutcomeStatus = Literal["completed", "partial", "failed"]
@@ -204,7 +207,7 @@ def _query_safe_action_failure(
     }
     if normalized.status_code is not None:
         metadata["status_code"] = normalized.status_code
-    return messages[normalized.kind], metadata
+    return messages.get(normalized.kind, normalized.message), metadata
 
 
 class PipelineExecutor:
@@ -333,6 +336,8 @@ class PipelineExecutor:
             # Apply ranking & limit from output config
             if final_articles:
                 ranking_query = self._ranking_query(config, results, final_step_id)
+                if config.output.ranking == "impact":
+                    await self._fill_citation_counts(final_articles)
                 final_articles = self._apply_ranking(final_articles, config, query=ranking_query)
             limit = config.output.limit
             if limit and len(final_articles) > limit:
@@ -383,6 +388,7 @@ class PipelineExecutor:
                 step_id=step.id,
                 action=step.action,
                 error=safe_message,
+                metadata={"error_kind": safe_error.kind, "retryable": safe_error.retryable},
             )
         if step.on_error == "abort":
             msg = f"Pipeline aborted at step '{step.id}' ({type(outcome).__name__})"
@@ -426,6 +432,24 @@ class PipelineExecutor:
         budget = self._run_budget.get()
         if budget is not None:
             await budget.reserve_external_call()
+
+    async def _fill_citation_counts(self, articles: list[UnifiedArticle]) -> None:
+        """Add the iCite counts an impact ranking sorts by; missing ones stay unknown and rank last."""
+        by_pmid = {
+            str(article.pmid): article
+            for article in articles
+            if article.pmid and (article.citation_metrics is None or article.citation_metrics.citation_count is None)
+        }
+        if not by_pmid or not callable(getattr(self._searcher, "get_citation_metrics", None)):
+            return
+        try:
+            await self._reserve_external_call()
+        except PipelineBudgetExceededError:
+            return
+        counts = await read_metrics(self._searcher, by_pmid, budget_seconds=_CITATION_FILL_SECONDS)
+        for pmid, row in counts.rows.items():
+            if pmid in by_pmid:
+                apply_icite_metrics(by_pmid[pmid], row)
 
     async def _reserve_count_query(self) -> None:
         budget = self._run_budget.get()
@@ -992,6 +1016,7 @@ class PipelineExecutor:
                         "cap": max_records,
                         "terminal_reason": exc.reason,
                     },
+                    "obtained_pmids": exc.pmids,
                     "source_api_counts": {"pubmed": 0},
                     "retryable": True,
                 },
@@ -1003,6 +1028,8 @@ class PipelineExecutor:
             else UnifiedArticle(title="", pmid=pmid, primary_source="pubmed")
             for pmid in retrieval.pmids
         ]
+        for article in articles:
+            apply_icite_metrics(article, retrieval.records.get(str(article.pmid), {}))
         source_errors: list[dict[str, Any]] = []
         if retrieval.metadata_error is not None:
             source_errors.append(
@@ -1499,6 +1526,7 @@ class PipelineExecutor:
         citations_per_year = cls._optional_float(raw.get("citations_per_year"))
         if citation_count is not None:
             metrics.citation_count = citation_count
+            metrics.count_source = ICITE_SOURCE
         if rcr is not None:
             metrics.relative_citation_ratio = rcr
         if percentile is not None:

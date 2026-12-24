@@ -28,6 +28,9 @@ from pubmed_search.domain.value_objects.article_identifiers import (
     normalize_pmcid,
     normalize_pmid,
     parse_article_identifier,
+    try_normalize_doi,
+    try_normalize_pmcid,
+    try_normalize_pmid,
 )
 from pubmed_search.shared.exceptions import ParseError
 
@@ -44,10 +47,11 @@ from .coverage import (
     make_skipped,
     require_source_key,
 )
+from .explain import version_note
 from .plan import FulltextAccessContext, build_fulltext_plan
 from .racing import MIN_USEFUL_BUDGET_SECONDS, FulltextDeadline, HedgedAttempt, HedgedOutcome, run_hedged
 from .registry import FulltextRegistry, get_fulltext_registry
-from .sections import SectionSelection, select_sections
+from .sections import SectionSelection, render_sections, select_sections
 
 if TYPE_CHECKING:
     from .supplied import SuppliedFulltextRecord
@@ -63,7 +67,7 @@ LogCallback = Callable[[LogLevel, str], Awaitable[None]]
 # Mirrors shared.settings.DEFAULT_FULLTEXT_DEADLINE_SECONDS; importing settings here
 # would load pydantic-settings on every tool import (see tests/test_import_surface.py).
 # Overall get_fulltext budget; sources not started in time are reported as skipped.
-DEFAULT_FULLTEXT_DEADLINE_SECONDS = 90.0
+DEFAULT_FULLTEXT_DEADLINE_SECONDS = 60.0
 # Wait this long for the preferred structured source before also asking the fallback.
 DEFAULT_STRUCTURED_HEDGE_SECONDS = 6.0
 # Request budget kept back from the downloader so it can return and clean up in time.
@@ -93,6 +97,8 @@ class FulltextRequest:
     batch, search prefetch or other systematic retrieval (the public PMC
     article page). Every other caller keeps the default ``False``.
     """
+    max_section_chars: int = 0
+    """Split a longer section into parts that can be requested one by one (0: never)."""
     use_registered_fulltext: bool = True
     """Serve text registered with ``register_fulltext`` instead of re-querying providers."""
 
@@ -159,7 +165,6 @@ class FulltextServiceResult:
     policy_key: str | None = None
     title: str | None = None
     fulltext_content: str | None = None
-    raw_fulltext_content: str | None = None
     content_sections: list[dict[str, Any]] = field(default_factory=list)
     pdf_links: list[dict[str, Any]] = field(default_factory=list)
     sources_tried: list[str] = field(default_factory=list)
@@ -167,7 +172,14 @@ class FulltextServiceResult:
     source_errors: list[FulltextSourceError] = field(default_factory=list)
     source_notices: list[FulltextSourceNotice] = field(default_factory=list)
     sources_skipped: list[FulltextSkippedSource] = field(default_factory=list)
+    sources_without_copy: list[str] = field(default_factory=list)
+    """Sources that answered and have no copy or link of this article."""
+    failed_links: list[tuple[str, str]] = field(default_factory=list)
+    """Download links that were tried without getting text, each with a short reason."""
     figures: list[dict[str, Any]] = field(default_factory=list)
+    reference_count: int = 0
+    references: list[dict[str, Any]] = field(default_factory=list)
+    """The parsed reference list (``label``, ``text``, ``pmid``, ``doi``); empty when the source has none."""
     fulltext_source_name: str | None = None
     fulltext_canonical_host: str | None = None
     fulltext_provenance: Literal["direct", "indirect", "derived", "mixed", "supplied"] | None = None
@@ -254,14 +266,14 @@ class FulltextServiceResult:
         if all(issue.source != source for issue in self.source_errors):
             self.source_errors.append(error or FulltextSourceError(source=source))
 
-    def record_source_notice(self, source: str, code: FulltextSourceNoticeCode) -> None:
+    def record_source_notice(self, source: str, code: FulltextSourceNoticeCode, message: str = "") -> None:
         """Record a non-error outcome the agent must not misread as fulltext."""
         source = require_source_key(source)
         if source not in self.sources_tried:
             msg = "A fulltext source must be attempted before it can carry a notice"
             raise ValueError(msg)
         if all(notice.source != source or notice.code != code for notice in self.source_notices):
-            self.source_notices.append(make_notice(source, code))
+            self.source_notices.append(make_notice(source, code, message))
 
     def record_source_skipped(self, source: str, reason: FulltextSkipReason = "deadline") -> None:
         """Record a policy source that was never started (deadline, or not configured)."""
@@ -318,6 +330,8 @@ class FulltextService:
         institutional_client_factory: Callable[[], Any] | None = None,
         structured_xml_fetcher: Callable[[str], Awaitable[str | None]] | None = None,
         ncbi_pmc_client_factory: Callable[[], Any] | None = None,
+        ncbi_xml_fetcher: Callable[[str], Awaitable[str | None]] | None = None,
+        cached_structured_sources: Callable[[str], frozenset[str]] | None = None,
         article_page_fetcher: Callable[[str], Awaitable[str | None]] | None = None,
         article_page_unavailable: Literal["disabled", "not_configured"] | None = None,
         supplied_fulltext_lookup: SuppliedFulltextLookup | None = None,
@@ -342,6 +356,8 @@ class FulltextService:
         self._institutional_client_factory = institutional_client_factory
         self._structured_xml_fetcher = structured_xml_fetcher
         self._ncbi_pmc_client_factory = ncbi_pmc_client_factory
+        self._ncbi_xml_fetcher = ncbi_xml_fetcher
+        self._cached_structured_sources = cached_structured_sources
         self._article_page_fetcher = article_page_fetcher
         self._article_page_unavailable = None if article_page_fetcher is not None else article_page_unavailable
         self._supplied_lookup = supplied_fulltext_lookup
@@ -426,6 +442,7 @@ class FulltextService:
                 if not structured_done and request.pmcid:
                     structured_done = True
                     await self._collect_structured(request, result, policy.sources, progress, log, deadline)
+                    self._note_other_version(result, metadata_outcomes)
             elif source == "unpaywall" and request.doi and (request.include_pdf_links or not result.has_retrieved_text):
                 await self._report_progress(progress, 3, 6, "Checking Unpaywall open-access locations...")
                 await self._run_bounded(
@@ -483,6 +500,17 @@ class FulltextService:
         return result
 
     @staticmethod
+    def _note_other_version(
+        result: FulltextServiceResult, metadata_outcomes: list[HedgedOutcome[dict[str, Any] | None]]
+    ) -> None:
+        """Compare the title of the text with that of the record, which a PMCID request has not read."""
+        if not result.has_retrieved_text:
+            return
+        record = next((outcome.value for outcome in metadata_outcomes if isinstance(outcome.value, dict)), {})
+        if note := version_note(result.title, record):
+            result.record_source_notice(result.sources_completed[-1], "other_version", note)
+
+    @staticmethod
     def _new_result(request: FulltextRequest, policy_key: str, deadline: FulltextDeadline) -> FulltextServiceResult:
         return FulltextServiceResult(
             identifier=request.identifier,
@@ -517,15 +545,12 @@ class FulltextService:
         result.record_source_completed(source)
         result.record_source_notice(source, "supplied_not_verified")
         parsed = record.as_parsed_document()
-        result.section_selection = select_sections(parsed, request.sections)
-        result.content_sections = list(result.section_selection.sections)
-        result.fulltext_content = self._render_selected_sections(parsed, result.content_sections)
-        result.raw_fulltext_content = self._render_selected_sections(parsed, result.content_sections, truncate=False)
+        selection = self._apply_sections(parsed, request, result)
         result.title = record.title or result.title
         for kind in ("pmid", "pmcid", "doi"):
             if not getattr(result, kind) and record.identifiers.get(kind):
                 setattr(result, kind, record.identifiers[kind])
-        if not result.section_selection.body_available:
+        if not selection.body_available:
             return
         who = "User" if record.origin == "user_supplied" else "Agent"
         result.fulltext_source_name = f"{who}-supplied fulltext (unverified)"
@@ -571,21 +596,20 @@ class FulltextService:
         log: LogCallback | None,
         deadline: FulltextDeadline,
     ) -> tuple[FulltextRequest, list[HedgedOutcome[dict[str, Any] | None]]]:
-        """Resolve PMID metadata before policy selection so DOI-only sources can run.
+        """Complete a PMID or DOI before policy selection: PMC sources need the PMCID, others the DOI.
 
-        Europe PMC metadata is preferred; NCBI ESummary is hedged in when it
-        fails, has no record, or is slow, so a Europe PMC outage cannot hide
-        the PMCID that the PMC fallback needs.
+        Europe PMC metadata is preferred; NCBI is hedged in when it fails,
+        has no record, or is slow, so a Europe PMC outage cannot hide the
+        PMCID that the PMC fallback needs.
         """
-        if not request.pmid or (request.pmcid and request.doi):
+        if not (request.pmid or request.doi):
             return request, []
 
-        pmid = str(request.pmid)
         attempts: list[HedgedAttempt[dict[str, Any] | None]] = [
-            HedgedAttempt("europe_pmc_metadata", partial(self._fetch_europe_pmc_metadata, pmid))
+            HedgedAttempt("europe_pmc_metadata", partial(self._fetch_europe_pmc_metadata, request))
         ]
         if self._ncbi_pmc_client_factory is not None:
-            attempts.append(HedgedAttempt("ncbi_metadata", partial(self._fetch_ncbi_metadata, pmid)))
+            attempts.append(HedgedAttempt("ncbi_metadata", partial(self._fetch_ncbi_metadata, request)))
         outcomes = await run_hedged(
             attempts,
             usable=lambda article: isinstance(article, dict),
@@ -597,35 +621,33 @@ class FulltextService:
             None,
         )
 
-        resolved_pmcid = request.pmcid
-        resolved_doi = request.doi
-        if article:
-            raw_pmcid = article.get("pmc_id") or article.get("pmcid")
-            if not resolved_pmcid and raw_pmcid:
-                try:
-                    resolved_pmcid = normalize_pmcid(str(raw_pmcid))
-                except IdentifierValidationError:
-                    logger.info("Metadata source returned a malformed PMCID; ignoring it")
-            if not resolved_doi:
-                raw_doi = article.get("doi")
-                if raw_doi:
-                    try:
-                        resolved_doi = normalize_doi(str(raw_doi))
-                    except IdentifierValidationError:
-                        logger.info("Metadata source returned a malformed DOI; ignoring it")
+        found = article or {}
+        return (
+            replace(
+                request,
+                pmcid=request.pmcid or try_normalize_pmcid(found.get("pmc_id") or found.get("pmcid")),
+                pmid=request.pmid or try_normalize_pmid(found.get("pmid")),
+                doi=request.doi or try_normalize_doi(found.get("doi")),
+            ),
+            outcomes,
+        )
 
-        return replace(request, pmcid=resolved_pmcid, doi=resolved_doi), outcomes
-
-    async def _fetch_europe_pmc_metadata(self, pmid: str) -> dict[str, Any] | None:
+    async def _fetch_europe_pmc_metadata(self, request: FulltextRequest) -> dict[str, Any] | None:
         client = self._europe_pmc_client_factory()
-        article = await client.get_article("MED", pmid, result_type="core")
-        return article if isinstance(article, dict) else None
+        if request.pmid:
+            article = await client.get_article("MED", request.pmid, result_type="core")
+            return article if isinstance(article, dict) else None
+        found = await client.search(f'DOI:"{request.doi}"', limit=5)
+        rows = [row for row in found["results"] if try_normalize_doi(row.get("doi")) == request.doi]
+        return next((row for row in rows if row.get("pmc_id")), rows[0] if rows else None)
 
-    async def _fetch_ncbi_metadata(self, pmid: str) -> dict[str, Any] | None:
+    async def _fetch_ncbi_metadata(self, request: FulltextRequest) -> dict[str, Any] | None:
         if self._ncbi_pmc_client_factory is None:
             return None
         client = self._ncbi_pmc_client_factory()
-        article = await client.resolve_article_ids(pmid)
+        article = await (
+            client.resolve_article_ids(request.pmid) if request.pmid else client.find_article_ids(request.doi)
+        )
         return article if isinstance(article, dict) else None
 
     async def _record_hedged_outcomes(
@@ -701,6 +723,11 @@ class FulltextService:
                 )
         if not attempts:
             return
+        if self._cached_structured_sources is not None:
+            # Copies of one article can be divided differently, so a follow-up request for a
+            # section is answered from the copy that the earlier reply was read from.
+            cached = self._cached_structured_sources(pmcid)
+            attempts.sort(key=lambda attempt: attempt.source not in cached)
 
         async def on_start(source: str) -> None:
             if source == "europe_pmc":
@@ -775,7 +802,7 @@ class FulltextService:
         if self._ncbi_pmc_client_factory is None:
             return _StructuredDocument(None)
         client = self._ncbi_pmc_client_factory()
-        xml = await client.get_article_xml(pmcid)
+        xml = await (self._ncbi_xml_fetcher or client.get_article_xml)(pmcid)
         if not xml:
             return _StructuredDocument(None)
         parsed = client.parse_article_xml(xml)
@@ -816,6 +843,25 @@ class FulltextService:
                 {"source": "PubMed Central", "url": pdf_url, "type": "pdf", "access": "free_to_read"}
             )
 
+    @staticmethod
+    def _apply_sections(
+        parsed: dict[str, Any], request: FulltextRequest, result: FulltextServiceResult, *, structured: bool = True
+    ) -> SectionSelection:
+        """Record the requested part of one document; nothing is shortened here."""
+        selection = select_sections(
+            parsed, request.sections, structured=structured, max_section_chars=request.max_section_chars
+        )
+        result.section_selection = selection
+        result.content_sections = [section.to_dict() for section in selection.sections]
+        result.fulltext_content = render_sections(selection.sections)
+        result.references = list(parsed.get("references") or ())
+        result.reference_count = len(result.references)
+        return selection
+
+    def _apply_plain_text(self, title: str, text: str, request: FulltextRequest, result: FulltextServiceResult) -> None:
+        """Record text that came without section structure."""
+        self._apply_sections({"sections": [{"title": title, "content": text}]}, request, result, structured=False)
+
     def _apply_structured_document(
         self,
         source: str,
@@ -825,12 +871,9 @@ class FulltextService:
     ) -> None:
         """Project one parsed JATS document into the result without inventing body text."""
         parsed = document.parsed or {}
-        result.section_selection = select_sections(parsed, request.sections)
-        result.content_sections = list(result.section_selection.sections)
-        result.fulltext_content = self._render_selected_sections(parsed, result.content_sections)
-        result.raw_fulltext_content = self._render_selected_sections(parsed, result.content_sections, truncate=False)
+        selection = self._apply_sections(parsed, request, result)
         result.title = parsed.get("title") or result.title
-        if result.section_selection.body_available:
+        if selection.body_available:
             result.fulltext_source_name = self._registry.label_for(source)
             result.fulltext_canonical_host = "PubMed Central"
             # NCBI is PMC's canonical host (its E-utilities and article pages);
@@ -909,6 +952,7 @@ class FulltextService:
             unpaywall = self._unpaywall_client_factory()
             oa_info = await unpaywall.get_oa_status(request.doi)
             if not oa_info or not oa_info.get("is_oa"):
+                result.sources_without_copy.append(source)
                 result.record_source_completed(source)
                 return
 
@@ -976,8 +1020,7 @@ class FulltextService:
         if not text:
             return
 
-        result.fulltext_content = text
-        result.content_sections = [{"title": "Publisher Article (institutional)", "content": text}]
+        self._apply_plain_text("Publisher Article (institutional)", text, request, result)
         title = getattr(outcome, "title", None)
         if title and not result.title:
             result.title = title
@@ -1010,6 +1053,7 @@ class FulltextService:
             core = self._core_client_factory()
             matches = await core.search(f'doi:"{request.doi}"', limit=1)
             if not matches or not matches.get("results"):
+                result.sources_without_copy.append(source)
                 result.record_source_completed(source)
                 return
 
@@ -1018,8 +1062,7 @@ class FulltextService:
                 result.title = work.get("title")
 
             if work.get("full_text") and not result.fulltext_content:
-                result.raw_fulltext_content = str(work.get("full_text", ""))
-                result.fulltext_content = self._format_core_fulltext(work)
+                self._apply_plain_text("Repository Text", str(work["full_text"]), request, result)
                 result.fulltext_source_name = self._registry.label_for("core")
                 result.fulltext_canonical_host = "Repository / OA host"
                 result.fulltext_provenance = "indirect"
@@ -1094,6 +1137,8 @@ class FulltextService:
                 result.record_source_attempted(attempted_source)
             for completed_source in link_discovery.completed_sources:
                 result.record_source_completed(completed_source)
+            result.sources_without_copy += link_discovery.empty_sources
+            result.failed_links += extended_result.failed_links
             for source_error in link_discovery.source_errors:
                 result.record_source_error(
                     source_error.source,
@@ -1105,10 +1150,7 @@ class FulltextService:
                 )
 
             if not result.has_retrieved_text and extended_result.text_content:
-                result.raw_fulltext_content = extended_result.text_content
-                extracted_text = self.truncate_extracted_text(extended_result.text_content)
-                result.fulltext_content = extracted_text
-                result.content_sections = [{"title": "Extracted PDF Text", "content": extracted_text}]
+                self._apply_plain_text("Extracted PDF Text", extended_result.text_content, request, result)
                 result.fulltext_source_name = (
                     extended_result.source_used.display_name
                     if extended_result.source_used
@@ -1197,44 +1239,3 @@ class FulltextService:
             seen_urls.add(url)
             deduped.append(link)
         return deduped
-
-    @staticmethod
-    def truncate_extracted_text(text: str, max_chars: int = 10000) -> str:
-        """Bound extracted PDF text for inline service responses."""
-        if len(text) <= max_chars:
-            return text
-        truncated_count = len(text) - max_chars
-        return text[:max_chars] + f"\n\n_... {truncated_count} characters truncated from extracted PDF text_"
-
-    @staticmethod
-    def _render_selected_sections(
-        parsed: dict[str, Any], sections: list[dict[str, Any]], *, truncate: bool = True
-    ) -> str:
-        if not sections:
-            return ""
-
-        output = ""
-        for section in sections:
-            title = section.get("title", "Untitled Section")
-            content = section.get("content", "")
-            if not content:
-                continue
-            output += f"### {title}\n\n"
-            if truncate and len(content) > 5000:
-                output += content[:5000]
-                output += f"\n\n_... {len(content) - 5000} characters truncated_\n\n"
-            else:
-                output += content + "\n\n"
-
-        references = parsed.get("references", [])
-        if references:
-            output += f"---\n📚 **References**: {len(references)} citations\n"
-        return output
-
-    @staticmethod
-    def _format_core_fulltext(work: dict[str, Any]) -> str:
-        """Preview unstructured CORE text; section filtering requires structured sections."""
-        fulltext = str(work.get("full_text", ""))
-        if len(fulltext) > 10000:
-            return fulltext[:10000] + f"\n\n_... {len(fulltext) - 10000} characters truncated_"
-        return fulltext

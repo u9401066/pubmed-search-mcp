@@ -82,6 +82,12 @@ def _article_record(article: UnifiedArticle) -> dict[str, Any]:
         "publication_types": publication_types,
         "metadata_source": article.primary_source,
     }
+    if article.integrity.caution:
+        # Another source may hold the notice, which the PubMed row then lacks.
+        record["integrity_status"] = article.integrity.status
+    if article.citation_metrics is not None and article.citation_metrics.citation_count is not None:
+        record["citation_count"] = article.citation_metrics.citation_count
+        record["citation_source"] = article.citation_metrics.count_source
     row = _pubmed_row(article)
     if row.get("authors_full") and row.get("authors") == authors:
         record["authors_full"] = row["authors_full"]

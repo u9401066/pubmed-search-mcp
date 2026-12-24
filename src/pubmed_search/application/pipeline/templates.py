@@ -9,7 +9,7 @@ Available templates:
 - **comprehensive**: Multi-source + MeSH expansion → union merge + metrics
 - **exploration**: Seed PMID → related + citing + refs → RRF merge
 - **gene_drug**: Gene/drug term → expanded multi-source → merge + metrics
-- **snowball**: Query → bounded citing + references from input seeds → union merge
+- **snowball**: Query or seed PMIDs → bounded citing + references of the seeds → union merge
 
 Maintenance:
     Template functions should stay declarative and return PipelineConfig only.
@@ -33,6 +33,7 @@ from pubmed_search.domain.entities.pipeline import (
     PipelineOutput,
     PipelineStep,
 )
+from pubmed_search.domain.value_objects.article_identifiers import normalize_pmid_batch
 
 # =========================================================================
 # Template Builders
@@ -320,26 +321,29 @@ def build_gene_drug_pipeline(params: dict[str, Any]) -> PipelineConfig:
 
 
 def build_snowball_pipeline(params: dict[str, Any]) -> PipelineConfig:
-    """Search a query, then union bounded citing/reference expansions of its seeds."""
+    """Union bounded citing/reference expansions of known papers, or of a query's top results."""
     validate_pipeline_template_params("snowball", params)
-    query = params["query"]
     limit = params.get("limit", PIPELINE_TEMPLATE_LIMITS["snowball"].default)
-    seed_limit = params.get("seed_limit", PIPELINE_SEED_LIMIT.default)
+    if "pmids" in params:
+        pmids = normalize_pmid_batch(params["pmids"], allow_last=False)
+        seed_limit = len(pmids)
+        topic = ", ".join(pmids)
+        start = PipelineStep(id="seeds", action="details", params={"pmids": pmids})
+    else:
+        seed_limit = params.get("seed_limit", PIPELINE_SEED_LIMIT.default)
+        topic = params["query"][:50]
+        start = PipelineStep(id="search", action="search", params={"query": params["query"], "limit": limit})
+    expansions = [
+        PipelineStep(id=action, action=action, inputs=[start.id], params={"seed_limit": seed_limit, "limit": limit})
+        for action in ("citing", "references")
+    ]
     return PipelineConfig(
-        name=f"Snowball: {query[:50]}",
+        name=f"Snowball: {topic}",
         steps=[
-            PipelineStep(id="search", action="search", params={"query": query, "limit": limit}),
+            start,
+            *expansions,
             PipelineStep(
-                id="citing", action="citing", inputs=["search"], params={"seed_limit": seed_limit, "limit": limit}
-            ),
-            PipelineStep(
-                id="references",
-                action="references",
-                inputs=["search"],
-                params={"seed_limit": seed_limit, "limit": limit},
-            ),
-            PipelineStep(
-                id="merged", action="merge", inputs=["search", "citing", "references"], params={"method": "union"}
+                id="merged", action="merge", inputs=[start.id, "citing", "references"], params={"method": "union"}
             ),
         ],
         output=PipelineOutput(format="markdown", limit=limit, ranking="balanced"),
@@ -388,9 +392,9 @@ PIPELINE_TEMPLATES: dict[str, dict[str, Any]] = {
     },
     "snowball": {
         "builder": build_snowball_pipeline,
-        "description": "Query → bounded multi-seed citing + references → union merge",
-        "required_params": ["query"],
-        "optional_params": ["seed_limit", "limit"],
+        "description": "Query or seed PMIDs → bounded multi-seed citing + references → union merge",
+        "required_params": [],
+        "optional_params": ["query", "pmids", "seed_limit", "limit"],
     },
 }
 

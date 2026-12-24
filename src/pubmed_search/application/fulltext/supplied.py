@@ -241,7 +241,7 @@ class SuppliedFulltextRecord:
     identifiers: dict[str, str]
     provenance: SuppliedFulltextProvenance
     content_format: ContentFormat
-    sections: tuple[dict[str, str], ...]
+    sections: tuple[dict[str, Any], ...]
     registered_at: str
     content_sha256: str
     title: str = ""
@@ -346,7 +346,15 @@ class SuppliedFulltextRecord:
         ):
             raise SuppliedFulltextError("invalid_record", "stored supplied-fulltext record is malformed")
         clean_sections = tuple(
-            {"title": str(section.get("title") or ""), "content": str(section.get("content") or "")}
+            {
+                "title": str(section.get("title") or ""),
+                "content": str(section.get("content") or ""),
+                **(
+                    {"path": [str(heading) for heading in path]}
+                    if isinstance(path := section.get("path"), list)
+                    else {}
+                ),
+            }
             for section in sections
             if isinstance(section, dict)
         )
@@ -391,7 +399,7 @@ def new_record_id() -> str:
     return f"sft-{stamp:016x}{uuid.uuid4().hex[:16]}"
 
 
-def content_digest(sections: tuple[dict[str, str], ...], abstract: str) -> str:
+def content_digest(sections: tuple[dict[str, Any], ...], abstract: str) -> str:
     digest = hashlib.sha256()
     digest.update(abstract.encode("utf-8"))
     for section in sections:

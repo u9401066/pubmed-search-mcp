@@ -44,9 +44,17 @@ from .service import EvidenceLedgerError, EvidenceLedgerService, agent_of, ledge
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from pubmed_search.domain.value_objects.linked_pmids import LinkedPmids, LinkRelation
+
 PURPOSES = ("counter", "conflict", "consensus", "evolution", "related", "gap")
 MAX_GRID_CELLS = 60
 MAX_RELATED_SEEDS = 10
+#: Arm name, relation and records added per seed.
+_RELATED_ARMS: tuple[tuple[str, LinkRelation, int], ...] = (
+    ("similar", "related", 50),
+    ("citing", "citing", 50),
+    ("references", "references", 100),
+)
 
 _NEGATED = (
     '"no effect"[tiab] OR "no significant"[tiab] OR "not significant"[tiab] OR "no difference"[tiab] '
@@ -77,9 +85,7 @@ class PubMedSearch(Protocol):
         use_history: bool = True,
     ) -> dict[str, Any]: ...
 
-    async def get_related_articles(self, pmid: str, limit: int = 5) -> list[dict[str, Any]]: ...
-    async def get_citing_articles(self, pmid: str, limit: int = 10) -> list[dict[str, Any]]: ...
-    async def get_article_references(self, pmid: str, limit: int = 20) -> list[dict[str, Any]]: ...
+    async def get_linked_pmids(self, pmid: str, relation: LinkRelation) -> LinkedPmids: ...
 
 
 @dataclass(frozen=True)
@@ -179,31 +185,35 @@ async def _related(
     seeds = list(dict.fromkeys(str(seed).strip() for seed in seeds if str(seed).strip()))
     if not seeds or len(seeds) > MAX_RELATED_SEEDS:
         raise EvidenceLedgerError(f"purpose 'related' needs 1-{MAX_RELATED_SEEDS} seed PMIDs")
-    relations = (
-        ("similar", pubmed.get_related_articles, 50),
-        ("citing", pubmed.get_citing_articles, 50),
-        ("references", pubmed.get_article_references, 100),
-    )
     log = []
     for seed in seeds:
-        for relation, fetch, limit in relations:
-            rows = await fetch(seed, limit)
-            pmids = [str(row["pmid"]) for row in rows or [] if isinstance(row, dict) and row.get("pmid")]
+        for name, relation, limit in _RELATED_ARMS:
+            linked = await pubmed.get_linked_pmids(seed, relation)
+            pmids, total = list(linked.pmids[:limit]), len(linked.pmids)
             search = {
-                "search_id": _search_id("related", relation, seed),
+                "search_id": _search_id("related", name, seed),
                 "purpose": "related",
-                "arm": f"{relation}:{seed}",
-                "query": f"{relation} of PMID {seed}",
-                "total": None,
+                "arm": f"{name}:{seed}",
+                "query": f"{name} of PMID {seed}",
+                "total": total,
             }
             result = await asyncio.to_thread(
                 service.add_records,
                 ledger_id,
                 pmids,
-                found_by={"source": f"related:{relation}:{seed}", "agent": agent},
+                found_by={"source": f"related:{name}:{seed}", "agent": agent},
                 search=search,
             )
-            log.append({"arm": f"{relation}:{seed}", "retrieved": len(pmids), "added": result["added"]})
+            log.append(
+                {
+                    "arm": f"{name}:{seed}",
+                    "total": total,
+                    "retrieved": len(pmids),
+                    "added": result["added"],
+                    # Without NIH iCite the list itself may be short.
+                    "complete": len(pmids) >= total and not linked.icite_unavailable,
+                }
+            )
     return {"ledger": ledger_id, "purpose": "related", "searches": log}
 
 

@@ -78,6 +78,14 @@ _OPEN_ACCESS = frozenset(
 _FREE_TO_READ = frozenset({"free_to_read"})
 _LICENSED_ACCESS = frozenset({"subscription", "institutional", "closed", "browser_session"})
 _PMC_PAGE = "https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/"
+#: Sources that extended discovery adds; the PDF fallback of an ordinary request may have asked them already.
+_DISCOVERY_SOURCES = {
+    "crossref": "CrossRef",
+    "doaj": "DOAJ",
+    "zenodo": "Zenodo",
+    "openalex": "OpenAlex",
+    "semantic_scholar": "Semantic Scholar",
+}
 _MAX_PDF_STEPS = 3
 _MAX_LANDING_STEPS = 2
 
@@ -98,7 +106,7 @@ LEGAL_USER_COPY = (
     "Use only a copy the user is entitled to (own library, institutional access, author-shared). Never use "
     "unauthorized copies such as shadow-library downloads."
 )
-_NO_REGISTRATION = "read it in the host; this server cannot keep supplied text for this caller (no durable storage)"
+_NO_REGISTRATION = "read it in the host; this server does not keep supplied text for this caller"
 
 
 @dataclass(frozen=True)
@@ -182,7 +190,7 @@ class _Skeletons:
             return _NO_REGISTRATION
         if not self._context.file_intake_allowed:
             # Remote callers cannot name server files; they send the extracted text instead.
-            return text.replace("file_path=", "content=<verbatim text extracted in the host from ")
+            return text.replace("file_path=", "content=verbatim text extracted in the host from ")
         return text
 
 
@@ -433,12 +441,12 @@ def build_fulltext_plan(
     if page is not None:
         steps.append(page)
     steps.extend(_link_steps(result, skeletons))
-    if not result.extended_sources_attempted and (result.doi or result.pmid):
+    not_asked = [label for source_key, label in _DISCOVERY_SOURCES.items() if source_key not in result.sources_tried]
+    if not_asked and not result.extended_sources_attempted and (result.doi or result.pmid):
         steps.append(
             {
                 "step": "expand_discovery",
-                "why": "Extended open-access discovery (CrossRef, DOAJ, Zenodo, OpenAlex, Semantic Scholar, "
-                "preprint servers) was not run for this request.",
+                "why": f"Extended open-access discovery ({', '.join(not_asked)}) was not run for this request.",
                 "tool_hint": f"get_fulltext(source={_source_literal(source)}, extended_sources=true)",
                 "legal": "Server-side discovery of open copies for this one article.",
             }
@@ -457,8 +465,8 @@ def build_fulltext_plan(
                     "lookup": lookup,
                     "why": "The user's own Zotero library may already hold a PDF of this article.",
                     "then": skeletons.then(
-                        "register_fulltext(file_path=<attachment>, supplied_by='user', "
-                        "provenance.retrieval_method='zotero_attachment')"
+                        "register_fulltext(file_path=PATH, supplied_by='user', "
+                        "provenance={'retrieval_method':'zotero_attachment'})"
                     ),
                     "register_with": skeletons.build(
                         retrieval_method="zotero_attachment", supplied_by="user", file_path=True
@@ -473,8 +481,8 @@ def build_fulltext_plan(
                 "step": "ask_user_for_pdf",
                 "why": "If no route above yields the text, the user may have or obtain an entitled copy.",
                 "then": skeletons.then(
-                    "register_fulltext(file_path=<PDF>, supplied_by='user', "
-                    "provenance.retrieval_method='user_upload'); for citation-ready spans also ingest it with "
+                    "register_fulltext(file_path=PATH, supplied_by='user', "
+                    "provenance={'retrieval_method':'user_upload'}); for citation-ready spans also ingest it with "
                     "asset-aware-mcp"
                 ),
                 "register_with": skeletons.build(retrieval_method="user_upload", supplied_by="user", file_path=True),

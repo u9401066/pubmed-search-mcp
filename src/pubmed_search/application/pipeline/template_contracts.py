@@ -7,8 +7,9 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
 from pubmed_search.application.pipeline.action_contracts import PIPELINE_SEARCH_SOURCES, SeedLimit
-from pubmed_search.application.pipeline.budgets import PIPELINE_TEMPLATE_LIMITS
+from pubmed_search.application.pipeline.budgets import PIPELINE_SEED_LIMIT, PIPELINE_TEMPLATE_LIMITS
 from pubmed_search.domain.entities.pipeline import VALID_TEMPLATES
+from pubmed_search.domain.value_objects.article_identifiers import normalize_pmid_batch
 from pubmed_search.domain.value_objects.ncbi_identifiers import normalize_ncbi_identifier
 
 NonEmptyString = Annotated[str, StringConstraints(min_length=1)]
@@ -190,16 +191,35 @@ class GeneDrugTemplateParams(_SearchTemplateParams):
 
 
 class SnowballTemplateParams(_TemplateParamsModel):
-    """Typed inputs for bounded multi-seed citation snowballing."""
+    """Typed inputs for bounded multi-seed citation snowballing from a query or known papers."""
 
-    query: NonEmptyString
+    query: NonEmptyString | None = None
+    pmids: str | list[str] | None = None
     seed_limit: SeedLimit | None = None
     limit: SnowballTemplateLimit | None = None
 
     @field_validator("query")
     @classmethod
-    def _validate_query(cls, value: str) -> str:
-        return _require_non_blank(value, field="query")
+    def _validate_query(cls, value: str | None) -> str | None:
+        return _require_non_blank(value, field="query") if value is not None else None
+
+    @field_validator("pmids")
+    @classmethod
+    def _validate_pmids(cls, value: str | list[str] | None) -> str | list[str] | None:
+        if (
+            value is not None
+            and not 1 <= len(normalize_pmid_batch(value, allow_last=False)) <= PIPELINE_SEED_LIMIT.maximum
+        ):
+            raise ValueError(f"give 1 to {PIPELINE_SEED_LIMIT.maximum} seed PMIDs")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_start(self) -> SnowballTemplateParams:
+        if (self.query is None) == (self.pmids is None):
+            raise ValueError("give either query or pmids (the seed papers)")
+        if self.pmids is not None and self.seed_limit is not None:
+            raise ValueError("seed_limit applies to query; every PMID in pmids is a seed")
+        return self
 
 
 _TEMPLATE_PARAM_MODELS: dict[str, type[_TemplateParamsModel]] = {
@@ -221,7 +241,8 @@ def _format_template_validation_error(template: str, exc: ValidationError) -> st
         location = ".".join(str(part) for part in error.get("loc", ()))
         message = str(error.get("msg", "Invalid value"))
         messages.append(f"{location}: {message}" if location else message)
-    return f"Invalid {template} template_params: {'; '.join(messages)}"
+    accepted = ", ".join(field.alias or name for name, field in _TEMPLATE_PARAM_MODELS[template].model_fields.items())
+    return f"Invalid {template} template_params: {'; '.join(messages)}. Accepted parameters: {accepted}"
 
 
 def validate_pipeline_template_params(template: str, params: dict[str, Any]) -> None:
