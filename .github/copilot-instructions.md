@@ -473,7 +473,7 @@ unified_search(query="<combined_boolean_query>")
 
 | Tool | Purpose |
 |------|---------|
-| `unified_search` | Unified Search - Single entry point for multi-source academic search. |
+| `unified_search` | Search PubMed and other literature sources at once: PubMed, Europe PMC, |
 
 
 ### 查詢智能
@@ -494,8 +494,8 @@ unified_search(query="<combined_boolean_query>")
 | `fetch_article_details` | Fetch detailed information for one or more PubMed articles. |
 | `find_related_articles` | Find articles related to a given PubMed article. |
 | `find_citing_articles` | Find articles that cite a given PubMed article. |
-| `get_article_references` | Get the references (bibliography) of a PubMed article. |
-| `get_citation_metrics` | Get citation metrics from NIH iCite for articles. |
+| `get_article_references` | Get the references of one article, or what a set of articles builds on. |
+| `get_citation_metrics` | Get citation metrics from NIH iCite for articles, ranked, one line each. |
 
 
 ### 全文工具
@@ -503,7 +503,7 @@ unified_search(query="<combined_boolean_query>")
 
 | Tool | Purpose |
 |------|---------|
-| `get_fulltext` | Enhanced multi-source fulltext retrieval. |
+| `get_fulltext` | Read one article: abstract, body, tables and figure captions as text. |
 | `register_fulltext` | Register article fulltext obtained by the host agent or the user. |
 | `get_text_mined_terms` | Get text-mined annotations from Europe PMC. |
 
@@ -583,7 +583,7 @@ unified_search(query="<combined_boolean_query>")
 |------|---------|
 | `verify_reference_list` | Verify a plain-text reference list against PubMed evidence. |
 | `evidence_check` | Check an answer's cited records, quotes and numbers before delivering it. |
-| `evidence_ledger` | Screen a candidate set of any size, or build an evidence table covering every study, for one questio |
+| `evidence_ledger` | Find studies a search missed, screen any number of records, or build a complete evidence table. |
 
 
 ### 圖表擷取
@@ -636,14 +636,14 @@ unified_search(query="remimazolam ICU sedation", limit=10)
 
 For iterative normal searches, `options="exclude_seen"` filters PMID/normalized DOI identities returned by earlier completed/partial searches in this session before `limit`; report the count or history warning. It is rejected with `pipeline=`.
 
-Deep search is precision-first. Read `broadening.summary` (Markdown **Broadening** line) before interpreting results: records with `retrieval.broadened=true` (Markdown 🔻) came only from a lower-precision fill query or zero-result relaxation and are ranked after exact-query matches. `options="no_relax"` disables all automatic broadening.
+Deep search is precision-first. Read `broadening.summary` (Markdown **Broadening** line) before interpreting results: records with `retrieval.broadened=true` (Markdown 🔻) came only from a lower-precision fill query or zero-result relaxation and are ranked after exact-query matches. `options="no_relax"` disables all automatic broadening; a query with field tags or AND/OR/NOT is broadened only with `options="relax"`.
 
 ### 2. Explore from a Key Paper
 ```python
 # Found an important paper (PMID: 12345678)
 find_related_articles(pmid="12345678")   # Similar papers
 find_citing_articles(pmid="12345678")    # Who cited this?
-get_article_references(pmid="12345678")  # What did it cite?
+get_article_references(pmids="12345678") # What did it cite?
 ```
 
 For multiple seeds, use the `snowball` pipeline template (`query` required, `seed_limit` 1–10/default 5, `limit` default 20): search → citing + references → union merge. No additional tool is needed.

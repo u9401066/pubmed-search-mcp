@@ -115,7 +115,7 @@ Template pipelines cover roughly 80% of normal use cases. The YAML is not sent d
 | `comprehensive` | `query` | `sources`, `limit`, `min_year`, `max_year` | Broad multi-source search |
 | `exploration` | `pmid` | `limit` | Explore outward from one seed paper |
 | `gene_drug` | `term` | `sources`, `limit`, `min_year`, `max_year` | Gene- or drug-focused search |
-| `snowball` | `query` | `seed_limit`, `limit` | Multi-seed citing/reference expansion |
+| `snowball` | `query` or `pmids` | `seed_limit`, `limit` | Multi-seed citing/reference expansion |
 
 ### Canonical `template_params`
 
@@ -203,7 +203,8 @@ template_params:
 ```
 
 Search → citing + references → union merge (including original search results).
-`seed_limit` defaults to 5 (1–10); `limit` defaults to 20.
+`seed_limit` defaults to 5 (1–10); `limit` defaults to 20. To start from known
+papers, give `pmids` (1–10 seed PMIDs) instead of `query` and `seed_limit`.
 
 ### Example files
 

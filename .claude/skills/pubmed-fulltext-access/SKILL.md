@@ -43,7 +43,7 @@ get_fulltext(source={"kind":"doi","value":"10.1038/s41586-021-03819-2"})
 2. 有 PMCID 時取結構化 JATS：Europe PMC（`europe_pmc`）優先；它失敗、沒有正文或數秒內未回應時，改向 PMC 正式主機 NCBI E-utilities `efetch db=pmc`（`ncbi_pmc`）。先取得正文者勝出，另一路標為 `superseded`。
 3. 有 XML 來源失敗、沒有正文或回報 `front_matter_only` 後，才讀公開的 PMC 文章頁（`pmc_html`）；不會只因 XML 慢而啟動。此時若另一個 XML 來源（例如較慢的 Europe PMC）仍在進行，先取得正文者勝出，另一路標為 `superseded`。只在明確單篇的 `get_fulltext` 進行，搜尋預取與批次流程永遠不會讀；需要操作者的 `NCBI_EMAIL`（未設定時列為 `sources_skipped` 的 `not_configured`，絕不送出預設佔位信箱）；每秒 1 次、每程序與每 tenant 每小時有上限（`PUBMED_FULLTEXT_PMC_HTML_HOURLY_LIMIT`、`PUBMED_FULLTEXT_PMC_HTML_TENANT_HOURLY_LIMIT`），用完回報 `rate_limited`；有快取，可用 `PUBMED_FULLTEXT_PMC_HTML=false` 關閉。回應的 `fulltext_retrieval` 記錄網址、`retrieved_at` 與頁面顯示的授權文字。
 4. 之後才是 Unpaywall、institutional、CORE 與 PDF fallback；已取得正文時不再下載 PDF。
-5. 整個請求有一個總時限（預設 90 秒）。時限內未開始的來源列在 `sources_skipped`，不是「上游不可用」。
+5. 整個請求有一個總時限（預設 60 秒）。時限內未開始的來源列在 `sources_skipped`，不是「上游不可用」。
 
 ### 判讀來源狀態
 
@@ -60,6 +60,7 @@ get_fulltext(source={"kind":"doi","value":"10.1038/s41586-021-03819-2"})
 | `source_errors[]` 的 `pmc_html` = `rate_limited` | PMC 網站限速、出現機器人驗證，或每小時頁面額度用完，伺服器已退避 | 不要重試迴圈；照 plan 用 host 端讀單篇頁面 |
 | `source_notices[].code = supplied_no_body` | 有登錄但沒有正文（例如只有摘要），所以照常查了 provider | 看 `supplied_fulltext` 的來源；需要時補登逐字正文 |
 | `source_notices[].code = pdf_only` | PMC 頁面只有 PDF、沒有正文（例如掃描檔） | 照 plan 的 `download_pdf` 取 PDF，再交 asset-aware-mcp |
+| `source_notices[].code = other_version` | 取得的文字不是 PubMed 紀錄描述的版本（例如 preliminary report） | 數字可能與最終版不同；引用最終版的數字前先核對 |
 | `sources_skipped[]` 的 `pmc_html` = `not_configured` | 未設定 `NCBI_EMAIL`，伺服器不讀 PMC 頁面 | 照 plan 的 `host_fetch`；或請操作者設定 `NCBI_EMAIL` |
 
 ---
@@ -153,6 +154,8 @@ get_fulltext(
 )
 ```
 
+`sections` 也接受 `abstract`、`tables`、`Table 3`、`figures`、標題或階層路徑（`Results > Efficacy`）。
+
 ### 3. 用 DOI 找 OA 版本
 
 ```python
@@ -227,7 +230,7 @@ get_institutional_link(source={"kind":"pmid","value":"12345678"})
 
 | 這次取得的資料 | Agent 可交給下一步的紀錄 |
 | --- | --- |
-| `get_fulltext` 的 JSON 回應含正文 | 核對 `content_sections` 或 `content` 的實際文字，保存 PMID／DOI、來源（`section_provenance`）、可辨認的文章版本及段落／表格位置。有截斷時正文只在 `content`，`content_sections` 只列章節標題與字數（`chars`）；其餘讀回傳的 artifact。 |
+| `get_fulltext` 的 JSON 回應含正文 | 核對 `content_sections` 的實際文字，保存 PMID／DOI、來源（`section_provenance`）、可辨認的文章版本及段落／表格位置。`content_truncated` 為 true 時，`omitted_sections` 列出沒有回傳的章節，照 `read_omitted` 的呼叫取回。 |
 | 已取得 XML，但指定章節缺失 | 依 `section_selection.available` 修正一次章節名稱，或省略 `sections`；仍缺少時標明哪個章節尚待核對。 |
 | 僅有摘要、索引命中或連結 | 逐篇標明實際可讀範圍；照 `fulltext_plan` 補取單篇並 `register_fulltext`；保留文章在 Chronicle／篩選清單，將需要方法或結果佐證的陳述標為待核讀。 |
 | `fulltext_origin` 為 `agent_supplied`／`user_supplied` | 註明取得方式（`fulltext_retrieval.retrieval_method`、`source_url`、`retrieved_at`）與未經 provider 驗證；PDF 需要逐句引用時改用 asset-aware-mcp 的 spans。 |
