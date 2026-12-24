@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pubmed-search-mcp"
-version = "0.19.1"
+version = "0.20.0"
 description = "MCP SDK v2 server for PubMed and multi-source biomedical literature research"
 readme = "README.md"
 license = "Apache-2.0"
@@ -58,6 +58,7 @@ dependencies = [
 ]
 
 [project.scripts]
+pubmed-search = "pubmed_search.presentation.cli:run"
 pubmed-search-mcp = "pubmed_search.presentation.mcp_server:main"
 pubmed-search-mcp-http = "pubmed_search.presentation.mcp_server.http_cli:main"
 pubmed-browser-fetch-broker = "pubmed_search.presentation.browser_fetch_broker:main"

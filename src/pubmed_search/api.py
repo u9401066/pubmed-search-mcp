@@ -202,7 +202,7 @@ class PubMedSearchClient:
                 planner=build_unified_search_plan,
                 executor=execute_unified_search,
                 source_broker=UnifiedSourceBroker(self.searcher),
-                enrichment=UnifiedEnrichmentAdapter(),
+                enrichment=UnifiedEnrichmentAdapter(self.searcher),
                 analyzer_factory=QueryAnalyzer,
                 enhancer_factory=get_semantic_enhancer,
                 source_registry_factory=get_source_registry,
