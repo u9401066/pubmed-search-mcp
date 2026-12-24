@@ -23,7 +23,7 @@
 
 The `pubmed-search` shell command gives agents with a shell the same services as the MCP tools: one record per line, never truncated, with study type, retraction status and citations. The MCP replies were reworked after 56 problems reported by blind evaluators, and the stdio default is 14 core tools. `evidence_ledger` `expand` looks for studies the search missed; it helped in replays but gave Opus with a shell no measurable gain.
 
-In a [blind re-test](docs/reports/tool_preference_2026-12-24.md) on ten new tasks every evaluator chose the command first (90 of 100, own scripts 63, MCP tools 75, native connector 33). Next is R8, a [non-inferiority benchmark](docs/design/SHELL_NONINFERIORITY_BENCHMARK.md) against an agent that already has a shell: first the command against raw API scripts, then unprompted agents with and without the plugin.
+In a [blind re-test](docs/reports/tool_preference_2026-12-24.md) on ten new tasks every evaluator chose the command first (90 of 100, own scripts 63, MCP tools 75, native connector 33). Next is R8, a [non-inferiority benchmark](docs/design/SHELL_NONINFERIORITY_BENCHMARK.md) against an agent that already has a shell: first the command against raw API scripts, then unprompted agents with and without the plugin. Its [pilot](docs/reports/noninferiority_pilot_2026-12-24.md) (ten tasks) was perfect in both arms, cost more with the plugin and never used the command, so start-up cost and discovery come first.
 
 ## Available in v0.19.1
 

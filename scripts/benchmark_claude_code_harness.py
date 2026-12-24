@@ -1159,9 +1159,11 @@ def build_command(
 ) -> list[str]:
     spec = ARMS[arm]
     allowed = task.tools + (",Bash" if spec.get("shell") else "")
-    if spec["skills"] and spec.get("shell"):
+    if spec.get("shell"):
         # Without the Skill tool a plugin's skills are listed but cannot be read.
-        # Arms before R6 ran that way and stay as they were measured.
+        # Arms before R6 ran that way and stay as they were measured. A-shell has it
+        # since the R8 pilot: the tool brings a list of built-in skills, about 2,900
+        # tokens that are no cost of the plugin.
         allowed += ",Skill"
     prompt, schema = (task.first_prompt(), task.schema) if stage == 1 else (task.followup_prompt, task.followup_schema)
     if prompt is None or schema is None:

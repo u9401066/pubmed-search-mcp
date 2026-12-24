@@ -594,7 +594,8 @@ def test_shell_arms_differ_only_in_the_plugin(tmp_path: Path) -> None:
 
     assert "Bash" in tools("A-shell")
     # A plugin skill is listed without the Skill tool but cannot be opened.
-    assert tools("P-shell") - tools("A-shell") == {"Skill"}
+    assert tools("P-shell") == tools("A-shell")
+    assert "Skill" in tools("A-shell")
     assert "Bash" not in tools("A")
 
 

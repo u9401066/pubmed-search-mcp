@@ -163,3 +163,17 @@ transcript count is.
   (ledger, chronicle, `evidence_check`), not retrieval.
 - **Re-measure:** unprompted adoption in a real host with only the plugin
   installed.
+
+### F13 - an unprompted agent never runs the command, and the plugin costs more (open)
+
+- **Evidence:** R8 pilot (2026-12-24, ten tasks, both arms 10 of 10 perfect):
+  $5.52 with the plugin, $4.28 without. No run used `pubmed-search` for data, one
+  looked at `-h`, none opened a skill. MCP tools were used in 6 tasks, where one
+  call answers. First request: +3,100 tokens for the server (full profile),
+  +1,450 for skill descriptions, +2,900 because the baseline had no Skill tool.
+- **Hypothesis:** the instructions have 24,257 characters and Claude Code reads
+  4,096; the command is one line in the middle. Known APIs win over an unknown
+  command unless its gain is stated first.
+- **Fix candidate:** short instructions that lead with the command and what a raw
+  API call misses; the long guide as a resource; shorter skill descriptions.
+- **Re-measure:** the same ten tasks once, for cost and adoption only.
