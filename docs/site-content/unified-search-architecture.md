@@ -347,7 +347,7 @@ sequenceDiagram
 28. **Provider failure is not an empty search:** Europe PMC, CORE, Semantic Scholar, OpenAlex, ClinicalTrials.gov, arXiv, and bioRxiv/medRxiv distinguish authoritative empty/404 outcomes from transport, schema, and upstream failures. Failures cross the boundary as sanitized typed errors without raw exception, URL, path, or credential text.
 29. **Strict durable-session reads:** persisted session, index, search-run, and Chronicle envelopes require their exact current schema and discriminated read request. Missing-schema snapshots, old cache payloads, inferred read actions, and presentation signature fallbacks are rejected instead of migrated at read time.
 30. **Shared safe Markdown and non-blocking persistence:** pipeline reports and ClinicalTrials sections use the application-owned Markdown primitives with adversarial tests; durable artifact writes run through the threaded persistence boundary, so filesystem sync does not block the async search runner.
-31. **Auditable, exact preprint coverage:** each preprint outcome states whether a corpus total is known, the provider query/window, provider limit, keyword-filter mode, and exact local year-filter counts. An explicit year range excludes unknown-year records. Because medRxiv/bioRxiv expose a date feed rather than a query endpoint, Boolean/grouped syntax is rejected before provider I/O instead of being misread as literal all-term text.
+31. **Auditable, exact preprint coverage:** each preprint outcome states whether a corpus total is known, the provider query/window, provider limit, keyword-filter mode, and exact local year-filter counts. An explicit year range excludes unknown-year records. medRxiv/bioRxiv are searched through Europe PMC (`SRC:PPR` and the server as publisher), so Boolean syntax runs and the corpus total is known. An arXiv query that arXiv cannot express, such as a leading `NOT`, is rejected before provider I/O.
 32. **Truthful full-text partial coverage:** link discovery has one immutable typed result containing links, attempted/completed source keys, sanitized typed errors, and `complete`/`partial`/`unavailable`. Download, extraction, application service, MCP formatting, and artifacts preserve that context; a useful link cannot erase a sibling-source failure.
 33. **Deterministic, auditable enrichment:** Crossref, journal-metrics, and Unpaywall tasks return immutable typed patches rather than mutating shared articles. Candidate selection uses the requested ranking policy with canonical identity tie-breaks, provider patches are applied in fixed order, and the final rank runs after enrichment. Optional provider failures remain sanitized `partial`/`failed` diagnostics in output, artifacts, and audit instead of being reported as successful enrichment.
 34. **No provider soft-fail or convenience facade:** `BaseAPIClient` always raises sanitized typed failures and owns one transport-kernel rate/retry path. Its `strict_errors` switch, second `_rate_limit` implementation, mutable last-error channel, and raw upstream reason logging are deleted. CORE, Europe PMC, Crossref, and Unpaywall provider-module getters/search helpers are also deleted; all runtime-owned getters now live at the package boundary.
@@ -368,8 +368,8 @@ correctness claims for the v0.7.0 release.
 
 ### P1: correctness and scientific semantics
 
-The preprint query/coverage issue is closed: local date-feed semantics are
-explicit and unsupported Boolean syntax fails before I/O. Enrichment now uses
+The preprint query/coverage issue is closed: medRxiv/bioRxiv use a real keyword
+search, and arXiv queries that cannot be expressed fail before I/O. Enrichment now uses
 deterministic typed patches and auditable provider outcomes. The remaining
 architecture work is listed below.
 

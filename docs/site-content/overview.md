@@ -18,7 +18,7 @@ The PubMed search code can be traced to November 25, 2025 in `med-paper-assistan
 
 | Choose a version | Start here |
 | --- | --- |
-| Published v0.19.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.19.0` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
+| Published v0.19.1 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.19.1` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
 | Development checkout | Build the plugin from this checkout with the command below to test local changes. |
 
 ```sh
@@ -29,7 +29,20 @@ Select the generated directory in your agent's plugin installer. Keep the checko
 
 Four blinded review cases tested whether MeSH previews improve search decisions. [Methods, screening costs and results](#/mesh-preflight)
 
-## What's new in v0.19.0
+## What's new in v0.19.1
+
+v0.19.1 corrects what the server reads from its data providers. An audit compared every parser with live responses and confirmed 114 defects, many of them formats the providers had changed while the tests still used old samples. The ones most likely to have affected your results:
+
+- **Duplicates**: the same paper from several sources is merged again, and a merged record takes its citation from the PubMed copy.
+- **Exports**: official RIS and MEDLINE export work again, and PubMed books are exported as books.
+- **Full text**: tables and lists placed directly in a section are no longer dropped, and merged table cells stay under the right headers.
+- **ClinVar**: clinical significance, review status and conditions are no longer empty.
+- **Preprints**: medRxiv and bioRxiv are searched by keyword instead of one page of recent postings.
+- **Unpaywall** needs a real contact address and now says so when none is set.
+
+If you exported or merged records with an earlier version, consider repeating that step. A weekly workflow now checks the live formats.
+
+v0.19.0 added stopping rules for screening and the R5 measurement:
 
 - **Know when to stop screening**: prioritized `evidence_ledger` batches now carry a `stopping` block with two rules from the screening literature (a gain-curve budget and 100 consecutive excludes). Replayed on 12 CLEF TAR reviews of 64 to 5,220 records, stopping at the first rule met screened 38% of the records on average (18% on sets of 1,600 or more) and kept at least 98% of the final includes. Stopping stays the review team's call: nothing is excluded or closed for you, and records left unscreened are reported. [Report (繁中)](reports/beyond_context_r5_2026-12-18.md)
 - **Fewer calls per batch**: `record(next_limit=...)` returns your next batch in the same reply, and a seed takes PMIDs pasted as text.

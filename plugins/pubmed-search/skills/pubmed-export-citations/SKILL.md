@@ -134,6 +134,7 @@ fetch_article_details(pmids="12345678,87654321")
 
 - 不確定時，先用 `format="ris"`, `source="official"`
 - BibTeX、CSV 與本機 JSON 使用 `source="local"`
+- PubMed 書籍與章節會以書籍類型匯出（RIS `BOOK`／`CHAP`、BibTeX `@book`／`@incollection`），不再當成期刊文章
 - 若要保留摘要，維持 `include_abstract=True`
 - 排除摘要需選 `source="local"` 搭配 `include_abstract=False`；官方 payload 不支援此選項，工具會明確拒絕。
 - 若只要少數重點文章，不要直接匯出整個 `last`，改傳明確 PMID 清單

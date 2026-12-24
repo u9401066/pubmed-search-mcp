@@ -318,14 +318,14 @@ warnings. This bounded mode is not an exhaustive systematic-review claim.
 | `NCBI_API_KEY` | No | NCBI API key for higher rate limits (10 req/s vs 3 req/s) | — |
 | `CORE_API_KEY` | No | [CORE API](https://core.ac.uk/services/api) key for open access search | — |
 | `SEMANTIC_SCHOLAR_API_KEY` | No | Semantic Scholar `x-api-key`; improves live quota stability and is required to obtain dataset partition/diff URLs | — |
-| `OPENALEX_API_KEY` | No | OpenAlex API key for a higher credit budget; runtime decisions still use response rate/cost metadata | — |
+| `OPENALEX_API_KEY` | No | OpenAlex API key for a higher credit budget, and required for continuation cursors: without it a systematic OpenAlex search returns no cursor and reaches at most the first 10,000 records. Runtime decisions still use response rate/cost metadata | — |
 | `CLINICALKEY_AI_ENABLED` | No | Enables only the default-off ClinicalKey application/data-plane adapter; it never adds an MCP tool/source | `false` |
 | `CLINICALKEY_AI_ENTITLEMENT_CONFIRMED` | ClinicalKey adapter | Operator assertion that licensed API entitlement is active | `false` |
 | `CLINICALKEY_AI_CONTRACT_ACKNOWLEDGED` | ClinicalKey adapter | Operator assertion that MCP/retention/use terms were reviewed for this deployment | `false` |
 | `CLINICALKEY_AI_CLIENT_ID` | ClinicalKey adapter | OAuth client id held by the operator secret store | — |
 | `CLINICALKEY_AI_CLIENT_SECRET` | ClinicalKey adapter | OAuth client secret; never logged or persisted | — |
 | `CROSSREF_EMAIL` | No | Optional CrossRef polite-pool email override. Defaults to the runtime server contact email. | `NCBI_EMAIL`, CLI `--email`, or detected git email |
-| `UNPAYWALL_EMAIL` | No | Optional Unpaywall email override. Defaults to the runtime server contact email. | `NCBI_EMAIL`, CLI `--email`, or detected git email |
+| `UNPAYWALL_EMAIL` | No | Optional Unpaywall email override. Defaults to the runtime server contact email. Unpaywall needs a real contact from one of these: the `pubmed-search@example.com` default and other placeholders are never sent, and the lookup then reports `configuration_required` instead of a result. | `NCBI_EMAIL`, CLI `--email`, or detected git email |
 | `PUBMED_RESPONSE_BUDGET_CHARS` | No | Largest `unified_search` / `fetch_article_details` response, in characters, so hosts show it inline instead of saving it to a file. Above it the response drops JSON indentation, trims sections the search artifact keeps, steps record detail down (summary → compact → one-line list; an explicit `full_records` stays full) and only then omits the lowest-ranked records, all disclosed in `response_budget`. `0` disables | `45000` |
 | `PUBMED_RECORD_CACHE` | No | Shared cache of public PubMed records read by `fetch_details` (titles, abstracts, publication types) under `<PUBMED_DATA_DIR>/public/records.sqlite`, for every tenant and agent of the server, with `fetched_at` per record. Concurrent requests for one PMID share one upstream call. Only PMIDs and public record payloads are stored, never queries or tenants. `evidence_check` always reads fresh records. `off` reads PubMed every time | `on` |
 | `PUBMED_RECORD_CACHE_TTL_HOURS` | No | Age after which a cached record is read from PubMed again (`0` keeps only request coalescing) | `24` |
@@ -1029,7 +1029,7 @@ After configuring any client, verify the server is working:
 | `NCBI_EMAIL` warning | Set the `NCBI_EMAIL` environment variable in the config |
 | Slow responses | Add `NCBI_API_KEY` for 10 req/s (vs 3 req/s default) |
 | Tool output shows `Canceled: Canceled` during progress reporting | Update to a build with non-cancelling best-effort progress callbacks. If a specific broad search still exceeds your client's own tool timeout, retry with `options="shallow"` or specify narrower `sources`. |
-| Source API uses placeholder email | Set `NCBI_EMAIL` or pass `--email`; CrossRef, Unpaywall, and OpenAlex reuse that runtime contact unless a source-specific override/API key is configured |
+| Source API uses placeholder email | Set `NCBI_EMAIL` or pass `--email`; CrossRef, Unpaywall, and OpenAlex reuse that runtime contact unless a source-specific override/API key is configured. Unpaywall rejects placeholder addresses, so without a real contact open-access links are not checked there (`configuration_required`) |
 | CORE search fails | Set `CORE_API_KEY` — [get one free](https://core.ac.uk/services/api) |
 | Behind proxy | Set `HTTP_PROXY` / `HTTPS_PROXY` environment variables |
 | Modern client waits for an MCP session id | Remove the obsolete initialize/session-id handshake; send `tools/list` or `tools/call` directly |
