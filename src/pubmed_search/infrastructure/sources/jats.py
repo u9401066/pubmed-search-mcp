@@ -478,7 +478,7 @@ def _parse_reference(ref_elem: Element) -> dict[str, Any] | None:
 
 
 def _linked_doi(value: object) -> str | None:
-    """A DOI link target; old SICI DOIs contain ``<`` and ``>``, which the strict form rejects."""
+    """A DOI link target; old ones may contain ``[`` and ``]``, which the strict form rejects."""
     text = str(value).strip()
     return try_normalize_doi(text) or (text if _BARE_DOI_RE.fullmatch(text) else None)
 

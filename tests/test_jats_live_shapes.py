@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from pubmed_search.infrastructure.sources.jats import parse_jats_article
-from pubmed_search.infrastructure.sources.table_text import MERGED_CELLS_NOTICE
+from pubmed_search.infrastructure.sources.table_text import MERGED_CELLS_NOTICE, TableCell, table_row_lines
 from tests.fixtures.pmc_live_shapes import (
     EFETCH_FORMULA_ALTERNATIVES,
     EFETCH_MERGED_HEADER_TABLE,
@@ -118,6 +118,12 @@ def test_a_table_that_cannot_be_expanded_says_so(rows: str) -> None:
     assert lines[1] == "Arm | P"
 
 
+def test_empty_spanning_cells_count_towards_the_expansion_limit() -> None:
+    rows = [[TableCell("", "100", "0"), TableCell("x")] for _ in range(800)]
+
+    assert table_row_lines(rows) == [MERGED_CELLS_NOTICE, *["| x"] * 800]
+
+
 def test_tables_outside_the_body_are_kept_in_their_own_section() -> None:
     parsed = _parse(EUROPE_PMC_FLOATS_GROUP)
 
@@ -222,11 +228,13 @@ def test_converted_references_take_identifiers_from_ext_links() -> None:
 @pytest.mark.parametrize(
     ("href", "doi"),
     [
-        # PMC10719099: an old SICI DOI, as efetch returns it in <pub-id>.
+        # PMC10719099: an old SICI DOI, in the canonical lower case of every normalized DOI.
         (
             "10.1002/(SICI)1096-9861(19991220)415:3&lt;285::AID-CNE1&gt;3.0.CO;2-0",
             "10.1002/(sici)1096-9861(19991220)415:3<285::aid-cne1>3.0.co;2-0",
         ),
+        # The strict form has no square brackets.
+        ("10.1890/0012-9658(2006)87[1:ABC]2.0.CO;2", "10.1890/0012-9658(2006)87[1:ABC]2.0.CO;2"),
         ("https://example.org/not-a-doi", ""),
         ("10.1002/two words<x>", ""),
     ],

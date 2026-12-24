@@ -24,6 +24,7 @@ from pubmed_search.infrastructure.sources.base_client import (
     raise_provider_schema_error,
 )
 from pubmed_search.shared.async_utils import RetryableOperationError
+from pubmed_search.shared.exceptions import InvalidParameterError
 
 logger = logging.getLogger(__name__)
 
@@ -146,16 +147,19 @@ def _require_pubmed_links(payload: object, *, requested_id: str, source_db: str)
 
 
 def _organism_clause(organism: str) -> str:
-    """Build the Entrez organism filter, or ``""`` when no usable name is left.
+    """Build the Entrez organism filter.
 
     Entrez reads ``(human)[Organism]`` as free text plus the word "Organism",
-    so the name must be a quoted phrase directly before its field tag.
+    so the name must be a quoted phrase directly before its field tag. Entrez
+    drops non-ASCII letters, which would leave the search without its filter.
     """
-    name = re.sub(r'\[[^\]]*\]|["\[\]]', " ", organism)
-    name = " ".join(name.split())
-    if name.isascii() and name.isdigit():
+    name = re.sub(r"(?<=\S)\s*\[[^\]]*\]\s*$", "", organism)
+    name = " ".join(re.sub(r'["\[\]]', " ", name).split())
+    if not name.isascii() or not re.search(r"[A-Za-z0-9]", name):
+        raise InvalidParameterError("organism", organism, "an English or Latin name, or an NCBI taxonomy ID")
+    if name.isdigit():
         name = f"txid{name}"
-    return f'"{name}"[Organism]' if name else ""
+    return f'"{name}"[Organism]'
 
 
 def _optional_int(value: object) -> int | None:
@@ -309,14 +313,12 @@ class NCBIExtendedClient(BaseAPIClient):
 
         Returns:
             List of gene records
-        """
-        try:
-            # Build query
-            search_query = query
-            organism_clause = _organism_clause(organism) if organism else ""
-            if organism_clause:
-                search_query = f"({query}) AND {organism_clause}"
 
+        Raises:
+            InvalidParameterError: The organism has no name Entrez can filter by.
+        """
+        search_query = f"({query}) AND {_organism_clause(organism)}" if organism else query
+        try:
             # Search
             search_url = (
                 f"{ENTREZ_BASE}/esearch.fcgi?db=gene"

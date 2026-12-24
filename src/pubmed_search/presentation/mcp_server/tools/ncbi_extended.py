@@ -21,6 +21,7 @@ from pubmed_search.domain.value_objects import (
     NcbiIdentifierValidationError,
     normalize_ncbi_identifier,
 )
+from pubmed_search.shared.exceptions import InvalidParameterError
 
 from ._common import InputNormalizer, ResponseFormatter, public_source_failure
 from .tool_input import NcbiIdentifier  # noqa: TC001 - runtime MCP schema annotation
@@ -121,6 +122,12 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
                 ensure_ascii=False,
             )
 
+        except InvalidParameterError as exc:
+            return ResponseFormatter.error(
+                exc,
+                example='search_gene(query="BRCA1", organism="human")',
+                tool_name="search_gene",
+            )
         except Exception as exc:
             logger.warning("Gene search failed (%s)", type(exc).__name__)
             return ResponseFormatter.error(

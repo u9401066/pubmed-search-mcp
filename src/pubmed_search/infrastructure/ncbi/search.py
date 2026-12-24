@@ -242,7 +242,7 @@ class SearchMixin:
 
             final_results = results[:limit]
             self._validate_search_response(total_count, final_results)
-            warnings = diagnostics.issue_messages() if diagnostics is not None else []
+            warnings = diagnostics.issue_messages(full_query) if diagnostics is not None else []
             returned = {str(row.get("pmid")) for row in final_results}
             if missing := [pmid for pmid in dict.fromkeys(map(str, id_list[:limit])) if pmid not in returned]:
                 warnings.append(f"PubMed listed these PMIDs but returned no record for them: {', '.join(missing)}")

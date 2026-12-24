@@ -228,6 +228,11 @@ class TestCORELivePayload:
         }
         assert COREClient()._normalize_work(work)["pmc_id"] is None
 
+    def test_repository_staff_number_is_not_part_of_an_author_name(self):
+        names = ["Kwok, Cannas (R17047)", "Lee, Chun Fan", "Cannas Kwok"]
+        normalized = COREClient()._normalize_work({"authors": [{"name": name} for name in names]})
+        assert normalized["authors"] == ["Kwok, Cannas", "Lee, Chun Fan"]
+
     def test_author_variants_from_live_works(self):
         names = [
             "Postmus, Douwe; id_orcid",

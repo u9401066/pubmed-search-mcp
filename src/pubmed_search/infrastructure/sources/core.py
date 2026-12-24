@@ -46,7 +46,8 @@ DEFAULT_EMAIL = "pubmed-search-mcp@example.com"
 _WITHHELD_FULLTEXT = "not available for public api users."
 
 _PMC_OAI_ID = re.compile(r"oai:pubmedcentral\.nih\.gov:([1-9][0-9]*)", re.IGNORECASE)
-_ORCID_SUFFIX = re.compile(r";\s*id_orcid\b.*$", re.IGNORECASE)
+# Repositories append "; id_orcid ..." or a staff number such as "(R17047)".
+_AUTHOR_ID_SUFFIX = re.compile(r"\s*(?:;\s*id_orcid\b.*|\([A-Z][0-9]{4,}\))$", re.IGNORECASE)
 _NAME_TOKEN = re.compile(r"[^\W_]+")
 
 
@@ -72,7 +73,7 @@ def _author_names(raw_authors: Any) -> list[str]:
         name = author.get("name") if isinstance(author, dict) else author
         if not isinstance(name, str):
             continue
-        name = _ORCID_SUFFIX.sub("", name).strip().rstrip(",").rstrip()
+        name = _AUTHOR_ID_SUFFIX.sub("", name).strip().rstrip(",").rstrip()
         folded = "".join(char for char in unicodedata.normalize("NFKD", name) if not unicodedata.combining(char))
         key = tuple(sorted(_NAME_TOKEN.findall(folded.casefold())))
         # CORE serializes a missing name as "null null".

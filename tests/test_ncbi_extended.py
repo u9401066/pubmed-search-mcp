@@ -14,6 +14,7 @@ from pubmed_search.infrastructure.sources.ncbi_extended import (
     NCBIExtendedClient,
 )
 from pubmed_search.shared.async_utils import RetryableOperationError
+from pubmed_search.shared.exceptions import InvalidParameterError
 
 # ============================================================
 # Fixtures
@@ -187,7 +188,8 @@ class TestSearchGene:
             ("Homo sapiens", '(BRCA1) AND "Homo sapiens"[Organism]'),
             ('"mouse"[Organism]', '(BRCA1) AND "mouse"[Organism]'),
             ("9606", '(BRCA1) AND "txid9606"[Organism]'),
-            ('"[]', "BRCA1"),
+            ("human [orgn]", '(BRCA1) AND "human"[Organism]'),
+            ("[mouse]", '(BRCA1) AND "mouse"[Organism]'),
         ],
     )
     @patch.object(NCBIExtendedClient, "_make_request")
@@ -195,6 +197,13 @@ class TestSearchGene:
         mock_req.return_value = {"esearchresult": {"idlist": []}}
         await client.search_gene("BRCA1", organism=organism)
         assert _query(mock_req)["term"] == [term]
+
+    @pytest.mark.parametrize("organism", ["人類", "小鼠", '"[]'])
+    @patch.object(NCBIExtendedClient, "_make_request")
+    async def test_organism_entrez_cannot_filter_by_is_refused(self, mock_req, client, organism):
+        with pytest.raises(InvalidParameterError, match="organism"):
+            await client.search_gene("BRCA1", organism=organism)
+        mock_req.assert_not_called()
 
     @patch.object(NCBIExtendedClient, "_make_request")
     async def test_search_gene_no_results(self, mock_req, client):

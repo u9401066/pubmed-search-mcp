@@ -81,6 +81,25 @@ def test_quoted_mesh_heading_not_found_is_parsed_with_its_field_tag() -> None:
     ]
 
 
+async def test_missing_heading_is_not_reported_when_its_words_were_also_searched() -> None:
+    heading, words = (f'"Pulmonary Disease Chronic Obstructive"[{field}]' for field in ("MeSH Terms", "All Fields"))
+    query = f"({heading} OR {words}) AND remimazolam"
+    searcher = _Searcher()
+
+    async def warnings(sent: str, *missing: str) -> list[str]:
+        record = {**QUOTED_NOT_FOUND_RECORD, "WarningList": {"QuotedPhraseNotFound": list(missing)}}
+        esearch, read = _install(record)
+        with esearch, read:
+            return (await searcher.search_page(sent, limit=5)).warnings
+
+    assert await warnings(query, heading) == []
+    # Reported when the words are missing too, or when only the heading was searched.
+    assert await warnings(query, heading, words) == [
+        f"PubMed did not find quoted phrase {words}; that clause matched nothing."
+    ]
+    assert len(await warnings(f"{heading} AND remimazolam", heading)) == 1
+
+
 def test_unquoted_unknown_term_is_an_error_list_entry() -> None:
     diagnostics = parse_esearch_diagnostics(UNQUOTED_NOT_FOUND_RECORD)
 

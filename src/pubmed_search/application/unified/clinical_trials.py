@@ -16,8 +16,12 @@ ClinicalTrialsFormatStatus = Literal["not_requested", "pending", "complete", "no
 ClinicalTrialsStatus = Literal["not_requested", "pending", "complete", "empty", "timeout", "error", "format_error"]
 
 _BOOLEAN_OPERATOR_RE = re.compile(r"\b(?:AND|OR|NOT)\b")
-# "respiratory failure (AHRF)": one bracketed token with two capitals, after other text.
-_BRACKETED_ABBREVIATION_RE = re.compile(r"(?<=\S)\s*\((?=[^()\s]*[A-Z][^()\s]*[A-Z])[^()\s]+\)")
+# "respiratory failure (AHRF)": a separate bracketed token with two capitals, after other text.
+_BRACKETED_ABBREVIATION_RE = re.compile(
+    r"(?<=\S)\s+\((?=[^()\s]*[A-Z][^()\s]*[A-Z])[^()\s]+\)(?=[\s.,;:?!]|$)",
+)
+# A bracket pair without a space in it belongs to its word, as in "25(OH)D"; group 1 keeps it.
+_BRACKET_RE = re.compile(r'(\((?:[^()\s"]|\([^()\s"]+\))+\))|[()]')
 _PHRASE_OR_WORD_RE = re.compile(r'"[^"]*[^"\s][^"]*"|[^\s"]+')
 _PLAIN_QUERY_WORDS = 5
 _NCT_ID_RE = re.compile(r"^NCT[0-9]{8}$")
@@ -31,16 +35,16 @@ def clinical_trials_search_text(neutral_query: str) -> str:
     invalid expression or silently drops a required concept. Any other query is
     shortened to about five words, because the registry requires every word and
     a long one matches nothing. The cut never splits a quoted phrase and leaves
-    no bracket or lone quote behind, which the registry rejects.
+    no lone bracket or quote behind, which the registry rejects.
     """
     # Abbreviations go first: "operating room (OR)" holds no operator.
-    plain_query = _BRACKETED_ABBREVIATION_RE.sub(" ", neutral_query)
+    plain_query = _BRACKETED_ABBREVIATION_RE.sub("", neutral_query)
     if _BOOLEAN_OPERATOR_RE.search(plain_query):
         return neutral_query
 
     kept: list[str] = []
     word_count = 0
-    for part in _PHRASE_OR_WORD_RE.findall(re.sub(r"[()]", " ", plain_query)):
+    for part in _PHRASE_OR_WORD_RE.findall(_BRACKET_RE.sub(lambda m: m[1] or " ", plain_query)):
         if word_count >= _PLAIN_QUERY_WORDS:
             break
         kept.append(part)

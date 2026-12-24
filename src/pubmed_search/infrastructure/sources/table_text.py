@@ -61,7 +61,7 @@ def _expand(rows: list[list[TableCell]]) -> list[list[str]] | None:
                 column += 1
             # rowspan="0" reaches the end of the row group.
             covered = min(rowspan or len(rows), len(rows) - index)
-            size += len(cell.text) * colspan * covered
+            size += (len(cell.text) + 1) * colspan * covered  # An empty cell takes room too.
             for position in range(column, column + colspan):
                 if position in filled or size > _MAX_EXPANDED_CHARS:
                     return None
