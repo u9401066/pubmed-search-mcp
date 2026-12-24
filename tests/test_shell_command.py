@@ -379,6 +379,26 @@ def test_a_cut_through_equal_citations_is_named(library: Library, shell: Any) ->
     assert len(shell("search", "topic", *ordered, "-n", "1")[2]) == 1
 
 
+def test_an_order_with_unknown_counts_is_incomplete_even_when_the_listed_counts_are_known(
+    library: Library, shell: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for pmid in range(1, 251):
+        library.add(str(pmid), "Paper", cited=1000 - pmid, cites=["900"])
+    library.add("900", "The root", cited=0)
+    answered = library.get_citation_metrics
+
+    async def last_batch_fails(pmids: list[str], fields: list[str] | None = None) -> dict[str, dict[str, Any]]:
+        if "250" in pmids:
+            raise ServiceUnavailableError("down", service="NIH iCite")
+        return await answered(pmids, fields)
+
+    monkeypatch.setattr(library, "get_citation_metrics", last_batch_fails)
+    for command in (("search", "topic"), ("citing", "900")):
+        code, out, err = shell(*command, "--sort", "citations", "-n", "1", "--fields", "pmid,citations")
+        assert code == 3, command
+        assert "the order is not by citations" in err[0] and "INCOMPLETE" in err[-1], command
+
+
 def test_registry_numbers_are_a_column(library: Library, shell: Any) -> None:
     library.add("1", "Paper")
     library.add("2", "Paper")
@@ -658,6 +678,13 @@ def test_a_strategy_file_shows_counts_and_missed_seeds(library: Library, shell: 
     assert rows[2][:5] == ["2", "1", '"x y"[mh]', "1", "1"]
     assert rows[3][:6] == ["both", "1", "", "1", "1", "(drug[ti]) AND (outcome[ti])"]
     assert "3 of 3 queries counted" in err[-1]
+
+
+def test_a_query_beside_a_file_never_replaces_a_line_of_it(library: Library, shell: Any) -> None:
+    out = shell("count", "--file", "-", "propofol", "midazolam", stdin="2: ketamine\nboth: #2 AND x\n")[1]
+    assert [line.split("\t")[0] for line in out[1:]] == ["2", "both", "3", "4"]
+    out = shell("count", "--file", "-", "propofol", stdin="2: ketamine\n")[1]
+    assert [(row.split("\t")[0], row.split("\t")[3]) for row in out[1:]] == [("2", "ketamine"), ("3", "propofol")]
 
 
 def test_seeds_do_not_swallow_the_query_and_bare_numbers_are_named(library: Library, shell: Any) -> None:

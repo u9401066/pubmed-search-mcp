@@ -30,6 +30,7 @@ from pubmed_search.domain.entities.article import (
     UnifiedArticle,
     _parse_pubmed_date,
 )
+from pubmed_search.domain.services.mathml import plain_formulas
 from pubmed_search.domain.services.study_design import BASIS_PUBLICATION_TYPE, classify_study_design
 from pubmed_search.domain.value_objects.article_identifiers import preprint_server_for_doi, try_normalize_pmcid
 from pubmed_search.shared.article_identity import plain_title
@@ -255,12 +256,12 @@ def _drop_html_tags(text: str) -> str:
 
 
 def plain_abstract_text(text: str) -> str:
-    """Render decoded abstract text without its inline HTML and MathML: ``I2``, ``10^6``.
+    """Render decoded abstract text without its inline HTML and MathML: ``I2``, ``10^6``, ``1/2``.
 
     Only known elements are removed, because the text also holds comparisons
     such as ``p<b and c>d``.
     """
-    return " ".join(_drop_html_tags(_MATHML_TAG_RE.sub("", _mark_superscripts(text))).split())
+    return " ".join(_drop_html_tags(_MATHML_TAG_RE.sub("", _mark_superscripts(plain_formulas(text)))).split())
 
 
 def _crossref_text(value: object) -> str | None:
@@ -283,8 +284,9 @@ def _crossref_abstract(value: object) -> str | None:
 
     # Tags go before entities are decoded, so an escaped "p &lt; 0.05" survives.
     # Inline tags leave no space behind ("CO<sub>2</sub>"); block tags do.
+    value = plain_formulas(value, written=html.escape)
     text = _JATS_BLOCK_RE.sub(" ", _JATS_TITLE_RE.sub(heading, _mark_superscripts(value)))
-    text = _mark_superscripts(_unescape_entities(_JATS_TAG_RE.sub("", text)))
+    text = _mark_superscripts(plain_formulas(_unescape_entities(_JATS_TAG_RE.sub("", text))))
     return " ".join(_drop_html_tags(text).split()) or None
 
 

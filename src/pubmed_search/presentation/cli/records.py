@@ -154,6 +154,23 @@ async def _pmids(searcher: LiteratureSearcher, arguments: Sequence[str]) -> tupl
     return resolved.pmids, resolved.unknown, problems
 
 
+async def _by_citations(
+    searcher: LiteratureSearcher, pmids: list[str], limit: int | None, problems: list[str]
+) -> tuple[list[str], Reading, bool]:
+    """The most cited first, the counts of those listed, and whether any count is unknown.
+
+    A paper without an answer could belong among the first, whether or not it is listed.
+    """
+    metrics = await read_metrics(searcher, pmids)
+    if metrics.failed:
+        problems.append(f"the order is not by citations for {len(metrics.failed)} of {len(pmids)} records")
+    ordered = most_cited_first(pmids, metrics.rows)
+    problems += _tie_at_cut(ordered, metrics, limit)
+    listed = set(ordered[:limit])
+    shown = Reading(metrics.rows, [pmid for pmid in metrics.failed if pmid in listed], metrics.reason)
+    return ordered, shown, bool(metrics.failed)
+
+
 def _tie_at_cut(pmids: Sequence[str], metrics: Reading, limit: int | None) -> list[str]:
     """One line when records with as many citations as the last one written were cut off."""
     if limit is None or len(pmids) <= limit:
@@ -250,21 +267,15 @@ async def search(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
         total = len(pmids)
         facts.insert(0, f"{len(untagged.pmids)} of them untagged")
     metrics = None
+    unranked = False
     if args.sort == "citations":
-        metrics = await read_metrics(searcher, pmids)
-        if metrics.failed:
-            problems.append(f"the order is not by citations for {len(metrics.failed)} of {total} records")
-        pmids = most_cited_first(pmids, metrics.rows)
-        problems += _tie_at_cut(pmids, metrics, limit)
+        pmids, metrics, unranked = await _by_citations(searcher, pmids, limit, problems)
     elif split:
         problems.append(f"listed newest PMID first: PubMed sorts by {args.sort} only within {WINDOW:,} records")
     chosen = pmids[:limit]
     expected = total if limit is None else min(limit, total)
     if len(chosen) != expected:
         problems.append(f"PubMed counted {total} records but listed {len(chosen)} of the {expected} asked for")
-    if metrics is not None:
-        kept = set(chosen)
-        metrics = Reading(metrics.rows, [pmid for pmid in metrics.failed if pmid in kept], metrics.reason)
     return await record_output(
         searcher,
         args,
@@ -274,7 +285,7 @@ async def search(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
         types=untagged.types if args.untagged else None,
         metrics=metrics,
         problems=problems,
-        incomplete=len(chosen) != expected or untagged.failed,
+        incomplete=len(chosen) != expected or untagged.failed or unranked,
     )
 
 
@@ -334,9 +345,8 @@ async def links(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
     pmids = list(tied)
     metrics = None
     if args.sort == "citations":
-        metrics = await read_metrics(searcher, pmids)
-        pmids = most_cited_first(pmids, metrics.rows)
-        problems += _tie_at_cut(pmids, metrics, args.limit)
+        pmids, metrics, unranked = await _by_citations(searcher, pmids, args.limit, problems)
+        incomplete = incomplete or unranked
     elif args.sort == "date":
         pmids.sort(key=int, reverse=True)
     facts = [f"{verb} {f'PMID {seeds[0]}' if len(seeds) == 1 else f'{len(seeds)} articles'}"]

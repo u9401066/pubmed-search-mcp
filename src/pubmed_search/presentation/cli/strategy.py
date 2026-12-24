@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.records import failure_reason, resolve_pmids
@@ -52,8 +53,10 @@ def interpretation(snapshot: Mapping[str, Any]) -> list[str]:
 async def count(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
     """One line per query: hits, terms PubMed did not use, known records missed."""
     strategy = parse_strategy(read_text(args.file)) if args.file else {}
+    # A line of the file may already be named by the next number.
+    unused = (str(number) for number in itertools.count(len(strategy) + 1) if str(number) not in strategy)
     for query in args.queries:
-        strategy[str(len(strategy) + 1)] = query
+        strategy[next(unused)] = query
     if not strategy:
         raise PublicRequestError("give a QUERY, or a strategy with --file")
     given = resolve_strategy(strategy) if args.file else strategy

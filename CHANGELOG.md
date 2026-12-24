@@ -111,6 +111,9 @@ re-test exposed are corrected below; the ratings were not repeated afterwards.
   and protocols are recognised from more titles, and "systematic literature
   review" counts as a systematic review. The wording rules are not perfect, so
   every type they infer carries a `?`.
+- **Formulas in abstracts keep their meaning.** A fraction read as one number
+  (`1/2` became `12`), and some abstracts showed raw MathML and TeX. Fractions,
+  roots, powers and indices are now written on one line, as in full text.
 - The incomplete-set notice gives the number of records listed, not fetched.
 - In the core profile, a reply or prompt that names an unpublished tool says it
   needs `PUBMED_TOOL_PROFILE=full`, and prompts about such tools are not offered.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -34,10 +35,31 @@ _UPDATE_OF_PREPRINT = {"publication_types": ["Journal Article"], "comments_corre
             "dose x=2 mg",
         ),
         ("if p<b and c>d then a <5% cut", "if p<b and c>d then a <5% cut"),
+        (
+            "The risk ratio was <mml:math><mml:mfrac><mml:mn>1</mml:mn><mml:mn>2</mml:mn></mml:mfrac></mml:math>.",
+            "The risk ratio was 1/2.",
+        ),
+        ("3<math><msup><mn>10</mn><mn>6</mn></msup></math> cells", "3 10^6 cells"),
+        ("<math><msqrt><mn>2</mn></msqrt><mo><</mo><msup><mi>x</mi><mn>2</mn></msup></math>", "sqrt(2)<x^2"),
+        # As in PubMed's PMID 36478226: the formula once, without its TeX copy.
+        (
+            'dose ( <mml:math xmlns:mml="http://www.w3.org/1998/Math/MathML"> <mml:semantics><mml:msub><mml:mi>D</mml:mi>'
+            " <mml:mrow><mml:mn>1</mml:mn> <mml:mi>c</mml:mi> <mml:mi>c</mml:mi></mml:mrow> </mml:msub>"
+            " <mml:annotation>$D_{1cc}$</mml:annotation></mml:semantics> </mml:math> )",
+            "dose ( D_(1cc) )",
+        ),
+        ("cut off <math><mn>1", "cut off 1"),
     ],
 )
 def test_inline_markup_becomes_plain_text(provider: str, plain: str) -> None:
     assert plain_abstract_text(provider) == plain
+
+
+def test_hostile_formula_markup_is_neither_slow_nor_an_error() -> None:
+    started = time.monotonic()
+    assert plain_abstract_text("<math>" * 40_000 + "1") == "1"
+    assert plain_abstract_text(f"<math>{'<mrow>' * 3_000}<mn>1</mn>{'</mrow>' * 3_000}</math>") == "1"
+    assert time.monotonic() - started < 5
 
 
 def _parsed(parts: list[Any]) -> tuple[str, list[dict[str, Any]]]:

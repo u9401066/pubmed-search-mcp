@@ -33,6 +33,7 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from typing import TYPE_CHECKING, Any
 
+from pubmed_search.domain.services.mathml import MathNode, math_text
 from pubmed_search.domain.value_objects.article_identifiers import normalize_pmcid, try_normalize_doi
 from pubmed_search.infrastructure.http.safe_outbound import (
     AddressResolver,
@@ -50,7 +51,6 @@ from pubmed_search.infrastructure.sources.base_client import (
     APIResponseTooLargeError,
     raise_provider_schema_error,
 )
-from pubmed_search.infrastructure.sources.mathml import MathNode, math_text
 from pubmed_search.infrastructure.sources.table_text import (
     TableCell,
     superscript_text,

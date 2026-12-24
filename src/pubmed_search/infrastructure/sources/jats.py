@@ -29,12 +29,12 @@ from xml.etree.ElementTree import TreeBuilder
 
 from defusedxml import ElementTree  # Security: prevent XML attacks
 
+from pubmed_search.domain.services.mathml import MathNode, math_text
 from pubmed_search.domain.value_objects.article_identifiers import (
     try_normalize_doi,
     try_normalize_pmcid,
     try_normalize_pmid,
 )
-from pubmed_search.infrastructure.sources.mathml import MathNode, math_text
 from pubmed_search.infrastructure.sources.table_text import (
     TableCell,
     superscript_text,

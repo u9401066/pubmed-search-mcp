@@ -518,7 +518,7 @@ Use this path once you have one or more seed PMIDs. It covers `fetch_article_det
 
 `fetch_article_details` supports Markdown, JSON, and TOON. Abstracts are plain
 text with their section labels (`RESULTS: ...`), superscript numbers after a
-digit as `10^6`; a record without one says "no abstract in PubMed" in Markdown
+digit as `10^6` and formulas on one line (`1/2`, `x^2`); a record without one says "no abstract in PubMed" in Markdown
 and has an empty `abstract` in JSON and TOON. The `design` field is the
 study-design family: PubMed indexing, unless the title or abstract states that
 the paper randomized its own participants (only the title, when PubMed indexes a

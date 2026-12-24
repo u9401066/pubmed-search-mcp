@@ -372,7 +372,7 @@ Markdown 只對有通知的紀錄顯示 **Integrity** 行；摘要與精簡 JSON
 
 已有 seed PMID 後使用這條路徑。它涵蓋 `fetch_article_details`、`find_related_articles`、`find_citing_articles`、`get_article_references`、`build_citation_tree` 與 `get_citation_metrics`。
 
-`fetch_article_details` 支援 Markdown、JSON、TOON。摘要是純文字並保留段落標籤（`RESULTS: ...`），數字後的上標寫成 `10^6`；
+`fetch_article_details` 支援 Markdown、JSON、TOON。摘要是純文字並保留段落標籤（`RESULTS: ...`），數字後的上標寫成 `10^6`，公式寫成一行（`1/2`、`x^2`）；
 沒有摘要的紀錄在 Markdown 寫「no abstract in PubMed」，在 JSON 與 TOON 的 `abstract` 為空字串。`design` 欄位是研究設計類別：以 PubMed 標引為準，除非標題或摘要說明該研究自行隨機分派受試者（PubMed 標引為病例報告、回溯性、病例對照或橫斷面研究時只採信標題）。引用指標描述影響力；
 論文類型與期刊引用均值不能直接當成證據品質。明確設定零門檻時，缺少該指標的文章不會被當成零值通過。
 
