@@ -287,6 +287,18 @@ def test_crossref_self_references_do_not_make_a_notice() -> None:
             [_link("10.4103/0974-1208.97777", "retraction")],
             [_link("10.4103/0974-1208.97777", "retraction")],
         ),
+        (
+            "10.2166/wrd.2026.025",
+            "Erratum: Water Reuse, Quality assessment and microbial monitoring",
+            [_link("10.2166/wrd.2026.095", "correction")],
+            [_link("10.2166/wrd.2026.095", "correction")],
+        ),
+        (  # Placeholder for the DOI of the corrected article.
+            "10.61186/phypha.28.4.494",
+            'Corrigendum to "The evaluation of synergistic effects"',
+            [_link("10.61186/phypha.28.4.1", "corrigendum")],
+            [_link("10.61186/phypha.28.4.1", "corrigendum")],
+        ),
     ],
 )
 def test_crossref_notice_with_links_in_both_directions_is_a_notice_not_a_retracted_article(

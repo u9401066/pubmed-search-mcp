@@ -179,20 +179,12 @@ _JATS_TAG_RE = re.compile(r"</?[A-Za-z][\w:-]*(?:\s[^<>]*)?/?>")
 _INLINE_GAP = (
     r"(?i:\s|</?(?:[\w-]+:)?(?:italic|bold|underline|i|b|u|em|strong|sub|span|xref|mrow|mn|mo)(?:\s[^<>]*)?>)*"
 )
-_SUP_AFTER_DIGIT = rf"(?<=\d){_INLINE_GAP}(?i:<(?:[\w-]+:)?sup(?:\s[^<>]*)?>){_INLINE_GAP}"
-# "10<sup>9</sup>" must become neither the number 109 nor the two numbers "10 9".
-_EXPONENT_RE = re.compile(rf"{_SUP_AFTER_DIGIT}(?:([-+−–—‐‑‒]){_INLINE_GAP})?(?=\d)")
-# A nuclide after a count is no exponent: "49 <sup>18</sup>F-FDG PET scans". Mass
-# number and symbol must both match, because "10<sup>12</sup> L" is a power.
-_NUCLIDES = {
-    "H": "1|2|3", "He": "3", "C": "11|13|14", "N": "13|15", "O": "15|17|18", "F": "18|19", "FDG": "18", "P": "31|32|33",
-    "S": "35", "Ca": "45", "Cr": "51", "Co": "57|60", "Fe": "59", "Cu": "64|67", "Ga": "67|68", "Se": "75",
-    "Rb": "82", "Zr": "89", "Sr": "89|90", "Y": "90", "Tc": "99m", "In": "111", "I": "123|124|125|131",
-    "Xe": "129|133", "Cs": "137", "Sm": "153", "Tb": "161", "Ho": "166", "Lu": "177", "Re": "186|188",
-    "Tl": "201", "At": "211", "Pb": "212", "Bi": "213", "Ra": "223", "Ac": "225",
-}  # fmt: skip
-_NUCLIDE_RE = re.compile(
-    rf"{_SUP_AFTER_DIGIT}(\d+m?){_INLINE_GAP}(?i:</(?:[\w-]+:)?sup>){_INLINE_GAP}(\[?)([A-Z][A-Za-z]*)"
+_SUP_OPEN = r"(?i:<(?:[\w-]+:)?sup(?:\s[^<>]*)?>)"
+_SUPERSCRIPT_NUMBER_RE = re.compile(
+    rf"(?:(?:(?P<power>(?<![\d.])10|\^)|(?P<digit>\d))(?P<before>{_INLINE_GAP}))?{_SUP_OPEN}(?P<inner>{_INLINE_GAP})"
+    rf"(?P<sign>[-+−–—‐‑‒]?){_INLINE_GAP}(?P<number>\d.*?)(?i:</(?:[\w-]+:)?m?sup>)"
+    rf"(?P<after>{_INLINE_GAP})(?=(?:{_SUP_OPEN}{_INLINE_GAP})?(?P<next>[^\W_]?))",
+    re.DOTALL,
 )
 # MathML writes a power as <msup><mn>10</mn><mn>6</mn></msup>.
 _MATHML_POWER_RE = re.compile(
@@ -216,16 +208,29 @@ def _unescape_entities(text: str) -> str:
     return text
 
 
+def _has_space(gap: str) -> bool:
+    return any(char.isspace() for char in _JATS_TAG_RE.sub("", gap))
+
+
+def _superscript_number(match: re.Match[str]) -> str:
+    power, digit, after, following = match.group("power", "digit", "after", "next")
+    exponent = match["sign"] + match["number"]
+    if power:
+        # In "10 <sup>18</sup>F-FDG scans" the superscript belongs to the next word.
+        detached = _has_space(match["before"] + match["inner"]) and following.isalpha() and not _has_space(after)
+        text = f"10 {exponent}" if detached else f"{power.rstrip('^')}^{exponent}"
+        return f"{text} {after}" if following else text + after
+    text = f"{digit} {exponent}" if digit else match["inner"] + exponent
+    return f"{text} {after}" if following.isdigit() else text + after
+
+
 def _mark_superscripts(text: str) -> str:
-    """Write a superscript number after a digit as ``10^6`` and keep nuclides apart from counts."""
+    """Write powers of ten as ``10^6`` and keep other superscript numbers apart from digits.
 
-    def nuclide(match: re.Match[str]) -> str:
-        mass, bracket, symbol = match.groups()
-        known = mass in _NUCLIDES.get(symbol, "").split("|")
-        return f" {bracket}{mass}{symbol}" if known else match.group()
-
-    text = _MATHML_POWER_RE.sub(r"\1<sup>", text)
-    return _EXPONENT_RE.sub(r"^\1", _NUCLIDE_RE.sub(nuclide, text))
+    Only 10 counts as a base: a superscript after another number is a nuclide,
+    a charge or a label ("341 <sup>131</sup>I", "SO<sub>4</sub><sup>2-</sup>").
+    """
+    return _SUPERSCRIPT_NUMBER_RE.sub(_superscript_number, _MATHML_POWER_RE.sub(r"\1^<sup>", text))
 
 
 def _crossref_text(value: object) -> str | None:
@@ -290,6 +295,11 @@ def article_from_crossref(data: dict[str, Any]) -> UnifiedArticle:
             pmc = alt_id
             break
 
+    # Journals without page ranges are cited by article number. Some deposit the DOI there.
+    article_number = data.get("article-number")
+    if str(article_number).startswith("10."):
+        article_number = None
+
     # Crossref full-text/TDM URLs can require subscriptions. Preserve them in
     # raw_data; only OA resolvers may promote access links to oa_links.
     return UnifiedArticle(
@@ -303,8 +313,7 @@ def article_from_crossref(data: dict[str, Any]) -> UnifiedArticle:
         journal_abbrev=_crossref_text(data.get("short-container-title")),
         volume=data.get("volume"),
         issue=data.get("issue"),
-        # Journals without page ranges are cited by article number.
-        pages=data.get("page") or data.get("article-number"),
+        pages=data.get("page") or article_number,
         year=year,
         publication_date=pub_date,
         publisher=data.get("publisher"),
@@ -510,6 +519,8 @@ _S2_PUBLICATION_TYPES = (
     ("LettersAndComments", ArticleType.LETTER),
     ("Review", ArticleType.REVIEW),
 )
+# Trials are often labelled "Review" too; their title then decides against that label.
+_TRIAL_TITLE_RE = re.compile(r"(?!.*(?:review|meta-analys)).*\btrial\b", re.IGNORECASE | re.DOTALL)
 _S2_OA_STATUSES = {
     "GOLD": OpenAccessStatus.GOLD,
     "HYBRID": OpenAccessStatus.HYBRID,
@@ -527,8 +538,9 @@ def _is_preprint_doi(doi: str) -> bool:
 def _is_s2_preprint_server(name: object) -> bool:
     """Return whether a Semantic Scholar venue or journal name is a preprint server."""
 
-    # A subtitle can follow: "medRxiv : the preprint server for health sciences".
-    return isinstance(name, str) and name.partition(":")[0].strip().casefold() in _S2_PREPRINT_SERVERS
+    # A subtitle or host can follow: "medRxiv : the preprint server for health sciences",
+    # "arXiv (Cornell University)".
+    return isinstance(name, str) and re.split(r"[:(]", name)[0].strip().casefold() in _S2_PREPRINT_SERVERS
 
 
 def semantic_scholar_journal_name(paper: dict[str, Any]) -> str | None:
@@ -563,7 +575,7 @@ def _semantic_scholar_article_type(paper: dict[str, Any], journal: str | None) -
 
     labels = paper.get("publicationTypes") or ()
     for label, article_type in _S2_PUBLICATION_TYPES:
-        if label in labels:
+        if label in labels and not (label == "Review" and _TRIAL_TITLE_RE.match(str(paper.get("title")))):
             return article_type
     if venue_type == "journal":
         return ArticleType.JOURNAL_ARTICLE

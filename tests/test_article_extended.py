@@ -508,6 +508,10 @@ class TestFromCrossref:
         assert UnifiedArticle.from_crossref(data).pages == "2269"
         assert UnifiedArticle.from_crossref({**data, "page": "1-9"}).pages == "1-9"
 
+    async def test_doi_deposited_as_article_number_is_not_a_page(self):
+        data = {"DOI": "10.1097/ju.0000000000003191", "article-number": "10.1097/JU.0000000000003191"}
+        assert UnifiedArticle.from_crossref(data).pages is None
+
     async def test_escaped_entities_in_titles_are_decoded(self):
         data = {
             "DOI": "10.1002/alz.71577",
@@ -576,7 +580,7 @@ class TestFromCrossref:
             # A count before a nuclide is not a base: 10.1097/rlu.0000000000003295
             (
                 "<jats:p>In total, 341\n  <jats:sup>131</jats:sup>\n  I uptake foci</jats:p>",
-                "In total, 341 131I uptake foci",
+                "In total, 341 131 I uptake foci",
             ),
             (
                 "<jats:p>49\n <jats:sup>18</jats:sup>F-FDG and 20 <jats:sup>99m</jats:sup>Tc</jats:p>",
@@ -586,6 +590,37 @@ class TestFromCrossref:
                 "<jats:p>10<jats:sup>12</jats:sup> L and 10\n <jats:sup>11</jats:sup>\n CFU</jats:p>",
                 "10^12 L and 10^11 CFU",
             ),
+            # A power before an element symbol: 10.1166/jno.2018.2392, 10.1557/proc-27-275, 10.1557/proc-201-259
+            ("<jats:p>and 10<jats:sup>15</jats:sup> N<jats:sup>+</jats:sup>/cm</jats:p>", "and 10^15 N+/cm"),
+            (
+                "<jats:p>1.5 × 10<jats:sup>18</jats:sup> O<jats:sub>2</jats:sub>+ cm</jats:p>",
+                "1.5 × 10^18 O2+ cm",
+            ),
+            ("<jats:p>4 × 10<jats:sup>17</jats:sup> O<jats:sup>+</jats:sup>/cm</jats:p>", "4 × 10^17 O+/cm"),
+            ("<jats:p>10<jats:sup>3</jats:sup> H. pylori cells</jats:p>", "10^3 H. pylori cells"),
+            ("<jats:p>10<jats:sup>2</jats:sup> H5N1</jats:p>", "10^2 H5N1"),
+            # The end of the superscript stays visible: 10.1128/jvi.76.9.4420-4429.2002, 10.1002/kin.550100104
+            (
+                "<jats:p>with 10<jats:sup>7</jats:sup>50% egg infectious doses</jats:p>",
+                "with 10^7 50% egg infectious doses",
+            ),
+            (
+                "<jats:p>1.9±0.1 × 10<jats:sup>11</jats:sup>1<jats:sup>2</jats:sup>/mol</jats:p>",
+                "1.9±0.1 × 10^11 1 2/mol",
+            ),
+            ("<jats:p>10<jats:sup>−6</jats:sup>and 10&lt;sup&gt;7&lt;/sup&gt;PFU</jats:p>", "10^−6 and 10^7 PFU"),
+            (
+                "<jats:p>1.0 mg kg<jats:sup>−1</jats:sup>8‐OH‐DPAT and χ<jats:sup>2</jats:sup><jats:sub>1</jats:sub></jats:p>",
+                "1.0 mg kg−1 8‐OH‐DPAT and χ2 1",
+            ),
+            # Only 10 is a base; the superscript of a detached nuclide belongs to the next word.
+            ("<jats:p>10 <jats:sup>18</jats:sup>F-FDG scans</jats:p>", "10 18 F-FDG scans"),
+            (
+                "<jats:p>H<jats:sub>2</jats:sub><jats:sup>15</jats:sup>O, SO<jats:sub>4</jats:sub><jats:sup>2−</jats:sup></jats:p>",
+                "H2 15O, SO4 2−",
+            ),
+            # 10.21203/rs.3.rs-2211568/v1: the white space is inside the tag.
+            ("<p>of both<sup> 18</sup>F-FDG and 5 mg kg<sup>− 1</sup></p>", "of both 18F-FDG and 5 mg kg−1"),
             # Other superscripts after a digit are no exponents.
             (
                 "<jats:p>CD34\n <jats:sup>+</jats:sup>\n 5 cells, CD45<jats:sup>−</jats:sup> 7</jats:p>",

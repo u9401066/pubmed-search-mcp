@@ -809,13 +809,35 @@ async def test_published_paper_with_the_venue_of_its_preprint_is_not_a_preprint(
             },
             ArticleType.PREPRINT,
         ),
+        (
+            {
+                "externalIds": {"DOI": "10.64898/2026.12.18.775097"},
+                "publicationVenue": _BIORXIV,
+                "venue": "bioRxiv",
+                "publicationTypes": ["Study"],
+                "journal": {"name": "bioRxiv (Cold Spring Harbor Laboratory)"},
+            },
+            ArticleType.PREPRINT,
+        ),
+        (
+            {
+                "externalIds": {"ArXiv": "2607.05525"},
+                "publicationVenue": None,
+                "venue": "arXiv.org",
+                "journal": {"name": "arXiv (Cornell University)"},
+            },
+            ArticleType.PREPRINT,
+        ),
         # The server's own venue type says nothing about a paper that has another DOI.
         ({"externalIds": {"DOI": "10.1234/other"}}, ArticleType.UNKNOWN),
     ],
 )
 async def test_preprint_server_records_are_preprints(changes, expected):
     paper = _live_paper(**{"journal": None, **changes})
-    assert UnifiedArticle.from_semantic_scholar(paper).article_type is expected
+    article = UnifiedArticle.from_semantic_scholar(paper)
+    assert article.article_type is expected
+    # A server name with its host does not replace the venue.
+    assert "(" not in (article.journal or "")
 
 
 @pytest.mark.parametrize(
@@ -961,3 +983,18 @@ async def test_resolver_links_are_landing_pages_not_pdfs(client, url, direct):
     with patch("pubmed_search.infrastructure.sources.get_semantic_scholar_client", return_value=client):
         (link,) = await FulltextDiscoveryPhase.get_semantic_scholar_links(MagicMock(), "10.1186/s40560-026-00849-8")
     assert (link.url, link.is_direct_pdf, link.license) == (url, direct, "CCBY")
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        # PMID 36881981, a trial that PubMed does not index as a review
+        ("A pilot trial of Thymalfasin (Ta1) to prevent covid-19 infection", ArticleType.JOURNAL_ARTICLE),
+        # PMID 35061702 and an untitled record
+        ("Vaccines to prevent COVID-19: A living systematic review with Trial Sequential Analysis", ArticleType.REVIEW),
+        (None, ArticleType.REVIEW),
+    ],
+)
+async def test_review_label_does_not_turn_a_trial_into_a_review(title, expected):
+    paper = _live_paper(title=title, publicationTypes=["JournalArticle", "Review"])
+    assert UnifiedArticle.from_semantic_scholar(paper).article_type is expected

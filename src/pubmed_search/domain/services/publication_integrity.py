@@ -126,6 +126,7 @@ _NOTICE_TITLE_RE = re.compile(
         (?:editorial\s+)?expressions?\s+of\s+concerns?\b
         | (?:partial\s+)?retraction\s*(?:$|[:—]|\s[-–]\s|(?:notice|note|statement|to)\b)
         | (?:withdrawal|removal)\s*(?:$|(?:notice|note|statement)\b)
+        | (?:erratum|corrigendum)\b
         | (?:notice|statement)\s+of\s+(?:retraction|withdrawal|removal)\b
     )
     | :\s*(?:retraction|expressions?\s+of\s+concerns?)\W*$
