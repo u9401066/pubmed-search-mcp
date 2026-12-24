@@ -26,6 +26,7 @@ from typing import Any
 
 import httpx
 
+from pubmed_search.application.search.source_models import SourceSearchPage, coerce_optional_total
 from pubmed_search.infrastructure.sources.base_client import (
     APIRequestError,
     raise_provider_schema_error,
@@ -47,6 +48,15 @@ logger = logging.getLogger(__name__)
 # Base URL for ClinicalTrials.gov API v2
 BASE_URL = "https://clinicaltrials.gov/api/v2"
 DEFAULT_TIMEOUT = 10.0
+MAX_PAGE_SIZE = 50
+# Whole studies carry their results tables, which can be megabytes.
+ROW_FIELDS = (
+    "NCTId,BriefTitle,OfficialTitle,OverallStatus,Phase,Condition,InterventionType,InterventionName,StartDate,"
+    "EnrollmentCount,EnrollmentType,LeadSponsorName,DesignAllocation,HasResults,ReferencePMID,ReferenceType"
+)
+# "BACKGROUND" references are papers the protocol cites, not reports of the trial.
+_TRIAL_REPORTS = frozenset({"RESULT", "DERIVED"})
+_LISTED_PMIDS = 5
 
 
 class ClinicalTrialsClient:
@@ -107,14 +117,18 @@ class ClinicalTrialsClient:
             raise RuntimeError("ClinicalTrials client initialization failed")
         return client
 
-    async def search(
+    async def search(self, query: str, limit: int = 5, status: list[str] | None = None) -> list[dict[str, Any]]:
+        """The rows of :meth:`search_page`."""
+        return (await self.search_page(query, limit=limit, status=status)).items
+
+    async def search_page(
         self,
         query: str,
         limit: int = 5,
         status: list[str] | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> SourceSearchPage[dict[str, Any]]:
         """
-        Search for clinical trials.
+        Search for clinical trials and count every match.
 
         Args:
             query: Search query (condition, intervention, etc.)
@@ -124,7 +138,7 @@ class ClinicalTrialsClient:
                            COMPLETED, TERMINATED, WITHDRAWN, SUSPENDED, UNKNOWN
 
         Returns:
-            List of trial dictionaries with keys:
+            A page with the registry's total and trial dictionaries with keys:
             - nct_id: NCT identifier
             - title: Brief title
             - status: Overall status
@@ -133,12 +147,18 @@ class ClinicalTrialsClient:
             - interventions: List of interventions
             - start_date: Study start date
             - enrollment: Expected enrollment
+            - allocation, has_results: as registered, when stated
+            - linked_pmids: publications of the trial itself (not its background reading)
             - url: Link to ClinicalTrials.gov page
         """
         try:
             params: dict[str, Any] = {
                 "query.term": query,
-                "pageSize": min(limit, 20),  # API max is 1000, but we limit
+                "pageSize": min(limit, MAX_PAGE_SIZE),
+                "countTotal": "true",
+                # The API's own default order is not relevance. Relevance weighs title, condition and intervention most.
+                "sort": "@relevance",
+                "fields": ROW_FIELDS,
             }
 
             # Add status filter if specified
@@ -155,7 +175,14 @@ class ClinicalTrialsClient:
             if not isinstance(studies, list) or any(not isinstance(study, dict) for study in studies):
                 raise_provider_schema_error("ClinicalTrials.gov")
 
-            return [self._normalize_study(s) for s in studies]
+            total, warnings = coerce_optional_total(data.get("totalCount"))
+            return SourceSearchPage(
+                source="clinical_trials",
+                items=[self._normalize_study(s) for s in studies],
+                total=total,
+                query=query,
+                warnings=warnings,
+            )
 
         except RetryableOperationError as exc:
             raise_sanitized_retryable_error("ClinicalTrials.gov", exc)
@@ -196,9 +223,10 @@ class ClinicalTrialsClient:
                 }
             )
 
-        # Extract phases ("NA" is the API's own "not applicable")
+        # "NA" is the API's own "not applicable", for phases and for allocation.
         phases = [phase for phase in design_module.get("phases") or [] if phase != "NA"]
         phase_str = ", ".join(phases) if phases else "N/A"
+        allocation = (design_module.get("designInfo") or {}).get("allocation") or ""
 
         # Extract enrollment
         enrollment_info = design_module.get("enrollmentInfo") or {}
@@ -219,6 +247,15 @@ class ClinicalTrialsClient:
             "start_date": start_date,
             "enrollment": enrollment,
             "enrollment_type": enrollment_info.get("type"),
+            "allocation": "" if allocation == "NA" else allocation,
+            "has_results": study.get("hasResults") if isinstance(study.get("hasResults"), bool) else None,
+            "linked_pmids": list(
+                dict.fromkeys(
+                    str(reference["pmid"])
+                    for reference in (protocol.get("referencesModule") or {}).get("references") or []
+                    if reference.get("type") in _TRIAL_REPORTS and str(reference.get("pmid") or "").isdigit()
+                )
+            ),
             "url": f"https://clinicaltrials.gov/study/{nct_id}",
             "sponsor": ((protocol.get("sponsorCollaboratorsModule") or {}).get("leadSponsor") or {}).get("name", ""),
         }
@@ -280,6 +317,24 @@ class ClinicalTrialsClient:
         await self.close()
 
 
+def _registered_facts(trial: dict[str, Any]) -> str:
+    """Enrolment, allocation, results and publications, each only when the registry states it."""
+    facts = []
+    if trial.get("enrollment") is not None:
+        label = {"ACTUAL": "Actual enrollment", "ESTIMATED": "Target enrollment"}.get(
+            str(trial.get("enrollment_type") or ""), "Enrollment"
+        )
+        facts.append(f"{label}: {escape_markdown_text(trial['enrollment'])}")
+    if trial.get("allocation"):
+        facts.append(escape_markdown_text(str(trial["allocation"]).lower().replace("_", "-")))
+    if trial.get("has_results") is not None:
+        facts.append("results posted" if trial["has_results"] else "no results posted")
+    if pmids := trial.get("linked_pmids"):
+        more = f" and {len(pmids) - _LISTED_PMIDS} more" if len(pmids) > _LISTED_PMIDS else ""
+        facts.append(f"PMID {', '.join(pmids[:_LISTED_PMIDS])}{more}")
+    return " | ".join(facts)
+
+
 def format_trials_section(trials: list[dict], max_display: int = 3) -> str:
     """
     Format clinical trials as markdown section.
@@ -319,11 +374,8 @@ def format_trials_section(trials: list[dict], max_display: int = 3) -> str:
         lines.append(f"**{i + 1}. {trial_link}**{phase_str} {emoji} {escape_markdown_text(raw_status)}")
         lines.append(f"   {escape_markdown_text(trial.get('title') or 'Untitled trial')}")
 
-        if trial.get("enrollment") is not None:
-            label = {"ACTUAL": "Actual enrollment", "ESTIMATED": "Target enrollment"}.get(
-                str(trial.get("enrollment_type") or ""), "Enrollment"
-            )
-            lines.append(f"   *{label}: {escape_markdown_text(trial['enrollment'])}*")
+        if facts := _registered_facts(trial):
+            lines.append(f"   *{facts}*")
         lines.append("")
 
     if len(trials) > max_display:
@@ -346,22 +398,6 @@ def get_clinical_trials_client() -> ClinicalTrialsClient:
     )
 
 
-async def search_related_trials(
-    query: str,
-    limit: int = 5,
-    recruiting_only: bool = False,
-) -> list[dict]:
-    """
-    Convenience function to search related trials.
-
-    Args:
-        query: Search query
-        limit: Max results
-        recruiting_only: Only show recruiting trials
-
-    Returns:
-        List of trial dictionaries
-    """
-    client = get_clinical_trials_client()
-    status = ["RECRUITING", "NOT_YET_RECRUITING"] if recruiting_only else None
-    return await client.search(query, limit=limit, status=status)
+async def search_related_trials(query: str, limit: int = 5) -> SourceSearchPage[dict[str, Any]]:
+    """The registry's most relevant trials for ``query``, with the count of all matches."""
+    return await get_clinical_trials_client().search_page(query, limit=limit)

@@ -50,7 +50,13 @@ from pubmed_search.infrastructure.sources.base_client import (
     APIResponseTooLargeError,
     raise_provider_schema_error,
 )
-from pubmed_search.infrastructure.sources.table_text import TableCell, table_row_lines
+from pubmed_search.infrastructure.sources.mathml import MathNode, math_text
+from pubmed_search.infrastructure.sources.table_text import (
+    TableCell,
+    superscript_text,
+    table_row_cells,
+    table_row_lines,
+)
 from pubmed_search.shared.async_utils import RetryableOperationError, get_rate_limiter, parse_retry_after
 from pubmed_search.shared.exceptions import RateLimitError
 from pubmed_search.shared.tenancy import current_tenant
@@ -351,12 +357,24 @@ def _collect_text(node: _Element, parts: list[str]) -> None:
         if child.tag == "br":
             parts.append("\n")
             continue
+        if child.tag == "math":
+            parts.append(math_text(_math_node(child)))
+            continue
+        if child.tag == "sup":
+            linked = child.find(lambda node: node.tag == "a") is not None
+            parts.append(superscript_text(_text(child), is_reference=linked))
+            continue
         block = child.tag in _BLOCK_TAGS
         if block:
             parts.append("\n")
         _collect_text(child, parts)
         if block:
             parts.append("\n")
+
+
+def _math_node(node: _Element) -> MathNode:
+    text = "".join(child for child in node.children if isinstance(child, str))
+    return MathNode(node.tag.rpartition(":")[2], text, [_math_node(child) for child in node.elements()], node.attrs)
 
 
 def _text(node: _Element | None) -> str:
@@ -416,29 +434,43 @@ def _section_title(section: _Element) -> str:
     return ""
 
 
-def _table_wrap_text(table_wrap: _Element) -> str:
-    """Title, caption, rows (cells joined by `` | ``) and footnotes, one per line."""
+def _table(table_wrap: _Element) -> dict[str, Any]:
+    """Title, caption, rows (cells joined by `` | ``) and footnotes, one per line.
+
+    ``header`` is the part before the first data row, which a continued part
+    of a long table must repeat; ``rows`` holds the cell texts on their own.
+    """
     lines: list[str] = []
+    cells: list[list[str]] = []
+    header: list[str] | None = None
     pending = list(reversed(list(table_wrap.elements())))
     while pending:
         node = pending.pop()
         if _is_dropped(node) or _is_viewer_link(node):
             continue
+        if header is None and node.tag == "tr" and (node.parent is None or node.parent.tag != "thead"):
+            header = list(lines)
         if node.tag == "tr":
             rows = [_table_cells(node)]
             while pending and pending[-1].tag == "tr":
                 rows.append(_table_cells(pending.pop()))
             lines.extend(table_row_lines(rows))
+            cells.extend(table_row_cells(rows))
         elif node.tag in _TABLE_CONTAINER_TAGS or _has_class(node, "tbl-box", "tw-foot"):
             pending.extend(reversed(list(node.elements())))
         else:
             lines.append(_text(node))
-    return "\n".join(line for line in lines if line)
+    return {
+        "text": "\n".join(line for line in lines if line),
+        "header": "\n".join(line for line in header or () if line),
+        "rows": cells,
+    }
 
 
 def _table_cells(row: _Element) -> list[TableCell]:
+    in_head = row.parent is not None and row.parent.tag == "thead"
     return [
-        TableCell(_text(cell), cell.attrs.get("colspan"), cell.attrs.get("rowspan"))
+        TableCell(_text(cell), cell.attrs.get("colspan"), cell.attrs.get("rowspan"), in_head or cell.tag == "th")
         for cell in row.elements()
         if cell.tag in {"td", "th"}
     ]
@@ -450,19 +482,20 @@ def _is_viewer_link(node: _Element) -> bool:
 
 
 def _section_paragraphs(section: _Element) -> list[str]:
-    paragraphs: list[str] = []
+    return [block["text"] for block in _section_blocks(section)]
+
+
+def _section_blocks(section: _Element) -> list[dict[str, Any]]:
+    """The section's own paragraphs and tables; only a table has a ``header``."""
+    blocks: list[dict[str, Any]] = []
     for child in section.elements():
         if _is_dropped(child):
             continue
         if child.tag == "section" and "tw" in child.classes:
-            table = _table_wrap_text(child)
-            if table:
-                paragraphs.append(table)
+            blocks.append(_table(child))
         elif child.tag in _PARAGRAPH_TAGS or (child.tag == "div" and "p" in child.classes):
-            text = _block_text(child)
-            if text:
-                paragraphs.append(text)
-    return paragraphs
+            blocks.append({"text": _block_text(child)})
+    return [block for block in blocks if block["text"]]
 
 
 def _parse_abstract(body: _Element) -> str:
@@ -488,17 +521,27 @@ def _parse_abstract(body: _Element) -> str:
     return "\n\n".join(parts)
 
 
-def _walk_body_sections(container: _Element, sections: list[dict[str, Any]]) -> None:
+def _walk_body_sections(container: _Element, sections: list[dict[str, Any]], path: tuple[str, ...] = ()) -> None:
     for child in container.elements():
         if child.tag != "section" or _is_dropped(child) or child.classes & _NON_BODY_SECTION_CLASSES:
             continue
         title = _section_title(child)
-        paragraphs = _section_paragraphs(child)
-        if title or paragraphs:
+        blocks = _section_blocks(child)
+        if title or blocks:
             if len(sections) >= _MAX_SECTIONS:
                 raise HTMLParseLimitError("HTML has too many sections")
-            sections.append({"title": title, "content": "\n\n".join(paragraphs)})
-        _walk_body_sections(child, sections)
+            sections.append(_section(title, blocks, path))
+        _walk_body_sections(child, sections, (*path, title) if title else path)
+
+
+def _section(title: str, blocks: list[dict[str, str]], path: tuple[str, ...] = ()) -> dict[str, Any]:
+    """The shared section model; heading context is present only when the page states it."""
+    context = {"path": list(path), "tables": [block for block in blocks if "header" in block]}
+    return {
+        "title": title,
+        "content": "\n\n".join(block["text"] for block in blocks),
+        **{key: value for key, value in context.items() if value},
+    }
 
 
 def _panel_descriptions(figure: _Element, caption: _Element | None) -> list[str]:
@@ -678,9 +721,9 @@ def parse_pmc_article_html(html: str, *, pmcid: str | None = None, page_url: str
         abstract = _parse_abstract(body)
         sections: list[dict[str, Any]] = []
         # Corrections, letters and unheaded introductions have no section element.
-        unheaded = _section_paragraphs(body)
+        unheaded = _section_blocks(body)
         if unheaded:
-            sections.append({"title": "Body", "content": "\n\n".join(unheaded)})
+            sections.append(_section("Body", unheaded))
         _walk_body_sections(body, sections)
         figures = _parse_figures(body)
         references = _parse_references(body)
@@ -766,6 +809,7 @@ class _GenericArticleReader:
         self.abstract: list[str] = []
         self.sections: list[dict[str, Any]] = []
         self._title = "Body"
+        self._above: list[tuple[int, str]] = []
         self._paragraphs: list[str] = []
 
     def flush(self) -> None:
@@ -774,7 +818,8 @@ class _GenericArticleReader:
         if self._title.strip().lower().startswith("abstract"):
             self.abstract.extend(self._paragraphs)
         else:
-            self.sections.append({"title": self._title, "content": "\n\n".join(self._paragraphs)})
+            path = tuple(title for _, title in self._above[:-1])
+            self.sections.append(_section(self._title, [{"text": text} for text in self._paragraphs], path))
         self._paragraphs = []
 
     def visit(self, node: _Element) -> None:
@@ -788,6 +833,9 @@ class _GenericArticleReader:
                 if len(self.sections) >= _MAX_SECTIONS:
                     raise HTMLParseLimitError("HTML has too many sections")
                 self._title = _text(child)[:_MAX_SECTION_TITLE_CHARS] or "Body"
+                level = _HEADING_TAGS.index(child.tag)
+                self._above = [row for row in self._above if row[0] < level]
+                self._above.append((level, self._title))
             elif child.tag in _PARAGRAPH_TAGS:
                 text = _block_text(child)
                 if text:

@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import cached_property
 from typing import TYPE_CHECKING, Literal
 
 from .pubmed_boolean import boolean_operator
@@ -110,6 +111,7 @@ _FIELD_TAG = re.compile(r"\[[^\]]*\]")
 _TOKEN = re.compile(r"[^\W_]+(?:['’.\-][^\W_]+)*")
 _KEY_TOKEN = re.compile(r"[^\W_]+")
 _POSSESSIVE = re.compile(r"'s\b")
+_OPTICAL_SIGN = re.compile(r"^\([^\w()]+\)|\([^\w()]+\)-?$")
 _SEARCH_FIELDS: dict[RecordType, str] = {
     "descriptor": "MeSH Terms",
     "supplementary_concept": "Supplementary Concept",
@@ -163,6 +165,11 @@ class TopicPhrases:
     truncated: bool = False
 
 
+def _natural_key(term: str) -> str:
+    """Comparison key of a term in natural word order: "Infarctions, Myocardial" is "myocardial infarction"."""
+    return term_key(" ".join(reversed(term.split(", "))))
+
+
 @dataclass(frozen=True)
 class MeshRecord:
     """Vocabulary record reduced to the fields needed for exact matching.
@@ -197,10 +204,28 @@ class MeshRecord:
     def search_field(self) -> str:
         return _SEARCH_FIELDS[self.record_type]
 
+    @cached_property
+    def distinct_entry_terms(self) -> tuple[str, ...]:
+        """Entry terms that differ from the heading and each other by more than a plural or an inversion.
+
+        "Room, Recovery" and "Recovery Rooms" are both "Recovery Room"; the
+        form in natural word order is kept. Terms told apart only by an optical
+        sign are left out: PubMed drops the sign, so "(-)-Ketamine"
+        (esketamine) would search all ketamine.
+        """
+        # An inverted heading ("Diabetes Mellitus, Type 2") is not a phrase authors write; its natural form is.
+        kept: dict[str, str] = {
+            term_key(self.preferred): "",
+            **({} if ", " in self.preferred else {_natural_key(self.preferred): ""}),
+        }
+        for term in sorted(self.entry_terms, key=lambda term: "," in term):
+            if not _OPTICAL_SIGN.search(term):
+                kept.setdefault(_natural_key(term), term)
+        return tuple(term for term in kept.values() if term)
+
     def text_synonyms(self, limit: int) -> list[str]:
-        """Entry terms in natural word order first; inverted "Room, Recovery" forms last."""
-        ordered = sorted(self.entry_terms, key=lambda term: "," in term)
-        return ordered[:limit]
+        """The first ``limit`` distinct entry terms."""
+        return list(self.distinct_entry_terms[:limit])
 
 
 @dataclass(frozen=True)

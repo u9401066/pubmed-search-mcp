@@ -223,6 +223,8 @@ class CrossRefClient(BaseAPIClient):
         self,
         title: str,
         limit: int = 5,
+        *,
+        author: str = "",
     ) -> list[dict[str, Any]]:
         """
         Search for candidate works using title relevance.
@@ -232,6 +234,8 @@ class CrossRefClient(BaseAPIClient):
         Args:
             title: Article title
             limit: Maximum results
+            author: Optional author name; short titles need it to rank the
+                cited work above its many namesakes
 
         Returns:
             List of matching works
@@ -240,6 +244,8 @@ class CrossRefClient(BaseAPIClient):
             "query.title": title,
             "rows": str(min(limit, 20)),
         }
+        if author:
+            params["query.author"] = author
 
         url = f"{CROSSREF_API_BASE}/works?{urllib.parse.urlencode(params)}"
         data = await self._make_request(url)
@@ -499,3 +505,13 @@ class CrossRefClient(BaseAPIClient):
                 day = None
             return (year, month, day)
         return (None, None, None)
+
+
+class CrossrefTitles:
+    """Title search on the shared Crossref client, which is created on first use."""
+
+    async def search_by_title(self, title: str, limit: int = 5, *, author: str = "") -> list[dict[str, Any]]:
+        from pubmed_search.infrastructure.sources import get_crossref_client
+
+        works: list[dict[str, Any]] = await get_crossref_client().search_by_title(title, limit=limit, author=author)
+        return works

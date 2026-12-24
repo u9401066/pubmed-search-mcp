@@ -7,9 +7,9 @@ Design:
     ellipsis-separated fragment appears verbatim, in order, after Unicode,
     dash, quote-mark, case and whitespace normalization; a leading section
     label ("RESULTS:") is ignored. Inline markup (``α<sub>2</sub>``) and HTML
-    entities are folded first: PubMed records parsed by the server keep
-    inline tags while E-utilities XML text drops them, and a quote copied from
-    either must match. A number counts when it appears as a whole number,
+    entities are folded first, and so is the mark of a superscript number: the
+    server writes ``10^6`` where E-utilities XML text reads ``106``, and a quote
+    copied from either must match. A number counts when it appears as a whole number,
     thousands separators allowed.
 
 Maintenance:
@@ -28,6 +28,7 @@ _SECTION_LABEL = re.compile(r"^(?:[A-Z][A-Za-z /&]{2,40}):\s+")
 _ELLIPSIS = re.compile(r"\[\.\.\.\]|\.\.\.|…")
 # Inline formatting PubMed keeps in titles and abstracts; never a bare "<" as in "p<0.05".
 _INLINE_TAG = re.compile(r"</?(?:sub|sup|i|b|u|em|strong|sc|span|br)\b[^<>]*>", re.IGNORECASE)
+_SUPERSCRIPT_MARK = re.compile(r"(?<=\d)\s?\^(?=[-+]?\w)")
 _THOUSANDS = re.compile(r"(?<=\d)[ ,  ](?=\d{3}\b)")
 
 
@@ -35,6 +36,7 @@ def normalize_text(text: str) -> str:
     """Case-, whitespace-, dash- and quote-insensitive form used for verbatim matching."""
     plain = _INLINE_TAG.sub("", html.unescape(text))
     folded = unicodedata.normalize("NFKC", plain).translate(_DASHES).translate(_QUOTES).lower()
+    folded = _SUPERSCRIPT_MARK.sub("", folded)
     return re.sub(r"\s+", " ", folded).strip()
 
 

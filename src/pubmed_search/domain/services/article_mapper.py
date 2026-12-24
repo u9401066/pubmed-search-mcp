@@ -88,12 +88,22 @@ def _pubmed_publication_types(data: dict[str, Any]) -> list[str]:
     return [value.strip() for value in values if isinstance(value, str) and value.strip()]
 
 
-def _pubmed_article_type(publication_types: list[str]) -> ArticleType:
-    """Map PubMed publication types onto the shared ArticleType vocabulary."""
+def _pubmed_article_type(publication_types: list[str], *, title: object = None, abstract: object = None) -> ArticleType:
+    """Map PubMed publication types onto the shared ArticleType vocabulary.
+
+    The title and abstract count only where they contradict an indexed design:
+    a "Randomized Clinical Trial" filed under Case Reports.
+    """
     if not publication_types:
         return ArticleType.UNKNOWN
-    design = classify_study_design(publication_types)
-    if design.basis == BASIS_PUBLICATION_TYPE and design.key in _PUBMED_DESIGN_ARTICLE_TYPES:
+    design = classify_study_design(
+        publication_types,
+        title=title if isinstance(title, str) else None,
+        abstract=abstract if isinstance(abstract, str) else None,
+    )
+    if (
+        design.basis == BASIS_PUBLICATION_TYPE or design.indexed_publication_types
+    ) and design.key in _PUBMED_DESIGN_ARTICLE_TYPES:
         return _PUBMED_DESIGN_ARTICLE_TYPES[design.key]
     if any(value.casefold() == "journal article" for value in publication_types):
         return ArticleType.JOURNAL_ARTICLE
@@ -114,7 +124,9 @@ def article_from_pubmed(data: dict[str, Any]) -> UnifiedArticle:
 
     # The NCBI parser emits ``publication_types`` and ``pmc_id``; ``article_type``
     # and ``pmc`` are older/normalized spellings (Europe PMC sets ``pmc``).
-    article_type = _pubmed_article_type(_pubmed_publication_types(data))
+    article_type = _pubmed_article_type(
+        _pubmed_publication_types(data), title=data.get("title"), abstract=data.get("abstract")
+    )
     title = plain_title(data.get("title", "Unknown Title"))
     journal = data.get("journal") or data.get("fulljournalname")
     # A book row repeats the book title as its journal; a whole book has no container.
@@ -197,6 +209,8 @@ _MATHML_POWER_RE = re.compile(
 _ESCAPED_HTML_RE = re.compile(
     r"</?(?:p|div|br|ul|ol|li|b|i|u|em|strong|sup|sub|span)(?:\s+[\w:-]+=[^<>]*)?\s*/?>", re.IGNORECASE
 )
+# MathML as NCBI returns it, with or without the ``mml:`` prefix.
+_MATHML_TAG_RE = re.compile(r"</?(?:mml:)?m[a-z]+(?:\s+[\w:-]+=[^<>]*)?\s*/?>", re.IGNORECASE)
 
 
 def _unescape_entities(text: str) -> str:
@@ -236,6 +250,19 @@ def _mark_superscripts(text: str) -> str:
     return _SUPERSCRIPT_NUMBER_RE.sub(_superscript_number, _MATHML_POWER_RE.sub(r"\1<sup>", text))
 
 
+def _drop_html_tags(text: str) -> str:
+    return _ESCAPED_HTML_RE.sub(lambda tag: " " if _JATS_BLOCK_RE.fullmatch(tag.group()) else "", text)
+
+
+def plain_abstract_text(text: str) -> str:
+    """Render decoded abstract text without its inline HTML and MathML: ``I2``, ``10^6``.
+
+    Only known elements are removed, because the text also holds comparisons
+    such as ``p<b and c>d``.
+    """
+    return " ".join(_drop_html_tags(_MATHML_TAG_RE.sub("", _mark_superscripts(text))).split())
+
+
 def _crossref_text(value: object) -> str | None:
     """Return the first Crossref text value with its entities decoded."""
     if isinstance(value, list):
@@ -258,8 +285,7 @@ def _crossref_abstract(value: object) -> str | None:
     # Inline tags leave no space behind ("CO<sub>2</sub>"); block tags do.
     text = _JATS_BLOCK_RE.sub(" ", _JATS_TITLE_RE.sub(heading, _mark_superscripts(value)))
     text = _mark_superscripts(_unescape_entities(_JATS_TAG_RE.sub("", text)))
-    text = _ESCAPED_HTML_RE.sub(lambda tag: " " if _JATS_BLOCK_RE.fullmatch(tag.group()) else "", text)
-    return " ".join(text.split()) or None
+    return " ".join(_drop_html_tags(text).split()) or None
 
 
 def article_from_crossref(data: dict[str, Any]) -> UnifiedArticle:
@@ -321,7 +347,7 @@ def article_from_crossref(data: dict[str, Any]) -> UnifiedArticle:
         publication_date=pub_date,
         publisher=data.get("publisher"),
         article_type=article_type,
-        citation_metrics=CitationMetrics(citation_count=data.get("is-referenced-by-count"))
+        citation_metrics=CitationMetrics(citation_count=data.get("is-referenced-by-count"), count_source="crossref")
         if data.get("is-referenced-by-count") is not None
         else None,
         sources=[SourceMetadata(source="crossref", raw_data=data)],
@@ -499,7 +525,7 @@ def article_from_openalex(data: dict[str, Any]) -> UnifiedArticle:
         is_open_access=is_oa,
         oa_status=oa_status,
         oa_links=oa_links,
-        citation_metrics=CitationMetrics(citation_count=data.get("cited_by_count"))
+        citation_metrics=CitationMetrics(citation_count=data.get("cited_by_count"), count_source="openalex")
         if data.get("cited_by_count") is not None
         else None,
         sources=[SourceMetadata(source="openalex", raw_data=data)],
@@ -633,6 +659,7 @@ def article_from_semantic_scholar(data: dict[str, Any]) -> UnifiedArticle:
         oa_links=oa_links,
         citation_metrics=CitationMetrics(
             citation_count=data.get("citationCount"),
+            count_source="semantic_scholar",
             influential_citation_count=data.get("influentialCitationCount"),
         )
         if data.get("citationCount") is not None
@@ -670,7 +697,9 @@ def article_from_core(data: dict[str, Any]) -> UnifiedArticle:
         language=data.get("language"),
         is_open_access=bool(data.get("has_fulltext") or data.get("download_url")),
         oa_links=oa_links,
-        citation_metrics=CitationMetrics(citation_count=citation_count) if citation_count is not None else None,
+        citation_metrics=CitationMetrics(citation_count=citation_count, count_source="core")
+        if citation_count is not None
+        else None,
         sources=[SourceMetadata(source="core", raw_data=data)],
     )
 
@@ -694,7 +723,7 @@ def _article_from_commercial_index(data: dict[str, Any], source: str) -> Unified
         year=data.get("year"),
         is_open_access=bool(data.get("is_open_access")),
         oa_links=oa_links,
-        citation_metrics=CitationMetrics(citation_count=data.get("cited_by_count"))
+        citation_metrics=CitationMetrics(citation_count=data.get("cited_by_count"), count_source=source)
         if data.get("cited_by_count") is not None
         else None,
         sources=[SourceMetadata(source=source, raw_data=data)],
@@ -728,7 +757,7 @@ def article_from_europe_pmc(data: dict[str, Any]) -> UnifiedArticle:
         if not article.journal and data.get("publisher"):
             article.journal = f"{data['publisher']} (preprint)"
     if data.get("citation_count") is not None:
-        article.citation_metrics = CitationMetrics(citation_count=data["citation_count"])
+        article.citation_metrics = CitationMetrics(citation_count=data["citation_count"], count_source="europe_pmc")
     article.primary_source = "europe_pmc"
     article.sources = [SourceMetadata(source="europe_pmc", raw_data=normalized)]
     return article

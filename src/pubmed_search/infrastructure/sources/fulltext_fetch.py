@@ -341,7 +341,7 @@ class FulltextFetchPhase:
                 source=source,
             )
         except SafeOutboundError:
-            return DownloadResult(success=False, error="Outbound PDF request was rejected", url=url, source=source)
+            return DownloadResult(success=False, error="PDF request failed", url=url, source=source)
         except httpx.TimeoutException:
             return DownloadResult(success=False, error="Download timeout", url=url, source=source)
         except Exception:

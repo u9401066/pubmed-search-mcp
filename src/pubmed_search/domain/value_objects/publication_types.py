@@ -1,12 +1,14 @@
-"""PubMed publication types that mark secondary literature.
+"""PubMed publication types: secondary literature, and filters by type.
 
 Shared by the research chronicle (primary studies, stalled lines) and the
 evidence ledger (primary/secondary split of gap-grid cells), so both count
-the same papers as secondary.
+the same papers as secondary, and by the citation tools' type filter.
 """
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -30,6 +32,97 @@ SECONDARY_PUBLICATION_TYPES: tuple[str, ...] = (
     "clinical trial protocol",
     "bibliography",
 )
+
+
+#: Broader types PubMed's ``[pt]`` search counts a type under (MeSH 2026 category V, checked against
+#: PubMed counts 2026-12-24). Types without a broader study type are not listed.
+_BROADER_TYPES: dict[str, tuple[str, ...]] = {
+    "systematic review": ("review",),
+    "scoping review": ("review",),
+    "meta-analysis": ("review",),
+    "network meta-analysis": ("meta-analysis", "review"),
+    "guideline": ("review",),
+    "practice guideline": ("guideline", "review"),
+    "consensus statement": ("review",),
+    "consensus development conference, nih": ("consensus statement", "review"),
+    "clinical trial": ("clinical study",),
+    "clinical trial protocol": ("clinical study",),
+    "observational study": ("clinical study",),
+    "controlled clinical trial": ("clinical trial", "clinical study"),
+    "randomized controlled trial": ("controlled clinical trial", "clinical trial", "clinical study"),
+    "equivalence trial": (
+        "randomized controlled trial",
+        "controlled clinical trial",
+        "clinical trial",
+        "clinical study",
+    ),
+    **dict.fromkeys(
+        (
+            "adaptive clinical trial",
+            "clinical trial, phase i",
+            "clinical trial, phase ii",
+            "clinical trial, phase iii",
+            "clinical trial, phase iv",
+            "human challenge trials",
+            "pragmatic clinical trial",
+        ),
+        ("clinical trial", "clinical study"),
+    ),
+    "randomized controlled trial, veterinary": ("clinical trial, veterinary", "clinical study"),
+    "clinical trial, veterinary": ("clinical study",),
+    "observational study, veterinary": ("clinical study",),
+}
+
+
+def count_publication_types(rows: Iterable[Iterable[str]]) -> tuple[Counter[str], dict[str, list[str]]]:
+    """Records per type as PubMed's ``[pt]`` search counts them, and which narrower types each broad one holds.
+
+    Only types some record is tagged with are counted. A record tagged
+    "Network Meta-Analysis" alone also counts as a "Meta-Analysis".
+    """
+    tagged = [set(row) for row in rows]
+    names = {name.casefold(): name for row in tagged for name in row}
+    counts: Counter[str] = Counter()
+    includes: dict[str, set[str]] = {}
+    for row in tagged:
+        broader = {
+            (names[key], name) for name in row for key in _BROADER_TYPES.get(name.casefold(), ()) if key in names
+        }
+        counts.update(row | {broad for broad, _narrow in broader})
+        for broad, narrow in broader:
+            includes.setdefault(broad, set()).add(narrow)
+    return counts, {broad: sorted(narrow) for broad, narrow in includes.items()}
+
+
+#: Short names agents use for a type filter -> the PubMed publication type.
+_TYPE_ALIASES = {
+    "rct": "randomized controlled trial",
+    "trial": "clinical trial",
+    "meta": "meta-analysis",
+    "meta analysis": "meta-analysis",
+    "observational": "observational study",
+    "case report": "case reports",
+    "protocol": "clinical trial protocol",
+}
+_TYPE_TERM_RE = re.compile(r"[a-z][a-z0-9 ,.'-]{1,79}")
+
+
+def publication_type_term(value: str) -> str:
+    """Return the PubMed publication type for a short name or a type written in full.
+
+    Raises:
+        ValueError: *value* cannot be a publication type (quotes, brackets, operators).
+    """
+    term = " ".join(value.replace("_", " ").lower().split())
+    term = _TYPE_ALIASES.get(term, term)
+    if not _TYPE_TERM_RE.fullmatch(term):
+        raise ValueError("publication_type must be a short name such as rct, or a PubMed publication type")
+    return term
+
+
+def publication_type_terms(value: str) -> tuple[str, ...]:
+    """The types named by ``rct,meta``; ``Clinical Trial, Phase III`` (comma and space) is one type."""
+    return tuple(dict.fromkeys(publication_type_term(part) for part in re.split(r",(?!\s)", value) if part.strip()))
 
 
 def publication_type_filter(terms: Iterable[str]) -> str:
@@ -72,4 +165,12 @@ def filter_not_run(snapshot: Mapping[str, object], terms: Collection[str]) -> li
     return affected
 
 
-__all__ = ["SECONDARY_FILTER", "SECONDARY_PUBLICATION_TYPES", "filter_not_run", "publication_type_filter"]
+__all__ = [
+    "SECONDARY_FILTER",
+    "SECONDARY_PUBLICATION_TYPES",
+    "count_publication_types",
+    "filter_not_run",
+    "publication_type_filter",
+    "publication_type_term",
+    "publication_type_terms",
+]

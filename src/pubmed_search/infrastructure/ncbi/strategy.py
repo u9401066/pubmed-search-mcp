@@ -59,6 +59,8 @@ MESH_LOOKUP_MAX_PAGES = 4
 MESH_SUBSTANCE_MAX_TOKENS = 3
 MESH_CACHE_TTL = 6 * 60 * 60
 MESH_CACHE_SIZE = 4096
+#: Distinct entry terms listed per heading; 99% of MeSH 2026 descriptors have 18 or fewer.
+MAX_LISTED_SYNONYMS = 25
 
 _ATM_VOCABULARY_TERM = re.compile(r'"([^"]+)"\[(?:MeSH Terms|Supplementary Concept)(?::noexp)?\]', re.IGNORECASE)
 
@@ -267,6 +269,11 @@ class SearchStrategyGenerator:
         Returns:
             Tuple of (corrected_query, was_corrected)
         """
+        corrected, _refused = await self._corrected_spelling(query)
+        return corrected, corrected != query
+
+    async def _corrected_spelling(self, query: str) -> tuple[str, list[dict[str, Any]]]:
+        """``query`` with its typos corrected, and the ESpell suggestions PubMed's usage does not support."""
 
         async def _do_spell_check():
             handle = await asyncio.to_thread(
@@ -291,29 +298,32 @@ class SearchStrategyGenerator:
         except (AttributeError, TypeError, ValueError) as exc:
             raise_ncbi_infrastructure_error("strategy spelling response", exc)
         proposals = _proposed_corrections(query, str(corrected or ""))
-        accepted = await asyncio.gather(*(self._is_typo(query[start:end], word) for start, end, word in proposals))
-        corrected = query
-        for (start, end, word), typo in reversed(list(zip(proposals, accepted, strict=True))):
-            if typo:
+        usage = await asyncio.gather(*(self._usage(query[start:end], word) for start, end, word in proposals))
+        corrected, refused = query, []
+        for (start, end, word), (typed, suggested) in reversed(list(zip(proposals, usage, strict=True))):
+            if typed is not None and suggested is not None and suggested >= _CORRECTION_MIN_RATIO * max(typed, 1):
                 corrected = corrected[:start] + word + corrected[end:]
+            else:
+                refused.append(
+                    {"word": query[start:end], "records": typed, "suggested": word, "suggested_records": suggested}
+                )
         if corrected != query:
             logger.info(
                 "NCBI spelling correction applied (input_length=%s, output_length=%s)",
                 len(query),
                 len(corrected),
             )
-            return corrected, True
-        return query, False
+        return corrected, refused[::-1]
 
-    async def _is_typo(self, word: str, correction: str) -> bool:
-        """Whether PubMed's own usage supports the correction; an unanswered count leaves the word as typed."""
+    async def _usage(self, word: str, correction: str) -> tuple[int | None, int | None]:
+        """Titles and abstracts in PubMed with each spelling; ``None`` when PubMed does not answer."""
         try:
-            typed, proposed = await asyncio.gather(
+            typed, suggested = await asyncio.gather(
                 *(self.analyze_query(f'"{text.lower()}"[tiab]') for text in (word, correction))
             )
         except NCBIInfrastructureError:
-            return False
-        return proposed["count"] >= _CORRECTION_MIN_RATIO * max(typed["count"], 1)
+            return None, None
+        return typed["count"], suggested["count"]
 
     async def lookup_mesh_records(self, phrases: Iterable[str]) -> dict[str, tuple[MeshRecord, ...]]:
         """Find MeSH records holding a phrase as an exact term, keyed by ``term_key``.
@@ -517,7 +527,12 @@ class SearchStrategyGenerator:
             entry: dict[str, Any] = {
                 "input": mapping.phrase.text,
                 "preferred": record.preferred,
-                "synonyms": record.text_synonyms(5),
+                "synonyms": record.text_synonyms(MAX_LISTED_SYNONYMS),
+                **(
+                    {"synonyms_total": len(record.distinct_entry_terms)}
+                    if len(record.distinct_entry_terms) > MAX_LISTED_SYNONYMS
+                    else {}
+                ),
                 "mesh_id": record.uid,
                 "mesh_ui": record.mesh_ui,
                 "record_type": record.record_type,
@@ -613,8 +628,8 @@ class SearchStrategyGenerator:
                     _do_esearch,
                     api_key=self._api_key,
                     service_name="ncbi-strategy:analyze-query",
-                    timeout=5.0,
-                    total_timeout=6.0,
+                    timeout=15.0,
+                    total_timeout=16.0,
                     max_attempts=1,
                 )
             return await self._execute_entrez(_do_esearch, service_name="ncbi-strategy:analyze-query")
@@ -639,9 +654,9 @@ class SearchStrategyGenerator:
         if any(not pmid.isascii() or not pmid.isdecimal() for pmid in ids) or len(set(ids)) != len(ids):
             raise ValueError("Invalid PubMed identifiers")
         messages = [
-            str(value)
+            str(value) if kind == "OutputMessage" else f"{kind}: {value}"
             for group in ("ErrorList", "WarningList")
-            for values in result.get(group, {}).values()
+            for kind, values in result.get(group, {}).items()
             for value in values
             if not (count == 0 and str(value).strip().lower().rstrip(".") == "no items found")
         ]
@@ -751,7 +766,8 @@ class SearchStrategyGenerator:
         working_topic = topic
         if check_spelling:
             try:
-                corrected, was_corrected = await self.spell_check(topic)
+                corrected, refused = await self._corrected_spelling(topic)
+                was_corrected = corrected != topic
             except NCBIInfrastructureError:
                 result["coverage"]["spelling"] = {
                     "status": "failed",
@@ -765,6 +781,7 @@ class SearchStrategyGenerator:
                     "original": topic,
                     "corrected": corrected,
                     "was_corrected": was_corrected,
+                    **({"refused": refused} if refused else {}),
                 }
                 result["coverage"]["spelling"] = {
                     "status": "completed",
@@ -810,7 +827,7 @@ class SearchStrategyGenerator:
         all_synonyms = []
         for mesh in result["mesh_terms"]:
             all_synonyms.extend(mesh.get("synonyms", []))
-        result["all_synonyms"] = list(dict.fromkeys(all_synonyms))[:15]  # Dedupe, limit
+        result["all_synonyms"] = list(dict.fromkeys(all_synonyms))
 
         # Step 3: Generate suggested queries (optional - Agent can ignore or use as reference)
         if not include_suggestions:

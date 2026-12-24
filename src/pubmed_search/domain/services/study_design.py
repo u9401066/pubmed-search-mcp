@@ -5,9 +5,15 @@ vocabulary) are the primary source. MeSH study-design descriptors such as
 ``Cohort Studies`` or ``Prospective Studies`` only refine an observational
 label or label a record whose publication types carry no design. Title and
 abstract text patterns are a disclosed fallback for records PubMed has not yet
-indexed with a design; such labels are always marked heuristic. Protocols and
-publication notices (errata, retractions, expressions of concern) report no
-results, so they are never labelled as the completed design they describe.
+indexed with a design; such labels are always marked heuristic. One statement
+outranks indexing: a paper that says it randomized its own participants is a
+trial even when PubMed types it otherwise. Where indexing rules randomization
+out (case reports, ``Retrospective Studies``), only the title is believed.
+Protocols, publication notices (errata, retractions, expressions of concern) and
+comments report no results of their own, so they are never labelled as the
+completed design they describe. PubMed tags many comments and protocols only
+"Journal Article" at first; their titles, and an abstract in the future tense,
+say what they are.
 
 The classifier is pure and order-independent with respect to its inputs so the
 same record always receives the same label across revisions.
@@ -285,6 +291,7 @@ def _text_rule(key: str, label: str, family: str, pattern: str, *, randomized: b
     return _TextRule(key, label, family, re.compile(pattern, re.IGNORECASE), randomized)
 
 
+_SENTENCE_MARKS = (". ", "? ", "! ", "; ")
 _DASHES = r"[\s\-\u2010-\u2013]?"
 _RANDOMIZATION = re.compile(r"randomi[sz]", re.IGNORECASE)
 # "non-randomized", "quasi-randomised", "pseudo-randomized", "not randomized".
@@ -304,12 +311,107 @@ _BACKGROUND_CUE = re.compile(
 )
 
 
+#: Hyphen, non-breaking hyphen, figure dash and minus sign, all written for "-".
+_HYPHENS = dict.fromkeys((0x2010, 0x2011, 0x2012, 0x2013, 0x2212), "-")
+
+
+def _plain(text: str) -> str:
+    """*text* with one kind of hyphen, on one line, as the patterns expect it."""
+    return " ".join(text.translate(_HYPHENS).split())
+
+
 def negated_randomization(text: str, start: int, end: int) -> bool:
     """Whether a randomization word inside ``text[start:end]`` is negated."""
     for match in _RANDOMIZATION.finditer(text, start, end):
         if _NEGATED_RANDOMIZATION_PREFIX.search(text[max(0, match.start() - 8) : match.start()]):
             return True
     return False
+
+
+# Papers that use a trial without being its report.
+_DERIVED_FROM_TRIAL = re.compile(
+    r"\b(?:secondary|post[\s-]?hoc|ancillary|pooled|sub-?group|mediation|moderat\w+|cost\S*|economic)\s+"
+    r"(?:[\w-]+,?\s+){0,3}?(?:analys[ie]s|evaluation|study|data)\b|\bexploratory\s+analys[ie]s\b"
+    r"|\b(?:re-?|meta-?\s?)analys[ie]s\b|\bsub-?stud(?:y|ies)\b|(?<!randomi[sz]ed\s)\bcohorts?\b|\bobservational\b"
+    r"|\b(?:data|participants|patients|samples|lessons)\s+(?:\w+\s+)?(?:from|of|in)\s+(?:an?|the|\w+)\s+"
+    r"(?:[\w-]+,?\s+){0,6}?(?:(?<!were )randomi[sz]ed[\s,-]+(?:[\w-]+,?\s+){0,4}?(?:trials?|stud(?:y|ies))|RCTs?)\b"
+    r"|\b(?:(?:nested|embedded)\s+in|within|(?<!based\s)on)\s+(?:an?|the)\s+"
+    r"(?:[\w-]+,?\s+){0,6}?randomi[sz]ed\b|\bsurvey\b|\bcross-sectional\b"
+    r"|\b(?:feasibility|acceptability|design|methodology|reporting|quality)\s+of\s+(?:[\w-]+\s+){0,3}randomi[sz]ed\b"
+    r"|\b(?:commentary|critique|appraisal|reviews?(?!\s+board))\b|\bmendelian\b",
+    re.IGNORECASE,
+)
+# Said once anywhere in an abstract, these settle what its "were randomly divided" means.
+_ANALYSES_EXISTING_DATA = re.compile(
+    r"\b(?:this|the\s+present|(?:performed|conducted|is|was)\s+an?)\s+(?:[\w-]+,?\s+){0,4}?"
+    r"(?:secondary|post[\s-]?hoc|pooled)\s+(?:[\w-]+\s+){0,2}?analys[ie]s\b"
+    r"|\bnested\s+(?:with)?in\s+(?:an?|the)\s+(?:[\w-]+,?\s+){0,6}?(?:trial|RCT)\b"
+    r"|\bretrospective(?:ly)?\s+(?:[\w-]+,?\s+){0,3}?(?:study|analy\w+|review\w*|collected|enrolled|included)\b",
+    re.IGNORECASE,
+)
+# A trial that is planned, called for or defined has randomized nobody yet.
+_NOT_DONE = re.compile(
+    r"\bwill\b"
+    r"|\b(?:is|are)\s+(?:\w+\s+)?(?:needed|warranted)\b"
+    r"|\b(?:proposed|hypothetical|simulated|emulat\w+)\s+(?:[\w-]+\s+){0,3}?randomi"
+    r"|\b(?:no|lack\s+of)\s+randomi"
+    r"|\btrial\s+(?:is|would|should|could|may)\b",
+    re.IGNORECASE,
+)
+# Taking in or allocating participants is yet to come: the study has no results.
+_PLANNED_ENTRY = re.compile(
+    r"\bwill\s+(?:[\w-]+\s+){0,2}?(?:be\s+(?:[\w-]+\s+){0,2}?(?:randomi[sz]ed|randomly|assigned|allocated|recruited|enrol+ed)"
+    r"|(?:randomi[sz]e|allocate|recruit|enrol+))\b",
+    re.IGNORECASE,
+)
+_PLANS_NEEDED = 2
+# Said once this may be about later work; finished studies do not say it twice.
+_PLANNED_CONDUCT = re.compile(
+    r"\bwill\s+(?:[\w-]+\s+){0,2}?(?:be\s+(?:[\w-]+\s+)?(?:invited|conducted|performed|included|assessed|measured|"
+    r"collected|analy[sz]ed|evaluated|searched|synthesi[sz]ed|extracted|followed|compared|used|pooled|calculated|"
+    r"screened|divided)"
+    r"|receive|undergo|include|compare|conduct|assess|evaluate|search|use|involve|consist|"
+    r"examine|measure|perform|follow|complete|test|investigate|determine)\b",
+    re.IGNORECASE,
+)
+# Records dealt out to build and check a model. "Training group" or "test group"
+# alone is not one: exercise and dental trials name their arms so.
+_DATA_SPLIT = re.compile(
+    r"\bvalidation\b(?!\s+therapy)|\b(?:data|sub-?)(?:sets?|samples?)\b"
+    r"|\b(?:training|development|derivation)\s+(?:\([^)]*\)\s+)?(?:sets?|cohorts?|samples?|data)\b"
+    r"|\b(?:training|development|derivation)\b.{0,80}?\btest(?:ing)?\s+(?:\([^)]*\)\s+)?(?:sets?|cohorts?|groups?|samples?|data)\b"
+    r"|\b(?:7\s?:\s?3|8\s?:\s?2|70\s?:\s?30|80\s?:\s?20)\b",
+    re.IGNORECASE,
+)
+# Plurals only: "fish oil", "rabbit antithymocyte globulin" and the CAT score are given to people.
+_NOT_PATIENTS = re.compile(
+    r"\b(?:specimens|cadavers|cadaveric|premolars|molars|incisors)\b"
+    r"|\bcompletely\s+randomi[sz]ed\b|\brandomi[sz]ed\s+(?:complete\s+)?block\b"  # field plots and pens
+    r"|\b(?:rats|mice|rabbits|(?:mini)?pigs|piglets|dogs|cats|sheep|lambs|goats|cows|cattle|broilers|chickens|chicks|"
+    r"hens|poults|sows|heifers|steers|barrows|ewes|monkeys|macaques|zebrafish|hamsters|horses|animals|larvae|seedlings)\b",
+    re.IGNORECASE,
+)
+
+
+def _sentence_start(text: str, position: int) -> int:
+    return max(text.rfind(mark, 0, position) for mark in _SENTENCE_MARKS) + 1
+
+
+def _randomizes_own_participants(text: str, start: int, end: int, *, title: bool) -> bool:
+    """Whether a randomization phrase reports this paper's own, completed allocation."""
+    if negated_randomization(text, start, end):
+        return False
+    if title:
+        return not (_DERIVED_FROM_TRIAL.search(text) or _NOT_PATIENTS.search(text))
+    # Not at "; ", which also separates the figures of "training (n = 7; 70%) and validation".
+    sentence_end = min(
+        (found for mark in (". ", "? ", "! ") if (found := text.find(mark, end)) >= 0), default=len(text)
+    )
+    sentence = text[_sentence_start(text, start) : sentence_end]
+    return not (
+        any(cue.search(sentence) for cue in (_DERIVED_FROM_TRIAL, _NOT_DONE, _DATA_SPLIT, _NOT_PATIENTS))
+        or _ANALYSES_EXISTING_DATA.search(text)
+    )
 
 
 def is_background_mention(text: str, start: int, end: int) -> bool:
@@ -320,42 +422,106 @@ def is_background_mention(text: str, start: int, end: int) -> bool:
     background while "We performed a randomized trial of recently extubated
     patients" is not.
     """
-    sentence_start = max(text.rfind(mark, 0, start) for mark in (". ", "? ", "! ", "; "))
-    window = text[sentence_start + 1 if sentence_start >= 0 else 0 : end]
-    return bool(_BACKGROUND_CUE.search(window))
+    return bool(_BACKGROUND_CUE.search(text[_sentence_start(text, start) : end]))
 
 
 _SR_MA = ("systematic_review_meta_analysis", "Systematic Review & Meta-Analysis", FAMILY_SYNTHESIS)
+_META = r"meta-?\s?a?nalys[ie]s"
+_SYSTEMATIC_REVIEW = r"systematic\s+(?:literature\s+)?review"
+#: The start of a title, or of the part after a colon, a full stop or a dash.
+_PART = r"(?:^\W*|[:.?!;\u2014]\s*|\s-+\s*|-(?=an?\s|(?:study\s+|research\s+)?protocol\b))"
+_SYNTHESIS = (
+    r"(?:(?:systematic|scoping|umbrella|rapid|living|integrative|realist)\s+(?:literature\s+)?review"
+    rf"|overview\s+of\s+(?:systematic\s+)?reviews|(?:network\s+)?{_META})"
+)
+_FEW_WORDS = r"(?:\w[\w,-]*\s+){0,5}?"
+#: "Protocols" are mostly the subject of a paper: these announce one or a few studies.
+_PROTOCOLS_FOR = (
+    rf"(?:{_PART}|\bstudy\s+)protocols\s+(?:for|of)\s+(?!the\s+study\s+of\b)(?:an?|the|two|three)\s+{_FEW_WORDS}"
+)
+
+#: Cohorts, registries and laboratory work have a rationale and a design too.
+_DESIGN_PAPER = _text_rule(
+    "trial_protocol",
+    "Clinical Trial Protocol",
+    FAMILY_PROTOCOL,
+    r"\brationale\s+and\s+(?:study\s+)?design\b|\bdesign\s+and\s+rationale\b"
+    # Not "a review of rationale, methods and ..." or "biological rationale, design strategies".
+    r"|(?:(?:^|[^\w\s])\s*|\b(?:study|trial)\s+)rationale,?\s+(?:and\s+)?"
+    r"(?:(?:(?:study|protocol)\s+)?(?:design|methods?)\b|protocol\W*$)"
+    r"|\brationale,?\s+and\s+(?:methods?|protocol)\W*$"
+    r"|^\W*(?:study\s+)?design(?:\s+and\s+[\w-]+)*\s+of\s+(?:the|an?)\s+(?:[\w,()-]+\s+){0,12}(?:trial|study)\b",
+)
+#: What a protocol is for is planned, not done: "protocol for a clinical practice guideline".
+_PLANNED_IN_TITLE = re.compile(
+    rf"{_PART}(?:an?\s+|the\s+)?protocols?\s+(?:for|of)\s(?:(?!\s-|-\s)[^:.?!])*", re.IGNORECASE
+)
+_NAMES_A_TRIAL = re.compile(r"\btrials?\b|randomi[sz]", re.IGNORECASE)
 
 # Titles state the design deliberately, so they may label an unindexed record
 # or refine a coarse "Review" publication type.
 _TITLE_RULES: tuple[_TextRule, ...] = (
+    # A comment or reply repeats the title of the article it is about. "Response to"
+    # alone is also what a treatment gets, so it needs a letter, a quotation or a colon.
+    _text_rule(
+        "comment",
+        "Comment",
+        FAMILY_COMMENTARY,
+        rf"{_PART}(?:an?\s+)?(?:(?:invited|reviewers?|editorial|critical|brief|authors?\W?s?)\s+)*"
+        r"(?:comment(?:s|ing)?|commentary|critique|(?:in\s+)?reply|replies|correspondence)"
+        r"(?:\s+(?:on|to|from|by|regarding|about)\b|\W*$|\s*[:,\u2014-])"
+        r"|(?<!\band\s)\b(?:comment|commentary)\s+on\b(?!-)|\bletters?\s+to\s+(?:the\s+)?editors?\b"
+        r"|\b(?:response|reply)\s+to\s+(?:(?:the|a)\s+)?(?:letters?|comments?|commentary|editor|reviewers?)\b"
+        rf"|^\W*in\s+response\s+to\b|{_PART}response\s+to\s*(?:[:\"\u201c\u2018']|(?:[\w.-]+\s+){{1,3}}et\s+al\b)"
+        r"|\bauthors?\W?s?\s+(?:response|reflections)\s*(?:on\s*)?:|\breaders?\s+(?:response|comment)\b"
+        rf"|{_PART}(?:(?:editorial|publisher\W?s)\s+note|notice\s+of\s+duplicate\s+publication|(?:rebuttal\s+)?letter)\s*(?:[:\]]|on\b|to\b|for\b|regarding\b)"
+        rf"|{_PART}editorial\s+on\b"
+        r"|[\[(](?:letter|reply|response)\W*$"
+        r"|(?:^\W*|\s)re\s*:|^\W*regarding\b|^\W*response\s*:|\bcorrigendum\b"
+        # "Dose-response" is one word.
+        r"|\w(?:\s-\s?|-\s)(?:reply|response|correspondence)\W*$|\w\s?-\s?(?:reply|authors?\W?s?\s+(?:reply|response))\W*$"
+        # A quotation that names a design is the title of another article.
+        rf"|^[^\w\"\u201c]*\w[^\"\u201c]*[\"\u201c][^\"\u201d]*\b(?:trial|randomi[sz]ed|{_SYSTEMATIC_REVIEW}|{_META})\b"
+        rf"|(?:^|\s)['\u2018][^'\u2019]{{15,}}\b(?:trial|{_SYSTEMATIC_REVIEW}|{_META})\b",
+    ),
     # A review protocol announces a synthesis; it reports no pooled results.
     _text_rule(
         "review_protocol",
         "Systematic Review Protocol",
         FAMILY_PROTOCOL,
-        r"\bprotocol\s+(?:for|of)\s+(?:a|an|the)\s+(?:[\w,-]+\s+){0,5}?"
-        r"(?:(?:systematic|scoping|umbrella|rapid|living)\s+(?:literature\s+)?review|(?:network\s+)?meta-?\s?analys[ie]s)\b"
-        r"|\b(?:systematic|scoping|umbrella)\s+review\s+protocol\b",
+        rf"\bprotocol\s+(?:for|of)\s+{_FEW_WORDS}{_SYNTHESIS}\b|{_PROTOCOLS_FOR}{_SYNTHESIS}\b"
+        rf"|\b(?:systematic|scoping|umbrella)\s+(?:literature\s+)?review\s+(?:and\s+(?:network\s+)?{_META}\s+)?protocol\b"
+        rf"|\b(?:review|{_META}|(?:meta-?|evidence\s+|narrative\s+)synthesis)\s+(?:study\s+)?protocol\W*$"
+        rf"|\b(?:review|{_META}|synthesis)\b.*(?:[:.,]|\s-|-(?=a\s))\s*(?:an?\s+|the\s+)?(?:study\s+)?protocol\W*$",
     ),
-    # A protocol announces a design; it reports no results. "Protocol-driven"
-    # or "protocol-based" care is an intervention, not a protocol paper.
+    # A protocol announces a design; it reports no results. "Protocol-driven" or
+    # "protocol-based" care is an intervention, and a laboratory method or a course of
+    # care is a protocol too: the words after "for", or an earlier part, must name the study.
     _text_rule(
         "trial_protocol",
         "Clinical Trial Protocol",
         FAMILY_PROTOCOL,
-        r"^\W*(?:study\s+)?protocol\b(?![-‐‑]\w)|\b(?:study|trial)\s+protocol\b(?![-‐‑]\w)"
-        r"|\bprotocol\s+(?:for|of)\s+(?:a|an|the)\s+(?:[\w,-]+\s+){0,5}(?:trial|study)\b"
-        r"|\brationale\s+and\s+design\b|\bdesign\s+and\s+rationale\b",
+        r"\b(?:study|trial|RCT)\s+protocol\b(?!-\w)|^\W*protocol(?:\s+(?:paper|article))?\s*:"
+        r"|^\W*protocol\s+(?:for|of)\b.*\b(?:trial|randomi[sz]ed|RCT)\b"
+        rf"|\bprotocol\s+(?:for|of)\s+(?!the\s+study\s+of\b)(?:an?|the)\s+{_FEW_WORDS}(?:trial|study)\b"
+        rf"|{_PROTOCOLS_FOR}(?:trials?|study|studies)\b"
+        # Without an article only where a part of the title opens with the word:
+        # "a triage protocol for minor trauma: a randomized trial" tests a protocol.
+        rf"|{_PART}(?:an?\s+|the\s+)?(?:(?:research|clinical|(?:design|rationale)\s+and)\s+)?protocol\s+(?:for|of)\s+"
+        r"(?!the\s+study\s+of\b)(?:[^:.?!]|\.\d)*\b(?:trial|randomi[sz]ed|RCT|study)\b"
+        rf"|\b(?:trials?|randomi[sz]ed|RCTs?|{_SYNTHESIS})\b.*[:.?!\u2014]\s*(?:an?\s+|the\s+)?protocol\s+(?:for|of)\b"
+        r"|(?:[:.,]|\s-|-(?=a\s|protocol))\s*(?:(?:an?\s+)?(?:(?:research|clinical|design\s+and)\s+)?|the\s+[\w-]+\s+)"
+        r"protocol(?:\s+(?:paper|article|study))?\W*$"
+        rf"|{_PART}protocol\s+and\s+(?:rationale|design|baseline|study|methods?|data)\b"
+        r"|\bstatistical\s+analysis\s+plan\b",
     ),
+    _DESIGN_PAPER,
     _text_rule(
         *_SR_MA,
-        r"\bsystematic\s+(?:literature\s+)?review\b.{0,80}\bmeta-?\s?analys[ie]s\b"
-        r"|\bmeta-?\s?analys[ie]s\b.{0,80}\bsystematic\s+review\b",
+        rf"\b{_SYSTEMATIC_REVIEW}\b.*\b{_META}\b|\b{_META}\b.*\b{_SYSTEMATIC_REVIEW}\b",
     ),
-    _text_rule("meta_analysis", "Meta-Analysis", FAMILY_SYNTHESIS, r"\b(?:network\s+)?meta-?\s?analys[ie]s\b"),
-    _text_rule("systematic_review", "Systematic Review", FAMILY_SYNTHESIS, r"\bsystematic\s+review\b"),
+    _text_rule("meta_analysis", "Meta-Analysis", FAMILY_SYNTHESIS, rf"\b(?:network\s+)?{_META}\b"),
+    _text_rule("systematic_review", "Systematic Review", FAMILY_SYNTHESIS, rf"\b{_SYSTEMATIC_REVIEW}\b"),
     _text_rule(
         "quasi_randomized_trial",
         "Quasi-randomized Trial",
@@ -372,7 +538,10 @@ _TITLE_RULES: tuple[_TextRule, ...] = (
         "rct",
         "Randomized Controlled Trial",
         FAMILY_TRIAL,
-        r"\brandomi[sz]ed\b.{0,60}\btrial\b|\brandomi[sz]ed\s+controlled\b",
+        r"\brandomi[sz]ed\b.{0,60}?\b(?:trial|study|experiment|comparison)\b"
+        r"|\brandomi[sz]ed\W+controlled\b(?!\s+(?:trials|studies|experiments|data|evidence|research)\b)"
+        # "An RCT to compare ...", "... versus ...: a double-blind RCT".
+        r"|(?:^|:\s+)(?:an?\s+)?(?:[\w-]+,?\s+){0,5}?RCT\b(?=\s+(?:to|of|on|comparing|evaluating|with)\b|\W*$)",
         randomized=True,
     ),
     _text_rule(
@@ -393,6 +562,20 @@ _TITLE_RULES: tuple[_TextRule, ...] = (
     _text_rule("review", "Review", FAMILY_REVIEW, r"\b(?:narrative|literature)\s+review\b|:\s*a\s+review\b"),
 )
 
+_RANDOMIZED_TRIAL_NOUN = (
+    r"(?:(?!(?:of|the|that|for|from|no|to)\b)[\w-]+,?\s+){0,6}?(?:[\w-]+-)?randomi[sz]ed[\s,-]+"
+    r"(?:[\w-]+[,\s]+){0,6}?(?:trial|study|experiment|design|research)\b"
+)
+_ALLOCATION_RULE = _text_rule(
+    "rct",
+    "Randomized Controlled Trial",
+    FAMILY_TRIAL,
+    r"\bwere\s+(?:(?!(?:from|in|of|not)\b)[\w-]+\s+){0,3}?"
+    r"(?:randomly\s+(?:assigned|allocated|divided|grouped|classified)|randomi[sz]ed(?!\s+(?:controlled|clinical)\b))"
+    r"(?:\s+(?:in)?to\b)?"
+    r"|\bwe\s+(?:randomi[sz]ed|randomly\s+(?:assigned|allocated))\b",
+    randomized=True,
+)
 # Abstract text is noisier: methods sections describe the cited literature as
 # well as the study itself, so only self-descriptive phrasings are accepted.
 _ABSTRACT_RULES: tuple[_TextRule, ...] = (
@@ -404,11 +587,16 @@ _ABSTRACT_RULES: tuple[_TextRule, ...] = (
         "rct",
         "Randomized Controlled Trial",
         FAMILY_TRIAL,
-        r"\b(?:this|in\s+a|we\s+(?:performed|conducted)\s+a)\s+(?:[\w-]+\s+){0,4}randomi[sz]ed\s+"
-        r"(?:[\w-]+\s+){0,3}trial\b"
-        r"|\bwere\s+(?:randomly\s+(?:assigned|allocated|divided)|randomi[sz]ed)\s+(?:in)?to\b",
+        # "This ... randomized ... trial", "In a randomized trial, ..." or the whole of a design sentence.
+        # Later in a sentence "in a randomized trial" is mostly another trial, or one still to be done.
+        rf"\b(?:this|the\s+present|(?:is|was|used|using)\s+an?|we\s+(?:performed|conduct(?:ed)?|report|did|undertook)\s+an?)"
+        rf"\s+{_RANDOMIZED_TRIAL_NOUN}"
+        rf"|(?:^|[.:]\s+)in\s+an?\s+{_RANDOMIZED_TRIAL_NOUN}"
+        rf"|(?:^|[.:]\s+)(?:an?\s+)?{_RANDOMIZED_TRIAL_NOUN}"
+        r"(?=\s*(?:[.;]|$|(?:of|with|in|including)\s+\d|was\s+(?:conducted|performed|carried|designed|undertaken)))",
         randomized=True,
     ),
+    _ALLOCATION_RULE,
     _text_rule(
         "observational",
         "Observational Study",
@@ -512,7 +700,12 @@ def _text_design(
             (
                 candidate
                 for candidate in rule.pattern.finditer(bounded)
-                if not (rule.randomized and negated_randomization(bounded, candidate.start(), candidate.end()))
+                if not (
+                    rule.randomized
+                    and not _randomizes_own_participants(
+                        bounded, candidate.start(), candidate.end(), title=not self_describing
+                    )
+                )
                 and not (self_describing and is_background_mention(bounded, candidate.start(), candidate.end()))
             ),
             None,
@@ -529,6 +722,171 @@ def _text_design(
     return None
 
 
+#: Indexed designs a report of the paper's own randomization outranks. Reviews,
+#: syntheses, commentary, protocols and notices describe other papers' trials.
+_RCT_OVERRIDES = frozenset(
+    {
+        "observational",
+        "case_report",
+        "pilot_study",
+        "validation_study",
+        "evaluation_study",
+        "comparative_study",
+        "multicenter_study",
+        "preprint",
+    }
+)
+#: Descriptors of designs that randomize nobody: an abstract that says so means a
+#: dataset or another paper's trial, so only a title overrides them.
+_MESH_WITHOUT_RANDOMIZATION = frozenset({"retrospective studies", "case-control studies", "cross-sectional studies"})
+
+
+def _observes(indexed: StudyDesign | None) -> bool:
+    """Whether PubMed types the record "Observational Study".
+
+    A trial it names is then usually the one it observes: only the paper's own allocation counts.
+    """
+    return indexed is not None and indexed.key == "observational" and indexed.basis == BASIS_PUBLICATION_TYPE
+
+
+#: Families that claim results: a record that only announces or discusses them must not carry one.
+_FINISHED = frozenset({FAMILY_TRIAL, FAMILY_SYNTHESIS})
+
+
+def _as_announced(design: StudyDesign | None, abstract: str) -> StudyDesign | None:
+    """*design*, or its protocol where the abstract says how the study will be done."""
+    if design is None or design.family not in _FINISHED:
+        return design
+    bounded = abstract[:_MAX_TEXT_CHARS]
+    if entry := _PLANNED_ENTRY.search(bounded):
+        plans = [entry.group(0)]
+    else:
+        plans = [match.group(0) for match in _PLANNED_CONDUCT.finditer(bounded)][:_PLANS_NEEDED]
+        if len(plans) < _PLANS_NEEDED:
+            return design
+    review = design.family == FAMILY_SYNTHESIS
+    return StudyDesign(
+        key="review_protocol" if review else "trial_protocol",
+        label="Systematic Review Protocol" if review else "Clinical Trial Protocol",
+        family=FAMILY_PROTOCOL,
+        basis=BASIS_TEXT,
+        matched=(*design.matched, *(f"abstract: {' '.join(plan.split())}" for plan in plans)),
+        indexed_publication_types=design.indexed_publication_types,
+    )
+
+
+def _title_design(
+    title: str, abstract: str | None, indexed: StudyDesign | None, families: frozenset[str] | None = None
+) -> StudyDesign | None:
+    indexed_types = indexed.indexed_publication_types if indexed else ()
+    rules = _TITLE_RULES
+    if abstract is not None and not _NAMES_A_TRIAL.search(f"{title} {abstract}"):
+        rules = tuple(rule for rule in rules if rule is not _DESIGN_PAPER)
+    design = _text_design(rules, title, field="title", allowed_families=families, indexed_types=indexed_types)
+    if design is not None and design.family not in {FAMILY_PROTOCOL, FAMILY_COMMENTARY}:
+        done = _PLANNED_IN_TITLE.sub("", title)
+        design = _text_design(rules, done, field="title", allowed_families=families, indexed_types=indexed_types)
+    if abstract == "" and design is not None and design.family in _FINISHED and not _presents_as_own(title, design):
+        return None
+    return _as_announced(design, abstract or "")
+
+
+def _abstract_design(
+    title: str, abstract: str, mesh_terms: list[str], indexed: StudyDesign | None
+) -> StudyDesign | None:
+    design = _text_design(
+        (_ALLOCATION_RULE,) if _observes(indexed) else _ABSTRACT_RULES,
+        abstract,
+        field="abstract",
+        allowed_families=None,
+        indexed_types=indexed.indexed_publication_types if indexed else (),
+        self_describing=True,
+    )
+    design = _as_announced(design, abstract)
+    if design is None or design.key != "rct":
+        return design
+    descriptors = {_mesh_descriptor(term).casefold() for term in mesh_terms}
+    if descriptors & _MESH_WITHOUT_RANDOMIZATION or (indexed is not None and indexed.key == "case_report"):
+        return None
+    # Laboratory animals are "randomly divided" too; indexing calls no such paper a trial.
+    animals_only = "animals" in descriptors and "humans" not in descriptors
+    animals_only = animals_only or bool(_NOT_PATIENTS.search(title))
+    derived = _DERIVED_FROM_TRIAL.search(title) or _ANALYSES_EXISTING_DATA.search(title)
+    return None if animals_only or derived else design
+
+
+#: Records about another article, whose title they repeat.
+_ABOUT_ANOTHER_ARTICLE = _types("Comment", "Editorial", "News", "Newspaper Article", "Interview")
+_PART_END = re.compile(r"[:\u2014]\s*|[.?!;]\s|\s-+\s*|-(?=[A-Z]|an?\s)")
+_REFERENCE = re.compile(
+    # Not in "proof-of-concept" or "time-to-event".
+    r"(?<!-)\b(?:in|on|of|from|to|by|with|for|about|beyond|against|using|is|are|this|that|recent|previous|published)\b(?!-)"
+    r"|(?<=\w\s)the\b",
+    re.IGNORECASE,
+)
+_OWN_RESULTS = re.compile(
+    r"^.*\b(?:results?|evidence|findings|outcomes|follow-?\s?up)\s+(?:from|of)\s+an?\s+", re.IGNORECASE
+)
+_OWN_DESIGN_GOES_ON = re.compile(
+    r"\W*$|\s*[^\w\s]|\s+(?:and|of|in|on|with|for|to|by|from|at|among|versus|vs|\w+ing|\w+ed)\b", re.IGNORECASE
+)
+
+
+def _presents_as_own(title: str, stated: StudyDesign) -> bool:
+    """Whether a title gives the design as its own ("X: a meta-analysis"), not as its subject.
+
+    Letters, and records without an abstract, are mostly about an article. A
+    research letter is titled like a paper; others speak of "flaws in a meta-analysis".
+    """
+    matched = stated.matched[0].removeprefix("title: ")
+    end = title.find(matched) + len(matched)
+    # The RCT rule takes in the colon before "a double-blind RCT".
+    start = end - len(matched.lstrip(": "))
+    lead = _OWN_RESULTS.sub("", _PART_END.split(title[:start])[-1])
+    return not _REFERENCE.search(lead) and _OWN_DESIGN_GOES_ON.match(title, end) is not None
+
+
+def text_states_design(
+    keys: frozenset[str],
+    publication_types: Any = None,
+    mesh_terms: Any = None,
+    *,
+    title: str | None = None,
+    abstract: str | None = None,
+) -> StudyDesign | None:
+    """The design among *keys* that title or abstract states, whatever other design PubMed indexed.
+
+    :func:`classify_study_design` prefers an indexed design, so a record typed
+    "Systematic Review" alone never says there that it is a meta-analysis too.
+    Notices, protocols and records about another article state no design of
+    their own, and an abstract speaks of its own trial only where that label
+    may override the indexed one.
+    """
+    types, mesh = _clean_strings(publication_types), _clean_strings(mesh_terms)
+    title, abstract = _plain(title or ""), None if abstract is None else _plain(abstract)
+    present = {value.casefold() for value in types}
+    indexed = _publication_type_design(types) or _mesh_design(mesh)
+    if present & (_ABOUT_ANOTHER_ARTICLE | _NOTICE_TYPES | _PROTOCOL_TYPES):
+        return None
+    in_title = _title_design(title, abstract, indexed)
+    if in_title is not None and (
+        in_title.family in {FAMILY_PROTOCOL, FAMILY_COMMENTARY}
+        or ("letter" in present and not _presents_as_own(title, in_title))
+    ):
+        return None
+    if in_title is not None and in_title.key in keys and not (in_title.family == FAMILY_TRIAL and _observes(indexed)):
+        return in_title
+    in_abstract = _abstract_design(title, abstract or "", mesh, indexed)
+    if in_abstract is None or in_abstract.key not in keys:
+        return None
+    if in_abstract.family == FAMILY_TRIAL and (
+        # The title names another design, or the indexed one describes other papers' trials.
+        in_title is not None or (indexed is not None and indexed.key not in {"clinical_trial", *_RCT_OVERRIDES})
+    ):
+        return None
+    return in_abstract
+
+
 def classify_study_design(
     publication_types: Any = None,
     mesh_terms: Any = None,
@@ -543,13 +901,16 @@ def classify_study_design(
         mesh_terms: MeSH descriptors, optionally with ``/qualifier`` suffixes.
         title: Article title, used only as a disclosed heuristic fallback.
         abstract: Abstract text, used only as a disclosed heuristic fallback for
-            records without any indexed design.
+            records without any indexed design, or whose abstract states that
+            the paper randomized its own participants. ``""`` says the record
+            has none, as letters do; ``None`` that it was not looked at.
 
     Returns:
         A :class:`StudyDesign`; never ``None``.
     """
     types = _clean_strings(publication_types)
     mesh = _clean_strings(mesh_terms)
+    title, abstract = _plain(title or ""), None if abstract is None else _plain(abstract)
     flags = tuple(
         sorted({flag for type_key, flag in _FLAG_TYPES.items() if type_key in {value.casefold() for value in types}})
     )
@@ -571,27 +932,18 @@ def classify_study_design(
         # PubMed often indexes new systematic reviews (and their protocols) as
         # "Review" until full MEDLINE indexing completes; an explicit title
         # may refine that.
-        refined = _text_design(
-            _TITLE_RULES,
-            title,
-            field="title",
-            allowed_families=frozenset({FAMILY_SYNTHESIS, FAMILY_PROTOCOL}),
-            indexed_types=design.matched,
+        design = (
+            _title_design(title, abstract, design, frozenset({FAMILY_SYNTHESIS, FAMILY_PROTOCOL, FAMILY_COMMENTARY}))
+            or design
         )
-        design = refined or design
     if design is None:
         design = _mesh_design(mesh)
-    if design is None:
-        design = _text_design(_TITLE_RULES, title or "", field="title", allowed_families=None, indexed_types=())
-    if design is None and abstract:
-        design = _text_design(
-            _ABSTRACT_RULES,
-            abstract,
-            field="abstract",
-            allowed_families=None,
-            indexed_types=(),
-            self_describing=True,
+    if design is None or design.key in _RCT_OVERRIDES:
+        stated = (None if _observes(design) else _title_design(title, abstract, design)) or _abstract_design(
+            title, abstract or "", mesh, design
         )
+        if stated is not None and (design is None or stated.key == "rct"):
+            design = stated
     if design is None:
         generic = tuple(value for value in types if value.casefold() in _GENERIC_PUBLICATION_TYPES)
         design = StudyDesign(
@@ -727,5 +1079,6 @@ __all__ = [
     "with_learned_design",
     "is_background_mention",
     "negated_randomization",
+    "text_states_design",
     "with_model_design",
 ]

@@ -377,6 +377,14 @@ class FulltextDownloader:
             attempted_sources=attempted_sources,
             completed_sources=completed_sources,
             source_errors=source_errors,
+            # Without an institutional resolver there is nothing to have a copy.
+            empty_sources=tuple(
+                dict.fromkeys(
+                    result.source
+                    for result in source_results
+                    if result.status == "empty" and result.source != "institutional_resolver"
+                )
+            ),
         )
 
     @staticmethod
@@ -598,6 +606,7 @@ class FulltextDownloader:
                 )
                 if not download.success or not download.is_pdf:
                     failed_sources.append(link.source.source_id)
+                    result.failed_links.append((link.url, download.error or "not a PDF"))
                     logger.debug("Fulltext candidate retrieval failed source=%s", link.source.source_id)
                     continue
 
@@ -618,6 +627,7 @@ class FulltextDownloader:
                     return result
 
                 failed_sources.append(link.source.source_id)
+                result.failed_links.append((link.url, "no text in the PDF"))
                 logger.debug("PDF text extraction failed source=%s", link.source.source_id)
 
             if best_pdf_download is not None:
@@ -633,6 +643,12 @@ class FulltextDownloader:
             return result
         except asyncio.TimeoutError:
             result.error = self._budget_message("fulltext retrieval", effective_total_timeout)
+            tried = {url for url, _ in result.failed_links}
+            result.failed_links += [
+                (link.url, "not reached in time")
+                for link in (result.link_discovery.links if result.link_discovery else ())
+                if link.url not in tried
+            ]
             return result
 
     async def _download_candidate(

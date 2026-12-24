@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass
 from itertools import groupby
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -33,11 +34,17 @@ from pubmed_search.domain.value_objects.article_identifiers import (
     try_normalize_pmcid,
     try_normalize_pmid,
 )
-from pubmed_search.infrastructure.sources.table_text import TableCell, table_row_lines
+from pubmed_search.infrastructure.sources.mathml import MathNode, math_text
+from pubmed_search.infrastructure.sources.table_text import (
+    TableCell,
+    superscript_text,
+    table_row_cells,
+    table_row_lines,
+)
 from pubmed_search.shared.exceptions import ParseError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
     from xml.etree.ElementTree import Element
 
 logger = logging.getLogger(__name__)
@@ -48,6 +55,8 @@ _XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
 _NESTED_ARTICLE_TAGS = frozenset({"sub-article", "response"})
 _WHITESPACE_RE = re.compile(r"[ \t\r\n]+")
 _BARE_DOI_RE = re.compile(r"10\.[0-9]{4,9}/\S+")
+# What some citations print before the PMID they tag.
+_NAMES_PMID_RE = re.compile(r"(?:PMID|PubMed(?:\s+ID)?|Medline)\W*$", re.IGNORECASE)
 
 # Elements that start and end a line; everything else runs inline.
 _BLOCK_TAGS = frozenset(
@@ -68,6 +77,7 @@ _BLOCK_TAGS = frozenset(
         "preformat",
         "sec",
         "statement",
+        "supplementary-material",
         "table-wrap",
         "table-wrap-foot",
         "title",
@@ -93,6 +103,7 @@ _SECTION_CONTENT_TAGS = frozenset(
         "p",
         "preformat",
         "statement",
+        "supplementary-material",
         "table-wrap",
         "table-wrap-group",
     }
@@ -111,6 +122,17 @@ _BACK_MATTER_SEC_TYPES = frozenset(
         "supplementary-materials",
     }
 )
+# Back matter that is text, with the heading of one that has none.
+_BACK_MATTER_TITLES = {
+    "ack": "Acknowledgements",
+    "app": "Appendix",
+    "app-group": "Appendix",
+    "fn-group": "Footnotes",
+    "glossary": "Abbreviations",
+    "notes": "Notes",
+    "sec": "Notes",
+    "supplementary-materials": "Supplementary material",
+}
 # Short companions of the abstract; used only when no full abstract exists.
 _SHORT_ABSTRACT_TYPES = frozenset(
     {
@@ -146,7 +168,8 @@ def parse_jats_article(
             ``<sub-article>``); the outcome is returned as ``notice_found``.
 
     Returns:
-        Dict with ``title``, ``abstract``, body ``sections``, ``references``,
+        Dict with ``title``, ``abstract``, body ``sections``, ``back_matter``
+        in the same shape (when there is a body), ``references``,
         ``figures``, ``license`` (``None`` when the article declares none) and
         ``article_ids`` (the main article's declared ``pmid``/``pmcid``/``doi``),
         plus ``notice_found`` when ``notice_pattern`` is given.
@@ -190,27 +213,23 @@ def parse_jats_article(
 
         body = article.find("body")
         if body is not None:
-            body_blocks = _content_blocks(body)
-            if body_blocks:
-                result["sections"].append({"title": "Body", "content": "\n\n".join(body_blocks)})
-            for sec in _iter_body_sections(body):
-                section = _parse_section(sec)
+            floating = _floating_tables(article, body)
+            unheaded = _content_blocks(body, floating)
+            if unheaded:
+                result["sections"].append(_section("Body", unheaded))
+            for sec, path, sec_types in _iter_body_sections(body):
+                section = _parse_section(sec, path, sec_types, floating)
                 if section:
                     result["sections"].append(section)
-            floating_tables = _floating_tables(article, body)
-            if floating_tables:
-                result["sections"].append({"title": "Tables", "content": "\n\n".join(floating_tables)})
+            result["back_matter"] = _parse_back_matter(article, body, floating)
+            if uncited := list(dict.fromkeys(floating.values())):
+                result["sections"].append(_section("Tables", uncited))
 
         result["figures"] = _parse_figures(article)
         result["license"] = _parse_license(front_scope)
         result["article_ids"] = _parse_article_ids(front_scope)
 
-        ref_list = _first_in_main(article, "ref-list")
-        if ref_list is not None:
-            for ref in ref_list.findall(".//ref"):
-                ref_data = _parse_reference(ref)
-                if ref_data:
-                    result["references"].append(ref_data)
+        result["references"] = _parse_references(article)
 
         if notice_pattern is not None:
             result["notice_found"] = _main_article_mentions(article, notice_pattern)
@@ -254,6 +273,20 @@ def _render(elem: Element, parts: list[str]) -> None:
         return
     if tag == "break":
         parts.append(" ")
+    elif tag == "sup" or (tag == "xref" and elem.find("sup") is not None):
+        raised = ["["]  # Citations inside are already bracketed as a group.
+        for child in elem if tag == "xref" else [elem]:
+            _render_content(child, raised)
+        is_reference = tag == "xref" or elem.find(".//xref") is not None
+        parts.append(superscript_text("".join(raised)[1:], is_reference=is_reference))
+    elif tag == "xref" and elem.get("ref-type") == "bibr" and not _in_bracket(parts):
+        # A citation number some journals raise by style only, so nothing sets it off ("in 2020.2").
+        cited: list[str] = []
+        _render_content(elem, cited)
+        number = "".join(cited)
+        parts.append(f"[{number}]" if number.strip().isdecimal() else number)
+    elif tag == "math":
+        parts.append(math_text(_math_node(elem)))
     elif tag == "tex-math":
         parts.append(_tex_math_text(elem))
     elif tag == "alternatives":
@@ -261,7 +294,7 @@ def _render(elem: Element, parts: list[str]) -> None:
     elif tag in _TABLE_ROW_PARENTS:
         for is_rows, children in groupby(elem, key=lambda child: child.tag == "tr"):
             if is_rows:
-                parts.append("\n" + "\n".join(table_row_lines([_table_cells(row) for row in children])) + "\n")
+                parts.append("\n" + "\n".join(table_row_lines(_table_rows(elem, children))) + "\n")
             else:
                 for child in children:
                     _render(child, parts)
@@ -275,14 +308,30 @@ def _render(elem: Element, parts: list[str]) -> None:
         if tag == "pub-id" and _ends_in_text(parts):
             # Identifiers often follow the page range without a space.
             parts.append(" ")
+        if (
+            tag == "pub-id"
+            and elem.get("pub-id-type") == "pmid"
+            and not _NAMES_PMID_RE.search("".join(parts[-12:])[-40:])
+        ):
+            parts.append("PMID ")
         _render_content(elem, parts)
 
 
-def _table_cells(row: Element) -> list[TableCell]:
+def _in_bracket(parts: list[str]) -> bool:
+    before = "".join(parts[-12:])
+    return any(before.rfind(opening) > before.rfind(closing) for opening, closing in ("[]", "()"))
+
+
+def _table_rows(group: Element, rows: Iterable[Element]) -> list[list[TableCell]]:
+    """The cells of *rows*, which stand in the row group (or table) *group*."""
+    in_head = group.tag == "thead"
     return [
-        TableCell(inline_text(cell), cell.get("colspan"), cell.get("rowspan"))
-        for cell in row
-        if cell.tag in {"td", "th"}
+        [
+            TableCell(inline_text(cell), cell.get("colspan"), cell.get("rowspan"), in_head or cell.tag == "th")
+            for cell in row
+            if cell.tag in {"td", "th"}
+        ]
+        for row in rows
     ]
 
 
@@ -333,6 +382,11 @@ def _tex_math_text(elem: Element) -> str:
     _, wrapped, document = source.partition("\\begin{document}")
     formula = (document if wrapped else source).partition("\\end{document}")[0]
     return _WHITESPACE_RE.sub(" ", formula).strip().strip("$").strip()
+
+
+def _math_node(elem: Element) -> MathNode:
+    children = [_math_node(child) for child in elem if isinstance(child.tag, str)]
+    return MathNode(str(elem.tag), elem.text or "", children, elem.attrib)
 
 
 def _alternatives_text(elem: Element) -> str:
@@ -407,74 +461,179 @@ def _parse_abstract(scope: Element) -> str:
     return text
 
 
-def _iter_body_sections(body: Element) -> Iterator[Element]:
-    """Every ``<sec>`` in document order, without converted back matter."""
-    stack = [body]
+def _iter_body_sections(body: Element) -> Iterator[tuple[Element, tuple[str, ...], tuple[str, ...]]]:
+    """Every ``<sec>`` in document order, without converted back matter.
+
+    Each comes with the titles of the sections around it and with the declared
+    section types from the outermost section down to its own.
+    """
+    stack: list[tuple[Element, tuple[str, ...], tuple[str, ...]]] = [(body, (), ())]
     while stack:
-        node = stack.pop()
+        node, path, sec_types = stack.pop()
         if node.tag == "sec":
-            if (node.get("sec-type") or "").strip().lower() in _BACK_MATTER_SEC_TYPES:
+            own_type = (node.get("sec-type") or "").strip()
+            if own_type.lower() in _BACK_MATTER_SEC_TYPES:
                 continue
-            yield node
-        stack.extend(reversed(node))
+            sec_types = (*sec_types, own_type) if own_type else sec_types
+            yield node, path, sec_types
+            title = _section_title(node)
+            path = (*path, title) if title else path
+        stack.extend((child, path, sec_types) for child in reversed(node))
 
 
-def _content_blocks(container: Element) -> list[str]:
-    """Text of the content placed directly under a section, in document order."""
-    blocks: list[str] = []
+@dataclass(frozen=True, slots=True, eq=False)
+class _Block:
+    """One paragraph, list or table of a section, with the tables its text contains."""
+
+    text: str
+    tables: tuple[dict[str, Any], ...] = ()
+
+
+def _rows(table: Element) -> list[list[str]]:
+    """The cell texts of every row, merged cells expanded."""
+    rows: list[list[str]] = []
+    for group in table.iter():
+        if group.tag in _TABLE_ROW_PARENTS:
+            for is_rows, children in groupby(group, key=lambda child: child.tag == "tr"):
+                if is_rows:
+                    rows += table_row_cells(_table_rows(group, children))
+    return rows
+
+
+def _table(wrap: Element) -> dict[str, Any]:
+    """A table's text and rows, and the caption and heading rows that a continued part must repeat."""
+    text = element_text(wrap)
+    tables = list(wrap.iter("table"))
+    cells = [row for table in tables for row in _rows(table)]
+    if len(tables) != 1:
+        return {"text": text, "header": "", "rows": cells}
+    rows = element_text(tables[0])
+    heading = tables[0].find("thead")
+    headings = element_text(heading) if heading is not None else ""
+    start = text.find(rows) if rows else -1
+    header = text[: start + len(headings)].rstrip() if start >= 0 else ""
+    return {"text": text, "header": header, "rows": cells}
+
+
+def _content_blocks(container: Element, floating: dict[str, _Block]) -> list[_Block]:
+    """Content placed directly under a section, in document order.
+
+    A table kept in ``<floats-group>`` follows the first paragraph that cites
+    it, as printed; it is then taken out of ``floating``.
+    """
+    blocks: list[_Block] = []
     for child in container:
         if child.tag == "boxed-text":
-            blocks.extend(_content_blocks(child))
+            blocks.extend(_content_blocks(child, floating))
         elif child.tag in _SECTION_CONTENT_TAGS or (
-            container.tag == "boxed-text" and child.tag in {"label", "caption", "title"}
+            (container.tag == "boxed-text" and child.tag in {"label", "caption", "title"})
+            or (container.tag == "fn-group" and child.tag == "fn")
         ):
-            blocks.append(element_text(child))
-    return [block for block in blocks if block]
+            blocks.append(_Block(element_text(child), tuple(map(_table, child.iter("table-wrap")))))
+            for xref in child.iter("xref"):
+                for cited in (xref.get("rid") or "").split():
+                    table = floating.get(cited)
+                    if table is not None:
+                        blocks.append(table)
+                        for key in [key for key, value in floating.items() if value is table]:
+                            del floating[key]
+    return [block for block in blocks if block.text]
 
 
-def _floating_tables(article: Element, body: Element) -> list[str]:
-    """Tables kept in ``<floats-group>``, outside the section that cites them."""
+def _floating_tables(article: Element, body: Element) -> dict[str, _Block]:
+    """Tables kept in ``<floats-group>``, by every id a citation may use."""
     floats = article.find("floats-group")
     if floats is None:
-        return []
+        return {}
     in_body = {node.get("id") for node in body.iter("table-wrap")}
-    tables = [
-        element_text(node)
-        for node in floats
-        if node.tag == "table-wrap-group" or (node.tag == "table-wrap" and (node.get("id") or "") not in in_body)
-    ]
-    return [table for table in tables if table]
+    tables: dict[str, _Block] = {}
+    for position, node in enumerate(floats):
+        if node.tag not in {"table-wrap", "table-wrap-group"} or (node.get("id") or "") in in_body:
+            continue
+        text = element_text(node)
+        if text:
+            block = _Block(text, tuple(map(_table, node.iter("table-wrap"))))
+            ids = [value for inner in node.iter() if inner.tag == "table-wrap" and (value := inner.get("id"))]
+            tables.update(dict.fromkeys([node.get("id") or f"#{position}", *ids], block))
+    return tables
 
 
-def _parse_section(sec_elem: Element) -> dict[str, Any] | None:
-    title_elem = sec_elem.find("title")
-    title = inline_text(title_elem) if title_elem is not None else ""
-    blocks = _content_blocks(sec_elem)
+def _section_title(sec: Element) -> str:
+    title = sec.find("title")
+    return inline_text(title) if title is not None else ""
 
+
+def _parse_section(
+    sec: Element, path: tuple[str, ...], sec_types: tuple[str, ...], floating: dict[str, _Block]
+) -> dict[str, Any] | None:
+    title = _section_title(sec)
+    blocks = _content_blocks(sec, floating)
     if not title and not blocks:
         return None
+    return _section(title, blocks, path=path, sec_types=sec_types)
 
+
+def _parse_back_matter(article: Element, body: Element, floating: dict[str, _Block]) -> list[dict[str, Any]]:
+    """Declarations, acknowledgements, footnotes and appendices that carry text."""
+    back = article.find("back")
+    copies = (sec for sec in body.iter("sec") if (sec.get("sec-type") or "").strip().lower() in _BACK_MATTER_TITLES)
+    stack: list[tuple[Element, tuple[str, ...]]] = [
+        (node, ()) for node in reversed([*(back if back is not None else ()), *copies])
+    ]
+    sections: dict[str, dict[str, Any]] = {}
+    while stack:
+        node, path = stack.pop()
+        if node.tag not in _BACK_MATTER_TITLES:
+            continue
+        label = node.find("label")
+        title = _section_title(node) or (inline_text(label) if label is not None else "")
+        blocks = _content_blocks(node, floating)
+        if not title and (blocks or node.tag != "app-group"):
+            *parents, title = path or (_BACK_MATTER_TITLES.get(node.get("sec-type") or node.tag, "Notes"),)
+            path = tuple(parents)
+        if blocks:
+            section = _section(title, blocks, path=path)
+            sections.setdefault(section["content"], section)
+        stack.extend((child, (*path, title) if title else path) for child in reversed(node))
+    funding = _first_in_main(article, "funding-statement")
+    text = element_text(funding) if funding is not None else ""
+    if text and not any("funding" in section["title"].lower() for section in sections.values()):
+        # Many publishers state it in the front matter only.
+        sections[text] = {"title": "Funding", "content": text}
+    return list(sections.values())
+
+
+def _section(
+    title: str, blocks: list[_Block], *, path: tuple[str, ...] = (), sec_types: tuple[str, ...] = ()
+) -> dict[str, Any]:
+    """The shared section model; heading context is present only when the article states it."""
+    context = {
+        "path": list(path),
+        "sec_types": list(sec_types),
+        "tables": [table for block in blocks for table in block.tables if table["text"]],
+    }
     return {
         "title": title,
-        "content": "\n\n".join(blocks),
+        "content": "\n\n".join(block.text for block in blocks),
+        **{key: value for key, value in context.items() if value},
     }
 
 
-def _parse_reference(ref_elem: Element) -> dict[str, Any] | None:
-    label = ref_elem.find("label")
-    mixed_citation = ref_elem.find(".//mixed-citation")
-
-    if mixed_citation is None:
-        mixed_citation = ref_elem.find(".//element-citation")
-    if mixed_citation is None:
-        return None
-
-    return {
-        "label": inline_text(label) if label is not None else "",
-        "text": _citation_text(mixed_citation),
-        "pmid": _citation_id(mixed_citation, "pmid", try_normalize_pmid),
-        "doi": _citation_id(mixed_citation, "doi", _linked_doi),
-    }
+def _parse_references(article: Element) -> list[dict[str, Any]]:
+    """Every work of every reference list, once: the converted dialect repeats the list inside <body>."""
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for ref in (node for node in _iter_main(article) if node.tag == "ref"):
+        label = ref.find("label")
+        # One entry may hold several works (a, b, c). Both kinds of element repeat the same work.
+        for citation in ref.findall(".//mixed-citation") or ref.findall(".//element-citation"):
+            row = {
+                "label": inline_text(label) if label is not None else "",
+                "text": _citation_text(citation),
+                "pmid": _citation_id(citation, "pmid", try_normalize_pmid),
+                "doi": _citation_id(citation, "doi", _linked_doi),
+            }
+            found.setdefault((row["label"], row["text"]), row)
+    return list(found.values())
 
 
 def _linked_doi(value: object) -> str | None:

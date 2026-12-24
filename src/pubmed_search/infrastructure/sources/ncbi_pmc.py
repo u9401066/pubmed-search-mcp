@@ -4,9 +4,10 @@ NCBI is the canonical host of PMC. This adapter is the official-channel
 fallback used when Europe PMC cannot supply a JATS body:
 
 - ``efetch db=pmc`` returns the PMC JATS record (one article per request).
-- ``esummary db=pubmed`` resolves a PMID to its PMCID and DOI.
+- ``esummary db=pubmed`` resolves a PMID to its PMCID and DOI; ``esearch``
+  finds the PMID of a DOI first.
 
-Both calls carry the configured NCBI ``tool``/``email``/``api_key`` and draw
+All calls carry the configured NCBI ``tool``/``email``/``api_key`` and draw
 from the same process-wide ``ncbi-entrez`` rate budget as Bio.Entrez, because
 NCBI meters E-utilities per key/IP rather than per database or client.
 
@@ -32,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 from defusedxml import ElementTree  # Security: prevent XML attacks
 
 from pubmed_search.domain.value_objects.article_identifiers import (
+    normalize_doi,
     normalize_pmcid,
     normalize_pmid,
     try_normalize_doi,
@@ -241,6 +243,33 @@ class NCBIPMCClient(BaseAPIClient):
         except Exception as exc:
             logger.warning("NCBI PubMed identifier lookup failed (%s)", type(exc).__name__)
             raise APIRequestError(self._service_name) from None
+
+    async def find_article_ids(self, doi: str) -> dict[str, str] | None:
+        """The PMID and PMCID of the PubMed record with this DOI, or ``None`` when there is none."""
+        wanted = normalize_doi(doi)
+        try:
+            payload = await self._make_request(
+                f"{EUTILS_BASE}/esearch.fcgi",
+                params=self._eutils_params(db="pubmed", term=f'"{wanted}"[AID]', retmax="5", retmode="json"),
+                headers={"Accept": "application/json"},
+            )
+            found = payload.get("esearchresult") if isinstance(payload, dict) else None
+            pmids = found.get("idlist") if isinstance(found, dict) else None
+            if not isinstance(pmids, list):
+                raise_provider_schema_error(self._service_name)
+        except APIRequestError:
+            raise
+        except RetryableOperationError as exc:
+            raise_sanitized_retryable_error(self._service_name, exc)
+        except Exception as exc:
+            logger.warning("NCBI PubMed DOI lookup failed (%s)", type(exc).__name__)
+            raise APIRequestError(self._service_name) from None
+        # An erratum or a duplicate record can list the DOI of another article.
+        for pmid in pmids:
+            identifiers = await self.resolve_article_ids(str(pmid))
+            if identifiers and identifiers.get("doi") == wanted:
+                return {**identifiers, "pmid": str(pmid)}
+        return None
 
 
 def get_ncbi_pmc_client(email: str | None = None, api_key: str | None = None) -> NCBIPMCClient:
