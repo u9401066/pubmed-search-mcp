@@ -15,7 +15,7 @@
 \input{evidence.tex}
 \title{PubMed Search MCP as a Capability Amplifier:\\ When an Auditable Evidence Layer Helps\\ Literature-Research Agents, and When It Does Not}
 \author{Tz-Ping Gau\\Kaohsiung Medical University Hospital}
-\date{December 22, 2026\\\small Working manuscript; not submitted}
+\date{December 24, 2026\\\small Working manuscript; not submitted}
 
 \begin{document}
 \maketitle
@@ -36,9 +36,13 @@ runs also became cheaper; the two larger models paid \LargerCostLow{} to
 one task too big for its context: when it screened 2,074 records, guided use of
 the server's evidence ledger raised F2 by \GuidedGain{} $\pm$ \GuidedGainCI{} over native
 tools at \GuidedCostRatio{} times the cost; without guidance the difference was
-not detectable. These results rest on few tasks and one agent host. They
-support a narrow design rule: build what a stronger model still cannot supply
-for itself, measure it against that model, and retire the rest.
+not detectable. In those rounds the native agent had no shell. When we gave it one
+and asked it to find studies that a review's search had missed, the server added
+nothing measurable (recall \RsixDiff{} $\pm$ \RsixDiffCI{} over six reviews) and cost
+\RsixCostRatio{} times as much, although the same procedure had recovered most missed
+studies in a replay. These results rest on few tasks and one agent host. They
+support a narrow design rule: build what a stronger agent still cannot supply
+for itself, measure it against that agent with its usual tools, and retire the rest.
 \end{abstract}
 
 \section{Introduction}
@@ -162,8 +166,9 @@ is a candidate for removal from the default tool set.
 
 \section{System}\label{sec:system}
 \subsection{Structure}
-Version 0.19.0 exposes 46 MCP tools organized into 16 registry categories through
-the MCP SDK v2 \texttt{MCPServer}. Presentation wrappers validate requests and
+Version 0.20.0 exposes 46 MCP tools organized into 16 registry categories through
+the MCP SDK v2 \texttt{MCPServer}; its local default publishes 14 of them. A shell
+command calls the same services. Presentation wrappers validate requests and
 delegate to application services; domain models represent articles, pipelines, and
 research artifacts; infrastructure adapters reach providers and storage. An
 automated test enforces the direction of these dependencies.
@@ -224,9 +229,11 @@ therefore became the default.
 Each run starts Claude Code without a user interface, in a fresh directory, with
 no user settings and a required structured answer. The arms are:
 \begin{description}
-\item[Native] the host's own web and file tools, which can call the PubMed and
-iCite web services directly.
-\item[Plugin] native tools plus the server and its skills, with the same task text.
+\item[Native] the host's own web search, web fetch, and file-reading tools. It can
+request PubMed and iCite pages, but it has no shell and cannot write a program.
+\item[Plugin] native tools plus the server, with the same task text. The names and
+descriptions of the packaged skills were in the context, but these runs did not
+enable the tool that opens a skill, so their contents were never read.
 \item[Plugin, guided] the plugin arm plus one paragraph naming the relevant server
 workflow. This arm tests the workflow itself rather than whether the agent
 finds it.
@@ -234,7 +241,14 @@ finds it.
 
 The first round (R1) crossed five tasks with three model sizes (Haiku, Sonnet, and
 Opus, in the versions available in December 2026), with ten runs per cell. Later
-rounds used only Opus. Table~\ref{tab:tasks} defines the tasks. Graders are
+rounds used only Opus.
+
+The last round (R6) added a shell to every arm, since coding agents usually have one,
+and enabled the tool that opens skills. Each run saw empty directories in place of the
+repository, earlier transcripts, and the shared temporary directory. Its protocol was
+written after one pilot run in each of two arms and before the measured runs. It planned two
+runs per review and arm. The budget ended the round after one full pass over six reviews and a
+second pass over one; we compare the full pass. Table~\ref{tab:tasks} defines the tasks. Graders are
 deterministic programs, and no model judged an answer. Failed runs stay in the
 denominator.
 
@@ -257,9 +271,11 @@ S10 & Reconstruct the history of remimazolam with its citation links. & Mean of 
 S11 & Screen 348 candidates; 8 were finally included. & F2 \\
 \addlinespace
 S12 & Screen 2,074 candidates; 15 were finally included. & F2 \\
+\addlinespace
+S13 & Given a finished screen, find eligible studies that its query missed (six reviews, \RsixMissed{} studies). & Recall of missed studies \\
 \bottomrule
 \end{tabular}
-\caption{Agent tasks. The dated reports give the sources and grading rules. S2, S11, and S12 use reviews and judgments from CLEF TAR 2017 \citep{kanoulas2017cleftar}.}\label{tab:tasks}
+\caption{Agent tasks. The dated reports give the sources and grading rules. S2, S11, and S12 use reviews and judgments from CLEF TAR 2017 \citep{kanoulas2017cleftar}; S13 uses inclusion lists from SYNERGY \citep{debruin2023synergy}.}\label{tab:tasks}
 \end{table}
 
 R1 results were published as a table rounded to two decimals; its transcripts are
@@ -270,10 +286,13 @@ per-run records, and their differences use Welch's interval. We did not correct 
 multiple comparisons.
 
 \subsection{Component replays}
-Three experiments call no model. The screening replay reveals reviewers' decisions
+Four experiments call no model. The screening replay reveals reviewers' decisions
 batch by batch to the shipped ranking code and measures how soon the included
 studies appear. The stopping replay records where each rule would have ended the
-work. The gap experiment cuts citation records at 2015 and 2018 for seven topics,
+work. The recall replay starts from one Boolean query per
+published review, treats the review's inclusion list as the screener, and expands from
+the studies found. Its ranking was designed on 25 CLEF reviews and applied unchanged to 15 from
+SYNERGY. The gap experiment cuts citation records at 2015 and 2018 for seven topics,
 computes candidates from what was visible, and examines the following seven years.
 Its protocol was written before the evaluation, and its thresholds were set on two
 other topics.
@@ -373,8 +392,49 @@ ranked each run's exclusions by their similarity to its own inclusions. Of
 test whether an agent would change its decision. This feature is not in the
 released version.
 
+\subsection{A replay gain that an agent with a shell did not show}
+Following citations from known studies is an established way to find what a query
+misses \citep{greenhalgh2005effectiveness}. We built it into the ledger: included studies are the
+seeds, their references, citing papers, and PubMed's similar articles are the
+candidates, and the agent screens them in ranked rounds of 50. In the replay, mean recall rose from
+\RecallClefBefore{} to \RecallClefAfter{} on the CLEF reviews and from \RecallSynergyBefore{} to
+\RecallSynergyAfter{} on the held-out SYNERGY reviews. A broader query with the same reading
+reached \RecallClefBroad{} and \RecallSynergyBroad{}.
+
+R6 tested whether this helps an agent that can write its own programs. On six SYNERGY
+reviews, Opus alone returned \RsixNativeFound{} of \RsixMissed{} missed studies, Opus with the
+plugin \RsixPluginFound{}, and with guidance \RsixGuidedFound{}. The planned
+comparison, plugin minus native, was \RsixDiff{} $\pm$ \RsixDiffCI{} in mean recall
+(paired $t$ interval over reviews), at \RsixCostRatio{} times the cost. For guided runs the
+difference was \RsixGuidedDiff{} $\pm$ \RsixGuidedDiffCI{}. Six reviews can reveal only large
+effects, so this does not show that the effect is zero.
+
+The runs explain part of the gap between replay and use. Opus with a shell followed
+citations and similar articles with its own scripts. Guided runs did bring more of the
+missed studies into view (\RsixGuidedShown{} against \RsixNativeShown{}), but
+returned few of the additional ones; in most cases the agent read the title or abstract and judged the
+study ineligible. The replay assumes a screener who never makes that judgment
+differently from the review's authors.
+
+\subsection{What an agent with a shell chooses}
+A tool that is not chosen cannot help. After R6 we asked \BlindBaseTasks{} Opus evaluators to
+solve one literature task each with two unnamed MCP servers, ours and the native PubMed
+connector, and with their own scripts, and then to rate every option from 0 to 100 for that task. Their
+own scripts scored \BlindBaseScripts{} on average, our server \BlindBaseServer{}, and the native
+connector \BlindBaseNative{}. The evaluators wanted to save results, filter them, and read
+only what they needed; replies that enter the context cannot be used that way. We corrected the
+problems they reported and exposed the same services as a shell command that prints one
+record per line and states whether the result is complete.
+
+In a second round with \BlindTasks{} new tasks, written before the changes were merged, every
+evaluator used the command first. It scored \BlindCommand{}, own scripts \BlindScripts{}, our
+MCP server \BlindServer{}, and the native connector \BlindNative{}. The command was rated above own
+scripts on every task, by \BlindMinDiff{} to \BlindMaxDiff{} points. Scores from the two rounds are not comparable,
+because the tasks and the set of options differ. This is evidence of preference. It
+does not show that the answers improved, since every evaluator had every option.
+
 \subsection{Refuted hypotheses}
-Four expectations failed, and each changed the design:
+Five expectations failed, and each changed the design:
 \begin{itemize}
 \item A notice explaining how to retrieve the complete set did not lead smaller
 models to do so. A single argument that returns the set replaced it, and Opus used
@@ -386,6 +446,7 @@ ledger on 316 records, in one or two runs per arm. At that size the ledger's
 guarantees added cost and no score.
 \item An untrained external decision model filled missing study designs with 27\%
 accuracy, so it is not used by default.
+\item Recall completion did not help an agent that already had a shell, as described above.
 \end{itemize}
 
 \section{Discussion}
@@ -395,7 +456,7 @@ lacked quotable text and Opus lacked room for 2,074 abstracts. The tool must sup
 it in fewer tokens than the agent would otherwise spend. And the agent must choose
 the tool, which depends on whether its description names the task. When the first
 condition fails, a tool is overhead, and most of our Sonnet and Opus cells are
-examples.
+examples. R6 adds one: a shell already gave the agent what the tool offered.
 
 The first condition moves as models improve. We therefore treat a paired rerun on
 each new model generation as part of maintenance. Capabilities that the unaided
@@ -404,7 +465,8 @@ occupies context whether or not the tool is used.
 
 \subsection{Directions and how each could fail}
 Table~\ref{tab:directions} lists candidate next steps in the order of the evidence
-behind them. Each comes with a test that could reject it. None is a reported result.
+behind them. Each comes with a test that could reject it. None is a reported result. All tests on S12
+first require a new native baseline with a shell.
 
 \begin{table}[htbp]
 \centering\small
@@ -416,7 +478,7 @@ Title-only first pass; each batch in a fresh context & Guided S12 cost \GuidedCo
 \addlinespace
 Small models screen, a large model decides borderline records & Haiku gained most and became cheaper in R1 & S12: F2 below, or cost above, Opus working alone \\
 \addlinespace
-Fewer default tools & Larger models paid more in all ten R1 cells & Core and full tool sets: no saving, or a lower score \\
+Fewer default tools (adopted for local use in v0.20.0) & Larger models paid more in all ten R1 cells & Core and full tool sets: no saving, or a lower score \\
 \addlinespace
 Second look at doubtful exclusions & \SecondFound{} of \SecondMisses{} misses ranked in the first 20 & S12: F2 not higher after the agent rereads them \\
 \addlinespace
@@ -433,9 +495,19 @@ Evidence packages that a person can audit quickly & None & Timed readers: no fas
 \section{Limitations}
 \begin{itemize}
 \item \textbf{Few tasks and one host.} S11 and S12 are one review each, with two to five
-runs per cell. All agent runs used one host and one model family.
-\item \textbf{Bundled treatment.} The plugin arms combine tools, descriptions, and skills.
-We did not separate them.
+runs per cell, and S13 has one complete pass over six reviews. All agent runs used one host and one model family.
+\item \textbf{A weaker baseline than users have.} In rounds R1 to R5 no arm had a shell.
+Coding agents usually have one, and an agent that can write a script calls the
+same public services in bulk. The gains in those rounds are therefore measured
+against a handicapped baseline and may not hold for such an agent. This includes
+S12, the only task on which the server helped the largest model; it has not
+been repeated with a shell.
+\item \textbf{Preference ratings.} The evaluators, the graders, and the agents that
+helped to build the command belong to one model family. Each task had one evaluator, and
+the evaluators were told that the command exists. Both servers were called through a
+wrapper, which is less convenient than a call from an agent host.
+\item \textbf{Bundled treatment.} The plugin arms combine tools and descriptions.
+We did not separate them, and before R6 the skills could be listed but not opened.
 \item \textbf{Shared source.} S10 is graded on the citation records that the chronicle
 also reads.
 \item \textbf{Published answers.} The source reviews are public. Five of ten native
@@ -443,8 +515,8 @@ Haiku runs on S2a reached the review itself, and all arms may recall included
 studies from training.
 \item \textbf{Moving conditions.} Runs used live services with a shared rate limit, and
 software versions changed between rounds.
-\item \textbf{Idealized replays.} The replays use reviewers' decisions. All screening
-topics concern diagnostic accuracy, so other review types are untested.
+\item \textbf{Idealized replays.} The replays use reviewers' decisions. The screening-order and
+stopping replays cover only diagnostic-accuracy reviews.
 \item \textbf{Conflict of interest.} The author develops the software. AI coding agents
 from the model family under evaluation helped to write the software, run the
 experiments, and draft this manuscript. Deterministic grading and pinned records
@@ -464,7 +536,9 @@ no arXiv identifier or DOI.
 A literature server does not make a capable model better at judgment. In our
 measurements it helped where the agent lacked something specific: verbatim text and
 stable identifiers for a small model, and a way through 2,074 records for a large
-one. Elsewhere it mostly added cost. We think that is the right way to assess such
+one without a shell. Elsewhere it mostly added cost, and once the large model had a shell
+we could not measure a gain on the one task we tried. That model preferred our services once they came as a
+shell command, which is not the same as working better with them. We think that is the right way to assess such
 tools: by the difference they make to an agent that is already capable, at a stated
 cost, and again whenever the agent improves.
 

@@ -4,7 +4,7 @@
   "records": {
     "r1_report": {
       "path": "docs/reports/claude_code_harness_r1_2026-12-01.md",
-      "sha256": "fdc8a9d06cf0966b6cb07955b1bba0b8d20de80221401bb8f06badaf80acacc7"
+      "sha256": "9a118d718b3ae98c410d1f9990f01aba066ed75d1ddb027e34b025e251d43c55"
     },
     "r3_summary": {
       "path": "docs/reports/local-deciders-2026/r3/summary.json",
@@ -41,6 +41,22 @@
     "execution_after": {
       "path": "docs/reports/search_execution_2026-09-18_after.json",
       "sha256": "65b2fcb1d7d5909f64198db2202d19b00f89861e39e9fb0b162077d134efc9a6"
+    },
+    "r6_runs": {
+      "path": "docs/reports/recall-completion-2026/data/r6_runs.json",
+      "sha256": "fc49de0b7dbf8582d35283e1cc5b87828b6ee3addb24cb7e0ab7cd673379644c"
+    },
+    "recall_replay": {
+      "path": "docs/reports/recall-completion-2026/results.json",
+      "sha256": "cea93e84523e2332e9733be3a6af91d2b39ac90127695cd3d4780fe9147b49bd"
+    },
+    "blind_baseline": {
+      "path": "docs/reports/tool-preference-2026/data/baseline.json",
+      "sha256": "06bd730fdb3f7ba3cc74567c251f2b339c7f220bd223c39591fd1365b219fab0"
+    },
+    "blind_retest": {
+      "path": "docs/reports/tool-preference-2026/data/retest.json",
+      "sha256": "7eeb5c8f764fe21438924f4ae360ee77cb47c0b7fb17b245c0327173893abc7d"
     }
   }
 }

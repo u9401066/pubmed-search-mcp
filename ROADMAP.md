@@ -2,23 +2,32 @@
 
 ## Next: from tool to capability amplifier / 下一波：能力放大器
 
+> **R6 之後的更正（2026-12-24）**：R1 到 R5 的對照組沒有 shell。換成能自己寫程式的 Opus 後，補漏閉環沒有量到增益（召回率差 −0.004 ± 0.21，成本 1.5 倍）。下表引用 S12 或 R1 的證據，都要先在有 shell 的對照組下重做。[報告](docs/reports/recall_completion_2026-12-23.md)
+
 判斷交給 agent，伺服器提供模型變強之後仍然拿不到的東西：即時、完整、可查核、可重現、可跨 agent 共用的證據。每個方向都要先有一個能推翻它的測試，沒通過就不出貨。依現有證據的強弱排序：
 
 | 順序 | 方向 | 放大什麼 | 現有證據 | 什麼結果會推翻它 |
 | --- | --- | --- | --- | --- |
-| 1 | **便宜的第一輪**：ledger 先只給標題，每批交給新 context 的 subagent（R6） | 同樣的 context 能讀更多紀錄 | S12 照指引時成本是單獨作業的 2.6 倍；沒有指引時 0/2 選用 ledger | S12 成本沒降，或召回率低於 0.91 |
+| 0 | **重新確認 S12**：對照組開放 shell，外掛組可讀技能 | 確認下面各項的前提 | R5 照指引時 F2 0.651 對 0.536，但對照組沒有 shell | 有 shell 的單獨作業 F2 追平，則大量篩選不再列為放大的證據 |
+| 1 | **便宜的第一輪**：ledger 先只給標題，每批交給新 context 的 subagent | 同樣的 context 能讀更多紀錄 | S12 照指引時成本是單獨作業的 2.6 倍；沒有指引時 0/2 選用 ledger | S12 成本沒降，或召回率低於 0.91 |
 | 2 | **小模型篩、大模型裁決**：Haiku 篩整批，Opus 只看意見不一與邊緣的紀錄 | 大模型的判斷只用在需要的地方 | R1：Haiku 加外掛後 S8、S9 達到 0.99 以上，5 題成本全降 | S12 的 F2 低於、或成本高於 Opus 單獨作業 |
 | 3 | **預設工具變少**：量每輪工具說明的 token，新模型已能自己做好的功能退出預設 | 留給研究內容的 context | R1：Sonnet 與 Opus 的 10 格全部比單獨作業貴 | 精簡與完整工具集成本相同，或精簡後分數下降 |
-| 4 | **二次檢視**：關閉 ledger 前，列出最多 20 筆最像納入研究的排除紀錄 | 抓出自己的誤判 | 12 次漏失中有 9 次排在前 20 名，但只涉及 3 篇論文。[報告](docs/reports/second_look_2026-12-22.md) | 重看後 F2 沒有提高 |
+| 4 | **二次檢視**：關閉 ledger 前，列出最多 20 筆最像納入研究的排除紀錄；摘要不足時先讀全文 | 抓出自己的誤判 | 12 次漏失中有 9 次排在前 20 名，但只涉及 3 篇論文。[報告](docs/reports/second_look_2026-12-22.md)；R6 照指引時，出現過卻沒採用的有 12 篇 | 重看後 F2 沒有提高 |
 | 5 | **整批計算、不必讀**：對數千筆直接計數、分組、比較，回傳數字與 PMID | 能回答的問題規模 | 欄位投影讓 Sonnet 的 S7 成本降 82% | S7 擴大到 2,000 筆時，F1 相同但沒有省成本 |
 | 6 | **結論失效提醒**：論文被撤稿時，指出哪些既有判定與主張受影響 | 結論的有效期限 | 尚無；事件紀錄與撤稿檢查已具備 | 植入撤稿後漏報或誤報 |
 | 7 | **人能快速查核的證據包**：主張 → 紀錄 → 原文段落 | 使用者的查核時間 | 尚無 | 讀者沒有更快，或找到的植入錯誤更少 |
 
-第 1、2、4 項都用 S12 量，可以共用同一組單獨作業的對照。R7（研究缺口的前瞻查核）的結果要靠時間累積，和上表並行。方法與論證見[論文工作稿](docs/publication/README.md)。
+第 0、1、2、4 項都用 S12 量，可以共用同一組單獨作業的對照。R7（研究缺口的前瞻查核）的結果要靠時間累積，和上表並行。方法與論證見[論文工作稿](docs/publication/README.md)。
+
+## Available in v0.20.0
+
+The `pubmed-search` shell command gives agents with a shell the same services as the MCP tools: one record per line, never truncated, with study type, retraction status and citations. The MCP replies were reworked after 56 problems reported by blind evaluators, and the stdio default is 14 core tools. `evidence_ledger` `expand` looks for studies the search missed; it helped in replays but gave Opus with a shell no measurable gain.
+
+In a [blind re-test](docs/reports/tool_preference_2026-12-24.md) on ten new tasks every evaluator chose the command first (90 of 100, own scripts 63, MCP tools 75, native connector 33). Next is R8, a [non-inferiority benchmark](docs/design/SHELL_NONINFERIORITY_BENCHMARK.md) against an agent that already has a shell: first the command against raw API scripts, then unprompted agents with and without the plugin.
 
 ## Available in v0.19.1
 
-Every provider parser was compared with live responses: 114 confirmed defects are corrected, including duplicates across sources, failed official exports, dropped or shifted full-text tables, empty ClinVar fields and a preprint search that read one page of a date feed. A weekly workflow checks the live formats. Next: v0.20.0, which finds studies that the searches missed from the ones already included.
+Every provider parser was compared with live responses: 114 confirmed defects are corrected, including duplicates across sources, failed official exports, dropped or shifted full-text tables, empty ClinVar fields and a preprint search that read one page of a date feed. A weekly workflow checks the live formats.
 
 ## Available in v0.19.0
 

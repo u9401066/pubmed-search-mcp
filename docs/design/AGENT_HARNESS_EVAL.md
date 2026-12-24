@@ -38,6 +38,14 @@ differ only in the pubmed components.
 | B-compact / B-schema | MCP with compact or headline-only tool descriptions (`scripts/benchmark_tool_profile.py`) | how much description text each model needs |
 | C0-compact | B-compact + packaged skills | whether skills replace description manuals |
 
+From R6 on, the baseline is `A-shell`: arm A plus Bash. Coding agents usually
+have a shell, and one that writes scripts calls the same public services in
+bulk, so arm A understates what an agent does alone. `P-shell` adds the plugin
+and the `Skill` tool; without that tool a packaged skill is listed but cannot be
+opened, which was the case in R3 and R5. Each shell run gets its own mount
+namespace with empty directories over `/tmp`, the repository and earlier
+transcripts (`--hide`).
+
 Every run is isolated:
 - a fresh working directory;
 - `--setting-sources ""` and `--strict-mcp-config`;

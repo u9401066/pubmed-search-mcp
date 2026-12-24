@@ -1,6 +1,6 @@
 # Publication and citation workspace / 論文與引用
 
-**Status: working manuscript, not submitted.** The manuscript, revised December 22, 2026, describes v0.19.0. It has no arXiv identifier, publication DOI, or acceptance. Cite the version used for a software result using [CITATION.cff](../../CITATION.cff).
+**Status: working manuscript, not submitted.** The manuscript, revised December 24, 2026, describes v0.20.0; most experiments ran on earlier versions, as stated there. It has no arXiv identifier, publication DOI, or acceptance. Cite the version used for a software result using [CITATION.cff](../../CITATION.cff).
 Author and affiliation, confirmed September 21, 2026: **Tz-Ping Gau,
 Kaohsiung Medical University Hospital**.
 
@@ -9,7 +9,8 @@ Evidence Layer Helps Literature-Research Agents, and When It Does Not**. It argu
 that a literature tool should supply what a stronger model still cannot (current,
 complete, checkable and shared evidence), and it measures the change in score and
 cost when the same agent works with and without the server. It reports the cells
-with no gain and the refuted hypotheses. It does not claim to introduce BM25, RRF,
+with no gain and the refuted hypotheses, and states that the agents in rounds R1 to
+R5 had no shell, a weaker baseline than most users have. It does not claim to introduce BM25, RRF,
 MMR, main path analysis or active learning, or to improve clinical decisions.
 
 The previous version, *An Auditable Integration Layer for Agent-Assisted
