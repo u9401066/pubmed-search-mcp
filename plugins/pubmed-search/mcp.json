@@ -5,8 +5,11 @@
       "type": "stdio",
       "command": "uvx",
       "args": [
-        "pubmed-search-mcp@0.19.1"
-      ]
+        "pubmed-search-mcp@0.20.0"
+      ],
+      "env": {
+        "PUBMED_TOOL_PROFILE": "full"
+      }
     }
   }
 }

@@ -40,6 +40,8 @@ def expected_files() -> dict[Path, bytes]:
     plugin["version"] = version
     mcp = _load(PLUGIN_ROOT / "mcp.json")
     mcp["mcpServers"]["pubmed-search"]["args"] = [f"{PACKAGE}@{version}"]
+    # The bundled skills use the whole tool surface.
+    mcp["mcpServers"]["pubmed-search"]["env"] = {"PUBMED_TOOL_PROFILE": "full"}
     server = _load(SERVER_JSON)
     server["version"] = version
     for package in server["packages"]:

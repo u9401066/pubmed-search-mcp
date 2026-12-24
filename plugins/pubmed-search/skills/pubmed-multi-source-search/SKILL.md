@@ -164,7 +164,7 @@ get_citation_metrics(pmids="12345678,23456789")
 ## 何時調整 ranking
 
 - `balanced`: 預設，一般探索
-- `impact`: 先找高影響力代表作
+- `impact`: 依引用數排序找代表作（PubMed 比較最相關 5,000 筆的 iCite 引用數，回應寫明範圍）
 - `recency`: 先看最新研究與更新動態
 - `quality`: 偏向高證據等級與較可靠研究
 
@@ -180,7 +180,7 @@ options="preprints,shallow"
 
 - `preprints`: 想補最新未正式出版研究
 - `shallow`: 只想快速掃過
-- `no_relax`: 不希望任何自動放寬（deep 補足與零結果放寬）
+- `no_relax`: 不希望任何自動放寬（deep 補足與零結果放寬）；含欄位標籤或布林運算子的查詢只有加 `relax` 才會放寬
 - `no_analysis`: 程式輸出較乾淨
 - `systematic`: 使用 capability-validated 的 bounded review-seed mode；每個來源最多 100 筆，並非窮盡檢索
 

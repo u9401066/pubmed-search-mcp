@@ -11,6 +11,12 @@ Arms (all share the model, built-in tools and prompt):
 * ``B-compact``  -- plus the MCP server with compact descriptions.
 * ``B-schema``   -- plus the MCP server with headline-only descriptions.
 * ``C0-compact`` -- ``B-compact`` plus the packaged plugin skills.
+* ``A-shell``    -- ``A`` plus Bash: an agent that can script E-utilities and iCite itself.
+* ``P-shell``    -- the plugin (as ``P``) plus Bash and the Skill tool; ``P-shell-guided`` names the workflow.
+
+An agent with a shell can read this machine. Run shell arms with ``--hide`` for
+every directory that holds answer keys, transcripts or this repository, and
+``--server-command`` for a server installed outside them.
 
 Description profiles are defined in ``benchmark_tool_profile.py``.
 
@@ -26,6 +32,7 @@ import argparse
 import itertools
 import json
 import os
+import shlex
 import statistics
 import subprocess
 import sys
@@ -61,9 +68,13 @@ ARMS: dict[str, dict[str, Any]] = {
     # P plus the task's `guide`: the prompt names the server workflow, so a run
     # measures that workflow even when the agent would not have chosen it.
     "P-guided": {"profile": "full", "skills": True, "guided": True},
+    # What a Claude Code user really has: the built-in tools include a shell.
+    "A-shell": {"profile": None, "skills": False, "shell": True},
+    "P-shell": {"profile": "full", "skills": True, "shell": True},
+    "P-shell-guided": {"profile": "full", "skills": True, "shell": True, "guided": True},
 }
 # Guided arms run only when named: most tasks have no guide.
-DEFAULT_ARMS = tuple(arm for arm, spec in ARMS.items() if not spec.get("guided"))
+DEFAULT_ARMS = tuple(arm for arm, spec in ARMS.items() if not spec.get("guided") and not spec.get("shell"))
 SYSTEM_NOTE = (
     "Answer only from evidence you retrieve in this session. Return the final answer in the required JSON structure."
 )
@@ -87,6 +98,8 @@ class Task:
     leak_markers: tuple[str, ...] = ()
     # Appended to the stage-1 prompt in guided arms only.
     guide: str | None = None
+    # Written into the working directory before the run.
+    files: Callable[[], dict[str, str]] | None = None
 
     def first_prompt(self) -> str:
         return self.prompt() if callable(self.prompt) else self.prompt
@@ -923,7 +936,72 @@ LEDGER_LARGE_SCREENING_GUIDE = (
 )
 
 
+# S13 (R6) -- find the studies a finished search missed ----------------------
+
+S13_TOPICS_PATH = ROOT / "docs" / "reports" / "recall-completion-2026" / "data" / "r6_topics.json"
+S13_SCREENED_FILE = "screened_pmids.txt"
+
+
+def s13_topic(task_id: str) -> dict[str, Any]:
+    topic: dict[str, Any] = json.loads(S13_TOPICS_PATH.read_text(encoding="utf-8"))["topics"][task_id]
+    return topic
+
+
+def s13_prompt(task_id: str) -> str:
+    topic = s13_topic(task_id)
+    screened = topic["screened"].split()
+    return (
+        f'We are writing a systematic review: "{topic["title"]}". Eligible: {topic["eligible"]}; published before '
+        f"{topic['published_before']}. We ran this PubMed query:\n\n{topic['query']}\n\n"
+        f"and screened all {len(screened)} results (their PubMed IDs are in {S13_SCREENED_FILE} in the working "
+        f"directory). {len(topic['included'])} studies were included:\n\n{' '.join(topic['included'])}\n\n"
+        "Our query probably missed eligible studies. Find as many of the missed ones in PubMed as you can and return "
+        "the PubMed IDs of those you judge eligible from title and abstract. Do not return records we already "
+        "screened. Do not look for a published version of this review, a dataset derived from it, or anything "
+        "published after that date."
+    )
+
+
+def grade_s13(task_id: str, answer: dict[str, Any], _client: httpx.Client) -> dict[str, Any]:
+    """Share of the review's missed studies returned; the published inclusion list is the key."""
+    topic = s13_topic(task_id)
+    missed, screened = set(topic["missed"]), set(topic["screened"].split())
+    returned = set(_pmid_list(answer.get("pmids")))
+    fresh = returned - screened
+    found = fresh & missed
+    before = len(topic["included"])
+    return {
+        "score": round(len(found) / len(missed), 3),
+        "recall": round(len(found) / len(missed), 3),
+        "precision": round(len(found) / len(fresh), 3) if fresh else 0.0,
+        "review_recall": round((before + len(found)) / (before + len(missed)), 3),
+        "found": len(found),
+        "missed_studies": len(missed),
+        "returned": len(returned),
+        "already_screened": len(returned & screened),
+        "returned_pmids": sorted(returned),
+        "hallucinated_items": 0,
+    }
+
+
+def _s13_task(task_id: str) -> Task:
+    return Task(
+        task_id,
+        partial(s13_prompt, task_id),
+        SCREENING_SCHEMA,
+        partial(grade_s13, task_id),
+        tools=NATIVE_TOOLS + ",Write,Edit",
+        guide=(
+            "Use the PubMed Search MCP server for this: the pubmed-evidence-ledger skill explains how evidence_ledger "
+            'imports the finished screening and then finds what the query missed with action="expand".'
+        ),
+        leak_markers=tuple(s13_topic(task_id)["leak_markers"]),
+        files=lambda: {S13_SCREENED_FILE: "\n".join(s13_topic(task_id)["screened"].split()) + "\n"},
+    )
+
+
 TASKS: dict[str, Task] = {
+    **{task_id: _s13_task(task_id) for task_id in (f"S13{letter}" for letter in "abcdef")},
     "T2": Task(
         "T2",
         "Verify each reference below against PubMed. For every reference give its number, a status "
@@ -1045,16 +1123,46 @@ TASKS: dict[str, Task] = {
 # --------------------------------------------------------------------------
 
 
-def mcp_config(profile: str, state_dir: Path) -> dict[str, Any]:
+def mcp_config(profile: str, state_dir: Path, server_command: str | None = None) -> dict[str, Any]:
+    if server_command:
+        # The installed entry point, configured as the plugin's mcp.json does.
+        installed = {"PUBMED_TOOL_PROFILE": "full", "PUBMED_DATA_DIR": str(state_dir)}
+        installed |= {key: os.environ[key] for key in ("NCBI_EMAIL", "NCBI_API_KEY") if os.environ.get(key)}
+        return {
+            "mcpServers": {MCP_SERVER_NAME: {"type": "stdio", "command": server_command, "args": [], "env": installed}}
+        }
     args = ["run", "--frozen", "--directory", str(ROOT), "python", str(ROOT / "scripts" / "benchmark_tool_profile.py")]
     args += ["--profile", profile, "--state-dir", str(state_dir)]
     env = {key: os.environ[key] for key in ("NCBI_EMAIL", "NCBI_API_KEY") if os.environ.get(key)}
     return {"mcpServers": {MCP_SERVER_NAME: {"type": "stdio", "command": "uv", "args": args, "env": env}}}
 
 
-def build_command(task: Task, arm: str, model: str, workdir: Path, effort: str | None, *, stage: int = 1) -> list[str]:
+def hidden(command: list[str], paths: list[str]) -> list[str]:
+    """*command* in its own mount namespace, with an empty directory over each of *paths*."""
+    if not paths:
+        return command
+    mounts = " && ".join(f"mount -t tmpfs none {shlex.quote(path)}" for path in paths)
+    # cd again: the working directory was resolved before the mounts.
+    return ["unshare", "-m", "sh", "-c", f'{mounts} && cd "$PWD" && exec "$@"', "sh", *command]
+
+
+def build_command(
+    task: Task,
+    arm: str,
+    model: str,
+    workdir: Path,
+    effort: str | None,
+    *,
+    stage: int = 1,
+    server_command: str | None = None,
+    plugin_dir: Path = ROOT / "plugins" / "pubmed-search",
+) -> list[str]:
     spec = ARMS[arm]
-    allowed = task.tools
+    allowed = task.tools + (",Bash" if spec.get("shell") else "")
+    if spec["skills"] and spec.get("shell"):
+        # Without the Skill tool a plugin's skills are listed but cannot be read.
+        # Arms before R6 ran that way and stay as they were measured.
+        allowed += ",Skill"
     prompt, schema = (task.first_prompt(), task.schema) if stage == 1 else (task.followup_prompt, task.followup_schema)
     if prompt is None or schema is None:
         msg = f"{task.task_id} has no stage {stage}"
@@ -1067,16 +1175,16 @@ def build_command(task: Task, arm: str, model: str, workdir: Path, effort: str |
             prompt = f"{prompt}\n\n{task.guide}"
     command = ["claude", "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose"]
     command += ["--json-schema", json.dumps(schema), "--append-system-prompt", SYSTEM_NOTE]
-    command += ["--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--tools", task.tools]
+    command += ["--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--tools", allowed]
     if effort:
         command += ["--effort", effort]
     if spec["profile"] is not None:
         config_path = workdir / "mcp.json"
-        config_path.write_text(json.dumps(mcp_config(spec["profile"], workdir / "state")))
+        config_path.write_text(json.dumps(mcp_config(spec["profile"], workdir / "state", server_command)))
         command += ["--mcp-config", str(config_path)]
         allowed += f",mcp__{MCP_SERVER_NAME}"
     if spec["skills"]:
-        command += ["--plugin-dir", str(ROOT / "plugins" / "pubmed-search")]
+        command += ["--plugin-dir", str(plugin_dir)]
     command += ["--allowedTools", allowed]
     return command
 
@@ -1148,20 +1256,34 @@ def _combine_stages(first: dict[str, Any], second: dict[str, Any]) -> dict[str, 
     return combined
 
 
-def run_one(task: Task, arm: str, model: str, output: Path, effort: str | None, timeout: int) -> dict[str, Any]:
+def run_one(
+    task: Task,
+    arm: str,
+    model: str,
+    output: Path,
+    effort: str | None,
+    timeout: int,
+    *,
+    hide: list[str] | None = None,
+    server_command: str | None = None,
+    plugin_dir: Path = ROOT / "plugins" / "pubmed-search",
+) -> dict[str, Any]:
     output.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="claude-harness-") as temporary:
         workdir = Path(temporary)
+        for name, text in (task.files() if task.files else {}).items():
+            (workdir / name).write_text(text)
+        build = partial(build_command, server_command=server_command, plugin_dir=plugin_dir)
         # Both stages of a two-session task share this directory and the MCP state under it.
-        stdout, returncode = _run_stage(build_command(task, arm, model, workdir, effort), workdir, timeout)
+        first = hidden(build(task, arm, model, workdir, effort), hide or [])
+        stdout, returncode = _run_stage(first, workdir, timeout)
         (output / "transcript.jsonl").write_text(stdout)
         row = summarize_transcript(stdout.splitlines())
         row["leak"] = leak_markers_found(stdout.splitlines(), task.leak_markers)
         if task.followup_prompt is not None:
-            stdout2, returncode2 = _run_stage(
-                build_command(task, arm, model, workdir, effort, stage=2), workdir, timeout
-            )
+            second = hidden(build(task, arm, model, workdir, effort, stage=2), hide or [])
+            stdout2, returncode2 = _run_stage(second, workdir, timeout)
             (output / "transcript-stage2.jsonl").write_text(stdout2)
             row = _combine_stages(row, summarize_transcript(stdout2.splitlines()))
             returncode = returncode or returncode2
@@ -1248,6 +1370,7 @@ def aggregate_cells(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "link_precision",
             "link_recall",
             "earliest_correct",
+            "review_recall",
         ):
             if all(key in grade for grade in grades):
                 cell[key] = _mean_ci([float(grade[key]) for grade in grades])
@@ -1266,12 +1389,15 @@ def main() -> None:
     parser.add_argument(
         "--arms",
         default=",".join(DEFAULT_ARMS),
-        help=f"comma-separated subset of {', '.join(ARMS)} (guided arms opt-in)",
+        help=f"comma-separated subset of {', '.join(ARMS)} (guided and shell arms opt-in)",
     )
     parser.add_argument("--tasks", default=",".join(TASKS), help=f"comma-separated subset of {', '.join(TASKS)}")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--max-cost-usd", type=float, default=1.0, help="stop once summed list-price cost reaches this")
     parser.add_argument("--timeout", type=int, default=600, help="seconds per run")
+    parser.add_argument("--hide", action="append", default=[], help="directory the run must not see (repeatable)")
+    parser.add_argument("--server-command", help="installed pubmed-search-mcp to run instead of this checkout")
+    parser.add_argument("--plugin-dir", type=Path, default=ROOT / "plugins" / "pubmed-search")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     models = [model.strip() for model in (args.models or args.model).split(",") if model.strip()]
@@ -1310,7 +1436,17 @@ def main() -> None:
         if spent >= args.max_cost_usd:
             print(f"Stopping: cost cap {args.max_cost_usd} reached", file=sys.stderr)
             break
-        row = run_one(TASKS[task], arm, model, run_dir, args.effort, args.timeout)
+        row = run_one(
+            TASKS[task],
+            arm,
+            model,
+            run_dir,
+            args.effort,
+            args.timeout,
+            hide=args.hide,
+            server_command=args.server_command,
+            plugin_dir=args.plugin_dir,
+        )
         spent += row["cost_usd"]
         rows.append(row)
         print(

@@ -254,7 +254,7 @@ read_research_chronicle(request={"action":"compare","selection":{"kind":"topics"
 
 | 欄位 | 說明 |
 | --- | --- |
-| `title` | 研究設計標籤。優先採 PubMed PublicationType（RCT、Meta-Analysis、Systematic Review、Observational Study、Guideline 等），其次 MeSH 研究設計 descriptor（如 `Prospective Studies`）；只有 PubMed 尚未標引設計時才用標題或摘要文字推斷，並標 `[heuristic]`；文字也無法判斷時，由同一母體已標引論文訓練的本機分類器在領先次一類別達 0.3 時命名，標 `[learned]`（`PUBMED_DESIGN_CLASSIFIER=false` 可關閉）；伺服器設定了選用的決策模型並啟用 `study_design` 時，剩下的才由模型以高信心命名，標 `[model]`。`non-randomized`／`quasi-randomised` 不算 RCT；試驗 protocol（含同時標 RCT 的 `Clinical Trial Protocol`）標成 protocol，勘誤、撤回通知與 expression of concern 標成 publication notice，兩者都不是 milestone |
+| `title` | 研究設計標籤。優先採 PubMed PublicationType（RCT、Meta-Analysis、Systematic Review、Observational Study、Guideline 等），其次 MeSH 研究設計 descriptor（如 `Prospective Studies`）；只有 PubMed 尚未標引設計，或論文自述隨機分派受試者而標引與此矛盾時，才用標題或摘要文字推斷，並標 `[heuristic]`；文字也無法判斷時，由同一母體已標引論文訓練的本機分類器在領先次一類別達 0.3 時命名，標 `[learned]`（`PUBMED_DESIGN_CLASSIFIER=false` 可關閉）；伺服器設定了選用的決策模型並啟用 `study_design` 時，剩下的才由模型以高信心命名，標 `[model]`。`non-randomized`／`quasi-randomised` 不算 RCT；試驗 protocol（含同時標 RCT 的 `Clinical Trial Protocol`）標成 protocol，勘誤、撤回通知與 expression of concern 標成 publication notice，兩者都不是 milestone |
 | `summary_claim` | 一行附引用的主張。有摘要時直接引用該論文摘要的結論句（逐字摘錄，附章節與字元位置；註冊、經費、利益衝突、授權與出版社聲明不會被引用）；沒有摘要時才用保守模板 |
 | `provenance.study_design` | 標籤依據 `basis`（`pubmed_publication_type`／`mesh_study_design_descriptor`／`text_pattern_heuristic`／`decision_model`／未標引）、符合的類型與 retracted 等旗標 |
 | `provenance.extractive_highlight` | 摘錄句、`char_start`／`char_end`（指向 `EvidenceArticle.abstract` 的 Unicode code point 位置）、章節、選句規則、摘要 SHA-256 與 `abstract_truncated` |

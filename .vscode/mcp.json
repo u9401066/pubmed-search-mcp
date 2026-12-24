@@ -20,7 +20,11 @@
                 "--directory",
                 "${workspaceFolder}",
                 "pubmed-search-mcp"
-            ]
+            ],
+            // The repository's instructions and skills use tools outside the default core set.
+            "env": {
+                "PUBMED_TOOL_PROFILE": "full"
+            }
         }
     }
 }

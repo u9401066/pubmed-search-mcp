@@ -11,6 +11,9 @@ description: "Complete reference for all 46 PubMed Search MCP tools. Triggers: �
 能力導向使用請先看 `docs/guides/TOOLS_USAGE_GUIDE.zh-TW.md`。
 PMID 格式、JSON 容器字串與整批驗證，依該指南的「輸入格式與防呆」共用契約。
 
+有 shell 時，要把整批結果存檔、過濾或串接，用 `uvx --from pubmed-search-mcp pubmed-search -h`（已安裝則直接用 `pubmed-search`）：
+`search`、`count`、`fetch`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`check-refs`、`check-quotes`，與工具同一套服務，每筆一行、不截斷。
+
 > **⚠️ 注意**：此文件由 `scripts/count_mcp_tools.py --update-docs` 自動生成。
 > 手動修改會在下次執行時被覆蓋。
 
@@ -56,7 +59,7 @@ PMID 格式、JSON 容器字串與整批驗證，依該指南的「輸入格式�
 
 | 工具 | 說明 |
 |------|------|
-| `unified_search` | Unified Search - Single entry point for multi-source academic search. |
+| `unified_search` | Search PubMed and other literature sources at once: PubMed, Europe PMC, |
 
 ## 查詢智能
 *MeSH expansion, agent-provided PICO handoff, and query analysis*
@@ -75,15 +78,15 @@ PMID 格式、JSON 容器字串與整批驗證，依該指南的「輸入格式�
 | `fetch_article_details` | Fetch detailed information for one or more PubMed articles. |
 | `find_related_articles` | Find articles related to a given PubMed article. |
 | `find_citing_articles` | Find articles that cite a given PubMed article. |
-| `get_article_references` | Get the references (bibliography) of a PubMed article. |
-| `get_citation_metrics` | Get citation metrics from NIH iCite for articles. |
+| `get_article_references` | Get the references of one article, or what a set of articles builds on. |
+| `get_citation_metrics` | Get citation metrics from NIH iCite for articles, ranked, one line each. |
 
 ## 全文工具
 *全文取得、代理/使用者提供全文登錄與文本挖掘*
 
 | 工具 | 說明 |
 |------|------|
-| `get_fulltext` | Enhanced multi-source fulltext retrieval. |
+| `get_fulltext` | Read one article: abstract, body, tables and figure captions as text. |
 | `register_fulltext` | Register article fulltext obtained by the host agent or the user. |
 | `get_text_mined_terms` | Get text-mined annotations from Europe PMC. |
 
@@ -155,7 +158,7 @@ PMID 格式、JSON 容器字串與整批驗證，依該指南的「輸入格式�
 |------|------|
 | `verify_reference_list` | Verify a plain-text reference list against PubMed evidence. |
 | `evidence_check` | Check an answer's cited records, quotes and numbers before delivering it. |
-| `evidence_ledger` | Screen a candidate set of any size, or build an evidence table covering every study, for one questio |
+| `evidence_ledger` | Find studies a search missed, screen any number of records, or build a complete evidence table. |
 
 ## 圖表擷取
 *文章圖表與視覺資料擷取*
