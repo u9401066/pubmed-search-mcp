@@ -794,7 +794,6 @@ class TestFormatUnifiedResults:
             stats,
             include_analysis=False,
             include_trials=False,
-            include_rank_scores=False,
         )
 
         assert "(ranking score:" not in result
@@ -834,7 +833,7 @@ class TestFormatUnifiedResults:
         assert "<script>" not in result
         assert "](javascript:" not in result
         assert "javascript:alert" not in result
-        assert r"\!\[tracker\]" in result
+        assert r"!\[tracker]\(https" in result
 
     async def test_counts_first_tool_examples_neutralize_newlines_and_backticks(self):
         analysis = MagicMock(spec=AnalyzedQuery)
@@ -970,8 +969,8 @@ class TestFormatUnifiedResults:
         )
 
         assert "**Source warnings**:" in result
-        assert "semantic\\_scholar rate\\_limited (HTTP 429)" in result
-        assert 'sources="auto,-semantic\\_scholar"' in result
+        assert "semantic_scholar rate_limited (HTTP 429)" in result
+        assert 'sources="auto,-semantic_scholar"' in result
 
     async def test_source_warnings_displayed_when_analysis_hidden(self):
         analysis = MagicMock(spec=AnalyzedQuery)
@@ -1002,7 +1001,7 @@ class TestFormatUnifiedResults:
         )
 
         assert "**Source warnings**:" in result
-        assert "semantic\\_scholar rate\\_limited (HTTP 429)" in result
+        assert "semantic_scholar rate_limited (HTTP 429)" in result
 
     async def test_does_not_fetch_trials_inline_during_formatting(self):
         from pubmed_search.domain.entities.article import UnifiedArticle
@@ -1029,7 +1028,6 @@ class TestFormatUnifiedResults:
                 analysis,
                 stats,
                 include_trials=True,
-                original_query=analysis.original_query,
                 prefetched_trials=None,
             )
 

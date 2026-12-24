@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
+
 from pubmed_search.application.search.query_validator import (
     VALID_FIELD_TAGS,
     QueryValidationResult,
     QueryValidator,
-    _edit_distance,
-    _is_close_match,
     validate_query,
 )
 
@@ -198,10 +198,13 @@ class TestFieldTagValidation:
 
     async def test_misspelled_tag(self):
         r = self.v.validate("aspirin[Tilte]")
-        # Should detect misspelling
-        assert any("Invalid field tag" in e or "Unrecognized" in w for e in r.errors for w in r.warnings) or any(
-            "Invalid field tag" in e for e in r.errors
-        )
+        # PubMed itself names the tags it ignored, so a tag missing from the list never blocks the query.
+        assert r.is_valid is True
+        assert any("[Tilte]" in warning for warning in r.warnings)
+
+    @pytest.mark.parametrize("query", ["30721296[uid]", "(delirium) AND 30721296[uid]", "syndrome[foo]"])
+    async def test_a_tag_outside_the_list_never_blocks_a_query(self, query):
+        assert self.v.validate(query).is_valid is True
 
     async def test_valid_mesh_tag_lowercase(self):
         r = self.v.validate('"Aspirin"[mesh terms]')
@@ -511,45 +514,6 @@ class TestValidationResult:
         assert r.has_warnings is True
         r2 = QueryValidationResult(is_valid=True)
         assert r2.has_warnings is False
-
-
-# ============================================================
-# Helper Functions
-# ============================================================
-
-
-class TestHelpers:
-    async def test_edit_distance_same(self):
-        assert _edit_distance("abc", "abc") == 0
-
-    async def test_edit_distance_one(self):
-        assert _edit_distance("abc", "abd") == 1
-
-    async def test_edit_distance_insert(self):
-        assert _edit_distance("abc", "abcd") == 1
-
-    async def test_edit_distance_delete(self):
-        assert _edit_distance("abcd", "abc") == 1
-
-    async def test_edit_distance_swap(self):
-        assert _edit_distance("ab", "ba") == 2
-
-    async def test_edit_distance_empty(self):
-        assert _edit_distance("", "abc") == 3
-
-    async def test_close_match_exact(self):
-        assert _is_close_match("title", "title") is True
-
-    async def test_close_match_one_off(self):
-        assert _is_close_match("tilte", "title") is True
-
-    async def test_close_match_substring(self):
-        # _is_close_match has a length diff cutoff of 2, so "mesh" vs "mesh terms" returns False
-        # But shorter substrings within the length bound work
-        assert _is_close_match("mesh", "messh") is True  # edit distance 1
-
-    async def test_not_close_match(self):
-        assert _is_close_match("xyz", "title") is False
 
 
 # ============================================================

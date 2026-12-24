@@ -280,8 +280,7 @@ class TestRankingConfig:
         """Test impact-focused configuration."""
         config = RankingConfig.impact_focused()
 
-        assert config.impact_weight == 0.40
-        assert config.relevance_weight == 0.20
+        assert config.by_citations is True
 
     async def test_recency_focused_config(self):
         """Test recency-focused configuration."""
@@ -418,7 +417,7 @@ class TestResultAggregator:
         config = RankingConfig.impact_focused()
         aggregator = ResultAggregator(config)
 
-        assert aggregator._config.impact_weight == 0.40
+        assert aggregator._config.by_citations is True
 
     # =========================================================================
     # Aggregation Tests
@@ -752,7 +751,7 @@ class TestResultAggregator:
         assert ranked[0].year == datetime.now().year
 
     async def test_rank_rrf_respects_preset_weights(self, mock_article):
-        """Impact-focused config should influence weighted RRF ranking."""
+        """Dimension weights should influence weighted RRF ranking."""
         article_recent = mock_article(title="Recent", pmid="1", year=datetime.now().year)
         article_impact = mock_article(title="Impact", pmid="2", year=2005)
 
@@ -773,7 +772,7 @@ class TestResultAggregator:
             "entity_match": 0.5,
         }
 
-        config = RankingConfig.impact_focused()
+        config = RankingConfig(impact_weight=0.40)
         aggregator = ResultAggregator(config)
 
         with patch.object(

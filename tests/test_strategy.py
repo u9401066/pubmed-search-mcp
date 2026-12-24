@@ -178,7 +178,7 @@ class TestSearchStrategyGenerator:
     async def test_generate_strategies_basic(self, strategy_generator):
         """Test generating search strategies."""
         with (
-            patch.object(strategy_generator, "spell_check", return_value=("diabetes", False)),
+            patch.object(strategy_generator, "_corrected_spelling", return_value=("diabetes", [])),
             patch.object(strategy_generator, "get_mesh_info", return_value=None),
             patch.object(strategy_generator, "analyze_query", return_value={"count": 100}),
         ):
@@ -205,7 +205,7 @@ class TestSearchStrategyGenerator:
         )
 
         with (
-            patch.object(strategy_generator, "spell_check", return_value=("diabetes", False)),
+            patch.object(strategy_generator, "_corrected_spelling", return_value=("diabetes", [])),
             patch.object(strategy_generator, "lookup_mesh_records", return_value={"diabete": (record,)}),
             patch.object(strategy_generator, "analyze_query", return_value={"count": 100}),
         ):
@@ -223,7 +223,7 @@ class TestSearchStrategyGenerator:
         """Optional enrichments retain usable queries with explicit, sanitized coverage."""
         secret = "token=private-strategy-secret"
         with (
-            patch.object(strategy_generator, "spell_check", side_effect=_ncbi_failure("spelling")),
+            patch.object(strategy_generator, "_corrected_spelling", side_effect=_ncbi_failure("spelling")),
             patch.object(strategy_generator, "lookup_mesh_records", side_effect=_ncbi_failure("mesh")),
             patch.object(strategy_generator, "analyze_query", side_effect=_ncbi_failure("query")),
         ):
@@ -254,7 +254,7 @@ class TestSearchStrategyGenerator:
     async def test_generate_strategies_reports_partial_query_analysis(self, strategy_generator):
         """Successful and failed query translations are counted independently."""
         with (
-            patch.object(strategy_generator, "spell_check", return_value=("diabetes", False)),
+            patch.object(strategy_generator, "_corrected_spelling", return_value=("diabetes", [])),
             patch.object(strategy_generator, "get_mesh_info", return_value=None),
             patch.object(
                 strategy_generator,

@@ -480,7 +480,7 @@ def test_artifact_locator_exposes_remote_safe_read_hints(tmp_path: Path):
     assert locator["remote_retrieval"]["supports_paging"] is True
 
     note = artifact_markdown_note(locator)
-    assert "Start with URI" in note
+    assert locator["read_files_by_uri"]["audit.json"] in note
     assert '"kind":"artifact_uri"' in note
 
     page = manager.read_artifact(manifest["artifact_id"], file_name="audit.json", max_chars=120)

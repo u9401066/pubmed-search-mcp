@@ -40,7 +40,6 @@ REQUIRED_RUNTIME_SYMBOLS = (
     "SemanticEnhancer.enhance",
     "_build_mesh_query",
     "_build_entity_query",
-    "_build_broad_query",
     "_basic_enhancement",
     "build_unified_search_plan",
     "_validate_query_dialect",

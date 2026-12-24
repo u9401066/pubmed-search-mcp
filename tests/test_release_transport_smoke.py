@@ -19,6 +19,7 @@ from jsonschema import Draft202012Validator
 from mcp.client import Client
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
+from pubmed_search.presentation.mcp_server.tool_registry import TOOL_PROFILES
 from tests.fixtures.release_support import (
     PASSTHROUGH_ENV_KEYS,
     ReleaseInstallation,
@@ -191,6 +192,8 @@ async def test_registry_and_plugin_metadata_launch_the_exact_published_wheel(
     assert (package["registryType"], package["runtimeHint"], package["transport"]) == ("pypi", "uvx", {"type": "stdio"})
     launcher = plugin["mcpServers"]["pubmed-search"]
     assert (launcher["command"], launcher["args"]) == ("uvx", [f"{package['identifier']}@{version}"])
+    # The plugin's skills name tools outside the core profile.
+    assert launcher["env"] == {"PUBMED_TOOL_PROFILE": "full"}
 
     with zipfile.ZipFile(release_installation.wheel) as wheel:
         dist_info = next(name.split("/")[0] for name in wheel.namelist() if name.endswith(".dist-info/METADATA"))
@@ -214,7 +217,8 @@ async def test_registry_and_plugin_metadata_launch_the_exact_published_wheel(
     )
     async with Client(stdio_client(parameters), read_timeout_seconds=30) as client:
         listed = (await client.list_tools()).tools
-        assert {tool.name for tool in listed} == EXPECTED_TOOLS
+        # No PUBMED_TOOL_PROFILE is declared, so stdio publishes its default.
+        assert {tool.name for tool in listed} == set(TOOL_PROFILES["core"] or ())
         analysis = await client.call_tool("analyze_search_query", {"query": "aspirin stroke prevention"})
         assert analysis.is_error is False, result_text(analysis)
 

@@ -9,8 +9,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from pubmed_search.infrastructure.ncbi.citation import ArticleReferences
-
 
 class TestSearchModule:
     """Tests for search.py SearchMixin."""
@@ -126,85 +124,6 @@ class TestDiscoveryToolsComplete:
 
         return tools, searcher
 
-    async def test_find_related_articles_tool(self, registered_tools):
-        """Test find_related_articles tool."""
-        tools, searcher = registered_tools
-
-        searcher.get_related_articles.return_value = [
-            {"pmid": "456", "title": "Related Article", "authors": [], "year": "2024"}
-        ]
-
-        result = await tools["find_related_articles"](pmid="123", limit=5)
-
-        assert "Related" in result or "456" in result
-
-    async def test_find_related_articles_no_results(self, registered_tools):
-        """Test find_related_articles with no results."""
-        tools, searcher = registered_tools
-
-        searcher.get_related_articles.return_value = []
-
-        result = await tools["find_related_articles"](pmid="123", limit=5)
-
-        # Updated to match unified "No results found" format
-        assert "No related" in result or "No results" in result
-
-    async def test_find_related_articles_error(self, registered_tools):
-        """Test find_related_articles with error."""
-        tools, searcher = registered_tools
-
-        searcher.get_related_articles.side_effect = RuntimeError("API unavailable")
-
-        result = await tools["find_related_articles"](pmid="123", limit=5)
-
-        assert "Error" in result
-
-    async def test_find_citing_articles_tool(self, registered_tools):
-        """Test find_citing_articles tool."""
-        tools, searcher = registered_tools
-
-        searcher.get_citing_articles.return_value = [
-            {"pmid": "789", "title": "Citing Article", "authors": [], "year": "2024"}
-        ]
-
-        result = await tools["find_citing_articles"](pmid="123", limit=10)
-
-        assert "Citing" in result or "789" in result
-
-    async def test_find_citing_articles_no_results(self, registered_tools):
-        """Test find_citing_articles with no results."""
-        tools, searcher = registered_tools
-
-        searcher.get_citing_articles.return_value = []
-
-        result = await tools["find_citing_articles"](pmid="123", limit=10)
-
-        # Updated to match unified "No results found" format
-        assert "No citing" in result or "No results" in result or "not indexed" in result.lower()
-
-    async def test_get_article_references_tool(self, registered_tools):
-        """Test get_article_references tool."""
-        tools, searcher = registered_tools
-
-        searcher.get_article_references_with_source.return_value = ArticleReferences(
-            [{"pmid": "111", "title": "Reference Article", "authors": [], "year": "2020"}], "pubmed"
-        )
-
-        result = await tools["get_article_references"](pmid="123", limit=20)
-
-        assert "References" in result or "111" in result
-
-    async def test_get_article_references_no_results(self, registered_tools):
-        """Test get_article_references with no results."""
-        tools, searcher = registered_tools
-
-        searcher.get_article_references_with_source.return_value = ArticleReferences()
-
-        result = await tools["get_article_references"](pmid="123", limit=20)
-
-        # Updated to match unified "No results found" format
-        assert "No references" in result or "No results" in result
-
     async def test_fetch_article_details_tool(self, registered_tools):
         """Test fetch_article_details tool."""
         tools, searcher = registered_tools
@@ -261,7 +180,7 @@ class TestDiscoveryToolsComplete:
 
         result = await tools["get_citation_metrics"](pmids="123")
 
-        assert "Citation Metrics" in result
+        assert "123 | 2024 | Test Journal | 50 | 2.50 | 85.0" in result
         assert "50" in result or "citations" in result.lower()
 
     async def test_get_citation_metrics_no_results(self, registered_tools):

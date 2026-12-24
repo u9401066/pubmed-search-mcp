@@ -214,6 +214,7 @@ class TestReferenceVerificationService:
                     "journal_abbrev": "N Engl J Med",
                     "year": "2024",
                     "volume": "390",
+                    "issue": "1",
                     "pages": "12-18",
                     "authors": ["Smith John", "Doe Alice"],
                     "authors_full": [{"last_name": "Smith", "fore_name": "John"}],
@@ -244,6 +245,7 @@ class TestReferenceVerificationService:
                     "journal_abbrev": "JAMA",
                     "year": "2023",
                     "volume": "330",
+                    "issue": "4",
                     "pages": "44-50",
                     "authors": ["Doe Alice"],
                     "authors_full": [{"last_name": "Doe", "fore_name": "Alice"}],
@@ -288,6 +290,7 @@ class TestReferenceVerificationService:
                     "journal_abbrev": "JAMA",
                     "year": "2023",
                     "volume": "330",
+                    "issue": "4",
                     "pages": "44-50",
                     "authors": ["Doe Alice"],
                     "authors_full": [{"last_name": "Doe", "fore_name": "Alice"}],
@@ -314,22 +317,9 @@ class TestReferenceVerificationService:
         assert result["status"] == "unresolved"
         assert result["matched_article"] is None
         assert result["review_required"] is True
-        assert result["review_strategy"]["review_checklist"]
-
-    @pytest.mark.asyncio
-    async def test_verify_reference_list_includes_review_workflow_queue(self):
-        report = await self.service.verify_reference_list(
-            "Smith J. Unknown findings in rare disease cohort. 2024.",
-        )
-
-        assert report["success"] is True
-        assert "review_workflow" in report
-        workflow = report["review_workflow"]
-        assert workflow["requires_manual_review"] is True
-        assert workflow["review_count"] == 1
-        assert workflow["review_queue"][0]["status"] == "unresolved"
-        assert workflow["review_queue"][0]["retry_queries"]
-        assert workflow["review_queue"][0]["review_checklist"]
+        # Nothing was matched, so no field was compared and no notice was looked up.
+        assert result["mismatched_fields"] == []
+        assert result["integrity"]["status"] == "not_checked"
 
     @pytest.mark.asyncio
     async def test_upstream_failure_is_not_reported_as_unresolved(self):
@@ -423,41 +413,6 @@ class TestReferenceVerificationService:
         assert max_active == 3
 
     @pytest.mark.asyncio
-    async def test_partial_match_row_exposes_review_strategy(self):
-        # The exact-title search is year-tolerant: the same-titled record from
-        # another year is a partial match, not an unrelated "close" title.
-        self.searcher.find_by_citation = AsyncMock(return_value=None)
-        self.searcher.search_page = AsyncMock(
-            return_value=_pubmed_page(
-                [
-                    {
-                        "pmid": "45678901",
-                        "doi": "10.1000/example-doi",
-                        "title": "Original trial title",
-                        "journal": "N Engl J Med",
-                        "journal_abbrev": "N Engl J Med",
-                        "year": "2022",
-                        "volume": "390",
-                        "pages": "100-110",
-                        "authors": ["Smith John"],
-                        "authors_full": [{"last_name": "Smith", "fore_name": "John"}],
-                    }
-                ]
-            )
-        )
-
-        result = await self.service.verify_reference(
-            "Smith J. Original trial title. N Engl J Med. 2024;390(1):12-18.",
-            index=1,
-        )
-
-        assert result["status"] == "partial_match"
-        assert result["review_required"] is True
-        assert result["review_strategy"]["retry_queries"]
-        assert result["review_strategy"]["review_checklist"]
-        assert any(item["label"] == "journal_year_author" for item in result["review_strategy"]["retry_queries"])
-
-    @pytest.mark.asyncio
     async def test_title_search_strips_embedded_quotes_without_year_filter(self):
         self.searcher.search_page = AsyncMock(return_value=_pubmed_page([], total=0))
 
@@ -492,6 +447,7 @@ class TestReferenceVerificationTool:
                     "journal_abbrev": "N Engl J Med",
                     "year": "2024",
                     "volume": "390",
+                    "issue": "1",
                     "pages": "12-18",
                     "authors": ["Smith John"],
                     "authors_full": [{"last_name": "Smith", "fore_name": "John"}],
@@ -504,6 +460,7 @@ class TestReferenceVerificationTool:
             await tools["verify_reference_list"](
                 reference_text="Smith J. Example title. N Engl J Med. 2024;390(1):12-18. PMID:12345678",
                 source_name="references.txt",
+                output_format="json",
             )
         )
 
@@ -511,7 +468,6 @@ class TestReferenceVerificationTool:
         assert result["source_name"] == "references.txt"
         assert result["summary"]["verified"] == 1
         assert result["results"][0]["status"] == "verified"
-        assert "review_workflow" in result
 
     @pytest.mark.asyncio
     async def test_verify_reference_list_tool_uses_safe_structured_errors(self):
@@ -521,6 +477,7 @@ class TestReferenceVerificationTool:
             await tools["verify_reference_list"](
                 reference_text="Reference",
                 source_name="unsafe\nname",
+                output_format="json",
             )
         )
 
@@ -536,8 +493,110 @@ class TestReferenceVerificationTool:
         monkeypatch.setattr(ReferenceVerificationService, "verify_reference_list", fail_verify)
         tools = _capture_tools(register_reference_verification_tools, MagicMock())
 
-        result = json.loads(await tools["verify_reference_list"](reference_text="Reference"))
+        result = json.loads(await tools["verify_reference_list"](reference_text="Reference", output_format="json"))
 
         assert result["success"] is False
         assert result["error"] == "Reference verification could not be completed"
         assert "private-reference" not in json.dumps(result)
+
+
+@pytest.mark.parametrize(
+    ("text", "entries"),
+    [
+        ("10.1000/a\n10.1000/b", ["10.1000/a", "10.1000/b"]),
+        ("1. 10.1000/a\n2) 10.1000/b\n[3] Lee", ["10.1000/a", "10.1000/b", "Lee"]),
+        ("References:\n1. Lee\nwrapped\n2. Wu", ["Lee wrapped", "Wu"]),
+        # One odd line does not turn the lines after it into one entry.
+        ("Lee\n2. Wu\nHo", ["Lee", "2. Wu", "Ho"]),
+        ("Lee\n   wrapped\n\nWu\n   wrapped\n", ["Lee wrapped", "Wu wrapped"]),
+        # Neither blank lines nor an indent alone say that lines belong together.
+        ("Lee\nWu\n\nHo", ["Lee", "Wu", "Ho"]),
+        ("Lee\n   Wu\n   Ho", ["Lee", "Wu", "Ho"]),
+        ("References\n\n", []),
+        # A title or an unknown heading does not stop a numbered list from being one.
+        ("Tranexamic acid: a trial\n\n1. Lee\nwrapped\n2. Wu", ["Lee wrapped", "Wu"]),
+        # But a work cited before the first number is kept.
+        ("Ho A. Title. BMJ. 2018;3:4.\n[1] Lee\n[2] Wu", ["Ho A. Title. BMJ. 2018;3:4.", "Lee", "Wu"]),
+        ("Lee\nWu\n3. Ho\n4. Li", ["Lee", "Wu", "3. Ho", "4. Li"]),
+        # A wrapped PMID, year, page or term at a line start does not continue the count.
+        ("1. Lee. PMID:\n34354587.\n2. Wu", ["Lee. PMID: 34354587.", "Wu"]),
+        (
+            "1. Lee. BMJ.\n2020. Epub.\n2. Wu, phase\n1056) and\n3. Ho",
+            ["Lee. BMJ. 2020. Epub.", "Wu, phase 1056) and", "Ho"],
+        ),
+        ("[1] Lee\n[2] Wu. PMID:\n345. Epub", ["Lee", "Wu. PMID: 345. Epub"]),
+        # Excerpts, a second part, repeated and unordered numbers are all kept.
+        ("3. Lee\nwrapped\n7. Wu\n12. Ho", ["Lee wrapped", "Wu", "Ho"]),
+        ("1. Lee\n2. Wu\n1. Ho\n2. Li\n3. Du", ["Lee", "Wu", "Ho", "Li", "Du"]),
+        ("1. Lee\n1. Wu\n1. Ho", ["Lee", "Wu", "Ho"]),
+        ("1. Lee\n2. Wu\n2. Ho\n3. Li", ["Lee", "Wu", "Ho", "Li"]),
+        ("5. Lee\n3. Wu\n9. Ho", ["Lee", "Wu", "Ho"]),
+        ("**1.** Lee\n**2.** Wu", ["Lee", "Wu"]),
+        ("(1) Lee\n(2) Wu", ["Lee", "Wu"]),
+        # A numbered title above a list without numbers does not hold the whole list.
+        (
+            "7. Included studies\nLee A. One. BMJ. 2018;3:4.\nWu B. Two. BMJ. 2019;4:5.",
+            ["7. Included studies", "Lee A. One. BMJ. 2018;3:4.", "Wu B. Two. BMJ. 2019;4:5."],
+        ),
+        # A book above the first number has a year and is kept.
+        ("Ho A. Manual. Boston: Press; 2014.\n1. Lee\n2. Wu", ["Ho A. Manual. Boston: Press; 2014.", "Lee", "Wu"]),
+    ],
+)
+def test_a_list_is_split_without_hiding_an_entry(text: str, entries: list[str]) -> None:
+    from pubmed_search.application.reference_verification.parsing import split_reference_list
+
+    assert split_reference_list(text) == entries
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "## References",
+        "**References**",
+        "REFERENCES (40)",
+        "Literature Cited",
+        "**Works cited:**",
+        "參考文獻：",
+        "7. References",
+        "7 References",
+        "# 7.1. References",
+        "References and notes",
+        "Références",
+        "References\n==========",
+    ],
+)
+def test_a_heading_is_no_reference(heading: str) -> None:
+    from pubmed_search.application.reference_verification.parsing import split_reference_list
+
+    assert split_reference_list(f"{heading}\n\n1. Lee\n   wrapped\n2. Wu") == ["Lee wrapped", "Wu"]
+    assert split_reference_list(f"{heading}\nLee\nWu") == ["Lee", "Wu"]
+
+
+@pytest.mark.parametrize("mark", ["{}. ", "[{}] ", "{}) "])
+def test_a_wrapped_numbered_list_is_split_at_its_numbers_at_any_width(mark: str) -> None:
+    from textwrap import wrap
+
+    from pubmed_search.application.reference_verification.parsing import split_reference_list
+
+    references = [
+        f"Lee {letter}, Wu B. Remimazolam (CNS 7056) in adults aged 65. J Anesth. 2020 Aug;34({number}):54{number}-553. "
+        f"doi: 10.1007/s00540-020-0278{number}. PMID: 3241797{number}."
+        for number, letter in enumerate("ABCDEFGHI", start=1)
+    ]
+    for width in range(30, 130):
+        text = "\n".join("\n".join(wrap(mark.format(n) + item, width)) for n, item in enumerate(references, 1))
+        entries = ["".join(entry.split()) for entry in split_reference_list(text)]
+        assert entries == ["".join(item.split()) for item in references], width
+
+
+def test_a_study_group_before_the_first_author_is_no_error() -> None:
+    from pubmed_search.application.reference_verification.matching import build_comparison
+    from pubmed_search.application.reference_verification.parsing import parse_reference_text
+
+    article = {
+        "pmid": "20554319",
+        "authors_full": [{"collective_name": "CRASH-2 trial collaborators"}, {"last_name": "Shakur"}],
+    }
+    for author, agrees in (("Shakur H", True), ("Roberts I", False)):
+        parsed = parse_reference_text(f"{author}. Effects of tranexamic acid. Lancet. 2010;376:23-32.", index=1)
+        assert build_comparison(parsed, article)["first_author"] is agrees

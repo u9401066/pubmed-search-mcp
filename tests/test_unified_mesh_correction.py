@@ -22,7 +22,12 @@ import pytest
 from pubmed_search.application.search.mesh_correction import MeshCorrectionService
 from pubmed_search.application.search.query_analyzer import AnalyzedQuery, QueryComplexity, QueryIntent
 from pubmed_search.application.search.result_aggregator import RankingConfig
-from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan, SemanticEnhancer
+from pubmed_search.application.search.semantic_enhancer import (
+    EnhancedQuery,
+    ResolvedEntity,
+    SearchPlan,
+    SemanticEnhancer,
+)
 from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.application.unified.execution import execute_unified_search
 from pubmed_search.application.unified.mesh_correction import PubMedMeshCorrector
@@ -69,8 +74,16 @@ class _ModerateAnalyzer:
         )
 
 
+class _WideFillEnhancer(SemanticEnhancer):
+    """Real strategy generation plus one low-precision fill tier."""
+
+    def _generate_strategies(self, query: str, entities: list[ResolvedEntity]) -> list[SearchPlan]:
+        fill = SearchPlan(name="wide_fill", query=f'"delirium"{BROAD_MARKER}', source="pubmed", tier="broad")
+        return [*super()._generate_strategies(query, entities), fill]
+
+
 def _enhancer() -> SemanticEnhancer:
-    return SemanticEnhancer(entity_resolver=_NullResolver())
+    return _WideFillEnhancer(entity_resolver=_NullResolver())
 
 
 def _article(pmid: str) -> UnifiedArticle:
@@ -237,7 +250,7 @@ async def test_deep_search_reruns_the_exact_tier_with_the_corrected_query(fake_e
 async def test_precision_first_fill_decides_on_the_corrected_results(fake_entrez: FakeEntrez) -> None:
     pubmed = _FakePubMed(corrected_hits=3, corrected_total=3)
 
-    payload = json.loads(await _search(pubmed, service=make_service()))
+    payload = json.loads(await _search(pubmed, service=make_service(), options="no_oa,relax"))
 
     broadening = payload["broadening"]
     assert broadening["mechanisms"] == ["mesh_correction", "deep_strategy_tiers"]
@@ -258,7 +271,7 @@ async def test_relaxed_records_after_an_empty_corrected_query_are_not_counted_as
         await _search(
             _FakePubMed(corrected_hits=0, corrected_total=0, relaxed_hits=4),
             service=make_service(),
-            options="shallow,no_oa",
+            options="shallow,no_oa,relax",
         )
     )
 
@@ -295,10 +308,12 @@ class _NoopEnrichment:
 
 
 def _deep_plan(query: str) -> UnifiedSearchPlan:
-    request = normalize_unified_search_request(query=query, sources="pubmed", options="no_oa,no_analysis,no_scores")
+    request = normalize_unified_search_request(
+        query=query, sources="pubmed", options="no_oa,no_analysis,no_scores,relax"
+    )
     strategies = [
         SearchPlan(name="original", query=query, source="pubmed"),
-        SearchPlan(name="broad_tiab", query=f'"recovery delirium"{BROAD_MARKER}', source="pubmed", tier="broad"),
+        SearchPlan(name="wide_fill", query=f'"recovery delirium"{BROAD_MARKER}', source="pubmed", tier="broad"),
     ]
     return UnifiedSearchPlan(
         request=request,
@@ -398,7 +413,7 @@ async def test_deep_search_with_a_hanging_mesh_correction_stays_within_its_overa
     outcome = metrics.tier_outcome
     assert outcome is not None
     assert outcome.broadened_records == 0
-    broad = next(row for row in metrics.strategy_results if row.strategy_name == "broad_tiab")
+    broad = next(row for row in metrics.strategy_results if row.strategy_name == "wide_fill")
     assert broad.skip_reason == "deadline_exhausted" or broad.status == "error"
 
 
