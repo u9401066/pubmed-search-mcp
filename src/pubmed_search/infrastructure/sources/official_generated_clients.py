@@ -370,16 +370,17 @@ class SemanticScholarPaperModel(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    paperId: str = ""
-    title: str = ""
+    # A reference that Semantic Scholar could not resolve has null here
+    paperId: str | None = None
+    title: str | None = None
     abstract: str | None = None
     year: int | None = None
     authors: list[SemanticScholarAuthor] = Field(default_factory=list)
     venue: str | None = None
     publicationVenue: SemanticScholarPublicationVenue | str | None = None
-    citationCount: int = 0
-    influentialCitationCount: int = 0
-    isOpenAccess: bool = False
+    citationCount: int | None = None
+    influentialCitationCount: int | None = None
+    isOpenAccess: bool | None = None
     openAccessPdf: SemanticScholarOpenAccessPdf | None = None
     externalIds: SemanticScholarPaperIdentifiers | None = None
 
@@ -466,6 +467,9 @@ class OfficialSemanticScholarGeneratedClient:
             return None
         if not isinstance(payload, dict):
             raise TypeError("Semantic Scholar search response must be an object")
+        if payload.get("data") is None and payload.get("total") == 0 and not isinstance(payload.get("total"), bool):
+            # A search without a match returns only {"total": 0, "offset": 0}
+            payload = {**payload, "data": []}
         return SemanticScholarSearchResponse.model_validate(payload)
 
     async def get_paper(self, paper_id: str, fields: str) -> SemanticScholarPaperModel | None:

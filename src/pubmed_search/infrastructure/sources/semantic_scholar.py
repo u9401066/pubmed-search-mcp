@@ -22,6 +22,8 @@ import urllib.parse
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.search.source_models import SourceSearchPage, coerce_optional_total
+from pubmed_search.domain.services.article_mapper import semantic_scholar_journal_name
+from pubmed_search.domain.value_objects.article_identifiers import try_normalize_pmcid
 from pubmed_search.infrastructure.sources.base_client import (
     _CONTINUE,
     APIRequestError,
@@ -63,6 +65,8 @@ DEFAULT_FIELDS = [
     "authors",
     "venue",
     "publicationVenue",
+    "journal",
+    "publicationTypes",
     "citationCount",
     "influentialCitationCount",
     "isOpenAccess",
@@ -73,7 +77,6 @@ DEFAULT_FIELDS = [
 DEFAULT_AUTHOR_FIELDS = [
     "authorId",
     "name",
-    "aliases",
     "affiliations",
     "homepage",
     "paperCount",
@@ -684,7 +687,6 @@ class SemanticScholarClient(BaseAPIClient):
         """
         external_ids = paper.get("externalIds", {}) or {}
         authors = paper.get("authors", []) or []
-        venue = paper.get("publicationVenue") or paper.get("venue") or {}
 
         # Extract author names
         author_names = []
@@ -700,17 +702,18 @@ class SemanticScholarClient(BaseAPIClient):
                 authors_full.append({"last_name": name, "fore_name": ""})
 
         # Journal/venue name
-        if isinstance(venue, dict):
-            journal = venue.get("name", "")
-            journal_abbrev = venue.get("alternate_names", [""])[0] if venue.get("alternate_names") else ""
-        else:
-            journal = str(venue) if venue else ""
-            journal_abbrev = ""
+        journal = semantic_scholar_journal_name(paper) or ""
+        venue = paper.get("publicationVenue")
+        journal_abbrev = ""
+        if isinstance(venue, dict) and venue.get("name") == journal and venue.get("alternate_names"):
+            journal_abbrev = venue["alternate_names"][0]
+
+        open_access_pdf = paper.get("openAccessPdf") or {}
 
         return {
             # Core fields - matching PubMed format
             "pmid": external_ids.get("PubMed", ""),
-            "title": paper.get("title", ""),
+            "title": paper.get("title") or "",
             "abstract": paper.get("abstract", "") or "",
             "year": str(paper["year"]) if paper.get("year") is not None else "",
             "month": "",
@@ -723,20 +726,21 @@ class SemanticScholarClient(BaseAPIClient):
             "issue": "",
             "pages": "",
             "doi": external_ids.get("DOI", ""),
-            "pmc_id": external_ids.get("PubMedCentral", ""),
+            "pmc_id": try_normalize_pmcid(external_ids.get("PubMedCentral")) or "",
             "keywords": [],
             "mesh_terms": [],
             # Extended IDs
             "arxiv_id": external_ids.get("ArXiv", ""),
             # Metrics (Semantic Scholar specific)
-            "citation_count": paper.get("citationCount", 0),
-            "influential_citations": paper.get("influentialCitationCount", 0),
+            "citation_count": paper.get("citationCount"),
+            "influential_citations": paper.get("influentialCitationCount"),
             # Access info
-            "is_open_access": paper.get("isOpenAccess", False),
-            "pdf_url": (paper.get("openAccessPdf") or {}).get("url"),
+            "is_open_access": paper.get("isOpenAccess") or False,
+            "pdf_url": open_access_pdf.get("url"),
+            "oa_license": open_access_pdf.get("license"),
             # Source marker for identification
             "_source": "semantic_scholar",
-            "_s2_id": paper.get("paperId", ""),
+            "_s2_id": paper.get("paperId") or "",
         }
 
     @staticmethod
@@ -753,7 +757,6 @@ class SemanticScholarClient(BaseAPIClient):
         return {
             "author_id": author.get("authorId", ""),
             "name": author.get("name", ""),
-            "aliases": author.get("aliases", []) or [],
             "affiliations": author.get("affiliations", []) or [],
             "homepage": author.get("homepage", "") or "",
             "profile_url": author.get("url", "") or "",

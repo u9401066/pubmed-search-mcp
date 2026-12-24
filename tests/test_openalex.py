@@ -519,6 +519,11 @@ async def test_metadata_does_not_invent_year_or_drop_authors_and_rejects_nonfini
 
 _PUBMED = {"id": "https://openalex.org/S4306525036", "display_name": "PubMed", "type": "repository"}
 _PMC = {"id": "https://openalex.org/S2764455111", "display_name": "PubMed Central", "type": "repository"}
+_DOAJ = {
+    "id": "https://openalex.org/S4306401280",
+    "display_name": "DOAJ (DOAJ: Directory of Open Access Journals)",
+    "type": "repository",
+}
 _EUROPE_PMC = {"id": "https://openalex.org/S4306400806", "display_name": "Europe PMC", "type": "repository"}
 
 
@@ -605,7 +610,7 @@ async def test_pmcid_is_canonical_or_absent(client, pmcid, expected):
     ("precision", "expected_date", "month", "day"),
     [
         ("day", "2009-06-01", "06", "01"),
-        (None, "2009-06-01", "06", "01"),
+        (None, None, "", ""),  # OpenAlex does not know the precision
         ("month", None, "06", ""),
         ("year", None, "", ""),
     ],
@@ -617,6 +622,14 @@ async def test_date_is_only_as_precise_as_the_source(client, precision, expected
     assert (record["year"], record["month"], record["day"]) == ("2009", month, day)
 
 
+async def test_date_of_a_payload_without_a_precision_field_is_kept(client):
+    work = _live_work()
+    del work["publication_date_precision"]
+    assert UnifiedArticle.from_openalex(work).to_dict()["publication_date"] == "2009-06-01"
+    record = client._normalize_work(work)
+    assert (record["year"], record["month"], record["day"]) == ("2009", "06", "01")
+
+
 @pytest.mark.parametrize(
     ("location", "journal"),
     [
@@ -625,6 +638,18 @@ async def test_date_is_only_as_precise_as_the_source(client, precision, expected
             "J Bone & Joint Surg",
         ),
         ({"source": _EUROPE_PMC, "raw_source_name": "", "raw_type": "Text"}, None),
+        (
+            {"source": _DOAJ, "raw_source_name": "Acta Montanistica Slovaca, Vol 8, Iss 4, Pp 204-207 (2003)"},
+            "Acta Montanistica Slovaca",
+        ),
+        (
+            {"source": _DOAJ, "raw_source_name": "Journal of Education, Health and Sport, Vol 7, Iss 11 (2017)"},
+            "Journal of Education, Health and Sport",
+        ),
+        ({"source": _DOAJ, "raw_source_name": "Persona, Iss 11, Pp 197-200 (2008)"}, "Persona"),
+        ({"source": _DOAJ, "raw_source_name": "Tongxin xuebao, Vol (1995)"}, "Tongxin xuebao"),
+        ({"source": _DOAJ, "raw_source_name": "Science &amp; Research (2018)"}, "Science & Research"),
+        ({"source": _DOAJ, "raw_source_name": None}, None),
         (
             {"source": {"id": "https://openalex.org/S4306402567", "display_name": "bioRxiv", "type": "repository"}},
             "bioRxiv",
@@ -721,7 +746,6 @@ async def test_semantic_search_refuses_the_unsupported_doaj_filter(client):
     [
         ("randomi* AND remimazolam", "search.exact"),
         ("wom?n remimazolam", "search.exact"),
-        ("CYP2C19*2 clopidogrel", "search.exact"),
         ("what is remimazolam?", "search"),
         ("remimazolam sedation", "search"),
     ],
@@ -733,6 +757,42 @@ async def test_wildcards_use_the_exact_search_parameter(client, query, parameter
     assert {key: value for key, value in sent.items() if key.startswith("search")} == {parameter: query}
     assert page.metadata["search_parameter"] == parameter
     assert any("no stemming" in warning for warning in page.warnings) is (parameter == "search.exact")
+
+
+@pytest.mark.parametrize(
+    ("query", "parameter", "sent_query", "phrases"),
+    [
+        ("CYP2C19*2 clopidogrel", "search", '"CYP2C19 2" clopidogrel', '"CYP2C19 2"'),
+        ('"CYP2C19*2 carriers" clopidogrel', "search", '"CYP2C19 2 carriers" clopidogrel', '"CYP2C19 2 carriers"'),
+        (
+            '(HLA-DRB1*04:01 OR HLA-B*15:02) AND "rheumatoid arthritis"',
+            "search",
+            '("HLA-DRB1 04:01" OR "HLA-B 15:02") AND "rheumatoid arthritis"',
+            '"HLA-DRB1 04:01", "HLA-B 15:02"',
+        ),
+        ("TPMT*3A AND randomi*", "search.exact", '"TPMT 3A" AND randomi*', '"TPMT 3A"'),
+        # Diplotypes: OpenAlex answers HTTP 400 to a phrase that still holds "*2"
+        ("CYP2D6*1/*2 tamoxifen", "search", '"CYP2D6 1/2" tamoxifen', '"CYP2D6 1/2"'),
+        ('"CYP2C19*17/*17 genotype"', "search", '"CYP2C19 17/17 genotype"', '"CYP2C19 17/17 genotype"'),
+        ('"CYP2C19 *2" clopidogrel', "search", '"CYP2C19 2" clopidogrel', '"CYP2C19 2"'),
+        (
+            "CYP2D6*36+*10 OR CYP2D6*1/*1xN",
+            "search",
+            '"CYP2D6 36+10" OR "CYP2D6 1/1xN"',
+            '"CYP2D6 36+10", "CYP2D6 1/1xN"',
+        ),
+        ("CYP2C19*2/CYP2C19*17", "search", '"CYP2C19 2/CYP2C19 17"', '"CYP2C19 2/CYP2C19 17"'),
+    ],
+)
+async def test_allele_names_are_phrases_not_wildcards(client, query, parameter, sent_query, phrases):
+    # OpenAlex indexes CYP2C19*2 as "CYP2C19" and "2"; as a wildcard it matches CYP2C1902 instead.
+    client._make_request = AsyncMock(return_value=_page(1, [_live_work()]))
+    page = await client.search_page(query)
+    sent = _query(client._make_request)
+    assert {key: value for key, value in sent.items() if key.startswith("search")} == {parameter: sent_query}
+    assert [warning for warning in page.warnings if "allele" in warning] == [
+        f"OpenAlex searched allele names as phrases, because it reads * as a wildcard: {phrases}"
+    ]
 
 
 async def test_truncated_author_lists_are_reported(client):

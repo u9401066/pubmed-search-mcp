@@ -78,9 +78,15 @@ OPENALEX_CURSOR_MAX_PAGES = 1_000
 # numbered pages up to the first 10,000 results.
 OPENALEX_KEYLESS_MAX_PAGES = 100
 
-# The stemmed ``search`` parameter rejects truncated terms (randomi*, wom?n,
-# CYP2C19*2); ``search.exact`` accepts them. A final "?" is punctuation.
+# The stemmed ``search`` parameter rejects truncated terms (randomi*, wom?n);
+# ``search.exact`` accepts them. A final "?" is punctuation.
 _WILDCARD_TERM_RE = re.compile(r"\w\*|\w\?\w")
+# A "*" before a digit belongs to an allele name (CYP2C19*2, HLA-DRB1*04:01), which
+# OpenAlex indexes as separate words. As a wildcard it would miss the allele. Inside a
+# phrase the second "*" of a diplotype (CYP2D6*1/*2) fails the whole request.
+_ALLELE_STAR_RE = re.compile(r"(?<=\w)\*(?=[0-9])")
+_LEADING_STAR_RE = re.compile(r"\*(?=[0-9])")
+_PHRASE_OR_ALLELE_RE = re.compile(r'"[^"]*"|[^\s"(),;|]*\w\*[0-9][^\s"(),;|]*')
 _ORCID_RE = re.compile(r"[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9Xx]")
 
 
@@ -89,6 +95,23 @@ def _require_result_list(value: object) -> list[object]:
     if not isinstance(value, list):
         raise TypeError("OpenAlex results must be a list")
     return value
+
+
+def _quote_allele_names(query: str) -> tuple[str, list[str]]:
+    """Write allele names as phrases; return the new query and those phrases."""
+    phrases: list[str] = []
+
+    def rewrite(match: re.Match[str]) -> str:
+        text = match.group()
+        spaced = _LEADING_STAR_RE.sub("", _ALLELE_STAR_RE.sub(" ", text))
+        if spaced == text:
+            return text
+        phrase = spaced if text.startswith('"') else f'"{spaced}"'
+        phrases.append(phrase)
+        return phrase
+
+    rewritten = _PHRASE_OR_ALLELE_RE.sub(rewrite, query)
+    return rewritten, list(dict.fromkeys(phrases))
 
 
 class OpenAlexClient(BaseAPIClient):
@@ -108,7 +131,9 @@ class OpenAlexClient(BaseAPIClient):
 
         Args:
             email: Contact email used for responsible anonymous access.
-            api_key: Optional OpenAlex API key for a larger daily credit budget.
+            api_key: Optional OpenAlex API key for a larger daily credit budget. Without
+                one ``search_cursor`` reaches at most the first 10,000 records and
+                returns no continuation cursor.
             timeout: Request timeout in seconds
         """
         self._email = first_contact_email(email, get_source_contact_email(), DEFAULT_EMAIL) or DEFAULT_EMAIL
@@ -152,7 +177,8 @@ class OpenAlexClient(BaseAPIClient):
     ) -> SourceSearchPage[dict[str, Any]]:
         """Return one keyword-search page containing raw OpenAlex work DTOs."""
 
-        return await self._search_work_page(
+        query, allele_phrases = _quote_allele_names(query)
+        page = await self._search_work_page(
             query_parameter="search.exact" if _WILDCARD_TERM_RE.search(query) else "search",
             query=query,
             limit=limit,
@@ -165,6 +191,11 @@ class OpenAlexClient(BaseAPIClient):
             page_number=page_number,
             mode="keyword",
         )
+        if allele_phrases:
+            page.warnings.append(
+                f"OpenAlex searched allele names as phrases, because it reads * as a wildcard: {', '.join(allele_phrases)}"
+            )
+        return page
 
     async def search_semantic_page(
         self,
@@ -825,11 +856,11 @@ class OpenAlexClient(BaseAPIClient):
         year = pub_date[:4] if pub_date else str(work.get("publication_year") or "")
         month = pub_date[5:7] if len(pub_date) >= 7 else ""
         day = pub_date[8:10] if len(pub_date) >= 10 else ""
-        # OpenAlex fills an unknown month or day with 01
-        precision = work.get("publication_date_precision")
-        if precision == "year":
+        # OpenAlex fills an unknown month or day with 01; a null precision means unknown
+        precision = work.get("publication_date_precision", "day")
+        if precision not in {"month", "day"}:
             month = ""
-        if precision in {"month", "year"}:
+        if precision != "day":
             day = ""
 
         # Extract open access info

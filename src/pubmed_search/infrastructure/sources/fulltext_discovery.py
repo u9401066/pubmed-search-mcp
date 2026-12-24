@@ -39,6 +39,8 @@ if TYPE_CHECKING:
 PMC_LINK_LOOKUP_TIMEOUT_SECONDS = 15.0
 NCBI_ELINK_ENDPOINT = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/elink.fcgi"
 DEFAULT_CROSSREF_MAILTO = "pubmed-search@example.com"
+# Identifier resolvers lead to a landing page, never straight to a PDF
+RESOLVER_HOSTS = frozenset({"doi.org", "dx.doi.org", "www.doi.org", "hdl.handle.net"})
 EXPECTED_ABSENCE_STATUS_CODES = frozenset({204, 404})
 
 
@@ -267,7 +269,8 @@ class FulltextDiscoveryPhase:
                     url=paper["pdf_url"],
                     source=PDFSource.SEMANTIC_SCHOLAR,
                     access_type="open_access" if paper.get("is_open_access") else "unknown",
-                    is_direct_pdf=True,
+                    license=paper.get("oa_license"),
+                    is_direct_pdf=urllib.parse.urlsplit(paper["pdf_url"]).hostname not in RESOLVER_HOSTS,
                     confidence=0.8,
                 )
             )

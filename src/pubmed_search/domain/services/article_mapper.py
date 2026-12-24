@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import html
+import re
 from datetime import date
 from typing import Any
 
@@ -30,7 +31,7 @@ from pubmed_search.domain.entities.article import (
     _parse_pubmed_date,
 )
 from pubmed_search.domain.services.study_design import BASIS_PUBLICATION_TYPE, classify_study_design
-from pubmed_search.domain.value_objects.article_identifiers import try_normalize_pmcid
+from pubmed_search.domain.value_objects.article_identifiers import preprint_server_for_doi, try_normalize_pmcid
 from pubmed_search.shared.article_identity import plain_title
 
 
@@ -259,8 +260,11 @@ def _normalize_pmc_identifier(value: object) -> str | None:
 
 
 # OpenAlex sources that index or archive articles from many journals: PubMed,
-# PubMed Central and Europe PMC. Their name is never the article's journal.
-_OPENALEX_INDEX_SOURCE_IDS = frozenset({"S4306525036", "S2764455111", "S4306400806"})
+# PubMed Central, Europe PMC and DOAJ. Their name is never the article's journal.
+_OPENALEX_DOAJ_SOURCE_ID = "S4306401280"
+_OPENALEX_INDEX_SOURCE_IDS = frozenset({"S4306525036", "S2764455111", "S4306400806", _OPENALEX_DOAJ_SOURCE_ID})
+# DOAJ records append the citation: "Colloquium, Vol 10, Iss 1, Pp 1-9 (2018)".
+_DOAJ_CITATION_RE = re.compile(r", (?:Vol|Iss|Pp)\b.*| \([0-9]{4}\)$")
 
 
 def openalex_journal_name(work: dict[str, Any]) -> str | None:
@@ -273,7 +277,10 @@ def openalex_journal_name(work: dict[str, Any]) -> str | None:
     if not source:
         # Other raw types put session titles or repository names in this field.
         return raw_journal if location.get("raw_type") == "journal-article" else None
-    if str(source.get("id") or "").removeprefix("https://openalex.org/") in _OPENALEX_INDEX_SOURCE_IDS:
+    source_id = str(source.get("id") or "").removeprefix("https://openalex.org/")
+    if source_id == _OPENALEX_DOAJ_SOURCE_ID and raw_journal:
+        return _DOAJ_CITATION_RE.sub("", raw_journal) or None
+    if source_id in _OPENALEX_INDEX_SOURCE_IDS:
         return raw_journal
     return source.get("display_name")
 
@@ -301,8 +308,9 @@ def article_from_openalex(data: dict[str, Any]) -> UnifiedArticle:
 
     year = data.get("publication_year")
     pub_date = None
-    # OpenAlex fills an unknown month or day with 01 and says so in the precision field.
-    if data.get("publication_date") and data.get("publication_date_precision") not in {"month", "year"}:
+    # OpenAlex fills an unknown month or day with 01. Its precision field says so: "month",
+    # "year", or null when unknown. Stored payloads without the field keep their date.
+    if data.get("publication_date") and data.get("publication_date_precision", "day") == "day":
         with contextlib.suppress(ValueError):
             pub_date = date.fromisoformat(data["publication_date"])
 
@@ -403,6 +411,86 @@ def article_from_openalex(data: dict[str, Any]) -> UnifiedArticle:
     )
 
 
+# Semantic Scholar venue names of preprint servers, casefolded.
+_S2_PREPRINT_SERVERS = frozenset(
+    {"arxiv", "arxiv.org", "biorxiv", "chemrxiv", "medrxiv", "preprints.org", "research square", "ssrn"}
+    | {"social science research network", "ssrn electronic journal"}
+)
+_PREPRINT_DOI_PREFIXES = ("10.2139/", "10.20944/", "10.21203/", "10.26434/", "10.48550/")
+# One paper can carry several of these labels, so the first match wins. The order follows
+# PubMed's types for the same papers: trials also carry CaseReport, letters also Review.
+_S2_PUBLICATION_TYPES = (
+    ("MetaAnalysis", ArticleType.META_ANALYSIS),
+    ("ClinicalTrial", ArticleType.CLINICAL_TRIAL),
+    ("CaseReport", ArticleType.CASE_REPORT),
+    ("Editorial", ArticleType.EDITORIAL),
+    ("LettersAndComments", ArticleType.LETTER),
+    ("Review", ArticleType.REVIEW),
+)
+_S2_OA_STATUSES = {
+    "GOLD": OpenAccessStatus.GOLD,
+    "HYBRID": OpenAccessStatus.HYBRID,
+    "BRONZE": OpenAccessStatus.BRONZE,
+    "GREEN": OpenAccessStatus.GREEN,
+}
+
+
+def _is_preprint_doi(doi: str) -> bool:
+    """Return whether a preprint server issued the DOI."""
+
+    return doi.lower().startswith(_PREPRINT_DOI_PREFIXES) or preprint_server_for_doi(doi) is not None
+
+
+def _is_s2_preprint_server(name: object) -> bool:
+    """Return whether a Semantic Scholar venue or journal name is a preprint server."""
+
+    # A subtitle can follow: "medRxiv : the preprint server for health sciences".
+    return isinstance(name, str) and name.partition(":")[0].strip().casefold() in _S2_PREPRINT_SERVERS
+
+
+def semantic_scholar_journal_name(paper: dict[str, Any]) -> str | None:
+    """Return the journal of a Semantic Scholar paper."""
+
+    # The recommendations endpoint sends the venue's UUID instead of an object.
+    venue = paper.get("publicationVenue")
+    name = (venue.get("name") if isinstance(venue, dict) else None) or paper.get("venue") or None
+    if name is None or _is_s2_preprint_server(name):
+        # A published paper can keep the DOI and venue of its preprint; ``journal`` then names the real one.
+        journal = paper.get("journal")
+        published_in = journal.get("name") if isinstance(journal, dict) else None
+        if published_in and not _is_s2_preprint_server(published_in):
+            return str(published_in)
+    return name
+
+
+def _semantic_scholar_article_type(paper: dict[str, Any], journal: str | None) -> ArticleType:
+    """Classify a Semantic Scholar paper from its DOI, publication types and venue."""
+
+    external_ids = paper.get("externalIds") or {}
+    doi = str(external_ids.get("DOI") or "")
+    venue = paper.get("publicationVenue")
+    # A preprint server is typed "journal" like any other venue.
+    on_preprint_server = _is_s2_preprint_server(journal)
+    venue_type = str(venue.get("type") or "").lower() if isinstance(venue, dict) and not on_preprint_server else ""
+    # Semantic Scholar merges a preprint with its published version and can keep the
+    # preprint's DOI, so a paper that names a real journal or conference is not a preprint.
+    unpublished = journal is None or on_preprint_server
+    if unpublished and (_is_preprint_doi(doi) or (on_preprint_server and not doi)):
+        return ArticleType.PREPRINT
+
+    labels = paper.get("publicationTypes") or ()
+    for label, article_type in _S2_PUBLICATION_TYPES:
+        if label in labels:
+            return article_type
+    if venue_type == "journal":
+        return ArticleType.JOURNAL_ARTICLE
+    if venue_type == "conference":
+        return ArticleType.CONFERENCE_PAPER
+    if unpublished and external_ids.get("ArXiv") and not external_ids.get("PubMed"):
+        return ArticleType.PREPRINT
+    return ArticleType.UNKNOWN
+
+
 def article_from_semantic_scholar(data: dict[str, Any]) -> UnifiedArticle:
     """Create UnifiedArticle from Semantic Scholar paper metadata."""
     authors = [Author(full_name=author.get("name")) for author in data.get("authors") or [] if isinstance(author, dict)]
@@ -426,18 +514,10 @@ def article_from_semantic_scholar(data: dict[str, Any]) -> UnifiedArticle:
             )
         )
 
-    article_type = ArticleType.UNKNOWN
-    publication_venue = data.get("publicationVenue") or {}
-    venue_type = publication_venue.get("type", "").lower() if isinstance(publication_venue, dict) else ""
-    if venue_type == "journal":
-        article_type = ArticleType.JOURNAL_ARTICLE
-    elif venue_type == "conference":
-        article_type = ArticleType.CONFERENCE_PAPER
-    elif arxiv and not pmid:
-        article_type = ArticleType.PREPRINT
+    journal = semantic_scholar_journal_name(data)
 
     return UnifiedArticle(
-        title=data.get("title", "Unknown Title"),
+        title=data.get("title") or "Unknown Title",
         primary_source="semantic_scholar",
         s2_id=data.get("paperId"),
         doi=doi,
@@ -446,10 +526,12 @@ def article_from_semantic_scholar(data: dict[str, Any]) -> UnifiedArticle:
         arxiv_id=arxiv,
         authors=authors,
         abstract=data.get("abstract"),
-        journal=(publication_venue.get("name") if isinstance(publication_venue, dict) else None) or data.get("venue"),
+        journal=journal,
         year=data.get("year"),
-        article_type=article_type,
+        article_type=_semantic_scholar_article_type(data, journal),
         is_open_access=is_oa,
+        # CLOSED stays UNKNOWN: it is also sent for open papers and would hide another source's status.
+        oa_status=_S2_OA_STATUSES.get(str(open_access_pdf.get("status")).upper(), OpenAccessStatus.UNKNOWN),
         oa_links=oa_links,
         citation_metrics=CitationMetrics(
             citation_count=data.get("citationCount"),
@@ -625,4 +707,5 @@ __all__ = [
     "article_from_web_of_science",
     "openalex_journal_name",
     "openalex_pages",
+    "semantic_scholar_journal_name",
 ]
