@@ -29,6 +29,7 @@ Four blinded review cases tested whether MeSH previews improve search decisions.
 
 v0.19.1 corrects what the server reads from its data providers. An audit compared every parser with live responses and confirmed 114 defects, many of them formats the providers had changed while the tests still used old samples. The ones most likely to have affected your results:
 
+- **Local MeSH**: new installations could not download the vocabulary after NLM moved the 2026 files; they can again.
 - **Duplicates**: the same paper from several sources is merged again, and a merged record takes its citation from the PubMed copy.
 - **Exports**: official RIS and MEDLINE export work again, and PubMed books are exported as books.
 - **Full text**: tables and lists placed directly in a section are no longer dropped, and merged table cells stay under the right headers.

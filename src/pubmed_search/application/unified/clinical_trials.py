@@ -16,6 +16,8 @@ ClinicalTrialsFormatStatus = Literal["not_requested", "pending", "complete", "no
 ClinicalTrialsStatus = Literal["not_requested", "pending", "complete", "empty", "timeout", "error", "format_error"]
 
 _BOOLEAN_OPERATOR_RE = re.compile(r"\b(?:AND|OR|NOT)\b")
+# "HER2(+)" matches no trial and a lone "(OR)" is HTTP 400; neither pair is searchable text.
+_SIGN_OR_OPERATOR_PAIR_RE = re.compile(r'\((?:AND|OR|NOT|[^\w()"]*)\)')
 # "respiratory failure (AHRF)": a separate bracketed token with two capitals, after other text.
 _BRACKETED_ABBREVIATION_RE = re.compile(
     r"(?<=\S)\s+\((?=[^()\s]*[A-Z][^()\s]*[A-Z])[^()\s]+\)(?=[\s.,;:?!]|$)",
@@ -31,20 +33,21 @@ _RETRYABLE_HTTP_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
 def clinical_trials_search_text(neutral_query: str) -> str:
     """Return the query text sent to ClinicalTrials.gov.
 
-    A query with an uppercase Boolean operator is sent whole: a cut leaves an
-    invalid expression or silently drops a required concept. Any other query is
-    shortened to about five words, because the registry requires every word and
-    a long one matches nothing. The cut never splits a quoted phrase and leaves
-    no lone bracket or quote behind, which the registry rejects.
+    Bracketed signs and lone bracketed operators are dropped. A query with an
+    uppercase Boolean operator is not cut: a cut leaves an invalid expression
+    or silently drops a required concept. Any other query is shortened to about
+    five words, because the registry requires every word and a long one matches
+    nothing. The cut never splits a quoted phrase and leaves no lone bracket or
+    quote behind, which the registry rejects.
     """
-    # Abbreviations go first: "operating room (OR)" holds no operator.
-    plain_query = _BRACKETED_ABBREVIATION_RE.sub("", neutral_query)
-    if _BOOLEAN_OPERATOR_RE.search(plain_query):
-        return neutral_query
+    query = _SIGN_OR_OPERATOR_PAIR_RE.sub(" ", neutral_query)
+    if _BOOLEAN_OPERATOR_RE.search(query):
+        return query
 
+    query = _BRACKETED_ABBREVIATION_RE.sub("", query)
     kept: list[str] = []
     word_count = 0
-    for part in _PHRASE_OR_WORD_RE.findall(_BRACKET_RE.sub(lambda m: m[1] or " ", plain_query)):
+    for part in _PHRASE_OR_WORD_RE.findall(_BRACKET_RE.sub(lambda m: m[1] or " ", query)):
         if word_count >= _PLAIN_QUERY_WORDS:
             break
         kept.append(part)

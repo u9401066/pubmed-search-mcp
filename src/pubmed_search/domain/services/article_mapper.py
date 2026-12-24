@@ -177,19 +177,19 @@ _JATS_TAG_RE = re.compile(r"</?[A-Za-z][\w:-]*(?:\s[^<>]*)?/?>")
 # Crossref pretty-prints many abstracts, so white space and inline tags can stand
 # around a superscript: "10\n   <jats:sup><jats:italic>−</jats:italic> 5</jats:sup>".
 _INLINE_GAP = (
-    r"(?i:\s|</?(?:[\w-]+:)?(?:italic|bold|underline|i|b|u|em|strong|sub|span|xref|mrow|mn|mo)(?:\s[^<>]*)?>)*"
+    r"(?i:\s|</?(?:[\w-]+:)?(?:italic|bold|underline|i|b|u|em|strong|sub|span|xref|mrow|mn|mo|mi)(?:\s[^<>]*)?>)*"
 )
 _SUP_OPEN = r"(?i:<(?:[\w-]+:)?sup(?:\s[^<>]*)?>)"
 _SUPERSCRIPT_NUMBER_RE = re.compile(
-    rf"(?:(?:(?P<power>(?<![\d.])10|\^)|(?P<digit>\d))(?P<before>{_INLINE_GAP}))?{_SUP_OPEN}(?P<inner>{_INLINE_GAP})"
-    rf"(?P<sign>[-+−–—‐‑‒]?){_INLINE_GAP}(?P<number>\d.*?)(?i:</(?:[\w-]+:)?m?sup>)"
-    rf"(?P<after>{_INLINE_GAP})(?=(?:{_SUP_OPEN}{_INLINE_GAP})?(?P<next>[^\W_]?))",
+    rf"(?:(?P<base>(?<![\d.])10|\d)(?P<before>{_INLINE_GAP}))?{_SUP_OPEN}(?P<inner>{_INLINE_GAP})"
+    rf"(?P<sign>[-+−–—‐‑‒]?){_INLINE_GAP}(?P<number>(?:\d|[nk]\b).*?)(?i:</(?:[\w-]+:)?m?sup>)"
+    rf"(?P<after>{_INLINE_GAP})(?=(?P<next>[^\W_]?))",
     re.DOTALL,
 )
 # MathML writes a power as <msup><mn>10</mn><mn>6</mn></msup>.
 _MATHML_POWER_RE = re.compile(
     r"<(?:[\w-]+:)?msup>\s*(?:<(?:[\w-]+:)?mrow>\s*)?<(?:[\w-]+:)?mn>\s*([\d.]*\d)\s*</(?:[\w-]+:)?mn>"
-    r"\s*(?:</(?:[\w-]+:)?mrow>)?",
+    r"\s*(?:</(?:[\w-]+:)?mrow>\s*)?(?:<(?:[\w-]+:)?mrow>\s*)?",
     re.IGNORECASE,
 )
 # HTML that a publisher deposited entity-escaped inside the abstract.
@@ -213,24 +213,26 @@ def _has_space(gap: str) -> bool:
 
 
 def _superscript_number(match: re.Match[str]) -> str:
-    power, digit, after, following = match.group("power", "digit", "after", "next")
+    base, after, following = match.group("base", "after", "next")
     exponent = match["sign"] + match["number"]
-    if power:
-        # In "10 <sup>18</sup>F-FDG scans" the superscript belongs to the next word.
-        detached = _has_space(match["before"] + match["inner"]) and following.isalpha() and not _has_space(after)
-        text = f"10 {exponent}" if detached else f"{power.rstrip('^')}^{exponent}"
-        return f"{text} {after}" if following else text + after
-    text = f"{digit} {exponent}" if digit else match["inner"] + exponent
+    if not base:
+        text = match["inner"] + exponent
+        return f"{text} {after}" if following.isdigit() else text + after
+    spaced = _has_space(match["before"] + match["inner"])
+    # In "10 <sup>18</sup>F-FDG scans" the superscript belongs to the next word.
+    if base == "10" and not (spaced and following.isalpha() and not _has_space(after)):
+        return f"10^{exponent} {after}" if following else f"10^{exponent}{after}"
+    text = f"{base} ^{exponent}" if spaced else f"{base}^{exponent}"
     return f"{text} {after}" if following.isdigit() else text + after
 
 
 def _mark_superscripts(text: str) -> str:
-    """Write powers of ten as ``10^6`` and keep other superscript numbers apart from digits.
+    """Mark a superscript number after a digit with ``^`` so that the two never merge.
 
-    Only 10 counts as a base: a superscript after another number is a nuclide,
-    a charge or a label ("341 <sup>131</sup>I", "SO<sub>4</sub><sup>2-</sup>").
+    The mark only says "superscript". White space before it stays, except after
+    10, because "3 <sup>2</sup> design" and "341 <sup>131</sup> I" look alike.
     """
-    return _SUPERSCRIPT_NUMBER_RE.sub(_superscript_number, _MATHML_POWER_RE.sub(r"\1^<sup>", text))
+    return _SUPERSCRIPT_NUMBER_RE.sub(_superscript_number, _MATHML_POWER_RE.sub(r"\1<sup>", text))
 
 
 def _crossref_text(value: object) -> str | None:

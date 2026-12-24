@@ -30,6 +30,7 @@ class FakeNLM:
     etags: dict[str, str] = field(default_factory=dict)
     requests: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
     truncate: set[str] = field(default_factory=set)
+    archived: set[str] = field(default_factory=set)
     revision: int = 0
 
     def publish(self, name: str, xml: bytes) -> None:
@@ -40,7 +41,8 @@ class FakeNLM:
     def handler(self, request: httpx.Request) -> httpx.Response:
         name = request.url.path.rsplit("/", 1)[-1]
         self.requests.append((request.method, name, dict(request.headers)))
-        if name not in self.files:
+        directory = f"/{name[4:8]}/xmlmesh/" if name in self.archived else "/MESH_FILES/xmlmesh/"
+        if name not in self.files or directory not in request.url.path:
             return httpx.Response(302, headers={"Location": "https://www.nlm.nih.gov/"})
         etag = self.etags[name]
         if request.headers.get("If-None-Match") == etag:
@@ -143,6 +145,27 @@ def test_missing_calendar_year_falls_back_to_the_previous_year(tmp_path: Path, n
     assert result.status == "installed"
     assert result.production_year == 2026
     assert ("HEAD", "desc2027.gz") in [(method, name) for method, name, _headers in nlm.requests]
+
+
+@pytest.mark.parametrize(("today", "pinned"), [(2026, None), (2027, None), (2028, 2026)])
+def test_files_moved_to_the_year_archive_are_found(
+    tmp_path: Path, nlm: FakeNLM, today: int, pinned: int | None
+) -> None:
+    """Every December NLM moves the current year's files out of MESH_FILES."""
+    nlm.archived = {"desc2026.gz", "supp2026.gz"}
+
+    result = _updater(tmp_path, nlm, year=today).update(year=pinned)
+
+    assert (result.status, result.production_year) == ("installed", 2026)
+
+
+def test_a_move_to_the_archive_downloads_nothing_again(tmp_path: Path, nlm: FakeNLM) -> None:
+    _updater(tmp_path, nlm).update()
+    nlm.archived = {"desc2026.gz", "supp2026.gz"}
+    downloads = nlm.downloads()
+
+    assert _updater(tmp_path, nlm).update().status == "up_to_date"
+    assert nlm.downloads() == downloads
 
 
 def test_new_production_year_rebuilds_from_scratch(tmp_path: Path, nlm: FakeNLM) -> None:

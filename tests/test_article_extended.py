@@ -580,11 +580,11 @@ class TestFromCrossref:
             # A count before a nuclide is not a base: 10.1097/rlu.0000000000003295
             (
                 "<jats:p>In total, 341\n  <jats:sup>131</jats:sup>\n  I uptake foci</jats:p>",
-                "In total, 341 131 I uptake foci",
+                "In total, 341 ^131 I uptake foci",
             ),
             (
                 "<jats:p>49\n <jats:sup>18</jats:sup>F-FDG and 20 <jats:sup>99m</jats:sup>Tc</jats:p>",
-                "49 18F-FDG and 20 99mTc",
+                "49 ^18F-FDG and 20 ^99mTc",
             ),
             (
                 "<jats:p>10<jats:sup>12</jats:sup> L and 10\n <jats:sup>11</jats:sup>\n CFU</jats:p>",
@@ -606,19 +606,50 @@ class TestFromCrossref:
             ),
             (
                 "<jats:p>1.9±0.1 × 10<jats:sup>11</jats:sup>1<jats:sup>2</jats:sup>/mol</jats:p>",
-                "1.9±0.1 × 10^11 1 2/mol",
+                "1.9±0.1 × 10^11 1^2/mol",
             ),
             ("<jats:p>10<jats:sup>−6</jats:sup>and 10&lt;sup&gt;7&lt;/sup&gt;PFU</jats:p>", "10^−6 and 10^7 PFU"),
             (
                 "<jats:p>1.0 mg kg<jats:sup>−1</jats:sup>8‐OH‐DPAT and χ<jats:sup>2</jats:sup><jats:sub>1</jats:sub></jats:p>",
                 "1.0 mg kg−1 8‐OH‐DPAT and χ2 1",
             ),
-            # Only 10 is a base; the superscript of a detached nuclide belongs to the next word.
-            ("<jats:p>10 <jats:sup>18</jats:sup>F-FDG scans</jats:p>", "10 18 F-FDG scans"),
+            # The superscript of a detached nuclide belongs to the next word.
+            ("<jats:p>10 <jats:sup>18</jats:sup>F-FDG scans</jats:p>", "10 ^18F-FDG scans"),
             (
                 "<jats:p>H<jats:sub>2</jats:sub><jats:sup>15</jats:sup>O, SO<jats:sub>4</jats:sub><jats:sup>2−</jats:sup></jats:p>",
-                "H2 15O, SO4 2−",
+                "H2^15O, SO4^2−",
             ),
+            # Powers of other bases: 10.1002/ddr.20005, 10.1007/s13346-022-01217-3, 10.4028/p-bxul3c,
+            # 10.2139/ssrn.7537363, 10.1007/s11746-002-0506-6, 10.15244/pjoes/64665, 10.1002/jmv.26292
+            ("<jats:p>A 3<jats:sup>2</jats:sup> full factorial design</jats:p>", "A 3^2 full factorial design"),
+            ("<jats:p>A 2<jats:sup>3</jats:sup> full factorial design</jats:p>", "A 2^3 full factorial design"),
+            ("<jats:p>treatments are 3<jats:sup>3</jats:sup>=27 trials</jats:p>", "treatments are 3^3=27 trials"),
+            ("<jats:p>with 3<jats:sup>5</jats:sup>=243 points</jats:p>", "with 3^5=243 points"),
+            ("<jats:p>2<jats:sup>2</jats:sup>×3 factorial designs</jats:p>", "2^2×3 factorial designs"),
+            ("<jats:p>2<jats:sup>10-3</jats:sup> fractional</jats:p>", "2^10-3 fractional"),
+            ("<jats:p>and 2<jats:sup>−2</jats:sup> HA unit/100\u2009μL</jats:p>", "and 2^−2 HA unit/100 μL"),
+            # 10.1208/s12249-022-02337-2: pretty-printed, so it looks like a count before a nuclide.
+            (
+                "<jats:p>using 2\n   <jats:sup>3</jats:sup>\n   full-factorial design</jats:p>",
+                "using 2 ^3 full-factorial design",
+            ),
+            # 10.1017/s002185960005067x and 10.22331/q-2026-07-22-2168: a variable exponent.
+            ("<jats:p>3 × 2<jats:sup>n</jats:sup> types</jats:p>", "3 × 2^n types"),
+            ("<mml:msup>\n <mml:mn>2</mml:mn>\n <mml:mi>n</mml:mi>\n</mml:msup>", "2^n"),
+            # 10.1155/2024/4566123 and 10.1155/2013/823912: a MathML superscript that is no number.
+            (
+                "<a:msup><a:mrow><a:mn>30</a:mn></a:mrow><a:mrow><a:mo>°</a:mo></a:mrow></a:msup><a:mtext>C</a:mtext>",
+                "30°C",
+            ),
+            (
+                "at<mml:msup><mml:mrow><mml:mn>4</mml:mn></mml:mrow><mml:mo>°</mml:mo></mml:msup><mml:mtext>C</mml:mtext>",
+                "at4°C",
+            ),
+            ("<mml:msup><mml:mn>90</mml:mn><mml:mo>∘</mml:mo></mml:msup>", "90∘"),
+            ("<mml:msup><mml:mn>2</mml:mn><mml:mtext>nd</mml:mtext></mml:msup>", "2nd"),
+            ("<mml:msup><mml:mn>3</mml:mn><mml:mrow><mml:mn>2</mml:mn></mml:mrow></mml:msup> design", "3^2 design"),
+            # 10.4028/www.scientific.net/msf.963.416: one exponent in two tags.
+            ("<jats:p>10<jats:sup>1</jats:sup><jats:sup>1</jats:sup> cm</jats:p>", "10^11 cm"),
             # 10.21203/rs.3.rs-2211568/v1: the white space is inside the tag.
             ("<p>of both<sup> 18</sup>F-FDG and 5 mg kg<sup>− 1</sup></p>", "of both 18F-FDG and 5 mg kg−1"),
             # Other superscripts after a digit are no exponents.

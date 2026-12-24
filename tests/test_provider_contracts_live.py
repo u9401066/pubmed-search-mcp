@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import re
 from collections import Counter
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -96,3 +97,21 @@ async def test_citation_links_and_similarity_scores(searcher: LiteratureSearcher
     assert rows, "iCite returned no record"
     related = await searcher.get_related_articles(pmid, limit=5)
     assert related and all(_FORMATS["pmid"].fullmatch(str(row["pmid"])) for row in related)
+
+
+def test_nlm_publishes_the_mesh_files_the_updater_asks_for() -> None:
+    """NLM moves a year's files to an archive directory every December."""
+    import httpx
+
+    from pubmed_search.infrastructure.mesh.installation import MeshInstallation
+    from pubmed_search.infrastructure.mesh.updater import MeshDownloadError, MeshUpdater
+
+    with httpx.Client(timeout=30, follow_redirects=False) as client:
+        try:
+            year, directory = MeshUpdater(MeshInstallation(Path("unused")))._locate(client, None)
+            supplementary = client.head(f"{directory}supp{year}.gz")
+        except httpx.HTTPError as error:
+            pytest.skip(f"NLM is unavailable: {type(error).__name__}")
+        except MeshDownloadError as error:
+            pytest.fail(str(error))
+    assert supplementary.status_code == 200

@@ -117,6 +117,19 @@ async def test_unrequested_and_confirmed_empty_adjunct_are_distinct_in_markdown(
         ("vitamin D (25(OH)D) and falls", "vitamin D (25(OH)D) and falls"),
         ("breast cancer (HER2)-positive trastuzumab", "breast cancer (HER2)-positive trastuzumab"),
         ("acute respiratory failure (ARF), oxygen therapy", "acute respiratory failure, oxygen therapy"),
+        # The registry matches no trial for a bracketed sign.
+        ("HER2(+) breast cancer trastuzumab", "HER2 breast cancer trastuzumab"),
+        ("HR(+)/HER2(-) breast cancer palbociclib", "HR /HER2 breast cancer palbociclib"),
+        ("CD8(+) T cell melanoma", "CD8 T cell melanoma"),
+        ("(-)-epicatechin blood pressure", "-epicatechin blood pressure"),
+        ("S(+)-ketamine depression", "S -ketamine depression"),
+        ("(\u00b1)-MDMA PTSD", "-MDMA PTSD"),
+        ("HER2(+) AND trastuzumab", "HER2  AND trastuzumab"),
+        # "(OR)" is an abbreviation wherever it stands; sent as it is, it is HTTP 400.
+        ("operating room (OR)-based simulation training", "operating room -based simulation training"),
+        ("operating room (OR)/ICU handoff", "operating room /ICU handoff"),
+        ("(operating room (OR)) noise reduction", "operating room noise reduction"),
+        ("operating room(OR) noise reduction", "operating room noise reduction"),
     ],
 )
 async def test_only_queries_without_an_operator_are_shortened(query: str, sent: str) -> None:

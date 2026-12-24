@@ -474,7 +474,8 @@ conditional requests every `PUBMED_MESH_UPDATE_INTERVAL_HOURS`: unchanged files
 cost two `304` responses, a changed file is rebuilt incrementally (only added,
 changed and removed records are written) and published atomically. The previous
 version is kept. The production year follows the UTC calendar year because
-PubMed switches to next year's MeSH during December year-end processing;
+PubMed switches to next year's MeSH during December year-end processing. When
+NLM moves that year's files to its archive directory, they are read from there;
 `PUBMED_MESH_YEAR` pins a year.
 
 To manage it yourself, for example on a machine without background downloads:

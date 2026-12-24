@@ -19,6 +19,9 @@ samples, so the tests passed. A weekly workflow now checks the live formats.
 
 ### Fixed
 
+- **Local MeSH.** New installations get the vocabulary again. Every December NLM
+  moves the current year's files to an archive directory, where the download now
+  looks too. Existing installations were not affected.
 - **Duplicates across sources.** A paper returned by several sources is merged
   again. OpenAlex's new PMCID format had produced malformed identifiers, and a
   source's own record number could block a merge although DOI or PMID agreed.
