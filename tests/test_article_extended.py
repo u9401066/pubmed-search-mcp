@@ -648,6 +648,14 @@ class TestFromCrossref:
             ("<mml:msup><mml:mn>90</mml:mn><mml:mo>∘</mml:mo></mml:msup>", "90∘"),
             ("<mml:msup><mml:mn>2</mml:mn><mml:mtext>nd</mml:mtext></mml:msup>", "2nd"),
             ("<mml:msup><mml:mn>3</mml:mn><mml:mrow><mml:mn>2</mml:mn></mml:mrow></mml:msup> design", "3^2 design"),
+            (
+                '<mml:msup><mml:mn fontstyle="italic">10</mml:mn><mml:mn mathvariant="normal">17</mml:mn></mml:msup>',
+                "10^17",
+            ),
+            (
+                '<mml:msup id="E1"><mml:mrow><mml:mn>3</mml:mn></mml:mrow><mml:mrow class="x"><mml:mn>2</mml:mn></mml:mrow></mml:msup>',
+                "3^2",
+            ),
             # 10.4028/www.scientific.net/msf.963.416: one exponent in two tags.
             ("<jats:p>10<jats:sup>1</jats:sup><jats:sup>1</jats:sup> cm</jats:p>", "10^11 cm"),
             # 10.21203/rs.3.rs-2211568/v1: the white space is inside the tag.

@@ -17,12 +17,13 @@ ClinicalTrialsStatus = Literal["not_requested", "pending", "complete", "empty", 
 
 _BOOLEAN_OPERATOR_RE = re.compile(r"\b(?:AND|OR|NOT)\b")
 # "HER2(+)" matches no trial and a lone "(OR)" is HTTP 400; neither pair is searchable text.
-_SIGN_OR_OPERATOR_PAIR_RE = re.compile(r'\((?:AND|OR|NOT|[^\w()"]*)\)')
+_SIGN_OR_OPERATOR_PAIR_RE = re.compile(r'\((?:AND|OR|NOT|(?:[^\w()"]|\([^\w()"]*\))*)\)')
 # "respiratory failure (AHRF)": a separate bracketed token with two capitals, after other text.
 _BRACKETED_ABBREVIATION_RE = re.compile(
     r"(?<=\S)\s+\((?=[^()\s]*[A-Z][^()\s]*[A-Z])[^()\s]+\)(?=[\s.,;:?!]|$)",
 )
-# A bracket pair without a space in it belongs to its word, as in "25(OH)D"; group 1 keeps it.
+# A bracket pair without a space in it belongs to its word, as in "25(OH)D", and group 1 keeps it
+# for the word count. The registry finds nothing for "NAD(P)H" but reads "NAD P H" as the same term.
 _BRACKET_RE = re.compile(r'(\((?:[^()\s"]|\([^()\s"]+\))+\))|[()]')
 _PHRASE_OR_WORD_RE = re.compile(r'"[^"]*[^"\s][^"]*"|[^\s"]+')
 _PLAIN_QUERY_WORDS = 5
@@ -53,7 +54,7 @@ def clinical_trials_search_text(neutral_query: str) -> str:
         kept.append(part)
         word_count += len(part.split())
     # A query of nothing but punctuation stays as it is: empty text matches every trial.
-    return " ".join(kept) or neutral_query
+    return " ".join(re.sub(r"[()]", " ", " ".join(kept)).split()) or neutral_query
 
 
 class ClinicalTrialsResponseError(TypeError):

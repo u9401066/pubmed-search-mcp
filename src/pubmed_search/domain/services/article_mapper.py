@@ -186,10 +186,11 @@ _SUPERSCRIPT_NUMBER_RE = re.compile(
     rf"(?P<after>{_INLINE_GAP})(?=(?P<next>[^\W_]?))",
     re.DOTALL,
 )
-# MathML writes a power as <msup><mn>10</mn><mn>6</mn></msup>.
+# MathML writes a power as <msup><mn>10</mn><mn>6</mn></msup>; any of these tags may carry attributes.
 _MATHML_POWER_RE = re.compile(
-    r"<(?:[\w-]+:)?msup>\s*(?:<(?:[\w-]+:)?mrow>\s*)?<(?:[\w-]+:)?mn>\s*([\d.]*\d)\s*</(?:[\w-]+:)?mn>"
-    r"\s*(?:</(?:[\w-]+:)?mrow>\s*)?(?:<(?:[\w-]+:)?mrow>\s*)?",
+    r"<(?:[\w-]+:)?msup(?:\s[^<>]*)?>\s*(?:<(?:[\w-]+:)?(?:mrow|mstyle)(?:\s[^<>]*)?>\s*)*"
+    r"<(?:[\w-]+:)?mn(?:\s[^<>]*)?>\s*([\d.]*\d)\s*</(?:[\w-]+:)?mn>"
+    r"\s*(?:</?(?:[\w-]+:)?(?:mrow|mstyle)(?:\s[^<>]*)?>\s*)*",
     re.IGNORECASE,
 )
 # HTML that a publisher deposited entity-escaped inside the abstract.
