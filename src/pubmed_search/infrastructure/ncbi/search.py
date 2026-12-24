@@ -18,6 +18,7 @@ from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.domain.services.publication_integrity import PUBMED_INTEGRITY_REFTYPES
 from pubmed_search.domain.value_objects.pubmed_filters import PUBMED_SCOPE_FILTERS
 from pubmed_search.infrastructure.provider_payload import has_provider_error_envelope
+from pubmed_search.shared.article_identity import plain_title
 
 from .base import (
     DEFAULT_ENTREZ_TOOL,
@@ -241,6 +242,10 @@ class SearchMixin:
 
             final_results = results[:limit]
             self._validate_search_response(total_count, final_results)
+            warnings = diagnostics.issue_messages(full_query) if diagnostics is not None else []
+            returned = {str(row.get("pmid")) for row in final_results}
+            if missing := [pmid for pmid in dict.fromkeys(map(str, id_list[:limit])) if pmid not in returned]:
+                warnings.append(f"PubMed listed these PMIDs but returned no record for them: {', '.join(missing)}")
             diagnostics_metadata = {"query_diagnostics": diagnostics.to_dict()} if diagnostics is not None else {}
             return SourceSearchPage(
                 source="pubmed",
@@ -248,7 +253,7 @@ class SearchMixin:
                 total=total_count,
                 query=executed_query,
                 mode=strategy,
-                warnings=diagnostics.issue_messages() if diagnostics is not None else [],
+                warnings=warnings,
                 metadata={
                     "logical_query": query,
                     "physical_query": executed_query,
@@ -520,11 +525,13 @@ class SearchMixin:
             or has_provider_error_envelope(papers)
             or "PubmedArticle" not in papers
             or not isinstance(papers["PubmedArticle"], list)
+            or not isinstance(papers.get("PubmedBookArticle") or [], list)
         ):
             raise NCBIProviderSchemaError("fetch_details")
 
         try:
             results = [self._parse_pubmed_article(article) for article in papers["PubmedArticle"]]
+            results += [self._parse_pubmed_book(book) for book in papers.get("PubmedBookArticle") or []]
         except Exception:
             raise NCBIProviderSchemaError("fetch_details") from None
 
@@ -566,7 +573,7 @@ class SearchMixin:
             raise TypeError("NCBI returned invalid PubMed article metadata")
         pubmed_data = article.get("PubmedData", {})
 
-        title = article_data.get("ArticleTitle", "No title")
+        title = plain_title(article_data.get("ArticleTitle", "No title"))
 
         # Extract authors with full details
         authors, authors_full = self._extract_authors(article_data)
@@ -611,6 +618,65 @@ class SearchMixin:
             "language": language,
             "publication_types": publication_types,
             "comments_corrections": comments_corrections,
+            **journal_info,
+        }
+
+    def _parse_pubmed_book(self, record: dict) -> dict[str, Any]:
+        """Parse a book chapter or whole book (GeneReviews, StatPearls) into the article row shape.
+
+        The book title stands in for the journal. The date is the chapter's
+        ``ContributionDate``: ``Book/PubDate`` is when the book started (1993
+        for every GeneReviews chapter). ``book_accession`` marks these rows.
+        """
+        if not isinstance(record, dict) or not isinstance(record["BookDocument"], dict):
+            raise TypeError("NCBI returned an invalid PubMed book record")
+        document = record["BookDocument"]
+        book = document["Book"]
+        # The registered mark is not part of the title: GeneReviews<sup>®</sup>.
+        book_title = plain_title(str(book["BookTitle"]).replace("<sup>®</sup>", ""))
+        # Books carry one author list per role; editors belong to the book, not the chapter.
+        # A whole book lists its authors inside ``Book``, always with a role.
+        record_authors = [
+            author
+            for author_list in document.get("AuthorList") or []
+            if getattr(author_list, "attributes", {}).get("Type", "authors") == "authors"
+            for author in author_list
+        ] or [
+            author
+            for author_list in book.get("AuthorList") or []
+            if getattr(author_list, "attributes", {}).get("Type") == "authors"
+            for author in author_list
+        ]
+        authors, authors_full = self._extract_authors({"AuthorList": record_authors})
+        doi, pmc_id = self._extract_identifiers(document)
+        accession = next(
+            (
+                str(item)
+                for item in document.get("ArticleIdList") or []
+                if getattr(item, "attributes", {}).get("IdType") == "bookaccession"
+            ),
+            "",
+        )
+        published = document.get("ContributionDate") or book.get("PubDate") or {}
+        journal_info = self._extract_journal_info(
+            {"Journal": {"Title": book_title, "JournalIssue": {"PubDate": published}}}
+        )
+        return {
+            "pmid": str(document.get("PMID", "")),
+            "title": plain_title(document.get("ArticleTitle")) or book_title,
+            "authors": authors,
+            "authors_full": authors_full,
+            "abstract": self._extract_abstract(document),
+            "abstract_sections": self._extract_abstract_sections(document),
+            "keywords": self._extract_keywords(document),
+            "mesh_terms": [],
+            "doi": doi,
+            "pmc_id": pmc_id,
+            "language": self._extract_language(document),
+            "publication_types": [str(value) for value in document.get("PublicationType") or []],
+            "comments_corrections": [],
+            "book_accession": accession,
+            "publisher": str((book.get("Publisher") or {}).get("PublisherName", "")),
             **journal_info,
         }
 

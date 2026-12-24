@@ -21,6 +21,7 @@ from pubmed_search.domain.value_objects.article_identifiers import (
     try_normalize_pmcid,
     try_normalize_pmid,
 )
+from pubmed_search.shared.article_identity import doi_resolver_url
 
 if TYPE_CHECKING:
     from pubmed_search.application.client import LiteratureSearcher
@@ -48,7 +49,7 @@ def get_fulltext_links(article: dict[str, Any]) -> dict[str, Any]:
     links = {
         "pmid": pmid,
         "pubmed_url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else None,
-        "doi_url": f"https://doi.org/{doi}" if doi else None,
+        "doi_url": doi_resolver_url(doi) if doi else None,
         "pmc_url": None,
         "pmc_pdf_url": None,
         "has_free_fulltext": False,
@@ -92,8 +93,10 @@ async def get_fulltext_links_with_lookup(pmid: str, searcher: LiteratureSearcher
         pmc_url = await searcher.get_pmc_fulltext_url(pmid)
 
         if pmc_url:
-            links["pmc_url"] = pmc_url
-            links["pmc_pdf_url"] = pmc_url.rstrip("/") + "/pdf/"
+            # The lookup returns the PDF address; derive the landing page from it.
+            landing_url = pmc_url.rstrip("/").removesuffix("/pdf") + "/"
+            links["pmc_url"] = landing_url
+            links["pmc_pdf_url"] = landing_url + "pdf/"
             links["has_free_fulltext"] = True
             links["access_type"] = "open_access"
     except Exception as exc:

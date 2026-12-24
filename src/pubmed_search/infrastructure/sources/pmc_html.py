@@ -50,11 +50,12 @@ from pubmed_search.infrastructure.sources.base_client import (
     APIResponseTooLargeError,
     raise_provider_schema_error,
 )
+from pubmed_search.infrastructure.sources.table_text import TableCell, table_row_lines
 from pubmed_search.shared.async_utils import RetryableOperationError, get_rate_limiter, parse_retry_after
 from pubmed_search.shared.exceptions import RateLimitError
 from pubmed_search.shared.tenancy import current_tenant
 
-from .contact import first_contact_email, get_source_contact_email
+from .contact import first_contact_email, get_source_contact_email, is_configured_contact
 from .runtime import get_source_runtime
 
 if TYPE_CHECKING:
@@ -87,8 +88,6 @@ MAX_HTML_CHARS = 8_000_000
 _MAX_SECTIONS = 5_000
 _SHORT_SEARCH_DEPTH = 4
 ALLOWED_PAGE_HOSTS = ("pmc.ncbi.nlm.nih.gov", ".ncbi.nlm.nih.gov")
-# Built-in defaults that only look like a contact; NCBI must never receive them.
-PLACEHOLDER_CONTACTS = frozenset({"pubmed-search@example.com", "pubmed-search-mcp@example.com"})
 DEFAULT_PROCESS_PAGES_PER_HOUR = 60
 DEFAULT_TENANT_PAGES_PER_HOUR = 20
 _MAX_SECTION_TITLE_CHARS = 300
@@ -153,7 +152,8 @@ _DROP_TAGS = frozenset(
 _BLOCK_TAGS = _P_CLOSERS | frozenset({"li", "tr", "td", "th", "dt", "dd", "caption", "figcaption", "br"})
 _HEADING_TAGS = ("h2", "h3", "h4", "h5", "h6")
 # Sections of the PMC body that are not article body text in the shared model
-# (JATS keeps them in <back> or outside <body>).
+# (JATS keeps them in <back> or outside <body>). Table wraps ("tw") are not
+# sections of their own; their parent section renders them.
 _NON_BODY_SECTION_CLASSES = frozenset(
     {
         "abstract",
@@ -169,6 +169,7 @@ _NON_BODY_SECTION_CLASSES = frozenset(
         "tw",
     }
 )
+_TABLE_CONTAINER_TAGS = frozenset({"table", "tbody", "tfoot", "thead"})
 _PARAGRAPH_TAGS = frozenset({"p", "ul", "ol", "dl", "blockquote", "pre"})
 _PMCID_IN_URL_RE = re.compile(r"/articles/(PMC\d+)", re.IGNORECASE)
 _PUBMED_LINK_RE = re.compile(r"pubmed\.ncbi\.nlm\.nih\.gov/(\d+)")
@@ -415,12 +416,49 @@ def _section_title(section: _Element) -> str:
     return ""
 
 
+def _table_wrap_text(table_wrap: _Element) -> str:
+    """Title, caption, rows (cells joined by `` | ``) and footnotes, one per line."""
+    lines: list[str] = []
+    pending = list(reversed(list(table_wrap.elements())))
+    while pending:
+        node = pending.pop()
+        if _is_dropped(node) or _is_viewer_link(node):
+            continue
+        if node.tag == "tr":
+            rows = [_table_cells(node)]
+            while pending and pending[-1].tag == "tr":
+                rows.append(_table_cells(pending.pop()))
+            lines.extend(table_row_lines(rows))
+        elif node.tag in _TABLE_CONTAINER_TAGS or _has_class(node, "tbl-box", "tw-foot"):
+            pending.extend(reversed(list(node.elements())))
+        else:
+            lines.append(_text(node))
+    return "\n".join(line for line in lines if line)
+
+
+def _table_cells(row: _Element) -> list[TableCell]:
+    return [
+        TableCell(_text(cell), cell.attrs.get("colspan"), cell.attrs.get("rowspan"))
+        for cell in row.elements()
+        if cell.tag in {"td", "th"}
+    ]
+
+
+def _is_viewer_link(node: _Element) -> bool:
+    """The "Open in a new tab" control PMC adds below tables and figures."""
+    return node.tag == "div" and _has_class(node, "text-right")
+
+
 def _section_paragraphs(section: _Element) -> list[str]:
     paragraphs: list[str] = []
     for child in section.elements():
         if _is_dropped(child):
             continue
-        if child.tag in _PARAGRAPH_TAGS or (child.tag == "div" and "p" in child.classes):
+        if child.tag == "section" and "tw" in child.classes:
+            table = _table_wrap_text(child)
+            if table:
+                paragraphs.append(table)
+        elif child.tag in _PARAGRAPH_TAGS or (child.tag == "div" and "p" in child.classes):
             text = _block_text(child)
             if text:
                 paragraphs.append(text)
@@ -463,6 +501,15 @@ def _walk_body_sections(container: _Element, sections: list[dict[str, Any]]) -> 
         _walk_body_sections(child, sections)
 
 
+def _panel_descriptions(figure: _Element, caption: _Element | None) -> list[str]:
+    """The figure's own paragraphs after its caption (panel texts, not the image or its links)."""
+    children = list(figure.elements())
+    if caption not in children:
+        return []
+    following = children[children.index(caption) + 1 :]
+    return [_text(child) for child in following if child.tag == "p" and "img-box" not in child.classes]
+
+
 def _parse_figures(body: _Element) -> list[dict[str, Any]]:
     figures: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -482,7 +529,7 @@ def _parse_figures(body: _Element) -> list[dict[str, Any]]:
             figure, lambda node: node.tag == "figcaption" or "caption" in node.classes, _SHORT_SEARCH_DEPTH
         )
         image = _find_within(figure, lambda node: node.tag == "img", _SHORT_SEARCH_DEPTH)
-        caption_text = _text(caption)
+        caption_text = " ".join(filter(None, (_text(caption), *_panel_descriptions(figure, caption))))
         graphic_href = image.attrs.get("src", "") if image is not None else ""
         if not (label or caption_text or graphic_href):
             continue
@@ -630,6 +677,10 @@ def parse_pmc_article_html(html: str, *, pmcid: str | None = None, page_url: str
     try:
         abstract = _parse_abstract(body)
         sections: list[dict[str, Any]] = []
+        # Corrections, letters and unheaded introductions have no section element.
+        unheaded = _section_paragraphs(body)
+        if unheaded:
+            sections.append({"title": "Body", "content": "\n\n".join(unheaded)})
         _walk_body_sections(body, sections)
         figures = _parse_figures(body)
         references = _parse_references(body)
@@ -758,14 +809,6 @@ def is_bot_challenge(html: str) -> bool:
     if any(marker in lowered[:200_000] for marker in _CHALLENGE_MARKERS):
         return True
     return len(lowered) < 50_000 and any(phrase in lowered for phrase in _GENERIC_CHALLENGE_PHRASES)
-
-
-def is_configured_contact(email: str | None) -> bool:
-    """Whether ``email`` is an operator-configured contact (not empty, not a built-in placeholder)."""
-    if not isinstance(email, str):
-        return False
-    cleaned = email.strip().lower()
-    return bool(cleaned) and "@" in cleaned and cleaned not in PLACEHOLDER_CONTACTS
 
 
 class PageVolumeBudget:

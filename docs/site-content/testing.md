@@ -43,7 +43,7 @@ invalid artifacts fail acceptance instead of silently skipping it.
 | PowerShell hook process/UTF-8/privacy/recovery contracts | Runs when PowerShell is installed | 13 real wrapper cases on Windows | Required through mainline CI |
 | Fresh installation and sdist/wheel parity | Required, one shared installation | Independent clean environments | Exact files promoted to PyPI/GitHub |
 | Non-root container, health/readiness, MCP calls and persisted writes | Explicit when Docker is available | Manual extended checks | Required before upload |
-| Actual provider availability/credentials | Explicit opt-in | Manual live integrations | Not a publication dependency |
+| Actual provider availability/credentials and payload formats | Explicit opt-in | Weekly `provider-contracts.yml` and manual live integrations | Not a publication dependency |
 | Trusted publishing and public Pages/Wiki deployment | Cannot prove locally | Actual hosted deployment | Actual registry publication |
 
 `build/validation/<profile>.json` records the commit, dirty state, interpreter,

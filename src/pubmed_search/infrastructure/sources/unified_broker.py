@@ -1351,48 +1351,32 @@ async def _search_preprint_source_adapter(
     max_year: int | None,
     advanced_filters: dict[str, Any],
 ) -> SourceAdapterResult[UnifiedArticle]:
-    """Search one preprint source with provider and local-filter provenance."""
+    """Search one preprint source with provider and local-filter provenance.
+
+    arXiv runs its own keyword search; medRxiv and bioRxiv have none, so Europe
+    PMC searches its index of their preprints.
+    """
 
     from pubmed_search.infrastructure.sources.preprints import (
         ARXIV_MEDICAL_CATEGORIES,
         PreprintSearcher,
         compile_arxiv_query,
-        compile_rxiv_local_terms,
-        default_rxiv_date_range,
+        compile_rxiv_query,
     )
-
-    from_date: str | None = None
-    to_date: str | None = None
-    if source == "arxiv":
-        compiled_query = compile_arxiv_query(query, ARXIV_MEDICAL_CATEGORIES)
-        local_filter: dict[str, Any] = {
-            "year_range": {"min": min_year, "max": max_year},
-        }
-    else:
-        from_date, to_date = default_rxiv_date_range()
-        compiled_query = f"details/{source}/{from_date}/{to_date}/0"
-        local_filter = {
-            "query_mode": "all_terms_case_insensitive",
-            "year_range": {"min": min_year, "max": max_year},
-        }
 
     metadata: dict[str, Any] = {
         "total_available": None,
         "requested_mode": str(advanced_filters.get("_retrieval_mode", "auto")),
-        "provider_mode": "keyword" if source == "arxiv" else "date_feed_with_local_keyword_filter",
+        "provider_mode": "keyword" if source == "arxiv" else "europe_pmc_keyword",
         "logical_query": query,
         "physical_query": None,
         "query_executed": False,
-        "local_filter": local_filter,
+        "local_filter": {"year_range": {"min": min_year, "max": max_year}},
         "coverage": {
             "corpus_total_known": False,
-            "provider_window": (
-                {"kind": "provider_query", "from": None, "to": None}
-                if source == "arxiv"
-                else {"kind": "rolling_date_feed", "from": from_date, "to": to_date}
-            ),
+            "provider_window": {"kind": "provider_query", "from": None, "to": None},
             "provider_result_limit": limit,
-            "keyword_filter": "provider_query" if source == "arxiv" else "local_all_terms_case_insensitive",
+            "keyword_filter": "provider_query",
         },
         "warnings": [],
     }
@@ -1400,24 +1384,25 @@ async def _search_preprint_source_adapter(
     filter_warning = unapplied_filters_warning(source, advanced_filters)
     if filter_warning:
         metadata["warnings"].append(filter_warning)
-    if source != "arxiv":
-        try:
-            compile_rxiv_local_terms(query)
-        except ValueError:
-            metadata["warnings"].append(
-                "medRxiv/bioRxiv date-feed filtering accepts plain terms only; Boolean or grouped syntax was not executed."
-            )
-            return SourceAdapterResult.failure(
+    try:
+        compiled_query = (
+            compile_arxiv_query(query, ARXIV_MEDICAL_CATEGORIES)
+            if source == "arxiv"
+            else compile_rxiv_query(query, source, min_year=min_year, max_year=max_year)
+        )
+    except ValueError as exc:
+        metadata["warnings"].append(f"{exc}; the query was not executed.")
+        return SourceAdapterResult.failure(
+            source=source,
+            operation="search",
+            error=SourceAdapterError(
                 source=source,
                 operation="search",
-                error=SourceAdapterError(
-                    source=source,
-                    operation="search",
-                    message="Preprint source rejected unsupported query syntax",
-                    kind="validation",
-                ),
-                metadata=metadata,
-            )
+                message="Preprint source rejected unsupported query syntax",
+                kind="validation",
+            ),
+            metadata=metadata,
+        )
     try:
         searcher = PreprintSearcher()
         metadata["physical_query"] = compiled_query
@@ -1428,8 +1413,8 @@ async def _search_preprint_source_adapter(
                 sources=[source],
                 limit=limit,
                 categories=ARXIV_MEDICAL_CATEGORIES if source == "arxiv" else None,
-                from_date=from_date,
-                to_date=to_date,
+                min_year=min_year,
+                max_year=max_year,
             )
         finally:
             await searcher.close()
@@ -1446,14 +1431,18 @@ async def _search_preprint_source_adapter(
             "excluded_unknown_year": year_filter.excluded_unknown_year_count,
             "eligible": len(articles),
         }
-        metadata["warnings"].append(
-            "Preprint corpus total is unavailable; coverage is bounded by the provider window and result limit."
-        )
+        total_available = (results.get("total_available") or {}).get(source)
+        if total_available is None:
+            metadata["warnings"].append(
+                "Preprint corpus total is unavailable; coverage is bounded by the provider window and result limit."
+            )
+        else:
+            metadata["total_available"] = total_available
+            metadata["coverage"]["corpus_total_known"] = True
         if year_filter.excluded_unknown_year_count:
             metadata["warnings"].append(
                 "Preprints with unknown publication year were excluded because an explicit year range was requested."
             )
-        # The unified preprint seam currently has no trustworthy corpus total.
         return SourceAdapterResult(
             source=source,
             operation="search",

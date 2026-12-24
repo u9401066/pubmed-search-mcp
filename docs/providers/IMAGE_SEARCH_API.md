@@ -36,8 +36,8 @@ Auth: 無需
 - 建議: 間隔 1-2 秒以示禮貌
 
 ### ⚠️ 重要限制
-- **索引凍結**: 索引似乎停止在 ~2020 年，搜尋 "covid" 回傳 0 結果，但 "coronavirus" 有 4,600+ 結果
-- **可能已停止更新**: 不適合搜尋最新文獻圖片
+- **索引仍有更新 (2026-12-23 實測)**: `covid-19` 回傳 70,361 張圖片，並有 2025 年的文章；先前「停在 2020 年」的說法已不成立
+- **錯誤回應**: 偶爾以 HTTP 200 回傳 HTML 錯誤頁或空白內容，應視為搜尋失敗，不是沒有結果
 
 ---
 
@@ -56,7 +56,7 @@ Auth: 無需
 | `coll` | string | ❌ | 集合篩選 | `pmc`, `cxr`, `mpx` |
 | `favor` | string | ❌ | 結果排序方式 | `r`, `o`, `d` |
 | `at` | string | ❌ | 文章類型篩選 | `cr`, `ra`, `rw` |
-| `sp` | string | ❌ | 醫學專科篩選 | `r`, `ca`, `n` |
+| `sp` | string | ❌ | 醫學專科篩選（`r` 是 Rheumatology；沒有放射科代碼） | `r`, `ca`, `n` |
 | `sub` | string | ❌ | 子集篩選 | `b`, `c`, `e`, `s`, `x` |
 | `lic` | string | ❌ | 授權類型篩選 | `by`, `bync` |
 | `fields` | string | ❌ | 搜尋欄位限定 | `t`, `ab`, `msh` |
@@ -106,6 +106,8 @@ Auth: 無需
 ---
 
 ### 2.2 排序方式 `favor` — Rank By
+
+> **2026-12-23 實測**: API 目前忽略 `favor`，任何值都回傳預設順序。
 
 | 代碼 | 排序方式 (EN) | 排序方式 (中文) |
 |------|------|------|
@@ -290,7 +292,7 @@ curl "https://openi.nlm.nih.gov/api/search?query=pneumonia&it=xg&m=1&n=10"
 # MedPix 集合
 curl "https://openi.nlm.nih.gov/api/search?query=chest+pneumonia&coll=mpx&m=1&n=10"
 
-# 組合篩選：Case Report + X-ray + 最新
+# 組合篩選：Case Report + X-ray（favor 目前沒有作用，見 2.2）
 curl "https://openi.nlm.nih.gov/api/search?query=fracture&it=x&at=cr&favor=r&m=1&n=10"
 
 # 篩選專科 + 授權
@@ -326,6 +328,13 @@ curl "https://openi.nlm.nih.gov/api/search?query=melanoma&sp=de&lic=by&m=1&n=10"
   ]
 }
 ```
+
+判讀注意（2026-12-23 實測）：
+
+- `uid` 代表文章或病例，不是圖片；同一篇的多張圖共用一個 `uid`。
+- `pmcid` 是不含 `PMC` 的數字；PMC 以外的集合放的是該集合自己的編號，不是 PMCID。
+- `MeSH.minor` 可能是 `null`；命中的字會包在 `<b>` 標籤裡。
+- 另有 `docSource`、`journal_date` 與 `image.modalityMajor`（`mp` 是多格組圖）。
 
 ### 圖片 URL 建構
 

@@ -35,6 +35,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
+from pubmed_search.shared.article_identity import doi_resolver_url
 from pubmed_search.shared.exceptions import PublicRequestError
 from pubmed_search.shared.settings import load_settings
 
@@ -467,7 +468,7 @@ def get_fulltext_link_with_fallback(
 
         ez_cfg = EZProxyConfig.from_env()
         if ez_cfg.is_configured and doi:
-            publisher_url = f"https://doi.org/{doi}"
+            publisher_url = doi_resolver_url(doi)
             ez_url = rewrite_to_ezproxy(publisher_url, ez_cfg.proxy_host)
             if ez_url:
                 result["alternatives"].append(
@@ -483,14 +484,14 @@ def get_fulltext_link_with_fallback(
 
     # 3. DOI link (fallback)
     if doi and not result["url"]:
-        result["url"] = f"https://doi.org/{doi}"
+        result["url"] = doi_resolver_url(doi)
         result["source"] = "Publisher (DOI)"
         result["type"] = "unknown"  # May be paywalled
         result["access_mode"] = "publisher_direct"
     elif doi:
         result["alternatives"].append(
             {
-                "url": f"https://doi.org/{doi}",
+                "url": doi_resolver_url(doi),
                 "source": "Publisher (DOI)",
                 "type": "unknown",
                 "access_mode": "publisher_direct",

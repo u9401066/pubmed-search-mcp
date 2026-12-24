@@ -535,6 +535,8 @@ def test_jats_main_article_excludes_nested_sub_article_content() -> None:
         (APIRequestError("Europe PMC", reason="timeout"), "timeout", None, None),
         (APIRequestError("Europe PMC", reason="transport"), "upstream_connection_error", None, None),
         (APIRequestError("Europe PMC", status_code=403), "upstream_http_error", 403, None),
+        (APIRequestError("Unpaywall", reason="contact_required"), "configuration_required", None, None),
+        (APIRequestError("Unpaywall", status_code=422, reason="contact_required"), "configuration_required", 422, None),
         (ProviderSchemaError("Europe PMC"), "invalid_response", None, None),
         (APIResponseTooLargeError("Europe PMC", max_bytes=10), "invalid_response", None, None),
         (ParseError("bad XML", source="Europe PMC"), "invalid_response", None, None),

@@ -51,9 +51,9 @@ class ImageResult:
     pub_year: int | None = None
 
     # Image classification (Open-i specific, may be empty for other sources)
-    image_type: str | None = None  # "xg" (X-ray), "mc" (Microscopy)
+    image_type: str | None = None  # "x" (X-ray), "mc" (Microscopy), "multipanel"
     mesh_terms: list[str] = field(default_factory=list)
-    collection: str | None = None  # "pmc", "mpx", "iu"
+    collection: str | None = None  # "pmc", "mpx", "cxr"
 
     @property
     def has_article_link(self) -> bool:

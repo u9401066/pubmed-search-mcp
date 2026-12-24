@@ -40,7 +40,7 @@ async def test_counter_purpose_runs_every_arm_into_the_named_ledger(
 
     async def esearch_snapshot(self: Any, query: str, *, retmax: int, **_: Any) -> dict[str, Any]:
         queries.append(query)
-        empty = "retraction of publication" in query
+        empty = "retraction notice" in query
         return {"count": 0 if empty else 2, "pmids": [] if empty else ["111", "222"], "query_translation": None}
 
     monkeypatch.setattr(LiteratureSearcher, "esearch_snapshot", esearch_snapshot)

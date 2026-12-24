@@ -149,6 +149,14 @@ class TestLinksWithLookup:
         result = await get_fulltext_links_with_lookup("12345", searcher)
 
         assert "pubmed_url" in result
+        assert result["pmc_url"] == "https://pmc.ncbi.nlm.nih.gov/PMC123/"
+        assert result["pmc_pdf_url"] == "https://pmc.ncbi.nlm.nih.gov/PMC123/pdf/"
+
+        # What the real elink lookup returns: the PDF address, not the landing page.
+        article_url = "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8005924/"
+        searcher.get_pmc_fulltext_url = AsyncMock(return_value=f"{article_url}pdf/")
+        result = await get_fulltext_links_with_lookup("33782057", searcher)
+        assert (result["pmc_url"], result["pmc_pdf_url"]) == (article_url, f"{article_url}pdf/")
 
 
 class TestBaseEntrezInit:

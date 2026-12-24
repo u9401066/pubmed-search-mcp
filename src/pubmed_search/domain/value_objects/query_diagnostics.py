@@ -74,11 +74,17 @@ class PubMedQueryDiagnostics:
             or self.provider_error
         )
 
-    def issue_messages(self) -> list[str]:
-        """Short human-readable warnings, one per reported issue."""
+    def issue_messages(self, query: str = "") -> list[str]:
+        """Short human-readable warnings, one per reported issue.
+
+        A missing heading that ``query`` also searches in All Fields is not
+        reported: its concept was searched, and PubMed lists the All Fields
+        phrase separately when that is missing too.
+        """
         messages = [
             f"PubMed did not find quoted phrase {phrase}; that clause matched nothing."
             for phrase in self.quoted_phrases_not_found
+            if f"({phrase} OR {phrase.rpartition('[')[0]}[All Fields])" not in query
         ]
         messages.extend(
             f"PubMed did not find term {phrase!r}; that clause matched nothing." for phrase in self.phrases_not_found

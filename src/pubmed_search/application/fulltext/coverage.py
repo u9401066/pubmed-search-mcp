@@ -41,6 +41,7 @@ FulltextSourceErrorCode = Literal[
     "deadline_exceeded",
     "invalid_response",
     "cache_error",
+    "configuration_required",
 ]
 FulltextSourceNoticeCode = Literal[
     "no_body", "front_matter_only", "superseded", "supplied_not_verified", "supplied_no_body", "pdf_only"
@@ -190,6 +191,16 @@ def classify_source_failure(source: str, error: BaseException) -> FulltextSource
             source=source,
             code="upstream_connection_error",
             message="The connection to the upstream source failed (for example reset or hung up).",
+        )
+    if reason == "contact_required":
+        return FulltextSourceError(
+            source=source,
+            code="configuration_required",
+            message=(
+                "Not checked: this source refuses requests without the operator's own contact email. "
+                "Set UNPAYWALL_EMAIL or NCBI_EMAIL to a real address."
+            ),
+            status_code=status_code,
         )
     if reason in {"invalid_response", "too_large"}:
         return _invalid_response(source)

@@ -519,31 +519,6 @@ COLLECTION_POLICIES: tuple[CollectionPolicy, ...] = (
     ),
 )
 
-POST_2020_KEYWORDS = _keyword_set(
-    "covid-19",
-    "sars-cov-2",
-    "omicron",
-    "delta variant",
-    "monkeypox",
-    "mpox",
-    "long covid",
-    "2021",
-    "2022",
-    "2023",
-    "2024",
-    "2025",
-    "2026",
-    "chatgpt",
-    "gpt-4",
-    "large language model",
-    "llm",
-    "新冠",
-    "猴痘",
-    "長新冠",
-)
-
-YEAR_PATTERN = re.compile(r"\b(202[1-9]|20[3-9]\d)\b")
-
 QUERY_CLEANUP_RULES: tuple[QueryCleanupRule, ...] = (
     QueryCleanupRule(
         name="study_design_noise",

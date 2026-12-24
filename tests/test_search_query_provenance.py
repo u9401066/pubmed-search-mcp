@@ -148,27 +148,21 @@ async def test_arxiv_records_rewritten_query_and_local_year_filter() -> None:
         )
 
     assert result.status == "empty"
-    assert result.metadata["physical_query"].startswith("all:cancer  therapy ")
+    assert result.metadata["physical_query"].startswith("(all:cancer AND (all:therapy)) AND (cat:")
     assert "cat:q-bio*" in result.metadata["physical_query"]
     assert result.metadata["local_filter"] == {"year_range": {"min": 2020, "max": 2024}}
     assert result.metadata["query_executed"] is True
 
 
 @pytest.mark.asyncio
-async def test_rxiv_records_date_request_and_explicit_local_filters() -> None:
+async def test_rxiv_records_the_europe_pmc_query() -> None:
     searcher = MagicMock()
     searcher.close = AsyncMock()
-    searcher.search = AsyncMock(return_value={"by_source": {"medrxiv": []}})
+    searcher.search = AsyncMock(return_value={"by_source": {"medrxiv": []}, "total_available": {"medrxiv": 0}})
 
-    with (
-        patch(
-            "pubmed_search.infrastructure.sources.preprints.PreprintSearcher",
-            return_value=searcher,
-        ),
-        patch(
-            "pubmed_search.infrastructure.sources.preprints.default_rxiv_date_range",
-            return_value=("2025-01-01", "2025-04-01"),
-        ),
+    with patch(
+        "pubmed_search.infrastructure.sources.preprints.PreprintSearcher",
+        return_value=searcher,
     ):
         result = await _search_preprint_source_adapter(
             "medrxiv",
@@ -180,17 +174,19 @@ async def test_rxiv_records_date_request_and_explicit_local_filters() -> None:
         )
 
     assert result.status == "empty"
-    assert result.metadata["physical_query"] == "details/medrxiv/2025-01-01/2025-04-01/0"
-    assert result.metadata["local_filter"] == {
-        "query_mode": "all_terms_case_insensitive",
-        "year_range": {"min": 2020, "max": None},
-    }
+    assert result.metadata["physical_query"] == (
+        f'(({PRIVATE_QUERY}) AND SRC:PPR AND PUBLISHER:"medRxiv") AND FIRST_PDATE:[2020-01-01 TO *]'
+    )
+    assert result.metadata["provider_mode"] == "europe_pmc_keyword"
+    assert result.metadata["local_filter"] == {"year_range": {"min": 2020, "max": None}}
     assert result.metadata["query_executed"] is True
+    assert result.metadata["total_available"] == 0
+    assert result.metadata["warnings"] == []
     searcher.search.assert_awaited_once_with(
         query=PRIVATE_QUERY,
         sources=["medrxiv"],
         limit=10,
         categories=None,
-        from_date="2025-01-01",
-        to_date="2025-04-01",
+        min_year=2020,
+        max_year=None,
     )

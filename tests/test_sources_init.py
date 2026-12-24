@@ -155,6 +155,7 @@ class TestAlternateSourceAdapter:
         mock_client.search.assert_awaited_once_with(
             query="cancer",
             limit=10,
+            result_type="core",
             min_year=2020,
             max_year=None,
             open_access_only=True,
@@ -181,6 +182,13 @@ class TestAlternateSourceAdapter:
         assert result.next_token == 5
         assert result.metadata["offset"] == 0
         assert result.provenance["physical_query"] == "compiled CORE query"
+
+    @patch("pubmed_search.infrastructure.sources.get_core_client")
+    async def test_core_rejects_fulltext_filter_its_index_no_longer_has(self, mock_get):
+        result = await search_alternate_source_adapter("query", "core", has_fulltext=True)
+
+        assert result.status == "error"
+        mock_get.assert_not_called()
 
     @patch("pubmed_search.infrastructure.sources.get_scopus_client")
     async def test_scopus_uses_page_contract_without_losing_offset(self, mock_get):

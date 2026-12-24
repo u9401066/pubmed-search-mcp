@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from pubmed_search.domain.value_objects import preprint_server_for_doi
 from pubmed_search.shared.article_identity import normalize_article_doi
 
 if TYPE_CHECKING:
@@ -50,7 +51,7 @@ def is_preprint(article: UnifiedArticle, article_type_class: type) -> bool:  # t
         return True
 
     doi = (article.doi or "").lower()
-    if doi.startswith(("10.1101/", "10.48550/", "10.26434/", "10.2139/", "10.20944/", "10.21203/")):
+    if preprint_server_for_doi(doi) or doi.startswith(("10.48550/", "10.26434/", "10.2139/", "10.20944/", "10.21203/")):
         return True
 
     journal = (article.journal or "").lower()

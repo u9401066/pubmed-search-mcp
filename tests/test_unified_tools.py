@@ -1640,6 +1640,21 @@ class TestIsPreprint:
         )
         assert is_preprint(a, ArticleType) is True
 
+    @pytest.mark.parametrize(
+        ("doi", "expected"),
+        [
+            ("10.64898/2026.11.28.768704", True),  # bioRxiv
+            ("10.64898/2026.11.27.26369149", True),  # medRxiv
+            ("10.1101/087999", True),  # bioRxiv before dated DOIs
+            ("10.1101/gr.107524.110", False),  # Genome Research shares the prefix
+        ],
+    )
+    async def test_shared_openrxiv_prefixes(self, doi, expected):
+        from pubmed_search.domain.entities.article import ArticleType, UnifiedArticle
+
+        a = UnifiedArticle(title="T", primary_source="openalex", doi=doi, article_type=ArticleType.UNKNOWN)
+        assert is_preprint(a, ArticleType) is expected
+
     async def test_doi_arxiv_prefix(self):
         """DOI starting with 10.48550/ (arXiv) is preprint."""
         from pubmed_search.domain.entities.article import ArticleType, UnifiedArticle

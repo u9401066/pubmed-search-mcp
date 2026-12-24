@@ -4,8 +4,7 @@ ImageQueryAdvisor - Intelligent Query Analysis for Image Search
 Analyzes user queries before image search to:
 1. Determine if the query is suitable for image search
 2. Recommend the best image_type parameter
-3. Warn about Open-i temporal limitations (~2020 cutoff)
-4. Suggest alternative tools when image search is not appropriate
+3. Suggest alternative tools when image search is not appropriate
 
 Architecture Decision:
     ImageQueryAdvisor is stateless and uses heuristics + patterns.
@@ -29,7 +28,6 @@ from typing import Any
 from .advisor_policy import NON_ENGLISH_EXAMPLES, NON_LATIN_PATTERN, SUITABILITY_THRESHOLD, TYPE_LABELS
 from .advisor_scorer import (
     build_diagnostics,
-    check_temporal_relevance,
     enhance_query,
     recommend_collection,
     recommend_image_type,
@@ -96,7 +94,6 @@ class ImageQueryAdvisor:
     Analyzes queries to prevent agent misuse of the image search tool:
     - Detects non-image queries (pure literature search)
     - Recommends optimal image_type based on query content
-    - Warns about Open-i temporal limitations
     - Suggests image_type corrections
 
     Usage:
@@ -158,12 +155,7 @@ class ImageQueryAdvisor:
                 f'建議用 image_type="{recommended_type}"'
             )
 
-        # 7. Temporal relevance check
-        temporal_warning, temporal_hit = check_temporal_relevance(query_lower)
-        if temporal_warning:
-            warnings.append(temporal_warning)
-
-        # 8. Non-image query suggestions
+        # 7. Non-image query suggestions
         if not is_suitable:
             suggestions.append("此查詢更適合文獻搜尋。建議改用 unified_search()")
             if suitability_score < 0.1:
@@ -171,7 +163,7 @@ class ImageQueryAdvisor:
                     "查詢內容不含影像相關詞彙。若確實需要圖片，請加入 X-ray、histology、CT scan 等關鍵字"
                 )
 
-        # 9. Query enhancement (non-English queries: Agent must translate first)
+        # 8. Query enhancement (non-English queries: Agent must translate first)
         # MCP does NOT translate - it only enhances English queries
         # Cannot enhance non-English - Agent must translate first
         enhancement_hits: list[dict[str, Any]] = []
@@ -187,7 +179,6 @@ class ImageQueryAdvisor:
             image_type_hits=image_type_hits,
             collection_scores=collection_scores,
             collection_hits=collection_hits,
-            temporal_hit=temporal_hit,
             enhancement_hits=enhancement_hits,
             non_english_info=non_english_info,
             explicit_image_type=image_type,

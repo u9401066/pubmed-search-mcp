@@ -13,9 +13,8 @@ Full API support (v0.3.4):
     >>> result = service.search(
     ...     query="pneumonia",
     ...     image_type="xg",
-    ...     sort_by="d",  # newest first
     ...     article_type="cr",  # case reports only
-    ...     specialty="pu",  # pulmonology
+    ...     specialty="pu",  # pulmonary diseases
     ...     license_type="by",  # CC-BY license
     ... )
 """
@@ -121,14 +120,14 @@ class ImageSearchService:
         Args:
             query: Search query (e.g., "chest pneumonia CT")
             sources: Optional subset of registered adapter names. Unknown names fail closed.
-            image_type: Image type filter ("xg", "mc") — Open-i only
-            collection: Collection filter ("pmc", "mpx", "iu") — Open-i only
+            image_type: Image type filter ("x", "mc") — Open-i only
+            collection: Collection filter ("pmc", "mpx", "cxr") — Open-i only
             limit: Maximum number of images to return
-            sort_by: Sort results by ("r"=relevance, "d"=date, "o"=oldest, "t"=title)
-            article_type: Article type filter ("cr"=case report, "or"=original, "re"=review)
-            specialty: Medical specialty ("r"=radiology, "c"=cardiology, "ne"=neurology)
+            sort_by: Rank code passed to Open-i, which currently ignores it
+            article_type: Article type filter ("cr"=case report, "ra"=research, "rw"=review)
+            specialty: Medical specialty ("ca"=cardiology, "c"=cancer, "ne"=neurology)
             license_type: License filter ("by"=CC-BY, "bync"=CC-BY-NC, etc.)
-            subset: Subject subset ("b"=behavioral, "c"=cancer, "s"=surgery)
+            subset: Subject subset ("b"=basic science, "c"=clinical journals, "s"=systematic reviews)
             search_fields: Search in specific fields ("t"=title, "c"=caption, "a"=author)
             video_only: If True, only return video content
             hmp_type: HMD publication type (for History of Medicine collection)

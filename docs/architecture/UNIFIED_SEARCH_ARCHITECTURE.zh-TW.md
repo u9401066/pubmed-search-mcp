@@ -343,7 +343,7 @@ sequenceDiagram
 28. **Provider failure 不等於空搜尋**：Europe PMC、CORE、Semantic Scholar、OpenAlex、ClinicalTrials.gov、arXiv 與 bioRxiv/medRxiv 會區分 authoritative empty/404 與 transport、schema、upstream failure。失敗以 sanitized typed error 跨越邊界，不帶 raw exception、URL、path 或 credential text。
 29. **嚴格 durable-session read**：持久化 session、index、search-run 與 Chronicle envelope 必須符合精確現行 schema 與判別式 read request。缺 schema snapshot、舊 cache payload、推測 read action 與 presentation signature fallback 都直接拒絕，不在讀取時遷移。
 30. **共用 safe Markdown 與非阻塞 persistence**：pipeline report 和 ClinicalTrials section 共用 application-owned Markdown primitives 並有 adversarial tests；durable artifact write 經 threaded persistence boundary，filesystem sync 不會阻塞 async search runner。
-31. **可稽核且精確的 preprint coverage**：每個 preprint outcome 都說明 corpus total 是否已知、provider query/window、provider limit、keyword-filter mode 與精確 local year-filter counts。明確 year range 會排除 unknown-year record。medRxiv/bioRxiv 提供的是 date feed 而非 query endpoint，因此 Boolean/grouped syntax 會在 provider I/O 前拒絕，不會被錯讀成 literal all-term text。
+31. **可稽核且精確的 preprint coverage**：每個 preprint outcome 都說明 corpus total 是否已知、provider query/window、provider limit、keyword-filter mode 與精確 local year-filter counts。明確 year range 會排除 unknown-year record。medRxiv/bioRxiv 透過 Europe PMC 檢索（`SRC:PPR` 加上以 server 為 publisher），因此會執行 Boolean syntax，corpus total 也是已知。arXiv 無法表達的查詢（例如以 `NOT` 開頭）會在 provider I/O 前拒絕。
 32. **誠實的 full-text partial coverage**：link discovery 只有一個 immutable typed result，包含 links、attempted/completed source keys、sanitized typed errors 與 `complete`/`partial`/`unavailable`。Download、extraction、application service、MCP formatting 與 artifact 都保留這份 context；一條可用 link 不會掩蓋另一來源的失敗。
 33. **確定且可稽核的 enrichment**：Crossref、journal metrics 與 Unpaywall task 回傳 immutable typed patches，不再並行修改共享文章。候選文章依請求的 ranking policy 預排序並用 canonical identity 打破平手，provider patch 依固定順序套用，最後才重新排序。Optional provider failure 會以 sanitized `partial`/`failed` diagnostics 保留在 output、artifact 與 audit，不再偽裝成 enrichment 成功。
 34. **不保留 provider soft-fail 或 convenience facade**：`BaseAPIClient` 一律拋 sanitized typed failure，並只保留 transport kernel 的單一路徑處理 rate/retry。`strict_errors` switch、第二套 `_rate_limit`、mutable last-error channel 與 raw upstream reason logging 都已刪除。CORE、Europe PMC、Crossref、Unpaywall 的 provider-module getter/search helper 也已刪除，runtime-owned getter 全部集中於 package boundary。
@@ -363,8 +363,8 @@ persistence 均已落地，並由 adversarial 與 concurrency regression tests �
 
 ### P1：正確性與科學語意
 
-Preprint query/coverage 問題已關閉：local date-feed 語意明示，不支援的 Boolean syntax
-會在 I/O 前失敗。Enrichment 也已改用 deterministic typed patches 與可稽核 provider
+Preprint query/coverage 問題已關閉：medRxiv/bioRxiv 使用真正的關鍵字檢索，arXiv
+無法表達的查詢會在 I/O 前失敗。Enrichment 也已改用 deterministic typed patches 與可稽核 provider
 outcome；剩餘架構工作列於下節。
 
 ### P2：架構與營運

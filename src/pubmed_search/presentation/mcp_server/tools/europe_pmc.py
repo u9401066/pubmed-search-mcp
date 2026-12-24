@@ -76,8 +76,8 @@ logger = logging.getLogger(__name__)
 
 SectionFilter = Annotated[str, Field(strict=True, min_length=1, max_length=500)]
 StrictBool = Annotated[bool, Field(strict=True)]
-SemanticType = Literal["GENE_PROTEIN", "DISEASE", "CHEMICAL", "ORGANISM", "GO_TERM", "EFO"]
-_SEMANTIC_TYPES: frozenset[str] = frozenset({"GENE_PROTEIN", "DISEASE", "CHEMICAL", "ORGANISM", "GO_TERM", "EFO"})
+SemanticType = Literal["GENE_PROTEIN", "DISEASE", "CHEMICAL", "ORGANISM", "GO_TERM"]
+_SEMANTIC_TYPES: frozenset[str] = frozenset({"GENE_PROTEIN", "DISEASE", "CHEMICAL", "ORGANISM", "GO_TERM"})
 
 
 def _validate_semantic_type(semantic_type: str | None) -> None:
@@ -1123,7 +1123,8 @@ def register_europe_pmc_tools(mcp: MCPServer):
                 if fig.get("caption_text"):
                     output += f"{escape_markdown_block(fig['caption_text'])}\n\n"
                 if fig.get("image_url"):
-                    output += f"**Image URL:** {markdown_link('Open image', fig['image_url'])}\n\n"
+                    note = " (unverified, may not open)" if fig.get("image_url_unverified") else ""
+                    output += f"**Image URL:** {markdown_link('Open image', fig['image_url'])}{note}\n\n"
 
         artifact = None
         if artifact_persistence_enabled():
@@ -1264,7 +1265,6 @@ def register_europe_pmc_tools(mcp: MCPServer):
                 "CHEMICAL": "💊",
                 "ORGANISM": "🦠",
                 "GO_TERM": "📋",
-                "EFO": "🔬",
             }
 
             for term_type, type_terms in sorted(by_type.items()):

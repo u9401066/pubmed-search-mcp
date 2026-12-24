@@ -3,7 +3,7 @@ Tests for ImageQueryAdvisor and QueryAnalyzer image intent detection.
 
 Tests:
 - ImageQueryAdvisor: suitability scoring, image_type recommendation,
-  temporal warnings, query enhancement
+  recent topics, query enhancement
 - QueryAnalyzer: image_search_recommended field
 - Integration: advisor warnings flow through ImageSearchService
 """
@@ -187,34 +187,15 @@ class TestImageQueryAdvisorImageType:
         assert any("mc" in w for w in advice.warnings)
 
 
-class TestImageQueryAdvisorTemporal:
-    """Tests for temporal relevance checking (Open-i ~2020 cutoff)."""
+class TestImageQueryAdvisorRecentTopics:
+    """Open-i is no longer frozen at 2020: "covid-19" returned 70,361 images on 2026-12-23."""
 
-    def setup_method(self):
-        self.advisor = ImageQueryAdvisor()
-
-    async def test_covid_warning(self):
-        advice = self.advisor.advise("covid-19 chest CT scan")
-        assert advice.has_warnings
-        assert any("2020" in w for w in advice.warnings)
-
-    async def test_recent_year_warning(self):
-        advice = self.advisor.advise("lung cancer imaging 2023")
-        assert advice.has_warnings
-        assert any("2023" in w or "2020" in w for w in advice.warnings)
-
-    async def test_no_temporal_warning_for_old_topics(self):
-        advice = self.advisor.advise("chest X-ray pneumonia")
-        temporal_warnings = [w for w in advice.warnings if "2020" in w]
-        assert len(temporal_warnings) == 0
-
-    async def test_post_2020_keyword_sars_cov_2(self):
-        advice = self.advisor.advise("sars-cov-2 lung imaging")
-        assert any("2020" in w for w in advice.warnings)
-
-    async def test_year_2025_triggers_warning(self):
-        advice = self.advisor.advise("radiology trends 2025")
-        assert advice.has_warnings
+    @pytest.mark.parametrize(
+        "query",
+        ["covid-19 chest CT scan", "lung cancer imaging 2023", "sars-cov-2 lung imaging", "radiology trends 2025"],
+    )
+    async def test_recent_topics_are_not_called_unindexed(self, query):
+        assert ImageQueryAdvisor().advise(query).warnings == []
 
 
 class TestImageQueryAdvisorQueryEnhancement:
@@ -543,11 +524,10 @@ class TestAdvisorIntegration:
         mock_client.search = AsyncMock(return_value=_provider_result(mock_images, 1))
         service = _image_search_service(mock_client)
 
-        # Query with post-2020 keyword → should have temporal warning
-        result = await service.search("covid-19 chest CT")
+        # The requested type contradicts the query
+        result = await service.search("covid-19 chest CT scan", image_type="x")
 
-        assert len(result.advisor_warnings) > 0
-        assert any("2020" in w for w in result.advisor_warnings)
+        assert any('image_type="c"' in w for w in result.advisor_warnings)
 
     async def test_service_includes_suggestions_for_bad_query(self):
         """Non-image queries should get suggestions."""
@@ -619,7 +599,7 @@ class TestAdvisorIntegration:
             source_counts={"openi": 1},
             source_coverage=[],
             duplicates_removed=0,
-            advisor_warnings=["Open-i 索引凍結於 ~2020，查詢含 'covid-19' 可能找不到相關結果"],
+            advisor_warnings=['建議用 image_type="x"'],
             advisor_suggestions=[],
             recommended_image_type="x",  # x = X-ray (not xg)
         )
@@ -628,7 +608,7 @@ class TestAdvisorIntegration:
         result = await tool_fn(query="covid-19 chest")
 
         assert "智慧建議" in result
-        assert "2020" in result
+        assert "建議用 image" in result
 
     async def test_presentation_formats_diagnostics(self):
         """Presentation layer should show query diagnostics when available."""

@@ -8,9 +8,9 @@ Full API Parameters (Open-i):
 - query: Search query (required)
 - image_type: xg/xm/x/u/ph/p/mc/m/g/c
 - collection: pmc/cxr/usc/hmd/mpx
-- sort_by: r/d/o/t/e/g
-- article_type: cr/or/re/sr/...
-- specialty: r/c/ne/pu/d/...
+- sort_by: accepted, but Open-i currently ignores it
+- article_type: cr/ra/rw/sr/...
+- specialty: ca/c/ne/pu/de/...
 - license: by/bync/byncnd/byncsa
 - subset: b/c/e/s/x
 - search_fields: t/m/ab/msh/c/a
@@ -193,16 +193,15 @@ def register_image_search_tools(
         Clinical teaching images (MedPix):
             search_biomedical_images("pneumothorax", collection="mpx")
 
-        Case reports with CC-BY license, sorted by date:
+        Case reports with CC-BY license:
             search_biomedical_images(
                 "lung cancer",
                 article_type="cr",
-                license_type="by",
-                sort_by="d"
+                license_type="by"
             )
 
         Cardiology specialty images:
-            search_biomedical_images("echocardiogram", specialty="c")
+            search_biomedical_images("echocardiogram", specialty="ca")
 
         Video content only:
             search_biomedical_images("surgery technique", video_only=True)
@@ -233,53 +232,53 @@ def register_image_search_tools(
                 - "usc": USC collection
                 - None: All collections (default)
             limit: Maximum number of images to return (default 10, max 50)
-            sort_by: Sort results by (Open-i only):
-                - "r": Relevance (default)
-                - "d": Date (newest first)
-                - "o": Oldest first
-                - "t": Title
-                - "e": Education relevance
-                - "g": Graphics priority
+            sort_by: Has no effect. Open-i accepts a rank code but currently
+                returns its default order for every value.
             article_type: Filter by article type (Open-i only):
                 - "cr": Case Report
-                - "or": Original Research
-                - "re": Review
+                - "ra": Research Article (use this for original research)
+                - "rw": Review Article
                 - "sr": Systematic Review
-                - "ra": Research Article
                 - "ed": Editorial
                 - "lt": Letter
-                - "bk": Book
+                - "re": Reply (not a review)
                 - and more... (see API docs)
             specialty: Filter by medical specialty (Open-i only):
-                - "r": Radiology
-                - "c": Cardiology
+                - "ca": Cardiology
+                - "c": Cancer
                 - "ne": Neurology
-                - "pu": Pulmonology
-                - "d": Dermatology
+                - "pu": Pulmonary Diseases
+                - "de": Dermatology
+                - "d": Dentistry
+                - "e": Emergency Medicine
+                - "en": Endocrinology
+                - "ot": Otolaryngology
+                - "r": Rheumatology
                 - "g": Gastroenterology
                 - "or": Orthopedics
                 - "o": Ophthalmology
                 - "s": Surgery
                 - "p": Pediatrics
-                - "id": Infectious Disease
+                - "id": Infectious Diseases
                 - "i": Immunology
                 - and more... (see API docs)
+                There is no radiology code; use image_type for X-ray, CT or MRI.
             license_type: Filter by Creative Commons license (Open-i only):
                 - "by": CC-BY (Attribution)
                 - "bync": CC-BY-NC (Attribution-NonCommercial)
                 - "byncnd": CC-BY-NC-ND (Attribution-NonCommercial-NoDerivs)
                 - "byncsa": CC-BY-NC-SA (Attribution-NonCommercial-ShareAlike)
             subset: Filter by subject subset (Open-i only):
-                - "b": Behavioral Sciences
-                - "c": Cancer
+                - "b": Basic Science
+                - "c": Clinical Journals
                 - "e": Ethics
-                - "s": Surgery
-                - "x": Toxicology
+                - "s": Systematic Reviews
+                - "x": Chest X-rays
             search_fields: Search in specific fields (Open-i only):
                 - "t": Title only
-                - "m": MeSH terms only
+                - "m": Mentions only (article text that refers to the figure)
                 - "ab": Abstract only
-                - "msh": MeSH heading only
+                - "msh": MeSH terms only
                 - "c": Caption only
                 - "a": Author only
             video_only: If True, only return video content (default False)
@@ -372,6 +371,8 @@ def _format_image_results(result: ImageSearchResult) -> str:
             f"{escape_markdown_text(k)}={escape_markdown_text(v)}" for k, v in result.applied_filters.items()
         ]
         parts.append(f"**Filters**: {', '.join(filter_strs)}")
+        if "sort_by" in result.applied_filters:
+            parts.append("**Order**: Open-i default order; Open-i currently ignores `sort_by`")
 
     if result.errors:
         parts.append(f"\n⚠️ Errors: {'; '.join(escape_markdown_text(error) for error in result.errors)}")
@@ -495,8 +496,8 @@ def _format_image_results(result: ImageSearchResult) -> str:
     parts.append("💡 **Tips**:")
     parts.append('- Use `image_type="x"` for X-ray, `"m"` for MRI, `"mc"` for microscopy, `"c"` for CT')
     parts.append('- Use `collection="mpx"` for MedPix clinical teaching images')
-    parts.append('- Use `sort_by="d"` for newest images, `article_type="cr"` for case reports')
-    parts.append('- Use `specialty="r"` for radiology, `"c"` for cardiology')
+    parts.append('- Use `article_type="cr"` for case reports, `"ra"` for research, `"rw"` for reviews')
+    parts.append('- Use `specialty="ca"` for cardiology, `"de"` for dermatology')
     parts.append('- Use `license_type="by"` for CC-BY licensed images')
     parts.append("- Use `fetch_article_details(pmids=...)` to get full article info")
 

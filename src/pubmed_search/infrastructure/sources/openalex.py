@@ -19,9 +19,12 @@ import logging
 import math
 import re
 import urllib.parse
+from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.search.source_models import SourceSearchPage, coerce_optional_total
+from pubmed_search.domain.services.article_mapper import openalex_journal_name, openalex_pages
+from pubmed_search.domain.value_objects.article_identifiers import try_normalize_pmcid
 from pubmed_search.infrastructure.sources.base_client import (
     _CONTINUE,
     APIRequestError,
@@ -54,12 +57,15 @@ OPENALEX_WORK_SELECT = (
     "display_name",
     "abstract_inverted_index",
     "authorships",
+    "is_authors_truncated",
     "publication_year",
     "publication_date",
+    "publication_date_precision",
     "type",
     "open_access",
     "best_oa_location",
     "primary_location",
+    "biblio",
     "cited_by_count",
     "is_retracted",
 )
@@ -68,6 +74,20 @@ OPENALEX_SEMANTIC_MAX_QUERY_CHARS = 2_000
 OPENALEX_SEMANTIC_MAX_RESULTS = 50
 OPENALEX_CURSOR_MAX_RESULTS = 100_000
 OPENALEX_CURSOR_MAX_PAGES = 1_000
+# Without an API key OpenAlex refuses the second cursor page, but serves
+# numbered pages up to the first 10,000 results.
+OPENALEX_KEYLESS_MAX_PAGES = 100
+
+# The stemmed ``search`` parameter rejects truncated terms (randomi*, wom?n);
+# ``search.exact`` accepts them. A final "?" is punctuation.
+_WILDCARD_TERM_RE = re.compile(r"\w\*|\w\?\w")
+# A "*" before a digit belongs to an allele name (CYP2C19*2, HLA-DRB1*04:01), which
+# OpenAlex indexes as separate words. As a wildcard it would miss the allele. Inside a
+# phrase the second "*" of a diplotype (CYP2D6*1/*2) fails the whole request.
+_ALLELE_STAR_RE = re.compile(r"(?<=\w)\*(?=[0-9])")
+_LEADING_STAR_RE = re.compile(r"\*(?=[0-9])")
+_PHRASE_OR_ALLELE_RE = re.compile(r'"[^"]*"|[^\s"(),;|]*\w\*[0-9][^\s"(),;|]*')
+_ORCID_RE = re.compile(r"[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9Xx]")
 
 
 def _require_result_list(value: object) -> list[object]:
@@ -75,6 +95,23 @@ def _require_result_list(value: object) -> list[object]:
     if not isinstance(value, list):
         raise TypeError("OpenAlex results must be a list")
     return value
+
+
+def _quote_allele_names(query: str) -> tuple[str, list[str]]:
+    """Write allele names as phrases; return the new query and those phrases."""
+    phrases: list[str] = []
+
+    def rewrite(match: re.Match[str]) -> str:
+        text = match.group()
+        spaced = _LEADING_STAR_RE.sub("", _ALLELE_STAR_RE.sub(" ", text))
+        if spaced == text:
+            return text
+        phrase = spaced if text.startswith('"') else f'"{spaced}"'
+        phrases.append(phrase)
+        return phrase
+
+    rewritten = _PHRASE_OR_ALLELE_RE.sub(rewrite, query)
+    return rewritten, list(dict.fromkeys(phrases))
 
 
 class OpenAlexClient(BaseAPIClient):
@@ -94,7 +131,9 @@ class OpenAlexClient(BaseAPIClient):
 
         Args:
             email: Contact email used for responsible anonymous access.
-            api_key: Optional OpenAlex API key for a larger daily credit budget.
+            api_key: Optional OpenAlex API key for a larger daily credit budget. Without
+                one ``search_cursor`` reaches at most the first 10,000 records and
+                returns no continuation cursor.
             timeout: Request timeout in seconds
         """
         self._email = first_contact_email(email, get_source_contact_email(), DEFAULT_EMAIL) or DEFAULT_EMAIL
@@ -134,11 +173,13 @@ class OpenAlexClient(BaseAPIClient):
         sort: str | None = None,
         *,
         cursor: str | None = None,
+        page_number: int | None = None,
     ) -> SourceSearchPage[dict[str, Any]]:
         """Return one keyword-search page containing raw OpenAlex work DTOs."""
 
-        return await self._search_work_page(
-            query_parameter="search",
+        query, allele_phrases = _quote_allele_names(query)
+        page = await self._search_work_page(
+            query_parameter="search.exact" if _WILDCARD_TERM_RE.search(query) else "search",
             query=query,
             limit=limit,
             min_year=min_year,
@@ -147,8 +188,14 @@ class OpenAlexClient(BaseAPIClient):
             is_doaj=is_doaj,
             sort=sort,
             cursor=cursor,
+            page_number=page_number,
             mode="keyword",
         )
+        if allele_phrases:
+            page.warnings.append(
+                f"OpenAlex searched allele names as phrases, because it reads * as a wildcard: {', '.join(allele_phrases)}"
+            )
+        return page
 
     async def search_semantic_page(
         self,
@@ -163,6 +210,9 @@ class OpenAlexClient(BaseAPIClient):
 
         if len(query) > OPENALEX_SEMANTIC_MAX_QUERY_CHARS:
             msg = f"OpenAlex semantic queries are limited to {OPENALEX_SEMANTIC_MAX_QUERY_CHARS} characters"
+            raise ValueError(msg)
+        if is_doaj:
+            msg = "OpenAlex semantic search has no DOAJ filter"
             raise ValueError(msg)
         semantic_limiter = get_rate_limiter(
             "source:openalex:semantic",
@@ -181,6 +231,7 @@ class OpenAlexClient(BaseAPIClient):
             is_doaj=is_doaj,
             sort=None,
             cursor=None,
+            page_number=None,
             mode="semantic",
         )
 
@@ -196,7 +247,11 @@ class OpenAlexClient(BaseAPIClient):
         is_doaj: bool = False,
         sort: str | None = None,
     ) -> SourceSearchPage[dict[str, Any]]:
-        """Traverse keyword results with an explicitly bounded cursor loop."""
+        """Traverse keyword results with an explicitly bounded page loop.
+
+        Cursor paging needs an API key. Without one the loop uses numbered pages
+        and returns no continuation cursor.
+        """
 
         if type(max_results) is not int or not 1 <= max_results <= OPENALEX_CURSOR_MAX_RESULTS:
             msg = f"max_results must be between 1 and {OPENALEX_CURSOR_MAX_RESULTS}"
@@ -208,6 +263,7 @@ class OpenAlexClient(BaseAPIClient):
         items: list[dict[str, Any]] = []
         warnings: list[str] = []
         seen_cursors: set[str] = set()
+        keyless = self._api_key is None
         cursor = "*"
         total: int | None = None
         canonical_query: str | None = query
@@ -222,26 +278,44 @@ class OpenAlexClient(BaseAPIClient):
             seen_cursors.add(cursor)
             page = await self.search_page(
                 query,
-                limit=min(OPENALEX_MAX_PER_PAGE, max_results - len(items)),
+                # Numbered pages only line up while the page size stays constant.
+                limit=min(OPENALEX_MAX_PER_PAGE, max_results if keyless else max_results - len(items)),
                 min_year=min_year,
                 max_year=max_year,
                 open_access_only=open_access_only,
                 is_doaj=is_doaj,
                 sort=sort,
-                cursor=cursor,
+                cursor=None if keyless else cursor,
+                page_number=pages_fetched + 1 if keyless else None,
             )
             pages_fetched += 1
             items.extend(page.items[: max_results - len(items)])
-            warnings.extend(page.warnings)
+            warnings.extend([warning for warning in page.warnings if warning not in warnings])
             total = page.total if total is None else total
             canonical_query = page.query or canonical_query
             if page.cost is not None:
                 total_cost += page.cost
                 cost_seen = True
-            cursor = page.cursor or ""
+            if not keyless:
+                cursor = page.cursor or ""
+            elif (
+                not page.items
+                or (total is not None and len(items) >= total)
+                or pages_fetched >= OPENALEX_KEYLESS_MAX_PAGES
+            ):
+                cursor = ""
+            else:
+                cursor = str(pages_fetched + 1)
 
         if cursor and pages_fetched >= max_pages and len(items) < max_results:
             warnings.append("OpenAlex cursor pagination stopped at max_pages")
+        if keyless:
+            cursor = ""
+            if total is not None and total > len(items):
+                warnings.append(
+                    f"OpenAlex returned {len(items)} of {total} records; without OPENALEX_API_KEY the search "
+                    "cannot be continued and only the first 10,000 records are reachable"
+                )
 
         return SourceSearchPage(
             source="openalex",
@@ -267,6 +341,7 @@ class OpenAlexClient(BaseAPIClient):
         is_doaj: bool,
         sort: str | None,
         cursor: str | None,
+        page_number: int | None,
         mode: str,
     ) -> SourceSearchPage[dict[str, Any]]:
         """Execute one works request without normalizing provider DTOs."""
@@ -290,6 +365,8 @@ class OpenAlexClient(BaseAPIClient):
                 params["filter"] = ",".join(filters)
             if cursor is not None:
                 params["cursor"] = cursor
+            if page_number is not None:
+                params["page"] = str(page_number)
 
             url = f"{OA_WORKS_URL}?{urllib.parse.urlencode(params)}"
             data = await self._make_request(url)
@@ -305,6 +382,15 @@ class OpenAlexClient(BaseAPIClient):
             if not isinstance(meta, dict):
                 raise_provider_schema_error(self._service_name)
             total, warnings = coerce_optional_total(meta.get("count"))
+            if query_parameter == "search.exact":
+                warnings.append("OpenAlex matched exact word forms (no stemming) because the query has a wildcard")
+            truncated_ids = [
+                str(work.get("id") or "").removeprefix("https://openalex.org/")
+                for work in works
+                if work.get("is_authors_truncated") is True
+            ]
+            if truncated_ids:
+                warnings.append(f"OpenAlex lists only the first 100 authors of: {', '.join(truncated_ids)}")
             raw_x_query = meta.get("x_query")
             if isinstance(raw_x_query, str):
                 canonical_query = raw_x_query
@@ -329,6 +415,7 @@ class OpenAlexClient(BaseAPIClient):
                 mode=mode,
                 metadata={
                     "request_query": query,
+                    "search_parameter": query_parameter,
                     "meta": {key: value for key, value in meta.items() if key != "x_query"},
                     "x_query": (
                         {key: value for key, value in raw_x_query.items() if key in {"oql", "oqo"}}
@@ -355,10 +442,9 @@ class OpenAlexClient(BaseAPIClient):
         is_doaj: bool,
     ) -> list[str]:
         filters: list[str] = []
-        if min_year:
-            filters.append(f"from_publication_date:{min_year}-01-01")
-        if max_year:
-            filters.append(f"to_publication_date:{max_year}-12-31")
+        if min_year or max_year:
+            # Semantic search rejects the from/to_publication_date filters.
+            filters.append(f"publication_year:{min_year or ''}-{max_year or ''}")
         if open_access_only:
             filters.append("is_oa:true")
         if is_doaj:
@@ -584,11 +670,7 @@ class OpenAlexClient(BaseAPIClient):
             normalized_author_id = author_id.strip()
             if normalized_author_id.startswith("https://openalex.org/"):
                 normalized_author_id = normalized_author_id.replace("https://openalex.org/", "")
-            elif (
-                not normalized_author_id.startswith("https://orcid.org/")
-                and normalized_author_id.count("-") == 3
-                and normalized_author_id.replace("-", "").isdigit()
-            ):
+            elif _ORCID_RE.fullmatch(normalized_author_id):
                 normalized_author_id = f"https://orcid.org/{normalized_author_id}"
 
             params = dict(self._auth_params)
@@ -654,13 +736,21 @@ class OpenAlexClient(BaseAPIClient):
         issns = source.get("issn", []) or []
         issn_l = source.get("issn_l")
 
-        # Extract subject areas from x_concepts (top-level concepts)
-        concepts = source.get("x_concepts", []) or []
-        subject_areas = [
-            c.get("display_name", "")
-            for c in concepts[:5]  # Top 5 concepts
-            if c.get("level", 99) <= 1 and c.get("display_name")
-        ]
+        # Subject areas are the subfields of the source's OpenAlex topics, by number of works.
+        subfield_counts: Counter[str] = Counter()
+        for topic in source.get("topics") or []:
+            subfield = (topic.get("subfield") or {}).get("display_name")
+            if subfield:
+                subfield_counts[subfield] += topic.get("count") or 0
+        subject_areas = [name for name, _ in subfield_counts.most_common(5)]
+        if not subject_areas:
+            # Payloads stored before OpenAlex replaced x_concepts with topics
+            concepts = source.get("x_concepts", []) or []
+            subject_areas = [
+                c.get("display_name", "")
+                for c in concepts[:5]  # Top 5 concepts
+                if c.get("level", 99) <= 1 and c.get("display_name")
+            ]
 
         return {
             "openalex_source_id": source.get("id", "").replace("https://openalex.org/", ""),
@@ -738,11 +828,7 @@ class OpenAlexClient(BaseAPIClient):
         if pmid and pmid.startswith("https://pubmed.ncbi.nlm.nih.gov/"):
             pmid = pmid.replace("https://pubmed.ncbi.nlm.nih.gov/", "").rstrip("/")
 
-        pmc_id = ids.get("pmcid", "")
-        if pmc_id and "PMC" in pmc_id:
-            # Extract just the PMC ID
-            pmc_id = pmc_id.split("PMC")[-1] if "PMC" in pmc_id else pmc_id
-            pmc_id = f"PMC{pmc_id}" if pmc_id and not pmc_id.startswith("PMC") else pmc_id
+        pmc_id = try_normalize_pmcid(ids.get("pmcid")) or ""
 
         # Preserve complete authorship for citation export
         authorships = work.get("authorships", []) or []
@@ -762,13 +848,20 @@ class OpenAlexClient(BaseAPIClient):
         # Extract journal/source
         primary_location = work.get("primary_location", {}) or {}
         source = primary_location.get("source", {}) or {}
-        journal = source.get("display_name", "")
+        journal = openalex_journal_name(work) or ""
+        biblio = work.get("biblio") or {}
 
         # Extract year/date
         pub_date = work.get("publication_date", "") or ""
         year = pub_date[:4] if pub_date else str(work.get("publication_year") or "")
         month = pub_date[5:7] if len(pub_date) >= 7 else ""
         day = pub_date[8:10] if len(pub_date) >= 10 else ""
+        # OpenAlex fills an unknown month or day with 01; a null precision means unknown
+        precision = work.get("publication_date_precision", "day")
+        if precision not in {"month", "day"}:
+            month = ""
+        if precision != "day":
+            day = ""
 
         # Extract open access info
         oa = work.get("open_access", {}) or {}
@@ -777,7 +870,7 @@ class OpenAlexClient(BaseAPIClient):
         return {
             # Core fields - matching PubMed format
             "pmid": pmid,
-            "title": work.get("display_name", "") or work.get("title", ""),
+            "title": work.get("display_name") or work.get("title") or "",
             "abstract": self._get_abstract(work),
             "year": year,
             "month": month,
@@ -786,9 +879,9 @@ class OpenAlexClient(BaseAPIClient):
             "authors_full": authors_full,
             "journal": journal,
             "journal_abbrev": "",  # OpenAlex doesn't provide abbreviations
-            "volume": "",
-            "issue": "",
-            "pages": "",
+            "volume": biblio.get("volume") or "",
+            "issue": biblio.get("issue") or "",
+            "pages": openalex_pages(work) or "",
             "doi": doi,
             "pmc_id": pmc_id,
             "keywords": [],
@@ -805,7 +898,8 @@ class OpenAlexClient(BaseAPIClient):
             # Source marker
             "_source": "openalex",
             "_openalex_id": work.get("id", ""),
-            "_openalex_source_id": source.get("id", ""),  # For journal metrics lookup
+            # For journal metrics lookup; a repository-wide average is not a journal metric
+            "_openalex_source_id": "" if source.get("type") == "repository" else source.get("id", ""),
         }
 
     def _get_abstract(self, work: dict[str, Any]) -> str:

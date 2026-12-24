@@ -12,11 +12,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from difflib import SequenceMatcher, get_close_matches
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 from Bio import Entrez
 from cachetools import TTLCache
 
+from pubmed_search.application.search.query_materials import all_terms_query, topic_terms
 from pubmed_search.domain.services.mesh_phrase_matching import (
     MeshRecord,
     RecordType,
@@ -58,6 +61,52 @@ MESH_CACHE_TTL = 6 * 60 * 60
 MESH_CACHE_SIZE = 4096
 
 _ATM_VOCABULARY_TERM = re.compile(r'"([^"]+)"\[(?:MeSH Terms|Supplementary Concept)(?::noexp)?\]', re.IGNORECASE)
+
+#: Words as ESpell returns them: it drops punctuation and bare numbers.
+_SPELLED_WORD = re.compile(r"(?=\d*[^\W\d_])[^\W_]+")
+#: Only plain words take a correction. ESpell also rewrites names: "SGLT2" to "sgly", "vitamin D" to "vitamin c".
+_PLAIN_WORD = re.compile(r"[A-Za-z][a-z]{3,}")
+_PLAIN_CAPITALS = re.compile(r"[A-Z]{5,}")
+_QUOTED_PHRASE = re.compile(r'"[^"]*"')
+#: A correction must be this many times as common in PubMed titles and abstracts as the word typed. Measured
+#: 2026-12-24: real typos 67 times or more ("hearttransplant"), wrong answers at most 4 ("rehydration" to
+#: "dehydration"); "crispr" to "crisp" and "ozempic" to "oze mpic" are rarer than what was typed.
+_CORRECTION_MIN_RATIO = 50
+
+
+def _proposed_corrections(query: str, corrected: str) -> list[tuple[int, int, str]]:
+    """``(start, end, replacement)`` for each plain word ESpell changed, in the order written.
+
+    ESpell returns the whole query in lower case, without punctuation, numbers
+    or query syntax. A word takes the close match found at its place, which may
+    be the word split in two. Quoted phrases and tagged queries stay as written.
+    """
+    if "[" in query:
+        return []
+    quoted = [match.span() for match in _QUOTED_PHRASE.finditer(query)]
+    plain = _PLAIN_CAPITALS if query.isupper() else _PLAIN_WORD
+    words = list(_SPELLED_WORD.finditer(query))
+    fixed = corrected.split()
+    proposals: list[tuple[int, int, str]] = []
+    blocks = SequenceMatcher(None, [word.group().lower() for word in words], fixed, autojunk=False).get_opcodes()
+    for tag, start, end, fixed_start, fixed_end in blocks:
+        if tag != "replace":
+            continue
+        found = fixed[fixed_start:fixed_end]
+        splits = {left + right: f"{left} {right}" for left, right in pairwise(found) if min(len(left), len(right)) > 2}
+        for match in words[start:end]:
+            word = match.group()
+            if not plain.fullmatch(word) or any(left < match.start() < right for left, right in quoted):
+                continue
+            spelled = word.lower()
+            # Where ESpell split or joined words, one inside the other is a part, not a correction.
+            whole = found if len(found) == end - start else [w for w in found if w not in spelled and spelled not in w]
+            for close in get_close_matches(spelled, [*splits, *whole], n=1, cutoff=0.8):
+                replacement = splits.get(close, close)
+                if not word.islower():
+                    replacement = replacement.upper() if word.isupper() else replacement.title()
+                proposals.append((*match.span(), replacement))
+    return proposals
 
 
 def _mesh_page(result: Any) -> tuple[int, list[str]]:
@@ -213,7 +262,7 @@ class SearchStrategyGenerator:
 
     async def spell_check(self, query: str) -> tuple[str, bool]:
         """
-        Check and correct spelling using NCBI ESpell.
+        Correct words that NCBI ESpell and their frequency in PubMed both mark as typos.
 
         Returns:
             Tuple of (corrected_query, was_corrected)
@@ -241,7 +290,13 @@ class SearchStrategyGenerator:
             corrected = result.get("CorrectedQuery", "")
         except (AttributeError, TypeError, ValueError) as exc:
             raise_ncbi_infrastructure_error("strategy spelling response", exc)
-        if corrected and corrected != query:
+        proposals = _proposed_corrections(query, str(corrected or ""))
+        accepted = await asyncio.gather(*(self._is_typo(query[start:end], word) for start, end, word in proposals))
+        corrected = query
+        for (start, end, word), typo in reversed(list(zip(proposals, accepted, strict=True))):
+            if typo:
+                corrected = corrected[:start] + word + corrected[end:]
+        if corrected != query:
             logger.info(
                 "NCBI spelling correction applied (input_length=%s, output_length=%s)",
                 len(query),
@@ -249,6 +304,16 @@ class SearchStrategyGenerator:
             )
             return corrected, True
         return query, False
+
+    async def _is_typo(self, word: str, correction: str) -> bool:
+        """Whether PubMed's own usage supports the correction; an unanswered count leaves the word as typed."""
+        try:
+            typed, proposed = await asyncio.gather(
+                *(self.analyze_query(f'"{text.lower()}"[tiab]') for text in (word, correction))
+            )
+        except NCBIInfrastructureError:
+            return False
+        return proposed["count"] >= _CORRECTION_MIN_RATIO * max(typed["count"], 1)
 
     async def lookup_mesh_records(self, phrases: Iterable[str]) -> dict[str, tuple[MeshRecord, ...]]:
         """Find MeSH records holding a phrase as an exact term, keyed by ``term_key``.
@@ -754,30 +819,42 @@ class SearchStrategyGenerator:
         queries = []
         query_id = 1
 
-        # Basic queries
-        queries.append(
-            {
-                "id": f"q{query_id}_title",
-                "query": f"({working_topic})[Title]",
-                "purpose": "Exact title match - highest precision",
-                "priority": 1,
-            }
-        )
-        query_id += 1
+        # Basic queries. A topic written with query syntax is offered unchanged.
+        terms = topic_terms(working_topic)
+        if terms is None:
+            queries.append(
+                {
+                    "id": f"q{query_id}_original",
+                    "query": working_topic,
+                    "purpose": "Original query",
+                    "priority": 1,
+                }
+            )
+            query_id += 1
+        else:
+            queries.append(
+                {
+                    "id": f"q{query_id}_title",
+                    "query": all_terms_query(terms, "ti"),
+                    "purpose": "All terms in title - highest precision",
+                    "priority": 1,
+                }
+            )
+            query_id += 1
 
-        queries.append(
-            {
-                "id": f"q{query_id}_tiab",
-                "query": f"({working_topic})[Title/Abstract]",
-                "purpose": "Title or abstract - balanced",
-                "priority": 2,
-            }
-        )
-        query_id += 1
+            queries.append(
+                {
+                    "id": f"q{query_id}_tiab",
+                    "query": all_terms_query(terms, "tiab"),
+                    "purpose": "All terms in title or abstract - balanced",
+                    "priority": 2,
+                }
+            )
+            query_id += 1
 
         # AND query with all words
-        if len(words) > 1:
-            and_query = " AND ".join(words)
+        if terms and len(terms) > 1:
+            and_query = " AND ".join(terms)
             queries.append(
                 {
                     "id": f"q{query_id}_and",
@@ -810,7 +887,7 @@ class SearchStrategyGenerator:
                     queries.append(
                         {
                             "id": f"q{query_id}_syn",
-                            "query": f"({syn})[Title/Abstract]",
+                            "query": f'"{syn}"[Title/Abstract]',
                             "purpose": f"MeSH synonym: {mesh['input']} → {syn}",
                             "priority": 3,
                         }
@@ -830,12 +907,12 @@ class SearchStrategyGenerator:
             )
             query_id += 1
 
-        if strategy == "exploratory" and len(words) >= 2:
+        if strategy == "exploratory" and terms and len(terms) > 1:
             # Broader search
             queries.append(
                 {
                     "id": f"q{query_id}_broad",
-                    "query": f"({words[0]})[Title] AND ({' OR '.join(words[1:])})",
+                    "query": f"{terms[0]}[ti] AND ({' OR '.join(terms[1:])})",
                     "purpose": "Broader: main term + any modifier",
                     "priority": 4,
                 }
@@ -916,7 +993,7 @@ class SearchStrategyGenerator:
                     result["queries"].append(
                         {
                             "id": qid,
-                            "query": f"({syn})[Title/Abstract]",
+                            "query": f'"{syn}"[Title/Abstract]',
                             "purpose": f"Expanded synonym: {syn}",
                             "priority": 4,
                         }
@@ -931,6 +1008,7 @@ class SearchStrategyGenerator:
                 if word_mesh:
                     for syn in word_mesh.get("synonyms", [])[:2]:
                         new_topic = topic.replace(word, syn)
+                        new_terms = topic_terms(new_topic)
                         while f"q{query_id}_exp_word" in existing_set:
                             query_id += 1
                         qid = f"q{query_id}_exp_word"
@@ -938,7 +1016,7 @@ class SearchStrategyGenerator:
                             result["queries"].append(
                                 {
                                     "id": qid,
-                                    "query": f"({new_topic})[Title/Abstract]",
+                                    "query": all_terms_query(new_terms, "tiab") if new_terms else new_topic,
                                     "purpose": f"Word expansion: {word} → {syn}",
                                     "priority": 4,
                                 }

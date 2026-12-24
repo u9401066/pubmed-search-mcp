@@ -55,8 +55,7 @@ _NEGATED = (
 )
 _COMMENTARY = "comment[pt] OR letter[pt] OR editorial[pt]"
 _NOTICES = (
-    '"retracted publication"[pt] OR "retraction of publication"[pt] OR "expression of concern"[pt] '
-    'OR "published erratum"[pt]'
+    '"retracted publication"[pt] OR "retraction notice"[pt] OR "expression of concern"[pt] OR "published erratum"[pt]'
 )
 _STOPPED = '"stopped early"[tiab] OR "terminated early"[tiab] OR futility[tiab]'
 _PRIMARY = (

@@ -58,13 +58,17 @@ class ResolvedEntity:
     # PubMed field of a vocabulary-resolved entity: "MeSH Terms" for a
     # descriptor, "Supplementary Concept" for a supplementary concept record.
     search_field: str | None = None
+    # False when the resolver's spelling may differ from the vocabulary heading
+    # (PubTator3 drops commas), so the field search alone could match nothing.
+    exact_heading: bool = True
 
     def to_search_term(self) -> str:
         """Generate a PubMed search expression for this entity."""
         if self.mesh_id:
-            return f'"{self.resolved_name}"[{self.search_field or "MeSH Terms"}]'
+            heading = f'"{self.resolved_name}"[{self.search_field or "MeSH Terms"}]'
+            return heading if self.exact_heading else f'({heading} OR "{self.resolved_name}"[All Fields])'
         if self.entity_type == "gene" and self.ncbi_id:
-            return f"{self.resolved_name}[Gene Name]"
+            return f'"{self.resolved_name}"[Title/Abstract]'
         return f'"{self.resolved_name}"'
 
 
@@ -619,7 +623,7 @@ class SemanticEnhancer:
         mesh_parts = []
         for entity in mesh_entities:
             if entity.mesh_id:
-                mesh_parts.append(f'"{entity.resolved_name}"[MeSH Terms]')
+                mesh_parts.append(entity.to_search_term())
 
         if not mesh_parts:
             return original_query

@@ -187,7 +187,8 @@ class NCBICitationExporter:
                     _raise_for_retryable_status(response)
 
                 response.raise_for_status()
-                return response.text
+                # The API ends every line with CRLF; downstream text is LF only.
+                return response.text.replace("\r\n", "\n")
 
             content = await self._transport_kernel.execute(_perform_request, policy=policy)
 
@@ -218,6 +219,10 @@ class NCBICitationExporter:
                     records = json.loads(content)
                 except json.JSONDecodeError:
                     records = None
+                # One PMID returns a bare record, several return a list; always export a list.
+                if isinstance(records, dict) and records.get("type"):
+                    records = [records]
+                    content = json.dumps(records, ensure_ascii=False, indent=2)
                 valid = (
                     isinstance(records, list)
                     and bool(records)

@@ -408,7 +408,6 @@ class TestFromPubmed:
             (UnifiedArticle.from_crossref, "is-referenced-by-count"),
             (UnifiedArticle.from_openalex, "cited_by_count"),
             (UnifiedArticle.from_semantic_scholar, "citationCount"),
-            (UnifiedArticle.from_core, "citation_count"),
             (UnifiedArticle.from_scopus, "cited_by_count"),
             (UnifiedArticle.from_web_of_science, "cited_by_count"),
         ],
@@ -503,6 +502,190 @@ class TestFromCrossref:
         a = UnifiedArticle.from_crossref(data)
         assert a.oa_links == [] and not a.has_open_access
         assert a.sources[0].raw_data == data
+
+    async def test_article_number_is_the_locator_when_there_are_no_pages(self):
+        data = {"DOI": "10.1038/s41467-026-68956-6", "title": ["T"], "volume": "17", "article-number": "2269"}
+        assert UnifiedArticle.from_crossref(data).pages == "2269"
+        assert UnifiedArticle.from_crossref({**data, "page": "1-9"}).pages == "1-9"
+
+    async def test_doi_deposited_as_article_number_is_not_a_page(self):
+        data = {"DOI": "10.1097/ju.0000000000003191", "article-number": "10.1097/JU.0000000000003191"}
+        assert UnifiedArticle.from_crossref(data).pages is None
+
+    async def test_escaped_entities_in_titles_are_decoded(self):
+        data = {
+            "DOI": "10.1002/alz.71577",
+            "title": ["Tau &amp; amyloid"],
+            "container-title": ["Alzheimer's &amp; Dementia"],
+            "short-container-title": ["Alzheimer's &amp;amp; Dementia"],
+        }
+        a = UnifiedArticle.from_crossref(data)
+        assert (a.title, a.journal, a.journal_abbrev) == (
+            "Tau & amyloid",
+            "Alzheimer's & Dementia",
+            "Alzheimer's & Dementia",
+        )
+        assert a.sources[0].raw_data["short-container-title"] == ["Alzheimer's &amp;amp; Dementia"]
+
+    @pytest.mark.parametrize(
+        ("abstract", "expected"),
+        [
+            (
+                "<jats:title>Abstract</jats:title>\n                  <jats:p>\n  Array programming provides</jats:p>",
+                "Array programming provides",
+            ),
+            (
+                "<jats:sec><jats:title>Background</jats:title><jats:p>CO<jats:sub>2</jats:sub> and "
+                "<jats:italic>S. aureus</jats:italic> (p &lt; 0.05).</jats:p></jats:sec>"
+                "<jats:sec><jats:title>Methods:</jats:title><jats:p>10<jats:sup>9</jats:sup> CFU</jats:p></jats:sec>",
+                "Background: CO2 and S. aureus (p < 0.05). Methods: 10^9 CFU",
+            ),
+            ("<ns4:p>Hikikomori &amp;lt;30 years</ns4:p>", "Hikikomori <30 years"),
+            ("<jats:p>&lt;p&gt;Counts of &lt;em&gt;n&lt;/em&gt; &lt; 5&lt;/p&gt;</jats:p>", "Counts of n < 5"),
+            ("Plain text, a < b and c > d", "Plain text, a < b and c > d"),
+            ("<jats:p/>", None),
+            (None, None),
+        ],
+    )
+    async def test_jats_abstract_becomes_plain_text(self, abstract, expected):
+        assert UnifiedArticle.from_crossref({"title": ["T"], "abstract": abstract}).abstract == expected
+
+    @pytest.mark.parametrize(
+        ("abstract", "expected"),
+        [
+            # 10.1089/scd.2019.0300: Crossref pretty-prints the inline tags.
+            (
+                "<jats:p>three doses (1\u2009×\u200910\n                    <jats:sup>6</jats:sup>\n"
+                "                    , or 5\u2009×\u200910\n                    <jats:sup>6</jats:sup>\n"
+                "                    cells)</jats:p>",
+                "three doses (1 × 10^6 , or 5 × 10^6 cells)",
+            ),
+            # 10.1101/2023.08.29.23294760 and 10.1038/s41439-023-00246-9
+            ("<jats:p>p=3×10\n  <jats:sup>-3</jats:sup>\n  )</jats:p>", "p=3×10^-3 )"),
+            ("<jats:p>value\u2009&lt;\u200910<jats:sup>–6</jats:sup>)</jats:p>", "value < 10^–6)"),
+            # 10.1007/jhep01(2025)109: the minus sign has its own tag.
+            (
+                "<jats:p>9 × 10\n  <jats:sup>\n    <jats:italic>−</jats:italic>\n    5\n  </jats:sup>\n  ,</jats:p>",
+                "9 × 10^−5 ,",
+            ),
+            # 10.21203/rs.3.rs-3789770/v1
+            ("<p><italic>p=1.22×10</italic><sup><italic>-5</italic></sup></p>", "p=1.22×10^-5"),
+            ("<p>10&lt;sup&gt;6&lt;/sup&gt; cells</p>", "10^6 cells"),
+            # 10.1017/jfm.2026.12295
+            (
+                "<jats:p><mml:math><mml:msup>\n <mml:mn>10</mml:mn>\n <mml:mrow>\n  <mml:mo>−</mml:mo>\n"
+                "  <mml:mn>4</mml:mn>\n </mml:mrow>\n</mml:msup></mml:math></jats:p>",
+                "10^−4",
+            ),
+            # A count before a nuclide is not a base: 10.1097/rlu.0000000000003295
+            (
+                "<jats:p>In total, 341\n  <jats:sup>131</jats:sup>\n  I uptake foci</jats:p>",
+                "In total, 341 ^131 I uptake foci",
+            ),
+            (
+                "<jats:p>49\n <jats:sup>18</jats:sup>F-FDG and 20 <jats:sup>99m</jats:sup>Tc</jats:p>",
+                "49 ^18F-FDG and 20 ^99mTc",
+            ),
+            (
+                "<jats:p>10<jats:sup>12</jats:sup> L and 10\n <jats:sup>11</jats:sup>\n CFU</jats:p>",
+                "10^12 L and 10^11 CFU",
+            ),
+            # A power before an element symbol: 10.1166/jno.2018.2392, 10.1557/proc-27-275, 10.1557/proc-201-259
+            ("<jats:p>and 10<jats:sup>15</jats:sup> N<jats:sup>+</jats:sup>/cm</jats:p>", "and 10^15 N+/cm"),
+            (
+                "<jats:p>1.5 × 10<jats:sup>18</jats:sup> O<jats:sub>2</jats:sub>+ cm</jats:p>",
+                "1.5 × 10^18 O2+ cm",
+            ),
+            ("<jats:p>4 × 10<jats:sup>17</jats:sup> O<jats:sup>+</jats:sup>/cm</jats:p>", "4 × 10^17 O+/cm"),
+            ("<jats:p>10<jats:sup>3</jats:sup> H. pylori cells</jats:p>", "10^3 H. pylori cells"),
+            ("<jats:p>10<jats:sup>2</jats:sup> H5N1</jats:p>", "10^2 H5N1"),
+            # The end of the superscript stays visible: 10.1128/jvi.76.9.4420-4429.2002, 10.1002/kin.550100104
+            (
+                "<jats:p>with 10<jats:sup>7</jats:sup>50% egg infectious doses</jats:p>",
+                "with 10^7 50% egg infectious doses",
+            ),
+            (
+                "<jats:p>1.9±0.1 × 10<jats:sup>11</jats:sup>1<jats:sup>2</jats:sup>/mol</jats:p>",
+                "1.9±0.1 × 10^11 1^2/mol",
+            ),
+            ("<jats:p>10<jats:sup>−6</jats:sup>and 10&lt;sup&gt;7&lt;/sup&gt;PFU</jats:p>", "10^−6 and 10^7 PFU"),
+            (
+                "<jats:p>1.0 mg kg<jats:sup>−1</jats:sup>8‐OH‐DPAT and χ<jats:sup>2</jats:sup><jats:sub>1</jats:sub></jats:p>",
+                "1.0 mg kg−1 8‐OH‐DPAT and χ2 1",
+            ),
+            # The superscript of a detached nuclide belongs to the next word.
+            ("<jats:p>10 <jats:sup>18</jats:sup>F-FDG scans</jats:p>", "10 ^18F-FDG scans"),
+            (
+                "<jats:p>H<jats:sub>2</jats:sub><jats:sup>15</jats:sup>O, SO<jats:sub>4</jats:sub><jats:sup>2−</jats:sup></jats:p>",
+                "H2^15O, SO4^2−",
+            ),
+            # Powers of other bases: 10.1002/ddr.20005, 10.1007/s13346-022-01217-3, 10.4028/p-bxul3c,
+            # 10.2139/ssrn.7537363, 10.1007/s11746-002-0506-6, 10.15244/pjoes/64665, 10.1002/jmv.26292
+            ("<jats:p>A 3<jats:sup>2</jats:sup> full factorial design</jats:p>", "A 3^2 full factorial design"),
+            ("<jats:p>A 2<jats:sup>3</jats:sup> full factorial design</jats:p>", "A 2^3 full factorial design"),
+            ("<jats:p>treatments are 3<jats:sup>3</jats:sup>=27 trials</jats:p>", "treatments are 3^3=27 trials"),
+            ("<jats:p>with 3<jats:sup>5</jats:sup>=243 points</jats:p>", "with 3^5=243 points"),
+            ("<jats:p>2<jats:sup>2</jats:sup>×3 factorial designs</jats:p>", "2^2×3 factorial designs"),
+            ("<jats:p>2<jats:sup>10-3</jats:sup> fractional</jats:p>", "2^10-3 fractional"),
+            ("<jats:p>and 2<jats:sup>−2</jats:sup> HA unit/100\u2009μL</jats:p>", "and 2^−2 HA unit/100 μL"),
+            # 10.1208/s12249-022-02337-2: pretty-printed, so it looks like a count before a nuclide.
+            (
+                "<jats:p>using 2\n   <jats:sup>3</jats:sup>\n   full-factorial design</jats:p>",
+                "using 2 ^3 full-factorial design",
+            ),
+            # 10.1017/s002185960005067x and 10.22331/q-2026-07-22-2168: a variable exponent.
+            ("<jats:p>3 × 2<jats:sup>n</jats:sup> types</jats:p>", "3 × 2^n types"),
+            ("<mml:msup>\n <mml:mn>2</mml:mn>\n <mml:mi>n</mml:mi>\n</mml:msup>", "2^n"),
+            # 10.1155/2024/4566123 and 10.1155/2013/823912: a MathML superscript that is no number.
+            (
+                "<a:msup><a:mrow><a:mn>30</a:mn></a:mrow><a:mrow><a:mo>°</a:mo></a:mrow></a:msup><a:mtext>C</a:mtext>",
+                "30°C",
+            ),
+            (
+                "at<mml:msup><mml:mrow><mml:mn>4</mml:mn></mml:mrow><mml:mo>°</mml:mo></mml:msup><mml:mtext>C</mml:mtext>",
+                "at4°C",
+            ),
+            ("<mml:msup><mml:mn>90</mml:mn><mml:mo>∘</mml:mo></mml:msup>", "90∘"),
+            ("<mml:msup><mml:mn>2</mml:mn><mml:mtext>nd</mml:mtext></mml:msup>", "2nd"),
+            ("<mml:msup><mml:mn>3</mml:mn><mml:mrow><mml:mn>2</mml:mn></mml:mrow></mml:msup> design", "3^2 design"),
+            (
+                '<mml:msup><mml:mn fontstyle="italic">10</mml:mn><mml:mn mathvariant="normal">17</mml:mn></mml:msup>',
+                "10^17",
+            ),
+            (
+                '<mml:msup id="E1"><mml:mrow><mml:mn>3</mml:mn></mml:mrow><mml:mrow class="x"><mml:mn>2</mml:mn></mml:mrow></mml:msup>',
+                "3^2",
+            ),
+            # 10.4028/www.scientific.net/msf.963.416: one exponent in two tags.
+            ("<jats:p>10<jats:sup>1</jats:sup><jats:sup>1</jats:sup> cm</jats:p>", "10^11 cm"),
+            # 10.21203/rs.3.rs-2211568/v1: the white space is inside the tag.
+            ("<p>of both<sup> 18</sup>F-FDG and 5 mg kg<sup>− 1</sup></p>", "of both 18F-FDG and 5 mg kg−1"),
+            # Other superscripts after a digit are no exponents.
+            (
+                "<jats:p>CD34\n <jats:sup>+</jats:sup>\n 5 cells, CD45<jats:sup>−</jats:sup> 7</jats:p>",
+                "CD34 + 5 cells, CD45− 7",
+            ),
+            (
+                "<jats:p>the 1<jats:sup>st</jats:sup> of 12 kg/m\n <jats:sup>2</jats:sup></jats:p>",
+                "the 1st of 12 kg/m 2",
+            ),
+        ],
+    )
+    async def test_abstract_superscripts_after_a_digit_stay_readable(self, abstract, expected):
+        assert UnifiedArticle.from_crossref({"title": ["T"], "abstract": abstract}).abstract == expected
+
+    @pytest.mark.parametrize(
+        ("subtype", "expected"),
+        [
+            ("preprint", ArticleType.PREPRINT),
+            (None, ArticleType.PREPRINT),
+            ("other", ArticleType.UNKNOWN),
+            ("blog", ArticleType.UNKNOWN),
+        ],
+    )
+    async def test_only_preprint_posted_content_is_a_preprint(self, subtype, expected):
+        data = {"title": ["Figure S2"], "type": "posted-content", "subtype": subtype}
+        assert UnifiedArticle.from_crossref(data).article_type == expected
 
 
 class TestFromOpenalex:
@@ -689,6 +872,10 @@ class TestFromCore:
         assert a.title == "Unknown Title"
         assert a.core_id == "1"
         assert a.primary_source == "core"
+
+    async def test_core_zero_citation_count_is_unknown(self):
+        """CORE sends 0 for every work, including heavily cited trials."""
+        assert UnifiedArticle.from_core({"title": "T", "citation_count": 0}).citation_metrics is None
 
     async def test_core_with_citation_count(self):
         data = {

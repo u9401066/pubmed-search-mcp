@@ -1,4 +1,11 @@
-# Progress (Updated: 2026-12-22)
+# Progress (Updated: 2026-12-24)
+
+## 2026-12-24 — v0.19.1 provider format corrections
+
+- Done: 114 confirmed parser defects, live contract tests, weekly workflow.
+- Open: v0.20.0 recall completion and R6; Open-i HTML error pages are reported
+  as failures without a retry; author names found only in OpenAlex or Semantic
+  Scholar stay given-name first.
 
 ## 2026-12-22 — Manuscript revision and amplifier directions
 

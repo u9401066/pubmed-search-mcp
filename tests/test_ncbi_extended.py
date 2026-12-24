@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -13,6 +14,7 @@ from pubmed_search.infrastructure.sources.ncbi_extended import (
     NCBIExtendedClient,
 )
 from pubmed_search.shared.async_utils import RetryableOperationError
+from pubmed_search.shared.exceptions import InvalidParameterError
 
 # ============================================================
 # Fixtures
@@ -122,6 +124,23 @@ class TestMakeRequest:
 # ============================================================
 
 
+def _query(mock_req) -> dict[str, list[str]]:
+    """Return the query parameters of the first request."""
+    return parse_qs(urlsplit(mock_req.call_args_list[0][0][0]).query)
+
+
+@pytest.mark.parametrize("method", ["search_gene", "search_compound", "search_clinvar"])
+@patch.object(NCBIExtendedClient, "_make_request")
+async def test_searches_ask_for_relevance_order(mock_req, client, method):
+    """The default ESearch order puts the highest IDs first, which hides the parent record."""
+    mock_req.return_value = {"esearchresult": {"idlist": []}}
+    await getattr(client, method)("aspirin", limit=5)
+    query = _query(mock_req)
+    assert query["sort"] == ["relevance"]
+    assert query["retmax"] == ["5"]
+    assert query["term"] == ["aspirin"]
+
+
 class TestSearchGene:
     @patch.object(NCBIExtendedClient, "_make_request")
     async def test_search_gene_success(self, mock_req, client):
@@ -138,9 +157,9 @@ class TestSearchGene:
                         "organism": {"scientificname": "Homo sapiens", "taxid": "9606"},
                         "chromosome": "17",
                         "maplocation": "17q21.31",
-                        "otheraliases": "BRCAI,BRCC1",
+                        "otheraliases": "BRCAI, BRCC1",
                         "summary": "Tumor suppressor",
-                        "geneticsource": "protein-coding",
+                        "geneticsource": "genomic",
                     },
                 }
             },
@@ -150,7 +169,7 @@ class TestSearchGene:
         assert genes[0]["symbol"] == "BRCA1"
         assert genes[0]["gene_id"] == "672"
         assert genes[0]["organism"] == "Homo sapiens"
-        assert genes[0]["aliases"] == ["BRCAI,BRCC1"]
+        assert genes[0]["aliases"] == ["BRCAI", "BRCC1"]
         assert genes[0]["_source"] == "ncbi_gene"
 
     @patch.object(NCBIExtendedClient, "_make_request")
@@ -160,11 +179,31 @@ class TestSearchGene:
         ]
         result = await client.search_gene("BRCA1", organism="human")
         assert result == []
-        # Verify organism was added to query
-        call_url = mock_req.call_args_list[0][0][0]
-        from urllib.parse import parse_qs, urlsplit
+        # "(human)[Organism]" is read as free text plus the word "Organism".
+        assert _query(mock_req)["term"] == ['(BRCA1) AND "human"[Organism]']
 
-        assert parse_qs(urlsplit(call_url).query)["term"] == ["(BRCA1) AND (human)[Organism]"]
+    @pytest.mark.parametrize(
+        ("organism", "term"),
+        [
+            ("Homo sapiens", '(BRCA1) AND "Homo sapiens"[Organism]'),
+            ('"mouse"[Organism]', '(BRCA1) AND "mouse"[Organism]'),
+            ("9606", '(BRCA1) AND "txid9606"[Organism]'),
+            ("human [orgn]", '(BRCA1) AND "human"[Organism]'),
+            ("[mouse]", '(BRCA1) AND "mouse"[Organism]'),
+        ],
+    )
+    @patch.object(NCBIExtendedClient, "_make_request")
+    async def test_organism_filter_is_one_quoted_phrase(self, mock_req, client, organism, term):
+        mock_req.return_value = {"esearchresult": {"idlist": []}}
+        await client.search_gene("BRCA1", organism=organism)
+        assert _query(mock_req)["term"] == [term]
+
+    @pytest.mark.parametrize("organism", ["人類", "小鼠", '"[]'])
+    @patch.object(NCBIExtendedClient, "_make_request")
+    async def test_organism_entrez_cannot_filter_by_is_refused(self, mock_req, client, organism):
+        with pytest.raises(InvalidParameterError, match="organism"):
+            await client.search_gene("BRCA1", organism=organism)
+        mock_req.assert_not_called()
 
     @patch.object(NCBIExtendedClient, "_make_request")
     async def test_search_gene_no_results(self, mock_req, client):
@@ -252,6 +291,23 @@ class TestGetGenePubmedLinks:
         assert pmids == ["12345", "67890"]
 
     @patch.object(NCBIExtendedClient, "_make_request")
+    async def test_overlapping_link_sets_count_each_article_once(self, mock_req, client):
+        mock_req.return_value = {
+            "linksets": [
+                {
+                    "dbfrom": "gene",
+                    "ids": ["64102"],
+                    "linksetdbs": [
+                        {"dbto": "pubmed", "linkname": "gene_pubmed", "links": ["111", "222", "333"]},
+                        {"dbto": "pubmed", "linkname": "gene_pubmed_citedinomim", "links": ["222"]},
+                        {"dbto": "pubmed", "linkname": "gene_pubmed_rif", "links": ["333", "444"]},
+                    ],
+                }
+            ]
+        }
+        assert await client.get_gene_pubmed_links("64102", limit=100) == ["111", "222", "333", "444"]
+
+    @patch.object(NCBIExtendedClient, "_make_request")
     async def test_limit(self, mock_req, client):
         mock_req.return_value = {
             "linksets": [
@@ -308,7 +364,7 @@ class TestSearchCompound:
                         "isomericsmiles": "",
                         "inchi": "InChI=1S/...",
                         "inchikey": "BSYNRYMUTXBXSQ",
-                        "charge": 0,
+                        "totalformalcharge": "",
                         "heavyatomcount": 13,
                         "rotatablebondcount": 3,
                         "hydrogenbonddonorcount": 1,
@@ -323,6 +379,7 @@ class TestSearchCompound:
         assert compounds[0]["name"] == "Aspirin"
         assert compounds[0]["_source"] == "pubchem"
         assert len(compounds[0]["synonyms"]) == 2
+        assert compounds[0]["charge"] == 0
 
     @patch.object(NCBIExtendedClient, "_make_request")
     async def test_no_results(self, mock_req, client):
@@ -400,6 +457,52 @@ class TestGetCompoundPubmedLinks:
 # ============================================================
 
 
+# Trimmed from live ClinVar ESummary rows 17661, 13961, 1679109 and 638797 (2026-12-23).
+UNUSED_CLASSIFICATION = {
+    "description": "",
+    "last_evaluated": "1/01/01 00:00",
+    "review_status": "",
+    "fda_recognized_database": "",
+    "trait_set": [],
+}
+GERMLINE_PATHOGENIC = {
+    "description": "Pathogenic",
+    "last_evaluated": "2015/08/10 00:00",
+    "review_status": "reviewed by expert panel",
+    "fda_recognized_database": "",
+    "trait_set": [
+        {
+            "trait_xrefs": [{"db_source": "OMIM", "db_id": "604370"}],
+            "trait_name": "Breast-ovarian cancer, familial, susceptibility to, 1",
+        }
+    ],
+}
+GRCH38_LOCATION = {
+    "status": "current",
+    "assembly_name": "GRCh38",
+    "chr": "17",
+    "band": "17q21.31",
+    "start": "43106487",
+    "stop": "43106487",
+}
+GRCH37_LOCATION = {
+    "status": "previous",
+    "assembly_name": "GRCh37",
+    "chr": "17",
+    "band": "17q21.31",
+    "start": "41258504",
+    "stop": "41258504",
+}
+NCBI36_LOCATION = {
+    "status": "previous",
+    "assembly_name": "NCBI36",
+    "chr": "2",
+    "band": "2p25.3",
+    "start": "20341",
+    "stop": "2288046",
+}
+
+
 class TestSearchClinvar:
     @patch.object(NCBIExtendedClient, "_make_request")
     async def test_success(self, mock_req, client):
@@ -412,14 +515,10 @@ class TestSearchClinvar:
                         "uid": "12345",
                         "accession": "VCV000012345",
                         "title": "NM_007294.4(BRCA1):c.5266dupC",
-                        "clinical_significance": {"description": "Pathogenic"},
-                        "genes": [{"symbol": "BRCA1"}],
-                        "review_status": "reviewed by expert panel",
+                        "genes": [{"symbol": "BRCA1", "geneid": "672", "strand": "-", "source": "submitted"}],
                         "obj_type": "single nucleotide variant",
-                        "chr": "17",
-                        "start": 43057051,
-                        "stop": 43057051,
-                        "trait_set": [{"trait_name": "Breast-ovarian cancer"}],
+                        "variation_set": [{"variation_loc": [GRCH38_LOCATION]}],
+                        "germline_classification": GERMLINE_PATHOGENIC,
                     },
                 }
             },
@@ -428,6 +527,8 @@ class TestSearchClinvar:
         assert len(variants) == 1
         assert variants[0]["clinvar_id"] == "12345"
         assert variants[0]["clinical_significance"] == "Pathogenic"
+        assert variants[0]["review_status"] == "reviewed by expert panel"
+        assert variants[0]["conditions"] == ["Breast-ovarian cancer, familial, susceptibility to, 1"]
         assert variants[0]["gene_symbols"] == ["BRCA1"]
         assert variants[0]["_source"] == "clinvar"
 
@@ -471,8 +572,71 @@ class TestNormalizeGene:
         gene = client._normalize_gene({"uid": "1", "otheraliases": "A, B, C"})
         assert gene["aliases"] == ["A", "B", "C"]
 
+    async def test_live_record_has_no_replacement(self, client):
+        gene = client._normalize_gene({"uid": "672", "status": "", "currentid": "", "geneticsource": "genomic"})
+        assert gene["record_status"] == "live"
+        assert gene["replaced_by"] is None
+        # ESummary carries the genetic source, not protein-coding versus pseudogene.
+        assert gene["genetic_source"] == "genomic"
+        assert "gene_type" not in gene
+
+    @pytest.mark.parametrize(
+        ("row", "status", "replaced_by"),
+        [
+            ({"uid": "102724788", "name": "LOC102724788", "status": 1, "currentid": 5625}, "replaced", "5625"),
+            ({"uid": "1", "status": 2, "currentid": ""}, "discontinued", None),
+            ({"uid": "1"}, None, None),
+        ],
+    )
+    async def test_superseded_record_names_its_replacement(self, client, row, status, replaced_by):
+        gene = client._normalize_gene(row)
+        assert (gene["record_status"], gene["replaced_by"]) == (status, replaced_by)
+
 
 class TestNormalizeCompound:
+    @pytest.mark.parametrize(
+        ("row", "expected"),
+        [
+            # Sodium ion, CID 923.
+            (
+                {
+                    "totalformalcharge": 1,
+                    "heavyatomcount": 1,
+                    "rotatablebondcount": "",
+                    "hydrogenbonddonorcount": "",
+                    "hydrogenbondacceptorcount": "",
+                },
+                (1, 1, 0, 0, 0),
+            ),
+            # Morphine, CID 5288826.
+            (
+                {
+                    "totalformalcharge": "",
+                    "heavyatomcount": 21,
+                    "rotatablebondcount": "",
+                    "hydrogenbonddonorcount": 2,
+                    "hydrogenbondacceptorcount": 4,
+                },
+                (0, 21, 0, 2, 4),
+            ),
+            # No computed properties: "" is missing data, not zero.
+            (
+                {"totalformalcharge": "", "heavyatomcount": "", "rotatablebondcount": ""},
+                (None, None, None, None, None),
+            ),
+            ({"charge": 0, "heavyatomcount": 13}, (0, 13, None, None, None)),
+        ],
+    )
+    async def test_empty_counts_are_zero_only_for_a_computed_row(self, client, row, expected):
+        compound = client._normalize_compound(row)
+        assert (
+            compound["charge"],
+            compound["heavy_atom_count"],
+            compound["rotatable_bond_count"],
+            compound["hydrogen_bond_donor_count"],
+            compound["hydrogen_bond_acceptor_count"],
+        ) == expected
+
     async def test_string_synonyms(self, client):
         compound = client._normalize_compound({"synonymlist": "Aspirin"})
         assert compound["synonyms"] == ["Aspirin"]
@@ -488,6 +652,83 @@ class TestNormalizeCompound:
 
 
 class TestNormalizeClinvar:
+    async def test_live_germline_record(self, client):
+        variant = client._normalize_clinvar(
+            {
+                "uid": "17661",
+                # The entry order is not fixed: GRCh37 may come first.
+                "variation_set": [{"variation_loc": [GRCH37_LOCATION, GRCH38_LOCATION]}],
+                "germline_classification": GERMLINE_PATHOGENIC,
+                "clinical_impact_classification": UNUSED_CLASSIFICATION,
+                "oncogenicity_classification": UNUSED_CLASSIFICATION,
+            }
+        )
+        assert variant["clinical_significance"] == "Pathogenic"
+        assert variant["review_status"] == "reviewed by expert panel"
+        assert variant["conditions"] == ["Breast-ovarian cancer, familial, susceptibility to, 1"]
+        assert (variant["chromosome"], variant["start"], variant["stop"]) == ("17", 43106487, 43106487)
+        assert variant["assembly"] == "GRCh38"
+        assert "clinical_impact_classification" not in variant
+        assert "oncogenicity_classification" not in variant
+
+    async def test_somatic_classifications_stay_separate_from_germline(self, client):
+        variant = client._normalize_clinvar(
+            {
+                "uid": "13961",
+                "germline_classification": UNUSED_CLASSIFICATION,
+                "clinical_impact_classification": {
+                    "description": "Tier I - Strong",
+                    "last_evaluated": "2025/11/05 00:00",
+                    "review_status": "criteria provided, multiple submitters",
+                    "trait_set": [
+                        {"trait_name": "Malignant melanoma"},
+                        {"trait_name": "Colorectal cancer"},
+                        {"trait_name": "Malignant melanoma"},
+                    ],
+                },
+                "oncogenicity_classification": {
+                    "description": "Oncogenic",
+                    "last_evaluated": "2025/03/04 00:00",
+                    "review_status": "criteria provided, single submitter",
+                    "trait_set": [{"trait_name": "Neoplasm"}],
+                },
+            }
+        )
+        assert variant["clinical_significance"] == ""
+        assert variant["conditions"] == []
+        assert variant["clinical_impact_classification"] == {
+            "description": "Tier I - Strong",
+            "review_status": "criteria provided, multiple submitters",
+            "conditions": ["Malignant melanoma", "Colorectal cancer"],
+        }
+        assert variant["oncogenicity_classification"]["description"] == "Oncogenic"
+
+    async def test_position_on_a_superseded_assembly_names_that_assembly(self, client):
+        variant = client._normalize_clinvar({"uid": "1", "variation_set": [{"variation_loc": [NCBI36_LOCATION]}]})
+        assert (variant["chromosome"], variant["start"], variant["stop"]) == ("2", 20341, 2288046)
+        assert variant["assembly"] == "NCBI36"
+
+    @pytest.mark.parametrize(
+        "variation_set",
+        [
+            pytest.param([{"variation_loc": []}], id="protein-only"),
+            pytest.param(
+                [
+                    {"variation_loc": [{**GRCH38_LOCATION, "chr": "10", "start": "94781859", "stop": "94781859"}]},
+                    {"variation_loc": [{**GRCH38_LOCATION, "chr": "10", "start": "94775367", "stop": "94775367"}]},
+                ],
+                id="diplotype",
+            ),
+            pytest.param(
+                [{"variation_loc": [{**GRCH38_LOCATION, "chr": "X"}, {**GRCH38_LOCATION, "chr": "Y"}]}],
+                id="two-current-locations",
+            ),
+        ],
+    )
+    async def test_record_without_one_position_has_none(self, client, variation_set):
+        variant = client._normalize_clinvar({"uid": "1", "variation_set": variation_set})
+        assert (variant["chromosome"], variant["start"], variant["stop"], variant["assembly"]) == ("", None, None, "")
+
     async def test_non_dict_gene(self, client):
         variant = client._normalize_clinvar(
             {

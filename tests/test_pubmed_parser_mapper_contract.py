@@ -121,7 +121,15 @@ def test_mapper_reads_the_parser_pmcid_and_applies_the_existing_pmc_open_access_
     assert without_pmc.has_open_access is False
 
 
-@pytest.mark.parametrize("raw", ["PMC6383688", "6383688", "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC6383688/"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "PMC6383688",
+        "6383688",
+        "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC6383688/",
+        "https://www.ncbi.nlm.nih.gov/pmc/articles/6383688",
+    ],
+)
 def test_mapper_normalizes_pmcid_forms(raw: str) -> None:
     article = article_from_pubmed({"pmid": "30721296", "title": "ENGAGES", "pmc_id": raw})
 

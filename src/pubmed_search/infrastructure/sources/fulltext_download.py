@@ -23,6 +23,8 @@ from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
+from pubmed_search.domain.value_objects import preprint_server_for_doi
+from pubmed_search.shared.article_identity import doi_resolver_url
 from pubmed_search.shared.async_utils import RequestExecutionPolicy, create_async_http_client, get_transport_kernel
 from pubmed_search.shared.source_contracts import (
     SourceAdapterCall,
@@ -189,6 +191,14 @@ class FulltextDownloader:
                 )
             )
 
+        if pmcid:
+            calls.append(
+                self._build_link_collection_call(
+                    "pmc_open_access",
+                    partial(self._discovery_phase.get_pmc_open_access_links, pmcid),
+                )
+            )
+
         if pmid:
             calls.append(
                 self._build_link_collection_call(
@@ -237,7 +247,7 @@ class FulltextDownloader:
                     )
                 )
 
-            if "10.1101/" in doi or "biorxiv" in doi.lower() or "medrxiv" in doi.lower():
+            if preprint_server_for_doi(doi) or "biorxiv" in doi.lower() or "medrxiv" in doi.lower():
                 calls.append(
                     self._build_optional_link_call(
                         "preprints",
@@ -712,7 +722,7 @@ class FulltextDownloader:
 
         doi = str(article_metadata.get("doi") or "").strip()
         if doi:
-            return f"https://doi.org/{doi}"
+            return doi_resolver_url(doi)
 
         return None
 
@@ -739,7 +749,7 @@ class FulltextDownloader:
         Open-access links are tried before unknown links, which are tried before
         subscription/institutional landing pages.
         """
-        if access_type in {"open_access", "gold", "green_oa", "bronze", "hybrid"}:
+        if access_type in {"open_access", "diamond", "gold", "green", "green_oa", "bronze", "hybrid"}:
             return 0
         if access_type == "unknown":
             return 1

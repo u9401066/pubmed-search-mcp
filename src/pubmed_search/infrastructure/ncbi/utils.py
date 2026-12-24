@@ -110,7 +110,7 @@ class UtilsMixin:
                             "journal": str(summary.get("Source", "")),
                             "year": year,
                             "doi": str(summary.get("DOI", "")),
-                            "pmc_id": str(summary.get("PMCID", "")),
+                            "pmc_id": str((summary.get("ArticleIds") or {}).get("pmc") or ""),
                         }
                     )
 
@@ -350,6 +350,8 @@ class UtilsMixin:
             result = await self._execute_entrez(_do_einfo, service_name="ncbi-utils:einfo")
 
             db_info = result.get("DbInfo", {})
+            if isinstance(db_info, list):  # the 2019 EInfo DTD allows repeated DbInfo
+                db_info = db_info[0] if db_info else {}
 
             return {
                 "name": db_info.get("DbName", ""),

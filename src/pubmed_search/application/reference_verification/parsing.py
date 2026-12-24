@@ -26,11 +26,16 @@ import unicodedata
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any, Literal
+from urllib.parse import unquote
 
+from pubmed_search.domain.value_objects.article_identifiers import SICI_DOI_PATTERN
 from pubmed_search.shared.article_identity import normalize_article_doi
 
 REFERENCE_MARKER_RE = re.compile(r"^\s*(?:\[\d+\]|\d+[.)])\s*")
-DOI_RE = re.compile(r"\b(?:https?://(?:dx\.)?doi\.org/|doi:\s*)?(10\.\d{4,9}/[-._;()/:A-Z0-9]+)\b", re.IGNORECASE)
+DOI_RE = re.compile(
+    rf"\b(?:https?://(?:dx\.)?doi\.org/|doi:\s*)?({SICI_DOI_PATTERN}|10\.\d{{4,9}}/[-._;()/:A-Z0-9]+\b)",
+    re.IGNORECASE,
+)
 PMID_RE = re.compile(r"\bPMID\s*:?\s*([1-9][0-9]{0,19})\b", re.IGNORECASE)
 
 MAX_PARSED_AUTHORS = 12
@@ -185,6 +190,9 @@ def first_page_token(pages: object) -> str:
 def parse_reference_text(reference_text: str, *, index: int) -> ParsedReference:
     """Extract verification fields from one already-validated reference entry."""
     cleaned = clean_reference_text(reference_text)
+    if "%3c" in cleaned.casefold():
+        # A doi.org link percent-encodes the angle brackets of a SICI DOI.
+        cleaned = unquote(cleaned)
     doi_match = DOI_RE.search(cleaned)
     pmid_match = PMID_RE.search(cleaned)
     # Identifier text is not bibliographic author, journal, or date evidence.

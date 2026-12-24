@@ -77,6 +77,19 @@ def test_push_gate_is_installed_and_cloud_does_not_duplicate_the_full_matrix() -
         assert "inputs.run_extended_checks" in condition
 
 
+def test_live_provider_probes_run_every_week_outside_the_release_gate() -> None:
+    root = GATE.parents[1] / ".github/workflows"
+    contracts = yaml.safe_load((root / "provider-contracts.yml").read_text(encoding="utf-8"))
+    # PyYAML reads the bare key `on` as True.
+    assert contracts[True]["schedule"] == [{"cron": "17 3 * * 1"}]
+    job = contracts["jobs"]["live-contracts"]
+    assert job["env"]["PUBMED_RUN_LIVE_TESTS"] == "1"
+    assert any("pytest -q -m integration" in step.get("run", "") for step in job["steps"])
+    # A provider outage must not block a pull request or a release.
+    for name in ("ci.yml", "publish.yml"):
+        assert "schedule" not in yaml.safe_load((root / name).read_text(encoding="utf-8"))[True]
+
+
 def test_a_merged_version_bump_is_tagged_once_ci_passes_and_publishes_through_the_same_gates() -> None:
     root = GATE.parents[1]
     release = yaml.safe_load((root / ".github/workflows/release-tag.yml").read_text(encoding="utf-8"))

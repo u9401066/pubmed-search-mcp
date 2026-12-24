@@ -258,14 +258,8 @@ class TestStrategyEdgeCases:
 
             generator = SearchStrategyGenerator(email="test@example.com")
 
-            # Call spell check method if available
-            if hasattr(generator, "spell_check"):
-                result = await generator.spell_check("diabetis")
-                # Returns tuple (corrected, was_corrected)
-                if isinstance(result, tuple):
-                    assert result[0] == "diabetes"
-                else:
-                    assert result == "diabetes"
+            with patch.object(generator, "analyze_query", side_effect=[{"count": 3}, {"count": 900_000}]):
+                assert await generator.spell_check("diabetis") == ("diabetes", True)
 
 
 class TestDiscoveryEdgeCases:

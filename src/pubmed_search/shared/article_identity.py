@@ -17,9 +17,11 @@ Priority order:
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import re
 from typing import Any
+from urllib.parse import quote
 
 _DOI_PREFIXES = (
     "https://doi.org/",
@@ -27,6 +29,14 @@ _DOI_PREFIXES = (
     "https://dx.doi.org/",
     "http://dx.doi.org/",
     "doi:",
+)
+_DOI_URL_SAFE = "/:;()%!$&'*+,=@~"
+_SCRIPT_OPEN_RE = re.compile(r"<su[bp]>", re.IGNORECASE)
+_SCRIPT_CLOSE_RE = re.compile(r"</su[bp]>", re.IGNORECASE)
+_INLINE_MARKUP_RE = re.compile(r"</?(?:i|b|u|em|strong)>", re.IGNORECASE)
+
+_PMCID = re.compile(
+    r"(?:https?://(?:pmc\.ncbi\.nlm\.nih\.gov|(?:www\.)?ncbi\.nlm\.nih\.gov/pmc)/articles/)?(?:pmc)?([1-9][0-9]*)/*"
 )
 
 
@@ -48,6 +58,33 @@ def normalize_article_doi(doi: str | None) -> str:
     return normalized
 
 
+def doi_resolver_url(doi: str) -> str:
+    """Return the ``https://doi.org/`` link for a DOI.
+
+    SICI DOIs contain ``<``, ``>`` and ``#``. Unescaped, ``#`` starts a URL
+    fragment and the link opens nothing. An escape that is already present and
+    every character of an ordinary DOI stay as they are.
+    """
+    return "https://doi.org/" + quote(doi, safe=_DOI_URL_SAFE)
+
+
+def plain_title(title: object) -> str:
+    """Return a provider title without its inline formatting markup.
+
+    PubMed EFetch keeps ``<i>``, ``<b>``, ``<u>``, ``<sup>`` and ``<sub>`` in
+    titles, and Europe PMC sends the same tags entity-escaped. Superscripts and
+    subscripts are rendered in parentheses as PubMed displays them (``10(9)``,
+    ``CO(2)``); any other ``<`` is title text and stays.
+    """
+    text = str(title or "")
+    if "<" not in text and "&" not in text:
+        return text
+    text = html.unescape(text)
+    text = _SCRIPT_OPEN_RE.sub("(", text)
+    text = _SCRIPT_CLOSE_RE.sub(")", text)
+    return _INLINE_MARKUP_RE.sub("", text)
+
+
 def normalize_article_title(title: str | None) -> str:
     """Normalize a title for deterministic identity fallback.
 
@@ -55,12 +92,12 @@ def normalize_article_title(title: str | None) -> str:
         title: Raw article title.
 
     Returns:
-        Lowercased title with punctuation removed and whitespace collapsed.
+        Lowercased title with markup and punctuation removed and whitespace collapsed.
     """
     if not title:
         return ""
 
-    normalized = title.lower()
+    normalized = plain_title(title).lower()
     normalized = re.sub(r"[^\w\s]", "", normalized)
     return re.sub(r"\s+", " ", normalized).strip()
 
@@ -80,17 +117,10 @@ def normalize_article_identifier(kind: str, value: str | int | None) -> str:
     kind = kind.strip().lower()
     lowered = normalized.lower()
     if kind == "pmc":
-        for prefix in (
-            "https://pmc.ncbi.nlm.nih.gov/articles/",
-            "http://pmc.ncbi.nlm.nih.gov/articles/",
-            "https://www.ncbi.nlm.nih.gov/pmc/articles/",
-            "http://www.ncbi.nlm.nih.gov/pmc/articles/",
-        ):
-            lowered = lowered.removeprefix(prefix)
-        lowered = lowered.strip("/")
-        if not lowered:
-            return ""
-        return lowered.upper() if lowered.upper().startswith("PMC") else f"PMC{lowered.upper()}"
+        # Anything but a PMCID is no identity: a malformed value would make two
+        # copies of one article look like two articles.
+        match = _PMCID.fullmatch(lowered)
+        return f"PMC{match.group(1)}" if match else ""
     if kind == "openalex":
         return lowered.removeprefix("https://openalex.org/").upper()
     if kind == "arxiv":

@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 
+from pubmed_search.application.unified.policies import is_preprint
+from pubmed_search.domain.entities.article import ArticleType, OpenAccessStatus, UnifiedArticle
 from pubmed_search.infrastructure.sources.base_client import APIRequestError
+from pubmed_search.infrastructure.sources.fulltext_discovery import FulltextDiscoveryPhase
 from pubmed_search.infrastructure.sources.semantic_scholar import (
     SemanticScholarClient,
 )
@@ -434,7 +438,6 @@ class TestAuthors:
                 {
                     "authorId": "123",
                     "name": "Jane Doe",
-                    "aliases": ["J Doe"],
                     "affiliations": ["MIT"],
                     "paperCount": 42,
                     "citationCount": 900,
@@ -452,6 +455,8 @@ class TestAuthors:
         assert results[0]["author_id"] == "123"
         assert results[0]["orcid"] == "0000-0001-2345-6789"
         assert results[0]["affiliations"] == ["MIT"]
+        # The API answers HTTP 400 to a request that names this former field.
+        assert "aliases" not in mock_req.call_args[0][0]
 
     @patch.object(SemanticScholarClient, "_make_request")
     async def test_search_authors_empty(self, mock_req, client):
@@ -464,7 +469,6 @@ class TestAuthors:
         mock_req.return_value = {
             "authorId": "123",
             "name": "Jane Doe",
-            "aliases": [],
             "affiliations": ["Stanford University"],
             "paperCount": 100,
             "citationCount": 5000,
@@ -479,6 +483,7 @@ class TestAuthors:
         assert result["name"] == "Jane Doe"
         assert result["paper_count"] == 100
         assert result["profile_url"] == "https://www.semanticscholar.org/author/123"
+        assert "aliases" not in mock_req.call_args[0][0]
 
     @patch.object(SemanticScholarClient, "_make_request")
     async def test_get_author_not_found(self, mock_req, client):
@@ -621,7 +626,6 @@ class TestNormalizeAuthor:
         author = {
             "authorId": "123",
             "name": "Jane Doe",
-            "aliases": ["J Doe"],
             "affiliations": ["MIT"],
             "paperCount": 42,
             "citationCount": 900,
@@ -635,7 +639,362 @@ class TestNormalizeAuthor:
 
         assert result["author_id"] == "123"
         assert result["name"] == "Jane Doe"
-        assert result["aliases"] == ["J Doe"]
         assert result["homepage"] == "https://example.com/~jdoe"
         assert result["orcid"] == "0000-0001-2345-6789"
         assert result["_source"] == "semantic_scholar"
+
+
+# ============================================================
+# Provider format of December 2026
+# ============================================================
+
+_MEDRXIV = {
+    "id": "d5e5b5e7-54b1-4f53-82fc-4853f3e71c58",
+    "name": "medRxiv",
+    "type": "journal",
+    "url": "https://www.medrxiv.org/",
+}
+_BIORXIV = {"id": "027ffd21-ebb0-4af8-baf5-911124292fd0", "name": "bioRxiv", "type": "journal"}
+_RESEARCH_SQUARE = {"id": "d92b00cb-4036-4669-82e9-a8f04895dcf5", "name": "Research Square", "issn": "2693-5015"}
+_NEURIPS = {
+    "id": "d9720b90-d60b-48bc-9df8-87a30b9a60dd",
+    "name": "Neural Information Processing Systems",
+    "type": "conference",
+    "alternate_names": ["Neural Inf Process Syst", "NeurIPS", "NIPS"],
+}
+
+
+def _live_paper(**changes: Any) -> dict[str, Any]:
+    """DOI 10.1371/journal.pone.0282930 as /paper/batch returned it, trimmed."""
+    paper: dict[str, Any] = {
+        "paperId": "056679a9d65d25e933e81982783a4a017b296402",
+        "externalIds": {
+            "PubMedCentral": "10399878",
+            "DOI": "10.1371/journal.pone.0282930",
+            "CorpusId": 257254291,
+            "PubMed": "37535618",
+        },
+        "publicationVenue": _MEDRXIV,
+        "title": "The safety and efficacy of remimazolam tosylate combined with propofol in upper gastrointestinal endoscopy",
+        "venue": "medRxiv",
+        "year": 2023,
+        "citationCount": 33,
+        "influentialCitationCount": 0,
+        "isOpenAccess": True,
+        "openAccessPdf": {
+            "url": "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0282930&type=printable",
+            "status": "GOLD",
+            "license": "CCBY",
+            "disclaimer": "Notice: ...",
+        },
+        "publicationTypes": None,
+        "journal": {"name": "PLOS ONE", "volume": "18"},
+        "authors": [{"authorId": "1", "name": "Ada Author"}],
+        "abstract": None,
+    }
+    return {**paper, **changes}
+
+
+# The references endpoint sends this for a reference it could not resolve.
+_UNRESOLVED = {
+    "paperId": None,
+    "externalIds": None,
+    "publicationVenue": None,
+    "title": "Coronavirus Resource Center. COVID-19 dashboard",
+    "venue": "(https://coronavirus . jhu . edu/ map . html)",
+    "year": 2020,
+    "citationCount": None,
+    "influentialCitationCount": None,
+    "isOpenAccess": None,
+    "openAccessPdf": None,
+    "authors": [],
+    "abstract": None,
+}
+
+
+async def test_search_without_a_match_is_an_empty_page(client):
+    client._make_request = AsyncMock(return_value={"total": 0, "offset": 0})
+    page = await client.search_page("zzqxqwvvkjh qqwwzzxx")
+    assert (page.items, page.total, page.next_token) == ([], 0, None)
+
+
+@pytest.mark.parametrize("payload", [{"total": 5, "offset": 0}, {"offset": 0}, {"total": False, "offset": 0}])
+async def test_missing_search_data_is_a_schema_error_unless_the_total_is_zero(client, payload):
+    client._make_request = AsyncMock(return_value=payload)
+    with pytest.raises(APIRequestError):
+        await client.search_page("remimazolam")
+
+
+async def test_search_requests_the_journal_and_publication_types(client):
+    client._make_request = AsyncMock(return_value={"total": 1, "offset": 0, "data": [_live_paper()]})
+    page = await client.search_page("remimazolam")
+    url = client._make_request.await_args.args[0]
+    assert "%2Cjournal%2C" in url
+    assert "%2CpublicationTypes%2C" in url
+    article = UnifiedArticle.from_semantic_scholar(page.items[0])
+    assert (article.journal, article.pmc, article.oa_status) == ("PLOS ONE", "PMC10399878", OpenAccessStatus.GOLD)
+
+
+async def test_published_paper_with_the_venue_of_its_preprint_is_not_a_preprint(client):
+    article = UnifiedArticle.from_semantic_scholar(_live_paper())
+    assert article.journal == "PLOS ONE"
+    # ``journal`` is not the venue's own record, so its volume and pages are not mapped.
+    assert (article.volume, article.pages) == (None, None)
+    assert article.article_type is ArticleType.JOURNAL_ARTICLE
+    assert not is_preprint(article, ArticleType)
+
+    record = client._normalize_paper(_live_paper())
+    assert (record["journal"], record["journal_abbrev"], record["pmc_id"]) == ("PLOS ONE", "", "PMC10399878")
+
+    pubmed = UnifiedArticle.from_pubmed({"pmid": "37535618", "title": article.title, "journal": "PloS one"})
+    article.merge_from(pubmed)
+    # PubMed is the citation authority, down to its spelling of the journal.
+    assert article.journal == "PloS one"
+    assert not is_preprint(article, ArticleType)
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({"externalIds": {"DOI": "10.64898/2026.08.17.745149"}, "publicationVenue": _BIORXIV}, ArticleType.PREPRINT),
+        ({"externalIds": {"DOI": "10.1101/2020.02.06.20020974"}}, ArticleType.PREPRINT),
+        ({"externalIds": {"CorpusId": 1}}, ArticleType.PREPRINT),
+        (
+            {"externalIds": {"DOI": "10.21203/rs.3.rs-2810435/v1"}, "publicationVenue": _RESEARCH_SQUARE},
+            ArticleType.PREPRINT,
+        ),
+        (
+            {
+                "externalIds": {"DOI": "10.21203/rs.3.rs-1035688/v1"},
+                "publicationVenue": None,
+                "venue": "",
+                "publicationTypes": ["Review"],
+            },
+            ArticleType.PREPRINT,
+        ),
+        (
+            {
+                "externalIds": {"DOI": "10.48550/arXiv.2301.00001", "ArXiv": "2301.00001"},
+                "publicationVenue": {"id": "1901e811", "name": "arXiv.org"},
+            },
+            ArticleType.PREPRINT,
+        ),
+        (
+            {
+                "externalIds": {"DOI": "10.48550/arXiv.1706.03762", "ArXiv": "1706.03762"},
+                "publicationVenue": _NEURIPS,
+            },
+            ArticleType.CONFERENCE_PAPER,
+        ),
+        (
+            {
+                "externalIds": {"DOI": "10.1101/gr.107524.110"},
+                "publicationVenue": {"name": "Genome Research", "type": "journal"},
+            },
+            ArticleType.JOURNAL_ARTICLE,
+        ),
+        (
+            {
+                "externalIds": {"DOI": "10.1101/2020.05.02.20084673", "PubMed": "32511656"},
+                "journal": {"name": "medRxiv : the preprint server for health sciences"},
+            },
+            ArticleType.PREPRINT,
+        ),
+        (
+            {
+                "externalIds": {"ArXiv": "2007.14542"},
+                "publicationVenue": None,
+                "venue": "",
+                "journal": {"name": "arXiv: Quantitative Methods"},
+            },
+            ArticleType.PREPRINT,
+        ),
+        (
+            {
+                "externalIds": {"DOI": "10.64898/2026.12.18.775097"},
+                "publicationVenue": _BIORXIV,
+                "venue": "bioRxiv",
+                "publicationTypes": ["Study"],
+                "journal": {"name": "bioRxiv (Cold Spring Harbor Laboratory)"},
+            },
+            ArticleType.PREPRINT,
+        ),
+        (
+            {
+                "externalIds": {"ArXiv": "2607.05525"},
+                "publicationVenue": None,
+                "venue": "arXiv.org",
+                "journal": {"name": "arXiv (Cornell University)"},
+            },
+            ArticleType.PREPRINT,
+        ),
+        # The server's own venue type says nothing about a paper that has another DOI.
+        ({"externalIds": {"DOI": "10.1234/other"}}, ArticleType.UNKNOWN),
+    ],
+)
+async def test_preprint_server_records_are_preprints(changes, expected):
+    paper = _live_paper(**{"journal": None, **changes})
+    article = UnifiedArticle.from_semantic_scholar(paper)
+    assert article.article_type is expected
+    # A server name with its host does not replace the venue.
+    assert "(" not in (article.journal or "")
+
+
+@pytest.mark.parametrize(
+    ("changes", "journal", "expected"),
+    [
+        (  # PMID 37573202
+            {"externalIds": {"DOI": "10.1101/2023.06.06.23291015"}, "journal": {"name": "Vaccine"}},
+            "Vaccine",
+            ArticleType.JOURNAL_ARTICLE,
+        ),
+        (  # PMID 38245375
+            {
+                "externalIds": {"DOI": "10.21203/rs.3.rs-2573595/v1", "PubMed": "38245375"},
+                "publicationVenue": {"name": "Journal of critical care", "type": "journal"},
+                "venue": "Journal of critical care",
+                "journal": {"name": "Journal of critical care", "volume": "80"},
+            },
+            "Journal of critical care",
+            ArticleType.JOURNAL_ARTICLE,
+        ),
+        (  # PMID 35994968
+            {
+                "externalIds": {
+                    "DOI": "10.48550/arXiv.2208.03808",
+                    "ArXiv": "2208.03808",
+                    "PubMed": "35994968",
+                },
+                "publicationVenue": None,
+                "venue": "Medical Image Anal.",
+                "publicationTypes": ["JournalArticle"],
+                "journal": {"name": "Medical image analysis", "volume": "81"},
+            },
+            "Medical Image Anal.",
+            ArticleType.UNKNOWN,
+        ),
+        (  # A workshop paper without a PMID or a typed venue
+            {
+                "externalIds": {"DOI": "10.48550/arXiv.2203.03622", "ArXiv": "2203.03622"},
+                "publicationVenue": None,
+                "venue": "ECCV Workshops",
+                "journal": None,
+            },
+            "ECCV Workshops",
+            ArticleType.UNKNOWN,
+        ),
+        (
+            {
+                "externalIds": {"DOI": "10.1097/ALN.0B013E31821F1BC3"},
+                "publicationVenue": None,
+                "venue": "",
+                "journal": {"name": "Anesthesiology"},
+            },
+            "Anesthesiology",
+            ArticleType.UNKNOWN,
+        ),
+    ],
+)
+async def test_paper_that_names_a_real_journal_is_not_a_preprint(client, changes, journal, expected):
+    # Semantic Scholar merges a preprint with its published version and can keep the preprint's DOI.
+    paper = _live_paper(**changes)
+    article = UnifiedArticle.from_semantic_scholar(paper)
+    assert (article.journal, article.article_type) == (journal, expected)
+    assert client._normalize_paper(paper)["journal"] == journal
+
+
+@pytest.mark.parametrize(
+    ("labels", "expected"),
+    [
+        (["JournalArticle", "Review"], ArticleType.REVIEW),
+        (["Review", "JournalArticle", "MetaAnalysis"], ArticleType.META_ANALYSIS),
+        # PubMed types these as randomized or other clinical trials
+        (["CaseReport", "ClinicalTrial", "Study"], ArticleType.CLINICAL_TRIAL),
+        (["CaseReport", "Review"], ArticleType.CASE_REPORT),
+        # PubMed types these as letters and editorials
+        (["LettersAndComments", "Review"], ArticleType.LETTER),
+        (["Editorial", "Review"], ArticleType.EDITORIAL),
+        (["JournalArticle", "Study"], ArticleType.JOURNAL_ARTICLE),
+        (None, ArticleType.JOURNAL_ARTICLE),
+    ],
+)
+async def test_publication_types_come_before_the_venue_type(labels, expected):
+    article = UnifiedArticle.from_semantic_scholar(_live_paper(publicationTypes=labels))
+    assert article.article_type is expected
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("GOLD", OpenAccessStatus.GOLD),
+        ("hybrid", OpenAccessStatus.HYBRID),
+        ("BRONZE", OpenAccessStatus.BRONZE),
+        ("GREEN", OpenAccessStatus.GREEN),
+        ("CLOSED", OpenAccessStatus.UNKNOWN),
+        (None, OpenAccessStatus.UNKNOWN),
+    ],
+)
+async def test_open_access_status_is_mapped_when_open(status, expected):
+    paper = _live_paper(openAccessPdf={"url": "", "status": status, "license": None})
+    assert UnifiedArticle.from_semantic_scholar(paper).oa_status is expected
+
+
+async def test_closed_status_does_not_hide_an_open_copy_from_another_source():
+    article = UnifiedArticle.from_semantic_scholar(_live_paper(openAccessPdf={"url": "", "status": "CLOSED"}))
+    article.merge_from(UnifiedArticle.from_pubmed({"pmid": "37535618", "title": "T", "pmc_id": "PMC10399878"}))
+    assert article.oa_status is OpenAccessStatus.GREEN
+
+
+async def test_unresolved_references_do_not_fail_the_others(client):
+    client._make_request = AsyncMock(
+        return_value={"offset": 0, "data": [{"citedPaper": _UNRESOLVED}, {"citedPaper": _live_paper()}]}
+    )
+    unresolved, resolved = await client.get_references("PMID:33301246", limit=100)
+    assert (unresolved["title"], unresolved["year"]) == ("Coronavirus Resource Center. COVID-19 dashboard", "2020")
+    assert (unresolved["_s2_id"], unresolved["pmid"], unresolved["is_open_access"]) == ("", "", False)
+    assert (unresolved["citation_count"], unresolved["influential_citations"]) == (None, None)
+    assert (resolved["pmid"], resolved["citation_count"], resolved["influential_citations"]) == ("37535618", 33, 0)
+
+
+async def test_recommendations_name_the_journal_not_its_identifier(client):
+    paper = _live_paper(
+        publicationVenue="9bc3ef96-04ca-429b-b623-5b99674ad6c0",
+        venue="Journal of the Pediatric Infectious Diseases Society",
+        journal={"name": "Journal of the Pediatric Infectious Diseases Society"},
+    )
+    client._make_request = AsyncMock(return_value={"recommendedPapers": [paper]})
+    (record,) = await client.get_recommendations("PMID:33301246")
+    assert record["journal"] == "Journal of the Pediatric Infectious Diseases Society"
+    assert record["journal_abbrev"] == ""
+
+
+@pytest.mark.parametrize(
+    ("url", "direct"),
+    [
+        ("https://doi.org/10.1186/s40560-026-00849-8", False),
+        ("http://hdl.handle.net/11380/716241", False),
+        ("https://www.dovepress.com/article/download/107679", True),
+    ],
+)
+async def test_resolver_links_are_landing_pages_not_pdfs(client, url, direct):
+    client._make_request = AsyncMock(
+        return_value=_live_paper(openAccessPdf={"url": url, "status": "GOLD", "license": "CCBY"})
+    )
+    with patch("pubmed_search.infrastructure.sources.get_semantic_scholar_client", return_value=client):
+        (link,) = await FulltextDiscoveryPhase.get_semantic_scholar_links(MagicMock(), "10.1186/s40560-026-00849-8")
+    assert (link.url, link.is_direct_pdf, link.license) == (url, direct, "CCBY")
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        # PMID 36881981, a trial that PubMed does not index as a review
+        ("A pilot trial of Thymalfasin (Ta1) to prevent covid-19 infection", ArticleType.JOURNAL_ARTICLE),
+        # PMID 35061702 and an untitled record
+        ("Vaccines to prevent COVID-19: A living systematic review with Trial Sequential Analysis", ArticleType.REVIEW),
+        (None, ArticleType.REVIEW),
+    ],
+)
+async def test_review_label_does_not_turn_a_trial_into_a_review(title, expected):
+    paper = _live_paper(title=title, publicationTypes=["JournalArticle", "Review"])
+    assert UnifiedArticle.from_semantic_scholar(paper).article_type is expected

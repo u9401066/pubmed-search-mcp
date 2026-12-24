@@ -148,7 +148,12 @@ def _types(*values: str) -> frozenset[str]:
     return frozenset(value.casefold() for value in values)
 
 
-_NOTICE_TYPES = _types("Published Erratum", "Retraction of Publication", "Expression of Concern")
+_NOTICE_TYPES = _types(
+    "Published Erratum",
+    "Retraction Notice",
+    "Retraction of Publication",  # name before the NLM rename; cached records keep it
+    "Expression of Concern",
+)
 _PROTOCOL_TYPES = _types("Clinical Trial Protocol")
 
 # Precedence matters: the first rule with a matching publication type wins. A

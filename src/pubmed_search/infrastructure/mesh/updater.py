@@ -12,7 +12,9 @@ Design:
     The production year follows the calendar year (UTC). NLM releases the
     next year's MeSH in November, but PubMed switches during year-end
     processing in December; following the calendar year keeps local terms
-    within what PubMed searches. ``year=`` pins a year explicitly.
+    within what PubMed searches. ``year=`` pins a year explicitly. NLM moves
+    a year's files to that year's archive directory when it publishes the next
+    ones, so both places are checked.
 
 Maintenance:
     Only ``nlmpubs.nlm.nih.gov`` is contacted and redirects are refused (a
@@ -42,6 +44,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 NLM_MESH_XML_URL = "https://nlmpubs.nlm.nih.gov/projects/mesh/MESH_FILES/xmlmesh/"
+NLM_MESH_ARCHIVE_URL = "https://nlmpubs.nlm.nih.gov/projects/mesh/{year}/xmlmesh/"
 MAX_SOURCE_BYTES = 400 * 1024 * 1024  # 2026: desc 17 MB, supp 47 MB compressed
 _SOURCE_NAMES: dict[SourceKind, str] = {"descriptor": "desc{year}.gz", "supplementary": "supp{year}.gz"}
 _CHUNK = 1024 * 1024
@@ -96,13 +99,14 @@ class MeshUpdater:
         installation: MeshInstallation,
         *,
         base_url: str = NLM_MESH_XML_URL,
+        archive_url: str = NLM_MESH_ARCHIVE_URL,
         client_factory: Callable[[], httpx.Client] = _default_client,
         today: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ) -> None:
-        if not base_url.startswith("https://") or not base_url.endswith("/"):
+        if any(not url.startswith("https://") or not url.endswith("/") for url in (base_url, archive_url)):
             raise ValueError("MeSH base URL must be an https:// directory URL")
         self.installation = installation
-        self._base_url = base_url
+        self._directories = (base_url, archive_url)
         self._client_factory = client_factory
         self._today = today
 
@@ -127,13 +131,15 @@ class MeshUpdater:
         current = self.installation.current()
         state = self.installation.read_state()
         with self._client_factory() as client:
-            production_year = year or self._production_year(client)
+            production_year, directory = self._locate(client, year)
             same_year = current is not None and current.production_year == production_year and not force
             fetched: dict[SourceKind, _Fetched] = {}
             for kind, pattern in _SOURCE_NAMES.items():
                 name = pattern.format(year=production_year)
                 validators = state["sources"].get(name) if same_year else None
-                fetched[kind] = self._fetch(client, name, validators if isinstance(validators, dict) else None)
+                fetched[kind] = self._fetch(
+                    client, directory, name, validators if isinstance(validators, dict) else None
+                )
 
         result = UpdateResult(status="up_to_date", production_year=production_year)
         result.downloaded = [item.name for item in fetched.values() if item.path is not None]
@@ -169,23 +175,25 @@ class MeshUpdater:
         logger.info("Local MeSH %s: %s", production_year, result.status)
         return result
 
-    def _production_year(self, client: httpx.Client) -> int:
-        """The calendar year when NLM publishes it, else the previous year."""
+    def _locate(self, client: httpx.Client, year: int | None) -> tuple[int, str]:
+        """The pinned year, or else the calendar year or the one before it, and the directory that holds it."""
         this_year = self._today().year
-        for candidate in (this_year, this_year - 1):
-            response = client.head(self._base_url + _SOURCE_NAMES["descriptor"].format(year=candidate))
-            if response.status_code == 200:
-                return candidate
-        raise MeshDownloadError(f"NLM publishes no MeSH descriptor file for {this_year} or {this_year - 1}")
+        years = (year,) if year else (this_year, this_year - 1)
+        for candidate in years:
+            for pattern in self._directories:
+                directory = pattern.format(year=candidate)
+                if client.head(directory + _SOURCE_NAMES["descriptor"].format(year=candidate)).status_code == 200:
+                    return candidate, directory
+        raise MeshDownloadError(f"NLM publishes no MeSH descriptor file for {' or '.join(map(str, years))}")
 
-    def _fetch(self, client: httpx.Client, name: str, validators: dict[str, Any] | None) -> _Fetched:
+    def _fetch(self, client: httpx.Client, directory: str, name: str, validators: dict[str, Any] | None) -> _Fetched:
         headers: dict[str, str] = {}
         if validators:
             if validators.get("etag"):
                 headers["If-None-Match"] = str(validators["etag"])
             if validators.get("last_modified"):
                 headers["If-Modified-Since"] = str(validators["last_modified"])
-        with client.stream("GET", self._base_url + name, headers=headers) as response:
+        with client.stream("GET", directory + name, headers=headers) as response:
             if response.status_code == 304 and validators:
                 return _Fetched(name=name, path=None, validators=dict(validators))
             if response.status_code != 200:

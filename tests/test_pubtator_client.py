@@ -442,6 +442,15 @@ class TestSearchByEntity:
             result = await client.search_by_entity("@UNKNOWN")
         assert result == {"count": 0, "pmids": []}
 
+    @pytest.mark.asyncio
+    async def test_requests_the_limit_as_page_size(self, client):
+        """The endpoint ignores ``limit`` and then serves its default page of 10."""
+        payload = {"results": [{"_id": "36120285", "pmid": 36120285}], "count": 63873, "page_size": 30}
+        with patch.object(client, "_make_request", return_value=payload) as request:
+            result = await client.search_by_entity("@CHEMICAL_Propofol", limit=30)
+        assert request.await_args.kwargs["params"] == {"text": "@CHEMICAL_Propofol", "size": 30}
+        assert result == {"count": 63873, "pmids": ["36120285"]}
+
 
 # ============================================================
 # resolve_entity
@@ -483,6 +492,38 @@ class TestResolveEntity:
         assert entity is None
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("name", "db_id", "search_term"),
+        [
+            ("Propofol", "D015742", '"Propofol"[MeSH Terms]'),
+            ("remimazolam", "C522201", '"remimazolam"[Supplementary Concept]'),
+            # The heading is "Pulmonary Disease, Chronic Obstructive".
+            (
+                "Pulmonary Disease Chronic Obstructive",
+                "D029424",
+                '("Pulmonary Disease Chronic Obstructive"[MeSH Terms]'
+                ' OR "Pulmonary Disease Chronic Obstructive"[All Fields])',
+            ),
+        ],
+    )
+    async def test_search_term_matches_the_vocabulary_record(self, client, name, db_id, search_term):
+        hit = {
+            "_id": "@ENTITY",
+            "biotype": "chemical",
+            "db_id": db_id,
+            "db": "ncbi_mesh",
+            "name": name,
+            "match": f"Matched on name <m>{name}</m>",
+        }
+        with patch.object(client, "_make_request", return_value=[hit]):
+            entity = await client.resolve_entity(name)
+            [match] = await client.find_entity(name)
+        assert entity is not None
+        assert entity.mesh_id == db_id
+        assert entity.to_search_term() == search_term
+        assert match.to_pubmed_query() == search_term
+
+    @pytest.mark.asyncio
     async def test_not_found(self, client):
         with patch.object(client, "find_entity", return_value=[]):
             entity = await client.resolve_entity("unknown_entity")
@@ -519,6 +560,22 @@ class TestFindRelations:
 
 
 class TestGetAnnotations:
+    @pytest.mark.asyncio
+    async def test_variant_id_is_the_rsid_when_known(self, client):
+        composite = "tmVar:p|SUB|V|600|E;HGVS:p.V600E;VariantGroup:0;CorrespondingGene:673;RS#:113488022"
+        unmapped = "tmVar:p|SUB|A|1|C;HGVS:p.A1C;VariantGroup:1"
+        annotations = [
+            {
+                "text": "V600E",
+                "infons": {"identifier": composite, "type": "Variant", "rsid": "rs113488022", "gene_id": 673},
+            },
+            {"text": "A1C", "infons": {"identifier": unmapped, "type": "Variant"}},
+        ]
+        payload = {"PubTator3": [{"id": "22735384", "passages": [{"annotations": annotations}]}]}
+        with patch.object(client, "_request", return_value=payload):
+            result = await client.get_annotations("22735384")
+        assert result["variants"] == [{"text": "V600E", "id": "rs113488022"}, {"text": "A1C", "id": unmapped}]
+
     @pytest.mark.asyncio
     async def test_success(self, client):
         with patch.object(

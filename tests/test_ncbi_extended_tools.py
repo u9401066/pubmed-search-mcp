@@ -62,6 +62,12 @@ class TestSearchGeneTool:
         assert "no" in result.lower() or "suggest" in result.lower()
 
     @pytest.mark.asyncio
+    async def test_unusable_organism_is_named_in_the_error(self, tools):
+        result = await tools["search_gene"](query="BRCA1", organism="人類")
+        assert "Invalid parameter 'organism'" in result
+        assert "taxonomy ID" in result
+
+    @pytest.mark.asyncio
     async def test_upstream_failure_is_not_reported_as_no_results(self, tools):
         mock_client = AsyncMock()
         mock_client.search_gene.side_effect = RuntimeError("token=secret /srv/private/gene-cache")

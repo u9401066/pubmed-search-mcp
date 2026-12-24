@@ -13,14 +13,12 @@ from typing import Any
 from .advisor_policy import (
     COLLECTION_POLICIES,
     IMAGE_TYPE_POLICIES,
-    POST_2020_KEYWORDS,
     QUERY_CLEANUP_RULES,
     STRONG_IMAGE_TYPE_CODES,
     SUITABILITY_RULES,
     SUITABILITY_THRESHOLD,
     TYPE_SUITABILITY_CAP,
     TYPE_SUITABILITY_WEIGHT,
-    YEAR_PATTERN,
 )
 
 
@@ -182,36 +180,6 @@ def recommend_collection(
     return None, "", scores, feature_hits
 
 
-def check_temporal_relevance(query_lower: str) -> tuple[str | None, dict[str, Any] | None]:
-    """Detect Open-i temporal limitations from policy data."""
-    for keyword in sorted(POST_2020_KEYWORDS):
-        if keyword in query_lower:
-            warning = (
-                f"Open-i 索引凍結於 ~2020，查詢含 '{keyword}' 可能找不到相關結果。較新主題建議用 Europe PMC 全文搜尋"
-            )
-            hit = _make_feature_hit(
-                category="temporal",
-                rule="post_2020_keyword",
-                reason="查詢命中新近主題詞",
-                matched_terms=(keyword,),
-            )
-            return warning, hit
-
-    year_match = YEAR_PATTERN.search(query_lower)
-    if year_match:
-        year = year_match.group(1)
-        warning = f"Open-i 索引凍結於 ~2020，查詢含 '{year}' 年份的文獻可能尚未索引"
-        hit = _make_feature_hit(
-            category="temporal",
-            rule="recent_year",
-            reason="查詢命中新年份",
-            matched_terms=(year,),
-        )
-        return warning, hit
-
-    return None, None
-
-
 def enhance_query(query_lower: str) -> tuple[str, list[dict[str, Any]]]:
     """Remove non-image noise terms and report what was removed."""
     enhanced = query_lower
@@ -242,17 +210,13 @@ def build_diagnostics(
     image_type_hits: list[dict[str, Any]],
     collection_scores: dict[str, int],
     collection_hits: list[dict[str, Any]],
-    temporal_hit: dict[str, Any] | None,
     enhancement_hits: list[dict[str, Any]],
     non_english_info: dict[str, Any],
     explicit_image_type: str | None,
     recommended_type: str | None,
 ) -> dict[str, Any]:
     """Assemble a stable diagnostics payload for downstream consumers."""
-    feature_hits = [*suitability_hits, *image_type_hits, *collection_hits]
-    if temporal_hit is not None:
-        feature_hits.append(temporal_hit)
-    feature_hits.extend(enhancement_hits)
+    feature_hits = [*suitability_hits, *image_type_hits, *collection_hits, *enhancement_hits]
 
     if non_english_info.get("is_non_english"):
         feature_hits.append(

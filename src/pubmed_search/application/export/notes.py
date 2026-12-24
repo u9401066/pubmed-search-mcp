@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from pubmed_search.shared.article_identity import doi_resolver_url
 from pubmed_search.shared.file_io import atomic_write_text
 from pubmed_search.shared.markdown import (
     escape_markdown_block,
@@ -22,7 +23,7 @@ from pubmed_search.shared.markdown import (
     markdown_relative_link,
 )
 
-from .formats import _normalize_article_for_export
+from .formats import _book_kind, _normalize_article_for_export
 
 SUPPORTED_NOTE_FORMATS = ("wiki", "foam", "markdown", "medpaper")
 WIKILINK_NOTE_FORMATS = {"wiki", "foam", "medpaper"}
@@ -365,9 +366,10 @@ def _next_available_path(path: Path) -> Path:
 
 
 def _to_csl_json(article: dict[str, Any], *, citation_key: str) -> dict[str, Any]:
+    book_kind = _book_kind(article)
     item: dict[str, Any] = {
         "id": citation_key,
-        "type": "article-journal",
+        "type": book_kind or "article-journal",
     }
     for target, source in (
         ("title", "title"),
@@ -381,6 +383,10 @@ def _to_csl_json(article: dict[str, Any], *, citation_key: str) -> dict[str, Any
         value = _clean_text(article.get(source, ""))
         if value:
             item[target] = value
+    if book_kind == "book":
+        item.pop("container-title", None)
+    if book_kind and (publisher := _clean_text(article.get("publisher"))):
+        item["publisher"] = publisher
 
     authors = _csl_authors(article)
     if authors:
@@ -412,7 +418,9 @@ def _csl_authors(article: dict[str, Any]) -> list[dict[str, str]]:
     authors: list[dict[str, str]] = []
     authors_full = article.get("authors_full") or []
     if isinstance(authors_full, list):
-        for author in authors_full:
+        names = _string_list(article.get("authors"))
+        aligned = len(names) == len(authors_full)
+        for index, author in enumerate(authors_full):
             if not isinstance(author, dict):
                 continue
             family = str(author.get("lastname") or author.get("last_name") or author.get("family") or "").strip()
@@ -430,6 +438,11 @@ def _csl_authors(article: dict[str, Any]) -> list[dict[str, str]]:
                 if given:
                     csl_author["given"] = given
                 authors.append(csl_author)
+            elif group := str(author.get("collective_name") or "").strip():
+                authors.append({"literal": group})
+            elif aligned:
+                # The surname is unknown: a person or a group, written as the source has it.
+                authors.append({"literal": names[index]})
     if authors:
         return authors
 
@@ -789,7 +802,7 @@ def _render_custom_template(
         note_format=note_format,
         created=created_at.isoformat(),
         pubmed_url=f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else "",
-        doi_url=f"https://doi.org/{doi}" if doi else "",
+        doi_url=doi_resolver_url(doi) if doi else "",
         csl_json=csl_json,
         citation=_format_citation(article, authors),
         keywords=", ".join(_string_list(article.get("keywords"))),
@@ -874,7 +887,7 @@ def _render_medpaper_note(
         f"**PMID**: {escape_markdown_text(pmid)}",
     ]
     if doi:
-        lines.append(f"**DOI**: {markdown_link(doi, f'https://doi.org/{doi}')}")
+        lines.append(f"**DOI**: {markdown_link(doi, doi_resolver_url(doi))}")
     if pmc_id:
         lines.append(f"**PMC**: {escape_markdown_text(pmc_id)}")
 
@@ -969,7 +982,7 @@ def _article_links(pmid: str, doi: str, pmc_id: str) -> list[str]:
     if pmid:
         links.append(f"PubMed: {markdown_link(pmid, f'https://pubmed.ncbi.nlm.nih.gov/{pmid}/')}")
     if doi:
-        links.append(f"DOI: {markdown_link(doi, f'https://doi.org/{doi}')}")
+        links.append(f"DOI: {markdown_link(doi, doi_resolver_url(doi))}")
     if pmc_id:
         links.append(f"PMC: {markdown_link(pmc_id, f'https://www.ncbi.nlm.nih.gov/pmc/articles/{pmc_id}/')}")
     return links or ["PubMed:"]
@@ -980,7 +993,7 @@ def _format_pubmed_link(pmid: str) -> str:
 
 
 def _format_doi_link(doi: str) -> str:
-    return markdown_link(doi, f"https://doi.org/{doi}")
+    return markdown_link(doi, doi_resolver_url(doi))
 
 
 def _format_pmc_link(pmc_id: str) -> str:

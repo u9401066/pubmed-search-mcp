@@ -22,13 +22,15 @@ from typing import TYPE_CHECKING
 
 from defusedxml import ElementTree
 
-from pubmed_search.domain.value_objects import normalize_doi, normalize_pmcid, normalize_pmid
+from pubmed_search.domain.value_objects import normalize_doi, normalize_pmcid, normalize_pmid, preprint_server_for_doi
 from pubmed_search.infrastructure.http.safe_outbound import SafeFetchPolicy, fetch_public_url
 from pubmed_search.infrastructure.provider_payload import is_provider_error_envelope
 from pubmed_search.infrastructure.sources.base_client import raise_provider_schema_error
+from pubmed_search.shared.article_identity import doi_resolver_url
 
 from .contact import first_contact_email, get_source_contact_email
 from .fulltext_models import PDFLink, PDFSource
+from .pmc_oa_storage import parse_pmc_oa_listing, pmc_oa_article_pdf, pmc_oa_listing_url
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -38,6 +40,8 @@ if TYPE_CHECKING:
 PMC_LINK_LOOKUP_TIMEOUT_SECONDS = 15.0
 NCBI_ELINK_ENDPOINT = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/elink.fcgi"
 DEFAULT_CROSSREF_MAILTO = "pubmed-search@example.com"
+# Identifier resolvers lead to a landing page, never straight to a PDF
+RESOLVER_HOSTS = frozenset({"doi.org", "dx.doi.org", "www.doi.org", "hdl.handle.net"})
 EXPECTED_ABSENCE_STATUS_CODES = frozenset({204, 404})
 
 
@@ -95,8 +99,9 @@ def _lookup_pmc_links_from_entrez(pmid: str) -> list[PDFLink]:
                     source=PDFSource.PMC,
                     access_type="open_access",
                     version="published",
-                    is_direct_pdf=True,
-                    confidence=0.95,
+                    # Automated clients get a browser check here, not the file.
+                    is_direct_pdf=False,
+                    confidence=0.7,
                 )
             )
             break
@@ -109,14 +114,18 @@ class FulltextDiscoveryPhase:
     def __init__(self, client_getter: Callable[[], Awaitable[httpx.AsyncClient]]) -> None:
         self._get_client = client_getter
 
-    async def _request_metadata(self, url: str) -> httpx.Response:
+    async def _request_bounded(self, url: str) -> httpx.Response:
         """Bound provider metadata transfers with the common outbound policy."""
         fetched = await fetch_public_url(
             url,
             client=await self._get_client(),
             policy=SafeFetchPolicy(max_bytes=8 * 1024 * 1024, total_timeout=15.0),
         )
-        response = fetched.response
+        return fetched.response
+
+    async def _request_metadata(self, url: str) -> httpx.Response:
+        """Fetch a JSON metadata object and reject provider error envelopes."""
+        response = await self._request_bounded(url)
         if response.status_code == 200:
             payload = response.json()
             if not isinstance(payload, dict) or is_provider_error_envelope(payload):
@@ -161,6 +170,28 @@ class FulltextDiscoveryPhase:
         )
 
         return links
+
+    async def get_pmc_open_access_links(self, pmcid: str) -> list[PDFLink]:
+        """Return the article PDF stored in the PMC Open Access bucket, if it has one."""
+        response = await self._request_bounded(pmc_oa_listing_url(pmcid))
+        if _response_is_expected_absence(response):
+            return []
+        files = parse_pmc_oa_listing(response.content, pmcid)
+        if files is None:
+            raise_provider_schema_error("PMC Open Access listing")
+        pdf_url = pmc_oa_article_pdf(files, pmcid)
+        if pdf_url is None:
+            return []
+        return [
+            PDFLink(
+                url=pdf_url,
+                source=PDFSource.PMC_OPEN_ACCESS,
+                access_type="open_access",
+                version="published",
+                is_direct_pdf=True,
+                confidence=0.95,
+            )
+        ]
 
     async def get_unpaywall_links(self, doi: str) -> list[PDFLink]:
         links: list[PDFLink] = []
@@ -239,7 +270,8 @@ class FulltextDiscoveryPhase:
                     url=paper["pdf_url"],
                     source=PDFSource.SEMANTIC_SCHOLAR,
                     access_type="open_access" if paper.get("is_open_access") else "unknown",
-                    is_direct_pdf=True,
+                    license=paper.get("oa_license"),
+                    is_direct_pdf=urllib.parse.urlsplit(paper["pdf_url"]).hostname not in RESOLVER_HOSTS,
                     confidence=0.8,
                 )
             )
@@ -301,7 +333,7 @@ class FulltextDiscoveryPhase:
 
         return [
             PDFLink(
-                url=f"https://doi.org/{doi_clean}",
+                url=doi_resolver_url(doi_clean),
                 source=PDFSource.DOI_REDIRECT,
                 access_type="unknown",
                 is_direct_pdf=False,
@@ -327,43 +359,21 @@ class FulltextDiscoveryPhase:
 
     async def get_preprint_link(self, doi: str) -> PDFLink | None:
         doi_clean = doi.replace("https://doi.org/", "").replace("http://doi.org/", "")
+        detected = preprint_server_for_doi(doi_clean)
+        named = next((server for server in ("biorxiv", "medrxiv") if server in doi.lower()), None)
+        server = named or detected
+        if server is None:
+            return None
 
-        if "10.1101/" in doi_clean:
-            if "biorxiv" in doi.lower():
-                base_url = f"https://www.biorxiv.org/content/{doi_clean}"
-            elif "medrxiv" in doi.lower():
-                base_url = f"https://www.medrxiv.org/content/{doi_clean}"
-            else:
-                base_url = f"https://www.biorxiv.org/content/{doi_clean}"
-
-            return PDFLink(
-                url=f"{base_url}v1.full.pdf",
-                source=PDFSource.BIORXIV if "biorxiv" in base_url else PDFSource.MEDRXIV,
-                access_type="open_access",
-                version="submitted",
-                is_direct_pdf=True,
-                confidence=0.85,
-            )
-
-        if "biorxiv" in doi.lower():
-            return PDFLink(
-                url=f"https://www.biorxiv.org/content/{doi_clean}.full.pdf",
-                source=PDFSource.BIORXIV,
-                access_type="open_access",
-                version="submitted",
-                is_direct_pdf=True,
-                confidence=0.7,
-            )
-        if "medrxiv" in doi.lower():
-            return PDFLink(
-                url=f"https://www.medrxiv.org/content/{doi_clean}.full.pdf",
-                source=PDFSource.MEDRXIV,
-                access_type="open_access",
-                version="submitted",
-                is_direct_pdf=True,
-                confidence=0.7,
-            )
-        return None
+        # No version suffix: pinning v1 would offer a superseded manuscript.
+        return PDFLink(
+            url=f"https://www.{server}.org/content/{doi_clean}.full.pdf",
+            source=PDFSource.BIORXIV if server == "biorxiv" else PDFSource.MEDRXIV,
+            access_type="open_access",
+            version="submitted",
+            is_direct_pdf=True,
+            confidence=0.85 if detected else 0.7,
+        )
 
     async def get_crossref_links(self, doi: str) -> list[PDFLink]:
         links: list[PDFLink] = []
@@ -434,6 +444,9 @@ class FulltextDiscoveryPhase:
                     link_url = objurl.get("url", {}).get("value", "")
                     provider = objurl.get("provider", {}).get("name", "")
                     if not link_url or "ncbi.nlm.nih.gov" in link_url:
+                        continue
+                    # LinkOut also lists consumer-health and database pages.
+                    if "Full Text Sources" not in objurl.get("categories", ["Full Text Sources"]):
                         continue
 
                     is_pdf = link_url.endswith(".pdf") or "pdf" in link_url.lower() or "fulltext" in provider.lower()

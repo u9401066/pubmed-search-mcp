@@ -38,19 +38,42 @@ logger = logging.getLogger(__name__)
 RunObserver = Callable[[str, PipelineRun], None]
 
 
+def _pubmed_row(article: UnifiedArticle) -> dict[str, Any]:
+    """Return the non-empty fields of the PubMed row the article was built from."""
+    for source in article.sources:
+        if source.source == "pubmed" and source.raw_data and str(source.raw_data.get("pmid")) == str(article.pmid):
+            return {key: value for key, value in source.raw_data.items() if value}
+    return {}
+
+
 def _article_record(article: UnifiedArticle) -> dict[str, Any]:
-    """Convert a non-PubMed-native article into an export-compatible record."""
-    authors = [getattr(author, "display_name", None) or str(author) for author in (article.authors or [])]
+    """Convert an article into an export-compatible record.
+
+    ``UnifiedArticle`` does not say which authors are groups or that a record
+    is a book; the PubMed row, when there is one, adds what the article lacks.
+    """
+    # Export rows write names as PubMed does, "Family Given"; exporters read the
+    # first word as the surname unless ``authors_full`` splits the name.
+    authors = [
+        f"{author.family_name} {author.given_name}"
+        if author.family_name and author.given_name and not author.full_name
+        else author.display_name
+        for author in article.authors
+    ]
     article_type = getattr(article.article_type, "value", article.article_type)
     # Prefer the provider's indexed vocabulary (PubMed PublicationType) for
     # exports and PRISMA records; "unknown" is not a publication type.
     publication_types = article.publication_types or (
         [str(article_type)] if article_type and article_type != "unknown" else []
     )
-    return {
+    record: dict[str, Any] = {
         "pmid": article.pmid,
         "title": article.title or "",
-        "authors": [name for name in authors if name],
+        "authors": authors,
+        "authors_full": [
+            {"last_name": author.family_name, "fore_name": author.given_name or ""} if author.family_name else {}
+            for author in article.authors
+        ],
         "abstract": article.abstract or "",
         "journal": article.journal or "",
         "year": str(article.year) if article.year else "",
@@ -59,6 +82,11 @@ def _article_record(article: UnifiedArticle) -> dict[str, Any]:
         "publication_types": publication_types,
         "metadata_source": article.primary_source,
     }
+    row = _pubmed_row(article)
+    if row.get("authors_full") and row.get("authors") == authors:
+        record["authors_full"] = row["authors_full"]
+    record.update({key: value for key, value in row.items() if not record.get(key)})
+    return record
 
 
 def _scalar(value: Any) -> str | int | None:

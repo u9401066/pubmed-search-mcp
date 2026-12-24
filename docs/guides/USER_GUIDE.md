@@ -34,7 +34,7 @@ NCBI_EMAIL=your@email.com
 ```
 
 `NCBI_EMAIL` is required because NCBI asks API users to identify themselves. Add `NCBI_API_KEY` when you want higher NCBI rate limits. Add optional source keys only when you use those sources.
-OpenAlex, CrossRef, and Unpaywall reuse the runtime server contact email unless you set `OPENALEX_API_KEY`, `CROSSREF_EMAIL`, or `UNPAYWALL_EMAIL`.
+OpenAlex, CrossRef, and Unpaywall reuse the runtime server contact email unless you set `OPENALEX_API_KEY`, `CROSSREF_EMAIL`, or `UNPAYWALL_EMAIL`. Unpaywall accepts only a real address: with none configured, its links are not checked and the result says `configuration_required`.
 
 Common optional values:
 

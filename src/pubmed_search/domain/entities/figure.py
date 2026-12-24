@@ -25,6 +25,8 @@ class ArticleFigure:
     caption_title: str | None = None
     image_url: str | None = None
     image_url_large: str | None = None
+    # True when image_url was derived from the file name, not confirmed by a source.
+    image_url_unverified: bool = False
     graphic_href: str = ""  # Raw xlink:href from JATS XML
     subfigures: list[ArticleFigure] | None = None
     mentioned_in_sections: list[str] = field(default_factory=list)
@@ -40,6 +42,8 @@ class ArticleFigure:
             "image_url_large": self.image_url_large,
             "graphic_href": self.graphic_href,
         }
+        if self.image_url_unverified:
+            result["image_url_unverified"] = True
         if self.subfigures:
             result["subfigures"] = [sf.to_dict() for sf in self.subfigures]
         if self.mentioned_in_sections:

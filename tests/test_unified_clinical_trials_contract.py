@@ -18,10 +18,10 @@ async def _empty_pubmed(*_args: Any, **_kwargs: Any) -> SourceAdapterResult[Any]
     return SourceAdapterResult.empty(source="pubmed", operation="search")
 
 
-async def _run(*, output_format: str, options: str) -> str:
+async def _run(*, output_format: str, options: str, query: str = "remimazolam sedation") -> str:
     return await run_unified_search(
         searcher=AsyncMock(),
-        query="remimazolam sedation",
+        query=query,
         sources="pubmed",
         output_format=output_format,
         options=options,
@@ -58,6 +58,93 @@ async def test_unrequested_and_confirmed_empty_adjunct_are_distinct_in_markdown(
     assert "ClinicalTrials.gov adjunct" not in unrequested
     assert "**ClinicalTrials.gov adjunct**: complete; 0 related trials" in requested_empty
     trials.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("query", "sent"),
+    [
+        # Cut to five words these are invalid expressions and return HTTP 400.
+        (
+            "(remimazolam OR propofol) AND (sedation OR anesthesia)",
+            "(remimazolam OR propofol) AND (sedation OR anesthesia)",
+        ),
+        (
+            '"septic shock" AND (vasopressin OR norepinephrine)',
+            '"septic shock" AND (vasopressin OR norepinephrine)',
+        ),
+        # Whole, this plain query matches no trial.
+        (
+            "remimazolam sedation in elderly patients undergoing colonoscopy versus propofol",
+            "remimazolam sedation in elderly patients",
+        ),
+        # Brackets or quotes without an operator do not make a query Boolean.
+        (
+            "high-flow nasal oxygen versus noninvasive ventilation for respiratory failure (AHRF) in adults",
+            "high-flow nasal oxygen versus noninvasive",
+        ),
+        (
+            "acute respiratory failure (ARF) oxygen therapy in adults with pneumonia",
+            "acute respiratory failure oxygen therapy",
+        ),
+        (
+            "time in operating room (OR) and postoperative infection risk",
+            "time in operating room and",
+        ),
+        (
+            "effect of semaglutide (GLP-1 agonist) on cardiovascular outcomes in obesity",
+            "effect of semaglutide GLP-1 agonist",
+        ),
+        ("(heart failure) empagliflozin mortality", "heart failure empagliflozin mortality"),
+        (
+            '"atrial fibrillation" apixaban versus warfarin stroke prevention in elderly',
+            '"atrial fibrillation" apixaban versus warfarin',
+        ),
+        # The five-word cut falls inside this phrase; half of it is HTTP 400.
+        (
+            'aspirin for the "primary prevention of cardiovascular disease" in older adults',
+            'aspirin for the "primary prevention of cardiovascular disease"',
+        ),
+        ('5" incision wound healing', "5 incision wound healing"),
+        # Brackets inside a word are part of the term.
+        ("25(OH)D and falls", "25 OH D and falls"),
+        ("NAD(P)H oxidase inhibitor", "NAD P H oxidase inhibitor"),
+        ("HER2((+)) AND trastuzumab", "HER2  AND trastuzumab"),
+        ("low 25(OH)D and preeclampsia risk", "low 25 OH D and preeclampsia risk"),
+        ("serum 25(OH)D level and mortality", "serum 25 OH D level and mortality"),
+        ("1,25(OH)2D3 psoriasis", "1,25 OH 2D3 psoriasis"),
+        ("Mg(OH)2 constipation", "Mg OH 2 constipation"),
+        ("PD-(L)1 inhibitors in lung cancer", "PD- L 1 inhibitors in lung cancer"),
+        ("(25(OH)D level) falls", "25 OH D level falls"),
+        ("vitamin D (25(OH)D) and falls", "vitamin D 25 OH D and falls"),
+        ("breast cancer (HER2)-positive trastuzumab", "breast cancer HER2 -positive trastuzumab"),
+        ("acute respiratory failure (ARF), oxygen therapy", "acute respiratory failure, oxygen therapy"),
+        # The registry matches no trial for a bracketed sign.
+        ("HER2(+) breast cancer trastuzumab", "HER2 breast cancer trastuzumab"),
+        ("HR(+)/HER2(-) breast cancer palbociclib", "HR /HER2 breast cancer palbociclib"),
+        ("CD8(+) T cell melanoma", "CD8 T cell melanoma"),
+        ("(-)-epicatechin blood pressure", "-epicatechin blood pressure"),
+        ("S(+)-ketamine depression", "S -ketamine depression"),
+        ("(\u00b1)-MDMA PTSD", "-MDMA PTSD"),
+        ("HER2(+) AND trastuzumab", "HER2  AND trastuzumab"),
+        # "(OR)" is an abbreviation wherever it stands; sent as it is, it is HTTP 400.
+        ("operating room (OR)-based simulation training", "operating room -based simulation training"),
+        ("operating room (OR)/ICU handoff", "operating room /ICU handoff"),
+        ("(operating room (OR)) noise reduction", "operating room noise reduction"),
+        ("operating room(OR) noise reduction", "operating room noise reduction"),
+    ],
+)
+async def test_only_queries_without_an_operator_are_shortened(query: str, sent: str) -> None:
+    trials = AsyncMock(return_value=[])
+    with patch("pubmed_search.infrastructure.sources.clinical_trials.search_related_trials", trials):
+        await _run(
+            output_format="json",
+            options="clinical_trials,shallow,no_relax,no_analysis,no_scores",
+            query=query,
+        )
+
+    assert trials.await_args is not None
+    assert trials.await_args.args[0] == sent
 
 
 @pytest.mark.asyncio

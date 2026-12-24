@@ -234,7 +234,7 @@ async def test_openalex_all_list_operations_cap_per_page_at_100() -> None:
 
 @pytest.mark.asyncio
 async def test_openalex_cursor_is_bounded_and_detects_repetition() -> None:
-    client = OpenAlexClient(email="test@example.com")
+    client = OpenAlexClient(email="test@example.com", api_key="oa-key")
     client.search_page = AsyncMock(
         side_effect=[
             SourceSearchPage(

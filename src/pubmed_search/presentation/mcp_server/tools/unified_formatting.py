@@ -807,6 +807,11 @@ async def _format_unified_results(
                 f"skipped {int(enrichment_metadata.get('skipped', 0) or 0)}, "
                 f"failed {int(enrichment_metadata.get('failed', 0) or 0)}"
             )
+            output_parts.extend(
+                f"**{provider.get('source')} needs configuration**: {provider['action_required']}"
+                for provider in enrichment_metadata.get("providers") or []
+                if provider.get("action_required")
+            )
 
         # Show total count info with PubMed total
         returned_count = int((result_filter_counts or {}).get("returned", len(articles)))
@@ -1173,7 +1178,7 @@ def _list_article_payload(article: UnifiedArticle, *, rank: int) -> dict[str, An
     """One-line record for screening: identity, year, title, type and integrity only."""
     authors = list(getattr(article, "authors", None) or [])
     first = authors[0] if authors else None
-    first_author = (getattr(first, "display_name", None) or None) if first is not None else None
+    first_author = (getattr(first, "citation_name", None) or None) if first is not None else None
     article_type = article.article_type.value
     payload: dict[str, Any] = {
         "rank": rank,
@@ -1448,7 +1453,7 @@ def _summary_article_payload(article: UnifiedArticle, *, rank: int, include_rank
             "title": article.title,
             "year": article.year,
             "journal": article.journal,
-            "first_author": article.authors[0].display_name if article.authors else None,
+            "first_author": article.authors[0].citation_name if article.authors else None,
             "author_count": len(article.authors),
             "publication_types": article.publication_types,
             "article_type": article.article_type.value,

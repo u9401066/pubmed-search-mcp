@@ -10,7 +10,7 @@ Swagger Spec: https://openi.nlm.nih.gov/v2/api-docs
 Image Search API Reference: docs/IMAGE_SEARCH_API.md
 
 Limitations:
-- Index frozen at ~2020 (no newer content)
+- Coverage of recent years is uneven (rows up to 2025 were seen in December 2026)
 - Image type filter ('it' param) optional
   Valid values: "xg","xm","x","u","ph","p","mc","m","g","c"
   Default: None (all types)
@@ -26,7 +26,7 @@ Full API Parameters (13 total):
 - n: End index
 - it: Image type filter
 - coll: Collection filter
-- favor: Sort/rank by (r=relevance, d=date, etc.)
+- favor: Rank by (accepted, but the API currently returns its default order)
 - at: Article type filter (cr=case report, etc.)
 - sub: Subject subset filter
 - lic: License filter (by, bync, byncnd, byncsa)
@@ -40,7 +40,9 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import urllib.parse
+from pathlib import PurePosixPath
 from typing import Any
 
 from pubmed_search.application.image_search.source_adapters import (
@@ -49,6 +51,7 @@ from pubmed_search.application.image_search.source_adapters import (
     ImageProviderSearchResult,
 )
 from pubmed_search.domain.entities.image import ImageResult, ImageSource
+from pubmed_search.domain.value_objects import try_normalize_pmcid
 from pubmed_search.infrastructure.sources.base_client import BaseAPIClient
 
 logger = logging.getLogger(__name__)
@@ -56,6 +59,10 @@ logger = logging.getLogger(__name__)
 # API endpoints
 OPENI_BASE_URL = "https://openi.nlm.nih.gov"
 OPENI_API_URL = f"{OPENI_BASE_URL}/api/search"
+
+# Open-i wraps each matched query word in this tag. Other "<" are article text.
+_HIGHLIGHT_TAG = re.compile(r"</?b>", re.IGNORECASE)
+_YEAR = re.compile(r"[12][0-9]{3}")
 
 
 class _OpenIResponseSchemaError(ValueError):
@@ -71,7 +78,7 @@ class OpenIClient(BaseAPIClient):
     Usage:
         client = OpenIClient()
         outcome = client.search("chest pneumonia", image_type="xg")
-        outcome = client.search("surgery", sort_by="d", video_only=True)
+        outcome = client.search("surgery", article_type="cr", video_only=True)
     """
 
     # ═══════════════════════════════════════════════════════════════════════════
@@ -94,6 +101,8 @@ class OpenIClient(BaseAPIClient):
         "xg": "Exclude Graphics",
         "xm": "Exclude Multipanel",
     }
+    # Modalities Open-i reports on a row. "mp" cannot be used as a filter.
+    ROW_IMAGE_TYPES = {code: code for code in ("c", "g", "m", "mc", "p", "ph", "u", "x")} | {"mp": "multipanel"}
     DEFAULT_IMAGE_TYPE = None  # None = all types (API does not require 'it')
 
     # Collection (coll)
@@ -106,18 +115,18 @@ class OpenIClient(BaseAPIClient):
         "mpx": "MedPix Teaching Images",
     }
 
-    # Sort/Rank By (favor)
+    # Rank By (favor). The API accepts these but currently ignores them.
     VALID_SORT_BY = {"r", "o", "d", "e", "g", "oc", "pr", "pg", "t"}
     SORT_BY_LABELS = {
-        "r": "Relevance",
-        "o": "Oldest first",
-        "d": "Date (newest first)",
-        "e": "Education",
-        "g": "Graphics",
-        "oc": "Open access citation",
-        "pr": "Problem",
-        "pg": "PubMed/Google",
-        "t": "Title",
+        "r": "Newest",
+        "o": "Oldest",
+        "d": "Diagnosis",
+        "e": "Etiology",
+        "g": "Genetic",
+        "oc": "Outcome",
+        "pr": "Prevention",
+        "pg": "Prognosis",
+        "t": "Treatment",
     }
 
     # Article Type (at)
@@ -149,39 +158,39 @@ class OpenIClient(BaseAPIClient):
     }
     ARTICLE_TYPE_LABELS = {
         "ab": "Abstract",
-        "bk": "Book",
-        "bf": "Brief communication",
+        "bk": "Book Review",
+        "bf": "Brief Report",
         "cr": "Case Report",
-        "dp": "Data paper",
+        "dp": "Data Paper",
         "di": "Discussion",
         "ed": "Editorial",
-        "ib": "Image/Video",
-        "in": "Interview",
+        "ib": "In Brief",
+        "in": "Introduction",
         "lt": "Letter",
-        "mr": "Meta-analysis review",
-        "ma": "Meeting abstract",
+        "mr": "Meeting Report",
+        "ma": "Methods Article",
         "ne": "News",
         "ob": "Obituary",
-        "pr": "Protocol",
-        "or": "Original research",
-        "re": "Review",
-        "ra": "Research article",
-        "rw": "Retraction/Withdrawal",
-        "sr": "Systematic review",
-        "rr": "Rapid report",
-        "os": "Observational study",
-        "hs": "Historical study",
-        "ot": "Other",
+        "pr": "Product Review",
+        "or": "Oration",
+        "re": "Reply",
+        "ra": "Research Article",
+        "rw": "Review Article",
+        "sr": "Systematic Review",
+        "rr": "Radiology Report",
+        "os": "Orthopedic Slide",
+        "hs": "Historical Slide",
+        "ot": "Others",
     }
 
     # Subject Subset (sub)
     VALID_SUBSETS = {"b", "c", "e", "s", "x"}
     SUBSET_LABELS = {
-        "b": "Behavioral Sciences",
-        "c": "Cancer",
+        "b": "Basic Science",
+        "c": "Clinical Journals",
         "e": "Ethics",
-        "s": "Surgery",
-        "x": "Toxicology",
+        "s": "Systematic Reviews",
+        "x": "Chest X-rays",
     }
 
     # License (lic) - Creative Commons variants
@@ -234,50 +243,50 @@ class OpenIClient(BaseAPIClient):
     SPECIALTY_LABELS = {
         "b": "Behavioral Sciences",
         "bc": "Biochemistry",
-        "c": "Cardiology",
-        "ca": "Cancer",
+        "c": "Cancer",
+        "ca": "Cardiology",
         "cc": "Critical Care",
-        "d": "Dermatology",
-        "de": "Dentistry",
-        "dt": "Diet/Nutrition",
-        "e": "Endocrinology",
-        "en": "ENT (Otolaryngology)",
-        "f": "Family Medicine",
+        "d": "Dentistry",
+        "de": "Dermatology",
+        "dt": "Drug Therapy",
+        "e": "Emergency Medicine",
+        "en": "Endocrinology",
+        "f": "Family Practice",
         "eh": "Environmental Health",
         "g": "Gastroenterology",
         "ge": "Genetics",
         "gr": "Geriatrics",
-        "gy": "Gynecology",
+        "gy": "Gynecology and Obstetrics",
         "h": "Hematology",
         "i": "Immunology",
-        "id": "Infectious Disease",
+        "id": "Infectious Diseases",
         "im": "Internal Medicine",
         "n": "Nephrology",
         "ne": "Neurology",
         "nu": "Nursing",
         "o": "Ophthalmology",
         "or": "Orthopedics",
-        "ot": "Other",
+        "ot": "Otolaryngology",
         "p": "Pediatrics",
         "py": "Psychiatry",
-        "pu": "Pulmonology",
-        "r": "Radiology",
+        "pu": "Pulmonary Diseases",
+        "r": "Rheumatology",
         "s": "Surgery",
         "t": "Toxicology",
         "u": "Urology",
-        "v": "Vascular",
+        "v": "Vascular Diseases",
         "vi": "Virology",
     }
 
     # Search Fields (fields)
     VALID_SEARCH_FIELDS = {"t", "m", "ab", "msh", "c", "a"}
     SEARCH_FIELD_LABELS = {
-        "t": "Title",
-        "m": "MeSH terms",
-        "ab": "Abstract",
-        "msh": "MeSH heading",
-        "c": "Caption",
-        "a": "Author",
+        "t": "Titles",
+        "m": "Mentions",
+        "ab": "Abstracts",
+        "msh": "MeSH",
+        "c": "Captions",
+        "a": "Authors",
     }
 
     # HMD Publication Type (hmp) - for History of Medicine collection
@@ -359,25 +368,23 @@ class OpenIClient(BaseAPIClient):
             collection: Collection filter ("pmc", "cxr", "usc", "hmd", "mpx", None=all)
             max_results: Maximum number of results to return.
                 Internally calculates pages needed: ceil(max_results / PAGE_SIZE).
-            sort_by: Sort/rank results by (favor parameter):
-                     "r"=relevance, "d"=date (newest), "o"=oldest,
-                     "t"=title, "e"=education, "g"=graphics.
-                     None = default relevance.
+            sort_by: Rank code (favor parameter), see SORT_BY_LABELS.
+                     Open-i currently ignores it and returns its default order.
             article_type: Article type filter (at parameter):
-                          "cr"=case report, "or"=original research,
-                          "re"=review, "sr"=systematic review, etc.
+                          "cr"=case report, "ra"=research article,
+                          "rw"=review article, "sr"=systematic review, etc.
             specialty: Medical specialty filter (sp parameter):
-                       "r"=radiology, "c"=cardiology, "ne"=neurology,
-                       "pu"=pulmonology, "d"=dermatology, etc.
+                       "ca"=cardiology, "c"=cancer, "ne"=neurology,
+                       "pu"=pulmonary diseases, "de"=dermatology, etc.
             license_type: License filter (lic parameter):
                           "by"=CC-BY, "bync"=CC-BY-NC,
                           "byncnd"=CC-BY-NC-ND, "byncsa"=CC-BY-NC-SA.
             subset: Subject subset filter (sub parameter):
-                    "b"=behavioral, "c"=cancer, "e"=ethics,
-                    "s"=surgery, "x"=toxicology.
+                    "b"=basic science, "c"=clinical journals, "e"=ethics,
+                    "s"=systematic reviews, "x"=chest X-rays.
             search_fields: Search in specific fields (fields parameter):
-                          "t"=title, "m"=MeSH, "ab"=abstract,
-                          "c"=caption, "a"=author.
+                          "t"=title, "m"=mentions, "ab"=abstract,
+                          "msh"=MeSH, "c"=caption, "a"=author.
             video_only: If True, only return video content (vid=1).
             hmp_type: HMD publication type filter (hmp parameter).
                       Only effective with collection="hmd".
@@ -582,7 +589,7 @@ class OpenIClient(BaseAPIClient):
         if not isinstance(item, dict):
             raise TypeError("Open-i result row must be an object")
 
-        source_id = OpenIClient._required_text(item, "uid")
+        uid = OpenIClient._required_text(item, "uid")
         image_url = OpenIClient._asset_url(OpenIClient._required_text(item, "imgLarge"), required=True)
         thumbnail_value = OpenIClient._optional_text(item, "imgThumb")
         thumbnail_url = OpenIClient._asset_url(thumbnail_value, required=False) if thumbnail_value else None
@@ -594,32 +601,61 @@ class OpenIClient(BaseAPIClient):
         if not isinstance(image_obj, dict):
             raise TypeError("Open-i image metadata must be an object")
         caption = OpenIClient._optional_text(image_obj, "caption") or ""
+        modality = image_obj.get("modalityMajor")
+        doc_source = item.get("docSource")
+        collection = doc_source.lower() if isinstance(doc_source, str) else None
 
         return ImageResult(
             image_url=image_url,
             thumbnail_url=thumbnail_url,
-            caption=caption,
+            caption=OpenIClient._strip_highlight(caption),
             label="",
             source=ImageSource.OPENI,
-            source_id=source_id,
+            # ``uid`` names the article or case; its images differ by file name.
+            source_id=PurePosixPath(urllib.parse.urlsplit(image_url).path).stem or uid,
             pmid=OpenIClient._optional_text(item, "pmid"),
-            pmcid=OpenIClient._optional_text(item, "pmcid"),
+            pmcid=OpenIClient._extract_pmcid(item),
             doi=None,  # Open-i does not return DOI
-            article_title=OpenIClient._optional_text(item, "title") or "",
+            article_title=OpenIClient._strip_highlight(OpenIClient._optional_text(item, "title") or ""),
             journal=OpenIClient._optional_text(item, "journal_title") or "",
             authors=OpenIClient._optional_text(item, "authors") or "",
-            pub_year=None,  # Open-i does not return year directly
-            image_type=None,  # API does not include type in response
+            pub_year=OpenIClient._extract_year(item),
+            image_type=OpenIClient.ROW_IMAGE_TYPES.get(modality) if isinstance(modality, str) else None,
             mesh_terms=OpenIClient._extract_mesh(item),
-            collection=None,  # Could infer from query but not reliable
+            collection=collection if collection in OpenIClient.VALID_COLLECTIONS else None,
         )
+
+    @staticmethod
+    def _strip_highlight(text: str) -> str:
+        """Remove the search-highlight tags Open-i adds to matched words."""
+        return _HIGHLIGHT_TAG.sub("", text)
+
+    @staticmethod
+    def _extract_pmcid(item: dict[str, Any]) -> str | None:
+        """
+        Return the PMCID of a PubMed Central row.
+
+        Every collection fills ``pmcid``; outside PMC it is a local case number.
+        """
+        value = OpenIClient._optional_text(item, "pmcid")
+        doc_source = item.get("docSource")
+        if doc_source is None and value and value.upper().startswith("PMC"):
+            doc_source = "PMC"
+        return try_normalize_pmcid(value) if doc_source == "PMC" else None
+
+    @staticmethod
+    def _extract_year(item: dict[str, Any]) -> int | None:
+        """Return the publication year, or ``None`` when Open-i gives no usable one."""
+        journal_date = item.get("journal_date")
+        year = journal_date.get("year") if isinstance(journal_date, dict) else None
+        return int(year) if isinstance(year, str) and _YEAR.fullmatch(year) else None
 
     @staticmethod
     def _extract_mesh(item: dict[str, Any]) -> list[str]:
         """
         Extract MeSH terms from Open-i response.
 
-        API returns: {"MeSH": {"major": [...], "minor": [...]}}
+        API returns: {"MeSH": {"major": [...], "minor": [...] or null}}
         Flattened into a single list.
 
         Args:
@@ -633,13 +669,13 @@ class OpenIClient(BaseAPIClient):
             return []
         if not isinstance(mesh, dict):
             raise TypeError("Open-i MeSH metadata must be an object")
-        major = mesh.get("major", [])
-        minor = mesh.get("minor", [])
+        major = mesh.get("major") or []
+        minor = mesh.get("minor") or []
         if not isinstance(major, list) or not isinstance(minor, list):
             raise TypeError("Open-i MeSH terms must be lists")
         if any(not isinstance(term, str) or not term.strip() for term in [*major, *minor]):
             raise TypeError("Open-i MeSH terms must be non-empty strings")
-        return list(major) + list(minor)
+        return [OpenIClient._strip_highlight(term) for term in [*major, *minor]]
 
     @staticmethod
     def _required_text(item: dict[str, Any], key: str) -> str:

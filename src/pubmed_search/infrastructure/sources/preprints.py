@@ -3,8 +3,8 @@ Preprint Sources - arXiv, medRxiv, bioRxiv Integration
 
 Provides search capabilities for preprint servers:
 - arXiv: Physics, Math, CS, Q-Bio, Q-Fin, Stats, EE
-- medRxiv: Medical preprints
-- bioRxiv: Biology preprints
+- medRxiv: Medical preprints (searched through Europe PMC)
+- bioRxiv: Biology preprints (searched through Europe PMC)
 """
 
 from __future__ import annotations
@@ -12,17 +12,19 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import Any
+from itertools import accumulate
+from typing import TYPE_CHECKING, Any
 
 import defusedxml.ElementTree as ET  # noqa: N817  # Security: prevent XML attacks
 
+from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.infrastructure.sources.base_client import (
     APIRequestError,
     BaseAPIClient,
     raise_provider_schema_error,
     raise_sanitized_retryable_error,
 )
+from pubmed_search.infrastructure.sources.europe_pmc import EuropePMCClient
 from pubmed_search.shared.async_utils import RetryableOperationError
 from pubmed_search.shared.source_contracts import (
     SourceAdapterCall,
@@ -31,12 +33,13 @@ from pubmed_search.shared.source_contracts import (
     gather_source_adapter_calls,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 logger = logging.getLogger(__name__)
 
 # API endpoints
 ARXIV_API_URL = "http://export.arxiv.org/api/query"
-MEDRXIV_API_URL = "https://api.medrxiv.org/details/medrxiv"
-BIORXIV_API_URL = "https://api.biorxiv.org/details/biorxiv"
 
 # arXiv category prefixes relevant to medicine/biology
 ARXIV_MEDICAL_CATEGORIES = [
@@ -47,45 +50,130 @@ ARXIV_MEDICAL_CATEGORIES = [
     "physics.med-ph",  # Medical Physics
 ]
 PREPRINT_SOURCE_TIMEOUT_SECONDS = 20.0
-_RXIV_UNSUPPORTED_QUERY_SYNTAX_RE = re.compile(r'\b(?:AND|OR|NOT)\b|[()"]')
+
+# Europe PMC's publisher names for the two openRxiv servers.
+_RXIV_PUBLISHERS = {"medrxiv": "medRxiv", "biorxiv": "bioRxiv"}
+
+_ARXIV_TOKEN_RE = re.compile(r'"[^"]*"|[()]|[^\s()"]+')
+_ARXIV_OPERATORS = frozenset({"AND", "OR", "NOT", "ANDNOT"})
+# arXiv does not index these words, so requiring one of them matches nothing.
+_ARXIV_STOP_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "but",
+        "by",
+        "for",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "no",
+        "not",
+        "of",
+        "on",
+        "or",
+        "such",
+        "that",
+        "the",
+        "their",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "to",
+        "was",
+        "will",
+        "with",
+    }
+)
+
+
+def _has_arxiv_word(text: str) -> bool:
+    """Whether arXiv indexes any part of the text; it does not index "-", "&" or "and/or"."""
+    return any(word not in _ARXIV_STOP_WORDS for word in re.findall(r"[^\W_]+", text.lower()))
+
+
+def _compile_arxiv_group(parts: Iterator[str]) -> str:
+    """Compile query parts up to the closing parenthesis or the end."""
+    compiled = ""
+    operator: str | None = None
+    for part in parts:
+        if part == ")":
+            break
+        if part in _ARXIV_OPERATORS:
+            negated = part in {"NOT", "ANDNOT"}
+            if negated and (not compiled or operator == "OR"):
+                raise ValueError("arXiv can only exclude terms from the results of another term")
+            operator = "ANDNOT" if negated else part
+            continue
+        if part == "(":
+            group = _compile_arxiv_group(parts)
+            clause = f"({group})" if group else ""
+        elif not _has_arxiv_word(part):
+            clause = ""
+        elif part.startswith('"'):
+            phrase = part.strip('" ')
+            clause = f'all:"{phrase}"'
+        else:
+            clause = f"all:{part.strip(',;.?!')}"
+        if clause:
+            compiled = f"{compiled} {operator or 'AND'} {clause}" if compiled else clause
+            operator = None
+    return compiled
 
 
 def compile_arxiv_query(query: str, categories: list[str] | None = None) -> str:
-    """Compile the exact arXiv ``search_query`` parameter."""
+    """Compile the exact arXiv ``search_query`` parameter.
+
+    arXiv joins the words of an unquoted query with OR. Every word therefore
+    becomes its own ``all:`` clause, joined with AND unless the caller wrote
+    an operator.
+
+    Raises:
+        ValueError: If the query has no searchable word or an exclusion that
+            arXiv cannot express.
+    """
 
     search_parts: list[str] = []
     if query:
-        escaped_query = query.replace(":", " ").replace("(", " ").replace(")", " ")
-        search_parts.append(f"all:{escaped_query}")
+        tokens = _ARXIV_TOKEN_RE.findall(query.replace(":", " "))
+        depths = list(accumulate({"(": 1, ")": -1}.get(token, 0) for token in tokens))
+        if depths and (min(depths) < 0 or depths[-1] != 0):
+            tokens = [token for token in tokens if token not in {"(", ")"}]
+        text = _compile_arxiv_group(iter(tokens))
+        if not text:
+            raise ValueError("arXiv search requires at least one searchable word")
+        search_parts.append(f"({text})" if categories else text)
     if categories:
         cat_query = " OR ".join(f"cat:{category}*" for category in categories)
         search_parts.append(f"({cat_query})")
     return " AND ".join(search_parts) if search_parts else "all:*"
 
 
-def default_rxiv_date_range(*, now: datetime | None = None) -> tuple[str, str]:
-    """Return the date window used by medRxiv/bioRxiv list endpoints."""
+def compile_rxiv_query(
+    query: str,
+    source: str,
+    *,
+    min_year: int | None = None,
+    max_year: int | None = None,
+) -> str:
+    """Compile the exact Europe PMC query for one openRxiv server."""
 
-    current = now or datetime.now(tz=timezone.utc)
-    return (
-        (current - timedelta(days=90)).strftime("%Y-%m-%d"),
-        current.strftime("%Y-%m-%d"),
-    )
+    return EuropePMCClient.compile_query(_rxiv_server_query(query, source), min_year=min_year, max_year=max_year)
 
 
-def compile_rxiv_local_terms(query: str) -> tuple[str, ...]:
-    """Compile the exact local medRxiv/bioRxiv all-term predicate.
-
-    Their date-feed endpoints do not execute a literature query. Supporting a
-    Boolean-looking string by splitting it into literal words would silently
-    change caller intent, so only plain terms are accepted.
-    """
-
+def _rxiv_server_query(query: str, source: str) -> str:
     if not isinstance(query, str) or not query.strip():
-        raise ValueError("medRxiv/bioRxiv local filtering requires a non-empty plain-term query")
-    if _RXIV_UNSUPPORTED_QUERY_SYNTAX_RE.search(query):
-        raise ValueError("medRxiv/bioRxiv local filtering does not support Boolean or grouped query syntax")
-    return tuple(query.casefold().split())
+        raise ValueError("medRxiv/bioRxiv search requires a non-empty query")
+    return f'({query}) AND SRC:PPR AND PUBLISHER:"{_RXIV_PUBLISHERS[source]}"'
 
 
 @dataclass
@@ -334,148 +422,80 @@ class ArXivClient(BaseAPIClient):
             raise APIRequestError(self._service_name) from exc
 
 
-class MedBioRxivClient(BaseAPIClient):
-    """Client for medRxiv and bioRxiv APIs."""
+class MedBioRxivClient(EuropePMCClient):
+    """medRxiv and bioRxiv search, run by Europe PMC.
 
-    _service_name = "preprints:rxiv"
-
-    def __init__(self, timeout: float = 30.0):
-        super().__init__(
-            timeout=timeout,
-            min_interval=0.0,
-            headers={
-                "User-Agent": "pubmed-search-mcp/1.0",
-                "Accept": "application/json",
-            },
-        )
+    The servers' own API only lists preprints by date, 30 at a time, and has no
+    keyword search. Europe PMC indexes both servers with their abstracts.
+    """
 
     async def search_medrxiv(
         self,
         query: str,
         limit: int = 10,
-        from_date: str | None = None,
-        to_date: str | None = None,
-    ) -> list[PreprintArticle]:
+        min_year: int | None = None,
+        max_year: int | None = None,
+    ) -> SourceSearchPage[PreprintArticle]:
         """
         Search medRxiv for medical preprints.
 
-        Note: medRxiv API is date-based, not full-text search.
-        We fetch recent papers and filter client-side.
-
         Args:
-            query: Search terms to filter results
+            query: Search query (Europe PMC syntax, including Boolean operators)
             limit: Maximum results
-            from_date: Start date (YYYY-MM-DD)
-            to_date: End date (YYYY-MM-DD)
+            min_year: Earliest year of first posting
+            max_year: Latest year of first posting
         """
-        return await self._search_rxiv(
-            base_url=MEDRXIV_API_URL,
-            source="medrxiv",
-            query=query,
-            limit=limit,
-            from_date=from_date,
-            to_date=to_date,
-        )
+        return await self._search_rxiv("medrxiv", query, limit, min_year, max_year)
 
     async def search_biorxiv(
         self,
         query: str,
         limit: int = 10,
-        from_date: str | None = None,
-        to_date: str | None = None,
-    ) -> list[PreprintArticle]:
+        min_year: int | None = None,
+        max_year: int | None = None,
+    ) -> SourceSearchPage[PreprintArticle]:
         """Search bioRxiv for biology preprints."""
-        return await self._search_rxiv(
-            base_url=BIORXIV_API_URL,
-            source="biorxiv",
-            query=query,
-            limit=limit,
-            from_date=from_date,
-            to_date=to_date,
-        )
+        return await self._search_rxiv("biorxiv", query, limit, min_year, max_year)
 
     async def _search_rxiv(
         self,
-        base_url: str,
         source: str,
         query: str,
         limit: int,
-        from_date: str | None,
-        to_date: str | None,
-    ) -> list[PreprintArticle]:
+        min_year: int | None,
+        max_year: int | None,
+    ) -> SourceSearchPage[PreprintArticle]:
         """Common search logic for medRxiv/bioRxiv."""
-        query_terms = compile_rxiv_local_terms(query)
-        try:
-            # Default date range: last 90 days
-            default_from, default_to = default_rxiv_date_range()
-            if not to_date:
-                to_date = default_to
-            if not from_date:
-                from_date = default_from
-
-            # API format: /details/{server}/{from}/{to}/{cursor}
-            url = f"{base_url}/{from_date}/{to_date}/0"
-
-            logger.info("Executing %s search", source)
-
-            data = await self._make_request(url, expect_json=True)
-            if not isinstance(data, dict):
-                raise_provider_schema_error(self._service_name)
-
-            collection = data.get("collection")
-            if not isinstance(collection, list) or any(not isinstance(item, dict) for item in collection):
-                raise_provider_schema_error(self._service_name)
-
-            articles = []
-
-            for item in collection:
-                try:
-                    title = item.get("title", "")
-                    abstract = item.get("abstract", "")
-
-                    # Filter by query terms
-                    text = f"{title} {abstract}".casefold()
-                    if query_terms and not all(term in text for term in query_terms):
-                        continue
-
-                    # Extract authors
-                    authors_str = item.get("authors", "")
-                    authors = [a.strip() for a in authors_str.split(";")] if authors_str else []
-
-                    # Get category
-                    category = item.get("category", "")
-
-                    articles.append(
-                        PreprintArticle(
-                            id=item.get("doi", ""),
-                            title=title,
-                            abstract=abstract,
-                            authors=authors,
-                            published=item.get("date", ""),
-                            updated=None,
-                            source=source,
-                            categories=[category] if category else [],
-                            pdf_url=None,  # Construct from DOI if needed
-                            doi=item.get("doi"),
-                        )
-                    )
-
-                    if len(articles) >= limit:
-                        break
-
-                except Exception as exc:
-                    logger.warning("Error parsing %s entry (%s)", source, type(exc).__name__)
-                    raise APIRequestError(self._service_name) from exc
-
-            return articles[:limit]
-
-        except APIRequestError:
-            raise
-        except RetryableOperationError as exc:
-            raise_sanitized_retryable_error(self._service_name, exc)
-        except Exception as exc:
-            logger.warning("%s search failed (%s)", source, type(exc).__name__)
-            raise APIRequestError(self._service_name) from exc
+        result = await self.search(
+            _rxiv_server_query(query, source),
+            limit=limit,
+            result_type="core",
+            min_year=min_year,
+            max_year=max_year,
+        )
+        publisher = _RXIV_PUBLISHERS[source]
+        return SourceSearchPage(
+            source=source,
+            items=[
+                PreprintArticle(
+                    id=row["doi"] or row["_epmc_id"],
+                    title=row["title"],
+                    abstract=row["abstract"],
+                    authors=row["authors"],
+                    published="-".join(part for part in (row["year"], row["month"], row["day"]) if part),
+                    updated=None,
+                    source=source,
+                    categories=[],
+                    pdf_url=None,
+                    doi=row["doi"] or None,
+                )
+                for row in result["results"]
+                # The server name becomes the journal label, so it must match.
+                if row["source"] == "PPR" and row["publisher"] == publisher
+            ],
+            total=result["hit_count"],
+            query=compile_rxiv_query(query, source, min_year=min_year, max_year=max_year),
+        )
 
 
 class PreprintSearcher:
@@ -491,8 +511,8 @@ class PreprintSearcher:
         sources: list[str] | None = None,
         limit: int = 10,
         categories: list[str] | None = None,
-        from_date: str | None = None,
-        to_date: str | None = None,
+        min_year: int | None = None,
+        max_year: int | None = None,
     ) -> dict[str, Any]:
         """
         Search across preprint servers.
@@ -503,9 +523,12 @@ class PreprintSearcher:
                      Options: ["arxiv", "medrxiv", "biorxiv"]
             limit: Max results per source
             categories: arXiv category filter (e.g., ["q-bio", "cs.AI"])
+            min_year: Earliest year of first posting (medRxiv and bioRxiv only)
+            max_year: Latest year of first posting (medRxiv and bioRxiv only)
 
         Returns:
-            Dictionary with results from each source
+            Dictionary with results from each source. ``total_available`` holds
+            the match count of each source that reports one.
         """
         if sources is None:
             sources = ["arxiv", "medrxiv", "biorxiv"]
@@ -518,6 +541,7 @@ class PreprintSearcher:
             "sources_searched": sources,
             "articles": [],
             "by_source": {},
+            "total_available": {},
             "errors": [],
         }  # type: dict[str, Any]
 
@@ -549,18 +573,19 @@ class PreprintSearcher:
         if "medrxiv" in sources:
 
             async def _search_medrxiv() -> SourceAdapterResult[PreprintArticle]:
-                articles = await self.rxiv.search_medrxiv(
+                page = await self.rxiv.search_medrxiv(
                     query=query,
                     limit=limit,
-                    from_date=from_date,
-                    to_date=to_date,
+                    min_year=min_year,
+                    max_year=max_year,
                 )
                 return SourceAdapterResult(
                     source="medrxiv",
                     operation="search",
-                    items=articles,
-                    total_count=len(articles),
-                    status="ok" if articles else "empty",
+                    items=page.items,
+                    total_count=len(page.items),
+                    status="ok" if page.items else "empty",
+                    metadata={"total_available": page.total},
                 )
 
             calls.append(
@@ -573,18 +598,19 @@ class PreprintSearcher:
         if "biorxiv" in sources:
 
             async def _search_biorxiv() -> SourceAdapterResult[PreprintArticle]:
-                articles = await self.rxiv.search_biorxiv(
+                page = await self.rxiv.search_biorxiv(
                     query=query,
                     limit=limit,
-                    from_date=from_date,
-                    to_date=to_date,
+                    min_year=min_year,
+                    max_year=max_year,
                 )
                 return SourceAdapterResult(
                     source="biorxiv",
                     operation="search",
-                    items=articles,
-                    total_count=len(articles),
-                    status="ok" if articles else "empty",
+                    items=page.items,
+                    total_count=len(page.items),
+                    status="ok" if page.items else "empty",
+                    metadata={"total_available": page.total},
                 )
 
             calls.append(
@@ -611,6 +637,9 @@ class PreprintSearcher:
             serialized = [article.to_dict() for article in adapter_result.items]
             results["by_source"][adapter_result.source] = serialized
             results["articles"].extend(serialized)
+            total_available = adapter_result.metadata.get("total_available")
+            if total_available is not None:
+                results["total_available"][adapter_result.source] = total_available
             results["errors"].extend(format_source_adapter_error(error) for error in adapter_result.errors)
 
         results["total"] = len(results["articles"])

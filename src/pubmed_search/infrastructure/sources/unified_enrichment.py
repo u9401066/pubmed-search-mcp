@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import httpx
 
-from pubmed_search.domain.entities.article import JournalMetrics, OpenAccessLink, OpenAccessStatus
+from pubmed_search.domain.entities.article import CitationMetrics, JournalMetrics, OpenAccessLink, OpenAccessStatus
 from pubmed_search.domain.services.article_mapper import article_from_crossref
 from pubmed_search.infrastructure.sources import (
     get_crossref_client,
@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 EnrichmentSource = Literal["crossref", "journal_metrics", "unpaywall"]
 EnrichmentFailureCategory = Literal[
+    "configuration_required",
     "invalid_response",
     "provider_unavailable",
     "rate_limited",
@@ -47,6 +48,10 @@ _ENRICHMENT_ORDER: dict[EnrichmentSource, int] = {
     "unpaywall": 2,
 }
 _MAX_ITEM_ENRICHMENTS = 10
+_CONTACT_REQUIRED_ACTION = (
+    "This provider refuses requests without the operator's own contact email, so open-access links were not "
+    "checked. Set UNPAYWALL_EMAIL or NCBI_EMAIL to a real address."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +102,7 @@ class EnrichmentOutcome:
 
     def to_diagnostic(self) -> dict[str, Any]:
         category_counts = Counter(failure.category for failure in self.failures)
-        return {
+        diagnostic: dict[str, Any] = {
             "source": self.source,
             "status": self.status,
             "attempted": self.attempted,
@@ -106,6 +111,9 @@ class EnrichmentOutcome:
             "failed": self.failed,
             "failure_categories": dict(sorted(category_counts.items())),
         }
+        if category_counts["configuration_required"]:
+            diagnostic["action_required"] = _CONTACT_REQUIRED_ACTION
+        return diagnostic
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +174,8 @@ def _classify_enrichment_failure(error: Exception) -> EnrichmentFailureCategory:
         status_code = error.response.status_code
     if status_code == 429:
         return "rate_limited"
+    if getattr(error, "reason", None) == "contact_required":
+        return "configuration_required"
     if isinstance(error, (TimeoutError, httpx.TimeoutException)):
         return "timeout"
     if isinstance(error, httpx.HTTPStatusError):
@@ -264,10 +274,24 @@ def _provider_initialization_failure(
 # ============================================================================
 
 
+def _needs_crossref(article: UnifiedArticle) -> bool:
+    """Whether the article has no citation data yet, or only Europe PMC's own count.
+
+    Europe PMC counts citations within its own collection only, and its records
+    carry no full date or publisher, so its count must not stand in for Crossref.
+    """
+    return not article.citation_metrics or any(
+        source.source == "europe_pmc"
+        and source.raw_data is not None
+        and article.citation_metrics == CitationMetrics(citation_count=source.raw_data.get("citation_count"))
+        for source in article.sources
+    )
+
+
 async def _enrich_with_crossref(articles: list[UnifiedArticle]) -> EnrichmentOutcome:
     """Return Crossref patches without mutating the shared article list."""
     candidates = [
-        (index, article.doi) for index, article in enumerate(articles) if article.doi and not article.citation_metrics
+        (index, article.doi) for index, article in enumerate(articles) if article.doi and _needs_crossref(article)
     ][:_MAX_ITEM_ENRICHMENTS]
     if not candidates:
         return _outcome_from_items(
@@ -397,7 +421,8 @@ def _extract_openalex_source_id(article: UnifiedArticle) -> str | None:
 
     Checks:
     1. raw_data._openalex_source_id (set by OpenAlex _normalize_work)
-    2. raw_data.primary_location.source.id (direct OpenAlex response)
+    2. raw_data.primary_location.source.id (direct OpenAlex response), except
+       repositories such as PubMed or bioRxiv, whose averages are not journal metrics
     """
     for source_meta in article.sources:
         if source_meta.source == "openalex" and source_meta.raw_data:
@@ -410,7 +435,8 @@ def _extract_openalex_source_id(article: UnifiedArticle) -> str | None:
             location = raw.get("primary_location", {})
             if isinstance(location, dict):
                 source = location.get("source", {})
-                source_id = source.get("id") if isinstance(source, dict) else None
+                is_journal = isinstance(source, dict) and source.get("type") != "repository"
+                source_id = source.get("id") if is_journal else None
                 if isinstance(source_id, str) and source_id:
                     return source_id
     return None
