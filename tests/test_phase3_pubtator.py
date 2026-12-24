@@ -23,7 +23,6 @@ from pubmed_search.application.search.result_aggregator import (
 )
 from pubmed_search.application.search.semantic_enhancer import (
     EnhancedQuery,
-    ExpandedTerm,
     ResolvedEntity,
     SearchPlan,
     SemanticEnhancer,
@@ -102,12 +101,8 @@ class TestSemanticEnhancer:
                 mesh_id="D015742",
             )
         ]
-        terms = [
-            ExpandedTerm(term="propofol", source="original"),
-            ExpandedTerm(term="Propofol", source="pubtator", mesh_id="D015742"),
-        ]
 
-        strategies = enhancer._generate_strategies("propofol sedation", entities, terms)
+        strategies = enhancer._generate_strategies("propofol sedation", entities)
 
         # Should have multiple strategies
         assert len(strategies) >= 2

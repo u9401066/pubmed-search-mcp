@@ -47,11 +47,11 @@ async def test_article_tools_expose_required_discriminated_source_contracts():
 
     fulltext_properties = fulltext["properties"]
     sections = next(branch for branch in fulltext_properties["sections"]["anyOf"] if branch.get("type") == "string")
-    assert sections["maxLength"] == 500
-    assert fulltext_properties["output_format"]["anyOf"][0]["enum"] == ["markdown", "json", "toon"]
+    assert sections["maxLength"] == 2000
+    assert fulltext_properties["output_format"]["enum"] == ["markdown", "json", "toon"]
 
     semantic_schema = tools["get_text_mined_terms"].input_schema["properties"]["semantic_type"]
-    semantic_values = semantic_schema["anyOf"][0]["anyOf"][0]["enum"]
+    semantic_values = semantic_schema["anyOf"][0]["enum"]
     assert set(semantic_values) == {
         "GENE_PROTEIN",
         "DISEASE",

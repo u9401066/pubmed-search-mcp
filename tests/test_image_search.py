@@ -1102,7 +1102,7 @@ class TestSearchBiomedicalImagesTool:
         assert "\n# injected" not in result
         assert "\n```mermaid" not in result
         assert "unsafe URL omitted" in result
-        assert "\\[click\\]\\(https://attacker.invalid\\)" in result
+        assert "[click]\\(https://attacker.invalid)" in result
 
     async def test_string_limit_is_rejected_without_coercion(self):
         from pubmed_search.application.image_search import ImageSearchResult

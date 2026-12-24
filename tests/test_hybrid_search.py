@@ -19,7 +19,7 @@ from pubmed_search.application.search.query_dialect import neutralize_pubmed_que
 from pubmed_search.application.search.semantic_enhancer import SemanticEnhancer
 from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.application.unified.request import normalize_unified_search_request
-from pubmed_search.domain.entities.article import UnifiedArticle
+from pubmed_search.domain.entities.article import CitationMetrics, UnifiedArticle
 from pubmed_search.presentation.mcp_server.tools.tool_session import ToolSessionRuntime, bind_tool_session_runtime
 from pubmed_search.presentation.mcp_server.tools.unified_runner import run_unified_search
 from pubmed_search.shared.source_contracts import SourceAdapterError, SourceAdapterResult
@@ -185,6 +185,7 @@ async def _hybrid(
     limit: int = 4,
     query: str = MESH_QUERY,
     options: str = "hybrid,breadth_quota,no_oa,no_mesh_correction",
+    ranking: str = "balanced",
 ) -> str:
     searcher = MagicMock()
     searcher.search_page = AsyncMock(return_value=SourceSearchPage(source="pubmed", items=[], total=0, query="x"))
@@ -202,6 +203,7 @@ async def _hybrid(
             limit=limit,
             output_format=output_format,  # type: ignore[arg-type]
             options=options,
+            ranking=ranking,  # type: ignore[arg-type]
             enhancer_factory=_enhancer,
             search_functions=runners,
         )
@@ -244,6 +246,25 @@ async def test_each_channel_gets_its_own_dialect_and_results_follow_provider_ran
     assert hybrid["dropped_clauses"] == ["Randomized Controlled Trial[pt]"]
     assert hybrid["queries"]["europe_pmc"] == full_text_query
     assert hybrid["failed_channels"] == []
+
+
+async def test_a_citation_ranking_orders_every_channel_record_before_cutting_the_page() -> None:
+    class _Counted(_Runner):
+        async def __call__(self, *args: Any) -> SourceAdapterResult[UnifiedArticle]:
+            result = await super().__call__(*args)
+            for article in result.items:
+                article.citation_metrics = CitationMetrics(citation_count=int(article.pmid or 0) * 10)
+            return result
+
+    runners = {source: _Counted(source, runner.pmids) for source, runner in _runners().items()}
+    options = "hybrid,breadth_quota,no_oa,no_mesh_correction"
+    payload = json.loads(await _hybrid(runners, limit=2, options=options, ranking="impact"))
+
+    # Fusion alone would return 3 and 1; the most cited records are 9 and 5.
+    assert [article["pmid"] for article in payload["articles"]] == ["9", "5"]
+    assert payload["hybrid"]["policy"] == "citations"
+    text = await _hybrid(runners, limit=2, options=options, ranking="impact", output_format="markdown")
+    assert "ranked by citations across channels" in text and "provider order" not in text
 
 
 async def test_a_failed_channel_is_disclosed_and_the_rest_still_fuse() -> None:
@@ -291,12 +312,13 @@ async def test_semantic_channel_falls_back_to_keyword_search_when_unavailable() 
 async def test_plain_question_keeps_pubmed_fill_tiers_as_the_primary_channel() -> None:
     """A long question ANDs to few PubMed hits; the default fill tiers must still run in hybrid."""
     question = "does dexmedetomidine reduce postoperative delirium after cardiac surgery in elderly patients"
+    exact_query = question.removeprefix("does ")
 
     class _SparseExactPubMed(_Runner):
         async def __call__(
             self, query: str, limit: int, min_year: int | None, max_year: int | None, options: dict[str, Any]
         ) -> SourceAdapterResult[UnifiedArticle]:
-            self.pmids = ["1"] if query == question else ["1", "2", "3", "4", "5", "6"]
+            self.pmids = ["1"] if query == exact_query else ["1", "2", "3", "4", "5", "6"]
             return await super().__call__(query, limit, min_year, max_year, options)
 
     runners = _runners()
@@ -305,7 +327,7 @@ async def test_plain_question_keeps_pubmed_fill_tiers_as_the_primary_channel() -
     payload = json.loads(await _hybrid(runners, query=question, limit=5, options="hybrid,no_oa"))
 
     pubmed_queries = [query for query, _limit, _options in runners["pubmed"].calls]
-    assert pubmed_queries[0] == question
+    assert pubmed_queries[0] == exact_query
     assert len(set(pubmed_queries)) > 1, "fill tiers did not run"
     assert payload["hybrid"]["channels"]["pubmed"] > 1
     # Neutral channels ran once each beside the PubMed tiers.
@@ -316,13 +338,15 @@ async def test_plain_question_keeps_pubmed_fill_tiers_as_the_primary_channel() -
 async def test_hybrid_broadening_is_judged_against_the_request_and_reports_channel_depth() -> None:
     """The PubMed channel fills to its depth; the disclosure must not call a filled request under-filled."""
     question = "does dexmedetomidine reduce postoperative delirium after cardiac surgery in elderly patients"
+    exact_query = question.removeprefix("does ")
     channel_depth = hybrid_channel_limit(5)
 
     class _SparseExactPubMed(_Runner):
         async def __call__(
             self, query: str, limit: int, min_year: int | None, max_year: int | None, options: dict[str, Any]
         ) -> SourceAdapterResult[UnifiedArticle]:
-            self.pmids = [str(i) for i in range(1, 13)] if query == question else [str(i) for i in range(1, 30)]
+            exact = query == exact_query or "randomized controlled trial[pt]" in query
+            self.pmids = [str(i) for i in range(1, 13)] if exact else [str(i) for i in range(1, 30)]
             return await super().__call__(query, limit, min_year, max_year, options)
 
     runners = _runners()

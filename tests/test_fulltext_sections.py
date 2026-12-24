@@ -1,0 +1,244 @@
+"""Which text a section request returns, on the heading shapes PMC articles really use."""
+
+from __future__ import annotations
+
+import pytest
+
+from pubmed_search.application.fulltext.intake import split_text_sections
+from pubmed_search.application.fulltext.sections import fit_sections, requests_for, select_sections
+from pubmed_search.infrastructure.sources.jats import parse_jats_article
+
+
+def _sec(title: str, body: str = "", *, sec_type: str = "") -> str:
+    attribute = f' sec-type="{sec_type}"' if sec_type else ""
+    return f"<sec{attribute}><title>{title}</title>{body}</sec>"
+
+
+def _article(body: str, floats: str = "", back: str = "") -> dict:
+    return parse_jats_article(
+        "<article><front><article-meta><abstract><p>Nine severe cases versus one.</p></abstract></article-meta></front>"
+        f"<body>{body}</body><back>{back}</back><floats-group>{floats}</floats-group></article>",
+        source="test",
+    )
+
+
+# PMC7745181: an unheaded introduction, "Efficacy" twice, a comma in a title, floating tables.
+NEJM = _article(
+    "<p>Covid-19 has affected millions.</p>"
+    + _sec(
+        "Methods",
+        _sec("Trial Objectives, Participants and Oversight", "<p>Objectives.</p>")
+        + _sec("Efficacy", "<p>End points.</p>"),
+        sec_type="methods",
+    )
+    + _sec(
+        "Results",
+        _sec("Participants", "<p>43,548 randomized.</p>")
+        + _sec("Efficacy", '<p>8 versus 162 cases (<xref ref-type="table" rid="t3">Table 3</xref>).</p><p>Next.</p>'),
+        sec_type="results",
+    )
+    + _sec("Discussion", "<p>A two-dose regimen.</p>", sec_type="discussion"),
+    '<table-wrap id="t3"><label>Table 3</label><caption><p>By subgroup.</p></caption><table><tr><td>&gt;55 yr</td>'
+    "<td>93.7</td></tr></table></table-wrap>"
+    '<table-wrap id="t9"><label>Table 9</label><table><tr><td>Uncited</td><td>1</td></tr></table></table-wrap>'
+    '<fig id="f2"><label>Figure 2</label><caption><p>Cumulative incidence.</p></caption></fig>',
+)
+
+
+def _titles(parsed: dict, request: str | None) -> list[str]:
+    return [section.title for section in select_sections(parsed, request).sections]
+
+
+def test_the_whole_article_is_the_default_with_the_abstract_first() -> None:
+    assert _titles(NEJM, None) == [
+        "Abstract",
+        "Body",
+        "Methods > Trial Objectives, Participants and Oversight",
+        "Methods > Efficacy",
+        "Results > Participants",
+        "Results > Efficacy",
+        "Results > Efficacy > Table 3",
+        "Discussion",
+        "Tables > Table 9",
+        "Figures > Figure 2",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("request_", "titles"),
+    [
+        ("abstract", ["Abstract"]),
+        ("introduction", ["Body"]),
+        ("results", ["Results > Participants", "Results > Efficacy", "Results > Efficacy > Table 3"]),
+        ("efficacy", ["Methods > Efficacy", "Results > Efficacy", "Results > Efficacy > Table 3"]),
+        ("Results > Efficacy", ["Results > Efficacy", "Results > Efficacy > Table 3"]),
+        ("results>efficacy (own text)", ["Results > Efficacy"]),
+        ("discussion, Table 3", ["Results > Efficacy > Table 3", "Discussion"]),
+        ("tables", ["Results > Efficacy > Table 3", "Tables > Table 9"]),
+        # A part that another copy of the article had; this one is not divided.
+        ("Table 3 (part 2/4)", ["Results > Efficacy > Table 3"]),
+        ("fig. 2", ["Figures > Figure 2"]),
+        # The table belongs to the requested section, so it is not sent twice.
+        ("results, table 3", ["Results > Participants", "Results > Efficacy", "Results > Efficacy > Table 3"]),
+    ],
+)
+def test_requests_name_article_parts_paths_and_items(request_: str, titles: list[str]) -> None:
+    selection = select_sections(NEJM, request_)
+
+    assert [section.title for section in selection.sections] == titles
+    assert selection.status == "matched"
+
+
+def test_a_title_with_a_comma_can_be_requested_and_reported_titles_all_work() -> None:
+    selection = select_sections(NEJM, "abstract, Trial Objectives, Participants and Oversight, bogus")
+
+    assert [section.title for section in selection.sections] == [
+        "Abstract",
+        "Methods > Trial Objectives, Participants and Oversight",
+    ]
+    assert selection.unmatched == ("bogus",)
+    for title in selection.available:
+        assert _titles(NEJM, title) == [title.removesuffix(" (own text)")]
+
+
+def test_a_floating_table_follows_the_section_that_cites_it() -> None:
+    text, table = select_sections(NEJM, "Results > Efficacy").sections
+
+    assert text.content == "8 versus 162 cases (Table 3).\n\nNext."
+    assert table.content == "Table 3\nBy subgroup.\n>55 yr | 93.7"
+
+
+def test_numbered_headings_without_section_types_follow_their_parent() -> None:
+    # PMC9553471: no sec-type at all.
+    parsed = _article(
+        _sec("1. Introduction", "<p>i</p>")
+        + _sec("2. Methods", _sec("2.2. Case Selection", _sec("2.2.1. Selection Criteria", "<p>s</p>")))
+        + _sec("3. Results", _sec("3.1. Comparison of General Clinical Data", "<p>c</p>"))
+        + _sec("4. Discussion", "<p>d</p>")
+    )
+
+    assert _titles(parsed, "methods,results") == [
+        "2. Methods > 2.2. Case Selection > 2.2.1. Selection Criteria",
+        "3. Results > 3.1. Comparison of General Clinical Data",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("titles", "methods", "results"),
+    [
+        # Subsections only: the numbers between Introduction and Discussion decide.
+        (
+            ["1. Introduction", "2.1 Patients", "2.2 Drugs", "3.1 Baseline", "4. Discussion"],
+            ["2.1 Patients", "2.2 Drugs"],
+            ["3.1 Baseline"],
+        ),
+        # PMC9325758: findings under their own headings after "Results".
+        (
+            ["Introduction", "Methods", "Results", "Postoperative delirium", "Discussion", "Limitations"],
+            ["Methods"],
+            ["Results", "Postoperative delirium"],
+        ),
+        # Nothing says what these are, so nothing is guessed.
+        (["Overview", "Mechanisms", "Outlook"], [], []),
+    ],
+)
+def test_article_parts_are_inferred_only_from_order_and_numbering(
+    titles: list[str], methods: list[str], results: list[str]
+) -> None:
+    parsed = _article("".join(_sec(title, "<p>x</p>") for title in titles))
+
+    assert _titles(parsed, "methods") == methods
+    assert _titles(parsed, "results") == results
+
+
+def test_registered_markdown_keeps_its_heading_levels() -> None:
+    parsed = split_text_sections("# Title\n\n## Methods\n\n### Drugs\n\nd\n\n## Results\n\n### Baseline\n\nb\n")
+
+    assert _titles(parsed, "methods") == ["Methods > Drugs"]
+
+
+def _table(number: int, rows: int) -> str:
+    body = "".join(f"<tr><td>Trial {number}.{row}</td><td>{row * 7}</td></tr>" for row in range(rows))
+    return (
+        f'<table-wrap id="t{number}"><label>Table {number}</label><caption><p>Caption {number}.</p></caption>'
+        f"<table><thead><tr><th>Study</th><th>Events</th></tr></thead><tbody>{body}</tbody></table></table-wrap>"
+    )
+
+
+# The shapes of PMC8538164 and PMC8504773: text directly under "Results", a table longer than one
+# reply, a table that would straddle a cut, a repeated heading, and back matter.
+LIMIT = 3_000
+REVIEW = _article(
+    _sec("1. Introduction", "<p>Why.</p>")
+    + _sec("2. Methods", "<p>How in general.</p>" + _sec("2.1. Search, Selection", f"<p>{'searched ' * 100}</p>"))
+    + _sec(
+        "3. Results",
+        "<p>Short overview.</p>"
+        + _sec("3.1. Studies", f"<p>{'found ' * 400}</p>{_table(1, 40)}<p>{'found ' * 400}</p>")
+        + _sec("3.2. Other", f"<p>Any.</p>{_table(2, 400)}")
+        + _sec("3.2. Other", "<p>Printed twice.</p>"),
+    )
+    + _sec("4. Discussion", f"<p>{'means ' * 300}</p>"),
+    back="<notes><title>Funding</title><p>By nobody.</p></notes><ack><p>Thanks.</p></ack>",
+)
+
+
+def test_no_table_is_lost_and_each_part_of_a_long_one_reads_alone() -> None:
+    tables = select_sections(REVIEW, "tables", max_section_chars=LIMIT).sections
+    [whole] = select_sections(REVIEW, "Table 2").sections
+    parts = select_sections(REVIEW, "Table 2", max_section_chars=LIMIT).sections
+
+    assert [table.path[-1] for table in tables] == ["Table 1", *["Table 2"] * len(parts)]
+    assert tables[0].part is None
+    header = "Table 2\nCaption 2.\nStudy | Events\n"
+    assert len(parts) > 1 and all(part.content.startswith(header) and len(part.content) <= LIMIT for part in parts)
+    assert header + "\n".join(part.content.removeprefix(header) for part in parts) == whole.content
+    assert select_sections(REVIEW, parts[1].title, max_section_chars=LIMIT).sections == (parts[1],)
+
+
+def test_following_every_suggested_request_returns_each_section_once() -> None:
+    requests: list[str | None] = [None]
+    read: list[str] = []
+    replies = 0
+    while requests:
+        selection = select_sections(REVIEW, requests.pop(0), max_section_chars=LIMIT)
+        assert not selection.unmatched
+        kept, omitted = fit_sections(selection.sections, LIMIT + 200, lambda section: len(section.content))
+        read += [section.title for section in kept]
+        suggested = requests_for(omitted, selection.outline, max_text_chars=LIMIT, max_request_chars=2_000)
+        requests += [", ".join(batch) for batch in suggested]
+        replies += 1
+        assert replies < 20
+
+    assert sorted(read) == sorted(
+        section.title for section in select_sections(REVIEW, None, max_section_chars=LIMIT).sections
+    )
+    assert len(set(read)) == len(read)
+
+
+def test_a_reply_that_is_too_long_keeps_the_abstract_and_uses_its_room() -> None:
+    sections = select_sections(REVIEW, None, max_section_chars=LIMIT).sections
+
+    kept, omitted = fit_sections(sections, 5_000, lambda section: len(section.content))
+
+    room = 5_000 - sum(len(section.content) for section in kept)
+    assert kept[0].title == "Abstract"
+    assert "3. Results > 3.1. Studies > Table 1" in {section.title for section in kept}
+    assert all(len(section.content) > room for section in omitted)
+
+
+def test_back_matter_can_be_read_and_never_counts_as_a_body() -> None:
+    assert _titles(REVIEW, "funding") == ["Back matter > Funding"]
+    assert _titles(REVIEW, "back matter") == ["Back matter > Funding", "Back matter > Acknowledgements"]
+    front = "<article><front><funding-statement>By a grant.</funding-statement></front><body><p>x</p></body></article>"
+    assert _titles(parse_jats_article(front, source="test"), "funding") == ["Back matter > Funding"]
+    assert not select_sections(_article("", back="<ack><p>Thanks.</p></ack>"), None).body_available
+
+
+def test_raised_citations_and_exponents_stay_apart_from_numbers() -> None:
+    parsed = _article(
+        '<p>in 2020.<sup><xref ref-type="bibr" rid="r2">2</xref></sup> At 10<sup>5</sup> cells, by 2021.'
+        '<xref ref-type="bibr" rid="r3">3</xref> and [<xref ref-type="bibr" rid="r4">4</xref>].</p>'
+    )
+
+    assert parsed["sections"][0]["content"] == "in 2020.[2] At 10^5 cells, by 2021.[3] and [4]."

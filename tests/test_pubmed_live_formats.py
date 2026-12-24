@@ -189,7 +189,7 @@ def test_book_records_are_parsed_in_request_order_with_articles() -> None:
     assert (chapter["year"], chapter["pub_date"]) == ("2015", "2015/1/8")
     assert chapter["publication_types"] == ["Review"]
     assert chapter["keywords"] == ["C9orf72-FTD/ALS"]
-    assert chapter["abstract"] == "Care is multidisciplinary."
+    assert chapter["abstract"] == "MANAGEMENT: Care is multidisciplinary."
     assert chapter["book_accession"] == "NBK268647"
     assert (book["title"], book["year"]) == ("GeneReviews", "1993")
     assert article_from_pubmed(study_guide).article_type == ArticleType.BOOK_CHAPTER

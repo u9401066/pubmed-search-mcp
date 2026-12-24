@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -54,24 +55,40 @@ def test_table_directly_under_a_section_is_kept_in_document_order() -> None:
         "Table 1",
         "Baseline characteristics of included randomised controlled trials",
         "Ref. | Patients, n Remi vs. Pro | Age (years) Remi vs. Pro | ASA status",
-        "Zhang et al.24 | 30 vs. 29 | 74.3 ± 10.6 vs. 75.0 ± 9.9 a | II - III",
+        "Zhang et al.[24] | 30 vs. 29 | 74.3 ± 10.6 vs. 75.0 ± 9.9 a | II - III",
         "a Mean ± standard deviation.",
     ]
     assert blocks[2] == "The risk of bias assessment is shown in SDC 2."
 
 
-def test_merged_header_cells_are_repeated_over_their_columns_and_rows() -> None:
+def test_merged_header_cells_keep_every_value_under_its_own_heading() -> None:
     parsed = _parse(f"<article><body><sec><title>Results</title>{EFETCH_MERGED_HEADER_TABLE}</sec></body></article>")
 
     # Each value stands under its own arm and statistic.
     assert _content(parsed, "Results").split("\n") == [
         "Table 2.",
         "Outcomes by Intervention Arm, All Participants",
-        "Primary outcomes | Intervention (n = 24 657) | Intervention (n = 24 657) | Comparison (n = 24 674) | "
-        "Comparison (n = 24 674) | HR (95% CI)a | P valuea",
+        "Primary outcomes | Intervention (n = 24 657) | \u2190 | Comparison (n = 24 674) | \u2190 | "
+        "HR (95% CI)[a] | P value[a]",
         "Primary outcomes | Patients with events, No. | Annualized, % | Patients with events, No. | "
-        "Annualized, % | HR (95% CI)a | P valuea",
+        "Annualized, % | HR (95% CI)[a] | P value[a]",
         "CVD (MI, stroke, CVD death) | 5231 | 2.88 | 5324 | 2.92 | 0.99 (0.95-1.02) | .49",
+    ]
+
+
+def test_a_unit_is_not_repeated_over_a_column_it_does_not_belong_to() -> None:
+    table = (
+        "<thead><tr><th>Outcome</th><th>Drug</th><th>Control</th><th>Risk Ratio</th></tr>"
+        '<tr><td></td><td colspan="3" align="center"><italic>no./total no. (%)</italic></td></tr></thead>'
+        '<tbody><tr><td>Death</td><td>1/9 (11)</td><td>2/9 (22)</td><td>0.5</td></tr><tr><td>Fall</td><td colspan="3">0</td></tr></tbody>'
+    )
+    parsed = _parse(
+        f"<article><body><sec><title>R</title><table-wrap><table>{table}</table></table-wrap></sec></body></article>"
+    )
+    assert _content(parsed, "R").split("\n")[1:] == [
+        "| no./total no. (%) | \u2190 | \u2190",
+        "Death | 1/9 (11) | 2/9 (22) | 0.5",
+        "Fall | 0 | 0 | 0",
     ]
 
 
@@ -124,11 +141,15 @@ def test_empty_spanning_cells_count_towards_the_expansion_limit() -> None:
     assert table_row_lines(rows) == [MERGED_CELLS_NOTICE, *["| x"] * 800]
 
 
-def test_tables_outside_the_body_are_kept_in_their_own_section() -> None:
+def test_a_table_outside_the_body_belongs_to_the_section_that_cites_it() -> None:
     parsed = _parse(EUROPE_PMC_FLOATS_GROUP)
 
-    assert [section["title"] for section in parsed["sections"]] == ["1. Introduction", "Tables"]
-    assert _content(parsed, "Tables").split("\n") == [
+    [section] = parsed["sections"]
+    assert section["title"] == "1. Introduction"
+    [table] = section["tables"]
+    assert table["text"] in section["content"]
+    assert table["header"].split("\n")[-1] == "Country | Wording"
+    assert table["text"].split("\n") == [
         "Table 1",
         "Examples of cereal recommendations.",
         "Country | Wording",
@@ -260,11 +281,20 @@ def test_efetch_references_are_readable_and_keep_pub_ids() -> None:
         {
             "label": "3",
             "text": "Yang R, Wolfson M. Unique aspects of the elderly surgical population. "
-            "Geriatr Orthop Surg Rehabil 2011; 2:56–64. 23569671 10.1177/2151458510394606 PMC3597305",
+            "Geriatr Orthop Surg Rehabil 2011; 2:56–64. PMID 23569671 10.1177/2151458510394606 PMC3597305",
             "pmid": "23569671",
             "doi": "10.1177/2151458510394606",
         },
     ]
+
+
+@pytest.mark.parametrize("named", ["PMID: ", "[PubMed: ", "PubMed PMID:"])
+def test_a_pmid_the_citation_names_is_not_named_twice(named: str) -> None:
+    parsed = _parse(
+        f'<article><back><ref-list><ref><mixed-citation>Lee. {named}<pub-id pub-id-type="pmid">123</pub-id>'
+        "</mixed-citation></ref></ref-list></back></article>"
+    )
+    assert parsed["references"][0]["text"] == f"Lee. {named}123"
 
 
 def test_figures_in_alternatives_use_the_full_image_and_panel_text() -> None:
@@ -301,7 +331,7 @@ def test_inline_markup_keeps_its_original_spacing() -> None:
         "<sub>2</sub>O</p></sec></body></article>"
     )
 
-    assert _content(parsed, "R") == "mg kg–1 in n of H2O"
+    assert _content(parsed, "R") == "mg kg^–1 in n of H2O"
 
 
 def test_license_url_falls_back_to_the_linked_creative_commons_deed() -> None:
@@ -334,3 +364,53 @@ def test_license_url_is_only_a_link_the_publisher_declared(statement: str, url: 
 
     assert license_info is not None
     assert license_info.get("url") == url
+
+
+@pytest.mark.parametrize(
+    ("formula", "text"),
+    [
+        # PMC13895390: without its bar and root the weight reads as the number 5921092.
+        (
+            "<msub><mi>w</mi><mrow><mn>2</mn></mrow></msub><mo>=</mo>"
+            "<msqrt><mfrac><mn>592</mn><mn>1092</mn></mfrac></msqrt><mspace/><mtext>and</mtext><mspace/><mi>Z</mi>",
+            "w_2=sqrt(592/1092) and Z",
+        ),
+        (
+            "<mi>n</mi><mo>=</mo><mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow>"
+            "<msup><mrow><mo>(</mo><mi>c</mi><mo>-</mo><mi>d</mi><mo>)</mo></mrow><mn>2</mn></msup></mfrac>",
+            "n= (a+b)/((c-d)^2)",
+        ),
+        (
+            "<mfrac><mrow><mi>a</mi><mi>b</mi></mrow><mrow><mn>2</mn><mi>c</mi></mrow></mfrac>",
+            "(ab)/(2c)",
+        ),
+        ("<msup><mi>e</mi><mrow><mo>-</mo><mi>x</mi><mi>t</mi></mrow></msup>", "e^(-xt)"),
+        ("<msup><mn>10</mn><mrow><mo>−</mo><mn>3</mn></mrow></msup>", "10^−3"),
+        ("<mn>2</mn><mfrac><mn>1</mn><mn>2</mn></mfrac><mi>x</mi>", "2 1/2 x"),
+        ("<mn>3</mn><msup><mn>10</mn><mrow><mo>−</mo><mn>6</mn></mrow></msup><mn>5</mn>", "3 10^−6 5"),
+        ("<msubsup><mi>x</mi><mn>1</mn><mn>2</mn></msubsup><mfenced><mi>a</mi><mi>b</mi></mfenced>", "x_1^2 (a,b)"),
+        ("<mover><mi>x</mi><mo>¯</mo></mover><mo>=</mo><msup><mn>37</mn><mo>∘</mo></msup>", "x¯=37∘"),
+        ('<mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac>', "n ; k"),
+    ],
+)
+def test_a_formula_keeps_its_structure(formula: str, text: str) -> None:
+    from pubmed_search.infrastructure.sources.pmc_html import _build_tree, _text
+
+    parsed = parse_jats_article(
+        '<article xmlns:mml="http://www.w3.org/1998/Math/MathML"><body><p><mml:math>'
+        + re.sub(r"<(/?)(\w)", r"<\1mml:\2", formula)
+        + "</mml:math></p></body></article>",
+        source="test",
+    )
+    assert parsed["sections"][0]["content"] == text
+    assert _text(_build_tree(f"<p><math>{formula}</math></p>")) == text
+
+
+def test_every_work_of_every_reference_list_is_kept_once() -> None:
+    first = "<ref-list><ref><label>1</label><mixed-citation>A</mixed-citation><mixed-citation>B</mixed-citation></ref></ref-list>"
+    parsed = parse_jats_article(
+        f"<article><body><p>x</p><sec sec-type='ref-list'>{first}</sec></body><back>{first}"
+        "<ref-list><ref><label>2</label><mixed-citation>C</mixed-citation></ref></ref-list></back></article>",
+        source="test",
+    )
+    assert [(row["label"], row["text"]) for row in parsed["references"]] == [("1", "A"), ("1", "B"), ("2", "C")]

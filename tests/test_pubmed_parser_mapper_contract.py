@@ -238,9 +238,11 @@ async def test_unified_search_summary_records_carry_type_pmcid_and_open_access()
 async def test_unified_search_markdown_shows_study_type_and_pmc_open_access() -> None:
     markdown = await _search("markdown")
 
-    assert "**Type**: 🟢 RCT" in markdown
-    assert "**Type**: 🟢 Meta-Analysis" in markdown
-    assert "**OA**: ✅ [green](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC6383688/)" in markdown
+    assert "\n🟢 RCT | " in markdown
+    assert "\n🟢 Meta-Analysis | " in markdown
+    # The PMCID identifies the open-access copy; its URL is not repeated.
+    assert "PMC: PMC6383688" in markdown
+    assert "pmc/articles/PMC6383688" not in markdown
 
 
 async def test_pubmed_indexed_preprint_is_excluded_by_default_like_other_detected_preprints() -> None:

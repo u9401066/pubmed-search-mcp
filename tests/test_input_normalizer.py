@@ -207,7 +207,7 @@ class TestResponseFormatter:
 
         assert "\n```mermaid" not in result
         assert "\n# forged heading" not in result
-        assert "\\*\\*override\\*\\*" in result
+        assert "Journal: Journal **override**" in result
 
     async def test_no_results(self):
         from pubmed_search.presentation.mcp_server.tools._common import ResponseFormatter

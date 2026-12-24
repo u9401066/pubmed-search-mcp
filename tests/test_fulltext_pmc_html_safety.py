@@ -374,7 +374,7 @@ def test_generic_html_matches_chrome_words_as_whole_tokens() -> None:
 # ----------------------------------------------------------------------------
 
 
-def test_only_get_fulltext_wires_the_article_page_and_the_explicit_flag() -> None:
+def test_only_an_explicit_read_wires_the_article_page() -> None:
     from pathlib import Path
 
     package = Path(pmc_html.__file__).resolve().parents[2]
@@ -384,12 +384,21 @@ def test_only_get_fulltext_wires_the_article_page_and_the_explicit_flag() -> Non
             for path in package.rglob("*.py")
             if marker in path.read_text(encoding="utf-8")
         )
-        for marker in ("article_page_fetcher=", "explicit_article_read=True", "fetch_article_document")
+        for marker in (
+            "article_page_fetcher=",
+            "explicit_article_read=True",
+            "fetch_article_document",
+            "build_fulltext_service(",
+        )
     }
 
-    assert wiring["article_page_fetcher="] == ["presentation/mcp_server/tools/europe_pmc.py"]
-    assert wiring["explicit_article_read=True"] == ["presentation/mcp_server/tools/europe_pmc.py"]
-    assert wiring["fetch_article_document"] == [
-        "infrastructure/sources/pmc_html.py",
+    builder = "infrastructure/sources/fulltext_builder.py"
+    assert wiring["article_page_fetcher="] == [builder]
+    # The two callers read what a person or agent asked for; the command's own test pins that a batch never sets the flag.
+    assert wiring["build_fulltext_service("] == [
+        builder,
+        "presentation/cli/fulltext.py",
         "presentation/mcp_server/tools/europe_pmc.py",
     ]
+    assert wiring["explicit_article_read=True"] == ["presentation/mcp_server/tools/europe_pmc.py"]
+    assert wiring["fetch_article_document"] == [builder, "infrastructure/sources/pmc_html.py"]

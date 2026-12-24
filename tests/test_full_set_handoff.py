@@ -314,3 +314,16 @@ async def test_a_filtered_search_hands_off_a_complete_set_with_the_same_scope() 
     assert '\\"Humans\\"[MeSH]' in call and "eng[la]" in call  # the filters travel inside the query
     query = json.loads(call[len("unified_search(query=") : call.index(", sources=")])
     assert normalize_unified_search_request(query=query, options="all").all_records  # and the call is accepted
+
+
+def test_publication_types_are_counted_as_pubmeds_pt_search_counts_them() -> None:
+    from pubmed_search.application.pipeline.record_set import record_set_summary
+    from pubmed_search.presentation.mcp_server.tools.unified_full_set import _summary_lines
+
+    kinds = [["Meta-Analysis"], ["Network Meta-Analysis"], ["Network Meta-Analysis", "Meta-Analysis"], ["Letter"]]
+    records = [{"pmid": str(n), "publication_types": types} for n, types in enumerate(kinds, start=1)]
+    summary = record_set_summary(records)
+
+    assert summary["publication_types"] == {"Meta-Analysis": 3, "Network Meta-Analysis": 2, "Letter": 1}
+    assert summary["publication_types_include"] == {"Meta-Analysis": ["Network Meta-Analysis"]}
+    assert "Meta-Analysis 3 (with Network Meta-Analysis)" in "\n".join(_summary_lines(summary, len(records)))
