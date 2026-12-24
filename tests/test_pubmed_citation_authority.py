@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import io
 import json
+from contextlib import contextmanager
 from datetime import date
 from itertools import permutations
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
+from xml.sax.saxutils import escape
 
 import pytest
 from Bio import Entrez
@@ -31,6 +33,9 @@ from pubmed_search.domain.services.article_mapper import (
 )
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 from pubmed_search.infrastructure.ncbi.strategy import SearchStrategyGenerator
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 _HEADER = (
     '<?xml version="1.0" ?>\n<!DOCTYPE PubmedArticleSet PUBLIC "-//NLM//DTD PubMedArticle, 1st January 2025//EN" '
@@ -381,7 +386,6 @@ def test_run_records_prefer_the_merged_article_to_the_pubmed_row() -> None:
     ("topic", "terms"),
     [
         ("hepatitis A vaccine", ['"hepatitis A"', "vaccine"]),
-        ("hepatitis a vaccine", ['"hepatitis a"', "vaccine"]),  # ESpell lower-cases topics
         ("influenza A virus pneumonia", ['"influenza A"', "virus", "pneumonia"]),
         ("type A aortic dissection", ['"type A"', "aortic", "dissection"]),
         ("vitamin A", ['"vitamin A"']),
@@ -391,17 +395,29 @@ def test_run_records_prefer_the_merged_article_to_the_pubmed_row() -> None:
         ("relapse of ALL", None),  # PubMed cannot search the bare acronym
         ("TREATMENT OF SEPSIS", ["TREATMENT", "SEPSIS"]),
         ("treatment with a statin", ["treatment", "statin"]),
-        # An article after a content word is not part of the topic.
-        ("is obesity a risk factor for asthma", ["obesity", "risk", "factor", "asthma"]),
-        ("IS OBESITY A RISK FACTOR", ["OBESITY", "RISK", "FACTOR"]),
-        ("outcomes following a stroke", ["outcomes", "following", "stroke"]),
-        ("Outcomes Following A Stroke", ["Outcomes", "Following", "Stroke"]),
-        ("is hepatitis a risk factor for liver cancer", ["hepatitis", "risk", "factor", "liver", "cancer"]),
         ("cyclosporin A nephrotoxicity", ['"cyclosporin A"', "nephrotoxicity"]),
-        ("coenzyme a", ['"coenzyme a"']),
-        ("botulinum toxin a, dysport", ["botulinum", '"toxin a"', "dysport"]),
-        ("troponin i elevation", ['"troponin i"', "elevation"]),
-        ("VITAMIN A DEFICIENCY", ['"VITAMIN A"', "DEFICIENCY"]),
+        # A subtitle starts with an article.
+        (
+            "Remimazolam for procedural sedation: A systematic review",
+            ["Remimazolam", "procedural", "sedation", "systematic", "review"],
+        ),
+        ("Procedural Sedation - A Meta-Analysis", ["Procedural", "Sedation", "Meta-Analysis"]),
+        ("Procedural sedation\N{EM DASH} A review", ["Procedural", "sedation", "review"]),
+        # An article after a content word looks like the letter of a name, so the topic is not split.
+        ("is obesity a risk factor for asthma", None),
+        ("IS OBESITY A RISK FACTOR", None),
+        ("outcomes following a stroke", None),
+        ("Outcomes Following A Stroke", None),
+        ("is hepatitis a risk factor for liver cancer", None),
+        ("Is obesity a risk factor for hepatitis A infection", None),
+        ("Remimazolam for Sedation A Meta-Analysis", None),
+        ("hepatitis a vaccine", None),
+        ("coenzyme a", None),
+        ("botulinum toxin a, dysport", None),
+        ("troponin i elevation", None),
+        ("VITAMIN A DEFICIENCY", None),
+        ("hepatitis B vs. A", None),
+        ("vitamin E and A deficiency", None),
         ("vancomycin + piperacillin", ["vancomycin", "piperacillin"]),
         ("remimazolam delirium & elderly", ["remimazolam", "delirium", "elderly"]),
         ("+", None),
@@ -423,30 +439,111 @@ def test_fallback_queries_keep_the_hepatitis_type() -> None:
     ]
 
 
-@pytest.mark.parametrize(
-    ("topic", "returned", "expected"),
-    [
-        # ESpell returns every query in lower case, corrected or not.
-        ("Childhood ALL relapse", "childhood all relapse", ("Childhood ALL relapse", False)),
-        ("heart AND lung transplant", "heart and lung transplant", ("heart AND lung transplant", False)),
-        ("hepatitis A vacine", "hepatitis a vaccine", ("hepatitis A vaccine", True)),
-    ],
-)
-async def test_spelling_keeps_the_case_of_unchanged_words(
-    topic: str, returned: str, expected: tuple[str, bool]
-) -> None:
+@contextmanager
+def _espell_returning(topic: str, corrected: str) -> Iterator[None]:
     body = (
         '<?xml version="1.0"?><!DOCTYPE eSpellResult PUBLIC "-//NLM//DTD eSpellResult, 23 November 2004//EN" '
         '"https://www.ncbi.nlm.nih.gov/entrez/query/DTD/eSpell.dtd"><eSpellResult><Database>pubmed</Database>'
-        f"<Query>{topic}</Query><CorrectedQuery>{returned}</CorrectedQuery><SpelledQuery/><ERROR/></eSpellResult>"
+        f"<Query>{escape(topic)}</Query><CorrectedQuery>{corrected}</CorrectedQuery><SpelledQuery/><ERROR/>"
+        "</eSpellResult>"
     )
     parsed = Entrez.read(io.BytesIO(body.encode()))
-    generator = SearchStrategyGenerator(email="test@example.invalid")
     with (
         patch("pubmed_search.infrastructure.ncbi.strategy.Entrez.espell", return_value=MagicMock()),
         patch("pubmed_search.infrastructure.ncbi.strategy.Entrez.read", return_value=parsed),
     ):
+        yield
+
+
+@pytest.mark.parametrize(
+    ("topic", "returned", "expected"),
+    [
+        # ESpell returns every query in lower case without punctuation, corrected or not.
+        ("Childhood ALL relapse", "childhood all relapse", ("Childhood ALL relapse", False)),
+        ("heart AND lung transplant", "heart and lung transplant", ("heart AND lung transplant", False)),
+        ("hepatitis A vacine", "hepatitis a vaccine", ("hepatitis A vaccine", True)),
+        (
+            "Is obesity a risk factor for hepatitis A infection",
+            "is obesity a risk factor for hepatitis a infection",
+            ("Is obesity a risk factor for hepatitis A infection", False),
+        ),
+        (
+            "Remimazolam for Procedural Sedaton: A systematic review",
+            "remimazolam for procedural sedation a systematic review",
+            ("Remimazolam for Procedural Sedation: A systematic review", True),
+        ),
+        # Live 2026-12-24: numbers are dropped, and names are "corrected" into others.
+        (
+            "IL-6 / TNF-α in COVID-19, vitamin D & hepatits B",
+            "il tnf in covid vitamin d hepatitis b",
+            ("IL-6 / TNF-α in COVID-19, vitamin D & hepatitis B", True),
+        ),
+        (
+            "vitamins E, A, and D deficency",
+            "vitamins e a and c deficiency",
+            ("vitamins E, A, and D deficiency", True),
+        ),
+        (
+            "HbA1c in SGLT2 inhibitr trials",
+            "hbalc in sgly inhibitor trials",
+            ("HbA1c in SGLT2 inhibitor trials", True),
+        ),
+        ("Ménière's disese", "mire s disease", ("Ménière's disease", True)),
+        (
+            'asthma[tiab] AND "hart failure"[ti]',
+            "asthma at af and heart failureiti",
+            ('asthma[tiab] AND "hart failure"[ti]', False),
+        ),
+    ],
+)
+async def test_spelling_changes_only_the_misspelled_words(
+    topic: str, returned: str, expected: tuple[str, bool]
+) -> None:
+    generator = SearchStrategyGenerator(email="test@example.invalid")
+    with _espell_returning(topic, returned):
         assert await generator.spell_check(topic) == expected
+
+
+@pytest.mark.parametrize(
+    ("topic", "returned", "first_query"),
+    [
+        (
+            "Is obesity a risk factor for hepatitis A infection",
+            "is obesity a risk factor for hepatitis a infection",
+            "Is obesity a risk factor for hepatitis A infection",
+        ),
+        (
+            "Remimazolam for procedural sedation: A systematic review",
+            "remimazolam for procedural sedation a systematic review",
+            "Remimazolam[ti] AND procedural[ti] AND sedation[ti] AND systematic[ti] AND review[ti]",
+        ),
+        (
+            "Remimazolam for postoperative delirium: A systematic review and meta-analysis",
+            "remimazolam for postoperative delirium a systematic review and meta analysis",
+            "Remimazolam[ti] AND postoperative[ti] AND delirium[ti] AND systematic[ti] AND review[ti] "
+            "AND meta-analysis[ti]",
+        ),
+        (
+            "Efficacy and Safety of Remimazolam for Procedural Sedation: A Meta-Analysis",
+            "efficacy and safety of remimazolam for procedural sedation a meta analysis",
+            "Efficacy[ti] AND Safety[ti] AND Remimazolam[ti] AND Procedural[ti] AND Sedation[ti] AND Meta-Analysis[ti]",
+        ),
+        (
+            "immunoglobulin A nephropathy in a pediatric cohort",
+            "immunoglobulin a nephropathy in a pediatric cohort",
+            '"immunoglobulin A"[ti] AND nephropathy[ti] AND pediatric[ti] AND cohort[ti]',
+        ),
+    ],
+)
+async def test_suggestions_after_spell_check_read_the_letter_a_as_written(
+    topic: str, returned: str, first_query: str
+) -> None:
+    generator = SearchStrategyGenerator(email="test@example.invalid")
+    with _espell_returning(topic, returned):
+        result = await generator.generate_strategies(topic, use_mesh=False, analyze_queries=False)
+
+    assert result["corrected_topic"] == topic
+    assert result["suggested_queries"][0]["query"] == first_query
 
 
 # --- PICO heuristic -------------------------------------------------------------
@@ -457,11 +554,11 @@ async def test_spelling_keeps_the_case_of_unchanged_words(
     [
         (
             "rTMS versus electroconvulsive therapy for treatment-resistant depression",
-            ("treatment-resistant depression", "rTMS", "electroconvulsive therapy", None),
+            (None, "rTMS", "electroconvulsive therapy", None),
         ),
         (
             "What is the diagnostic accuracy of troponin compared to CK-MB for myocardial infarction?",
-            ("myocardial infarction", "troponin", "CK-MB", None),
+            (None, "troponin", "CK-MB", None),
         ),
         (
             "Does remimazolam reduce hypotension compared with propofol in elderly patients?",
@@ -469,11 +566,11 @@ async def test_spelling_keeps_the_case_of_unchanged_words(
         ),
         (
             "sodium bicarbonate versus normal saline for preventing contrast nephropathy in CKD",
-            ("CKD", "sodium bicarbonate", "normal saline", "preventing contrast nephropathy"),
+            (None, "sodium bicarbonate", "normal saline", "preventing contrast nephropathy"),
         ),
         (
             "early goal-directed therapy versus usual care in septic shock on mortality",
-            ("septic shock", "early goal-directed therapy", "usual care", "mortality"),
+            (None, "early goal-directed therapy", "usual care", "mortality"),
         ),
         (
             "In adults with type 2 diabetes, does semaglutide versus sitagliptin reduce HbA1c?",
@@ -481,10 +578,14 @@ async def test_spelling_keeps_the_case_of_unchanged_words(
         ),
         (
             "metformin vs glipizide for diabetes patients on glucose control",
-            ("diabetes patients", "metformin", "glipizide", "glucose control"),
+            (None, "metformin", "glipizide", "glucose control"),
         ),
         ("dexmedetomidine vs midazolam for sedation", (None, "dexmedetomidine", "midazolam", "sedation")),
-        # Before "in", a "for" phrase may be the treated disease, so it is not taken as the outcome.
+        (
+            "levetiracetam versus phenytoin for seizure prophylaxis in patients with traumatic brain injury",
+            ("patients with traumatic brain injury", "levetiracetam", "phenytoin", "seizure prophylaxis"),
+        ),
+        # A "for" phrase may be the treated disease, the outcome or the procedure, so it is not the population.
         (
             "apixaban versus warfarin for atrial fibrillation in elderly patients",
             ("elderly patients", "apixaban", "warfarin", None),
@@ -496,14 +597,14 @@ async def test_spelling_keeps_the_case_of_unchanged_words(
         ("warfarin versus aspirin for treating stroke in adults", ("adults", "warfarin", "aspirin", None)),
         (
             "amlodipine versus losartan for primary hypertension",
-            ("primary hypertension", "amlodipine", "losartan", None),
+            (None, "amlodipine", "losartan", None),
         ),
         ("MRI versus ultrasound for the detection of liver metastases", (None, "MRI", "ultrasound", None)),
         (
             "apixaban versus rivaroxaban for stroke prevention in atrial fibrillation",
-            ("atrial fibrillation", "apixaban", "rivaroxaban", "stroke prevention"),
+            (None, "apixaban", "rivaroxaban", "stroke prevention"),
         ),
-        ("remdesivir vs. placebo in COVID-19", ("COVID-19", "remdesivir", "placebo", None)),
+        ("remdesivir vs. placebo in COVID-19", (None, "remdesivir", "placebo", None)),
         ("IL-6 vs 5-FU", (None, "IL-6", "5-FU", None)),
         # "patients" or "patients undergoing surgery" would drop the condition that defines them.
         ("apixaban versus warfarin in patients on dialysis", (None, "apixaban", "warfarin", None)),
@@ -518,6 +619,33 @@ def test_pico_reads_whole_phrases(query: str, expected: tuple[str | None, ...]) 
 
     assert pico is not None
     assert (pico.population, pico.intervention, pico.comparison, pico.outcome) == expected
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "semaglutide versus tirzepatide for weight loss",
+        "SGLT2 inhibitors versus DPP-4 inhibitors for cardiovascular outcomes",
+        "denosumab versus alendronate for fracture risk",
+        "melatonin versus placebo for sleep quality",
+        "propofol versus etomidate for induction of anesthesia",
+        "propofol versus sevoflurane for anesthesia maintenance",
+        "warfarin versus dabigatran for long-term anticoagulation",
+        "albumin versus saline for fluid resuscitation",
+        # The same phrases after "in", and places.
+        "semaglutide versus tirzepatide in weight loss",
+        "ketamine versus morphine for acute pain in the emergency department",
+        "warfarin versus aspirin in the treatment of stroke",
+        "midazolam versus propofol in patient satisfaction",
+        "vaccines versus placebo in children to prevent influenza",
+    ],
+)
+def test_pico_population_is_never_an_outcome_a_goal_or_a_place(query: str) -> None:
+    pico = QueryAnalyzer().analyze(query).pico
+
+    assert pico is not None
+    assert pico.intervention and pico.comparison
+    assert (pico.population, pico.outcome) == (None, None)
 
 
 @pytest.mark.parametrize(

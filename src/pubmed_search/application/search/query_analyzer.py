@@ -196,8 +196,13 @@ _COMPARISON_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _PHRASE_END = r"(?=\s+(?:{stops})\s|\s*[?.,;:)]|\s*$)"
+# Only a complete phrase that names people is a population: "in weight loss" and "in the emergency
+# department" are not one, and "in patients on dialysis" or "in children for surgery" may go on.
+_PEOPLE = r"(?:patients|adults|children|infants|neonates|women|men|people)(?![\w'’-])"
 _POPULATION_RE = re.compile(
-    r"\b(?:in|among)\s+(?!\w+ing\s)(.+?)" + _PHRASE_END.format(stops="on|for|during"), re.IGNORECASE
+    rf"\b(?:in|among)\s+(?!\w+ing\s)((?:{_CONTENT_WORD}\s+){{0,3}}{_PEOPLE}(?:\s+(?:with|undergoing)\s+{_TERM})?)"
+    r"(?=\s*[?.,;:)]|\s*$)",
+    re.IGNORECASE,
 )
 _PURPOSE_RE = re.compile(
     r"\bfor\s+(?:(?:the|an?)\s+)?(.+?)" + _PHRASE_END.format(stops="on|in|among|during"), re.IGNORECASE
@@ -205,14 +210,12 @@ _PURPOSE_RE = re.compile(
 _OUTCOME_RE = re.compile(r"\bon\s+(.+?)" + _PHRASE_END.format(stops="for|in|among|during"), re.IGNORECASE)
 # "for sedation" and "for preventing X" state what is to be achieved.
 _OUTCOME_PURPOSE_RE = re.compile(
-    r"(?!.*\b(?:patients?|adults?|children|infants|neonates|women|men|people)\b)"
+    rf"(?!.*\b{_PEOPLE})"
     r"(?:(?:prevent|reduc|improv|lower|increas|decreas|control|maintain|achiev|revers|avoid|reliev|minimi[sz])ing\s.+|"
     r"(?:[\w-]+\s+){0,2}"
     r"(?:prevention|prophylaxis|sedation|analgesia|relief|reversal|reduction|control)(?:\s+of\s.+)?)$",
     re.IGNORECASE,
 )
-# "for treating X" and "for detection of X" name an activity, neither who was treated nor what was measured.
-_ACTIVITY_RE = re.compile(r"(?:\w+ing|treatment|management|diagnosis|detection)(?![\w-])", re.IGNORECASE)
 # "early" in "early versus late tracheostomy" lacks the noun it describes.
 _BARE_MODIFIER_RE = re.compile(
     r"early|late|immediate|delayed|single|dual|double|triple|multiple|high|low|short|long|standard|routine|"
@@ -242,28 +245,18 @@ def _comparison_pico(query: str) -> PICOElements | None:
         return None
 
     effect = spans.get("effect") or ""
-    context = f"{effect} {rest}"
-    population = _POPULATION_RE.search(context)
+    population = _POPULATION_RE.search(effect) or _POPULATION_RE.search(rest)
     purpose = _PURPOSE_RE.search(rest)
     outcome = _OUTCOME_RE.search(rest)
     pico = PICOElements(intervention=intervention, comparison=comparison)
-    if effect:
-        pico.outcome = re.split(r"\s+(?:in|among|for|during)\s", effect, maxsplit=1, flags=re.IGNORECASE)[0].strip()
-    elif outcome:
-        if _ONGOING_TREATMENT_RE.search(outcome.group(1)):
-            population = purpose = None
-        else:
-            pico.outcome = outcome.group(1)
     if population:
         pico.population = population.group(1)
-    if purpose:
-        before_population = population is not None and rest.find(population.group()) > purpose.start()
-        if _OUTCOME_PURPOSE_RE.match(purpose.group(1)):
-            pico.outcome = pico.outcome or purpose.group(1)
-        elif not before_population and not _ACTIVITY_RE.match(purpose.group(1)):
-            # "for sepsis in neonates" keeps the population and names no outcome.
-            # After "in Z", the "for" phrase may still describe Z (surgery for cancer).
-            pico.population = purpose.group(1) if population is None else None
+    if effect:
+        pico.outcome = re.split(r"\s+(?:in|among|for|during)\s", effect, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+    elif outcome and not _ONGOING_TREATMENT_RE.search(outcome.group(1)):
+        pico.outcome = outcome.group(1)
+    elif purpose and _OUTCOME_PURPOSE_RE.match(purpose.group(1)):
+        pico.outcome = purpose.group(1)
     return pico
 
 

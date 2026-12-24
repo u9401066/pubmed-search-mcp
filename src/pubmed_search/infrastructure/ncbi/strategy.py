@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any
 
 from Bio import Entrez
@@ -59,6 +60,32 @@ MESH_CACHE_TTL = 6 * 60 * 60
 MESH_CACHE_SIZE = 4096
 
 _ATM_VOCABULARY_TERM = re.compile(r'"([^"]+)"\[(?:MeSH Terms|Supplementary Concept)(?::noexp)?\]', re.IGNORECASE)
+
+#: Words as ESpell returns them: it drops punctuation and bare numbers.
+_SPELLED_WORD = re.compile(r"(?=\d*[^\W\d_])[^\W_]+")
+#: Only plain words take a correction. ESpell also rewrites names: "SGLT2" to "sgly", "vitamin D" to "vitamin c".
+_PLAIN_WORD = re.compile(r"[A-Za-z][a-z]{3,}")
+
+
+def _with_corrected_words(query: str, corrected: str) -> str:
+    """``query`` with its misspelled words replaced in place; everything else stays as written.
+
+    ESpell returns the whole query in lower case, without punctuation, numbers
+    or query syntax. A correction that splits or joins words is not applied.
+    """
+    if re.search(r'["\[]', query):
+        return query
+    words = list(_SPELLED_WORD.finditer(query))
+    fixed = corrected.split()
+    blocks = SequenceMatcher(None, [word.group().lower() for word in words], fixed, autojunk=False).get_opcodes()
+    for tag, start, end, fixed_start, fixed_end in reversed(blocks):
+        if tag != "replace" or end - start != fixed_end - fixed_start:
+            continue
+        for word, replacement in reversed(list(zip(words[start:end], fixed[fixed_start:fixed_end], strict=True))):
+            if _PLAIN_WORD.fullmatch(word.group()):
+                fixed_word = replacement if word.group().islower() else replacement.capitalize()
+                query = query[: word.start()] + fixed_word + query[word.end() :]
+    return query
 
 
 def _mesh_page(result: Any) -> tuple[int, list[str]]:
@@ -242,11 +269,8 @@ class SearchStrategyGenerator:
             corrected = result.get("CorrectedQuery", "")
         except (AttributeError, TypeError, ValueError) as exc:
             raise_ncbi_infrastructure_error("strategy spelling response", exc)
-        # ESpell lower-cases the whole query. Unchanged words keep their case, which
-        # tells "childhood ALL" from "all" and "heart AND lung" from "and".
-        written = {word.casefold(): word for word in query.split()}
-        corrected = " ".join(written.get(word.casefold(), word) for word in str(corrected or "").split())
-        if corrected and corrected != " ".join(query.split()):
+        corrected = _with_corrected_words(query, str(corrected or ""))
+        if corrected != query:
             logger.info(
                 "NCBI spelling correction applied (input_length=%s, output_length=%s)",
                 len(query),

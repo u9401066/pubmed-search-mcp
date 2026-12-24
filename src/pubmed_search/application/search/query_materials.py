@@ -20,47 +20,8 @@ _QUERY_SYNTAX_RE = re.compile(r'[()[\]"]')
 #: Comparison words that carry no topic of their own, beyond PubMed's stopwords.
 _COMPARISON_WORDS = frozenset({"vs", "versus"})
 _QUOTE = '"'
-#: Words that make a following lower-case "a" or "i" part of a name, not an article or pronoun.
-_LETTERED_NAMES = {
-    "a": frozenset(
-        [
-            "hepatitis",
-            "influenza",
-            "type",
-            "group",
-            "vitamin",
-            "hemophilia",
-            "haemophilia",
-            "cyclosporin",
-            "cyclosporine",
-            "ciclosporin",
-            "coenzyme",
-        ]
-    ),
-    "i": frozenset(
-        ["type", "class", "grade", "stage", "phase", "group", "factor", "angiotensin", "troponin", "bipolar"]
-    ),
-}
-_IS_A_VERBS = frozenset({"is", "are", "was", "were"})
-
-
-def _letter_names_term(words: list[str], index: int) -> bool:
-    """Whether the one-letter stopword at ``index`` belongs to the term before it.
-
-    "cyclosporin A nephrotoxicity" and "hepatitis a vaccine" name a type;
-    "obesity a risk factor" and "following a stroke" have an article.
-    """
-    word = words[index]
-    letter = word.strip(".,;:?!")
-    # An article or a pronoun never ends a phrase.
-    if index == len(words) - 1 or not word.endswith(letter):
-        return True
-    # In "A Title Like This" or "ALL CAPITALS" the case of the letter says nothing.
-    if letter.isupper() and any(other[0].islower() for other in words):
-        return True
-    if letter.casefold() == "a" and any(other.casefold() in _IS_A_VERBS for other in words[:index]):
-        return False  # "is hepatitis a risk factor"
-    return words[index - 1].casefold() in _LETTERED_NAMES.get(letter.casefold(), ())
+#: A word written this way ends a sentence or a title, and a subtitle may follow it.
+_CLAUSE_END = (".", ":", ";", "?", "!", "-", "\N{EN DASH}", "\N{EM DASH}")
 
 
 def topic_terms(topic: str) -> list[str] | None:
@@ -70,6 +31,8 @@ def topic_terms(topic: str) -> list[str] | None:
     split. Stopwords are dropped because PubMed finds nothing for a tagged
     stopword (``of[ti]``). A stopword that names part of the topic stays in a
     quoted phrase with its neighbour: "hepatitis A", "type I", "childhood ALL".
+    Where "a" may be an article or part of a name ("obesity a risk factor",
+    "hepatitis a vaccine", "Sedation A Review"), the topic is not split either.
     """
     words = topic.split()
     if _QUERY_SYNTAX_RE.search(topic) or any(boolean_operator(word) for word in words):
@@ -77,9 +40,11 @@ def topic_terms(topic: str) -> list[str] | None:
     mixed_case = topic != topic.upper()
     terms: list[str] = []
     after_term = False  # the previous word is the last term, with nothing between them
+    clause_start = True  # this word starts the topic, a sentence or a subtitle
     acronym = ""  # an upper-case stopword waiting for the term it belongs to
-    for index, word in enumerate(words):
-        term = word.strip(".,;:?!")
+    for word, following in zip(words, [*words[1:], ""], strict=True):
+        term = word.strip(".,;:?!\N{EN DASH}\N{EM DASH}")
+        starts_clause, clause_start = clause_start, word.endswith(_CLAUSE_END)
         if not any(character.isalnum() for character in term):
             if acronym:
                 return None
@@ -88,16 +53,23 @@ def topic_terms(topic: str) -> list[str] | None:
         if term.casefold() not in PUBMED_STOPWORDS | _COMPARISON_WORDS and not resembles_operator(term):
             terms.append(f'"{acronym} {term}"' if acronym else term)
             acronym = ""
-            after_term = term == word
+            after_term = word[-1].isalnum()
             continue
-        is_acronym = mixed_case and len(term) > 1 and term.isupper()
         if acronym:
             return None
-        if after_term and (is_acronym or (len(term) == 1 and _letter_names_term(words, index))):
+        if len(term) == 1:
+            # In "Sedation A Review" the case of the letter says nothing.
+            joins = after_term and term.isupper() and (not following or following[0].islower())
+            if not joins and (after_term or (term.isupper() and not starts_clause)):
+                return None
+        else:
+            acronym = term if mixed_case and term.isupper() else ""
+            joins = after_term and bool(acronym)
+        if joins:
             terms[-1] = f'"{terms[-1].strip(_QUOTE)} {term}"'
-        elif is_acronym:
-            acronym = term
+            acronym = ""
         after_term = False
+        clause_start = clause_start and term.casefold() not in _COMPARISON_WORDS  # "vs." ends no sentence
     if acronym:
         return None
     return list(dict.fromkeys(terms)) or None
