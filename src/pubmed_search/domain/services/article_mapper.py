@@ -636,12 +636,16 @@ def article_from_core(data: dict[str, Any]) -> UnifiedArticle:
         if url:
             oa_links.append(OpenAccessLink(url=url, is_best=(url_key == "download_url")))
 
+    # CORE reports 0 for every work, cited or not, so 0 means "unknown".
+    citation_count = data.get("citation_count") or None
+
     return UnifiedArticle(
         title=data.get("title") or "Unknown Title",
         primary_source="core",
         core_id=str(data["core_id"]) if data.get("core_id") else None,
         doi=data.get("doi"),
         pmid=data.get("pmid"),
+        pmc=data.get("pmc_id"),
         arxiv_id=data.get("arxiv_id"),
         authors=authors,
         abstract=data.get("abstract"),
@@ -651,9 +655,7 @@ def article_from_core(data: dict[str, Any]) -> UnifiedArticle:
         language=data.get("language"),
         is_open_access=bool(data.get("has_fulltext") or data.get("download_url")),
         oa_links=oa_links,
-        citation_metrics=CitationMetrics(citation_count=data.get("citation_count"))
-        if data.get("citation_count") is not None
-        else None,
+        citation_metrics=CitationMetrics(citation_count=citation_count) if citation_count is not None else None,
         sources=[SourceMetadata(source="core", raw_data=data)],
     )
 

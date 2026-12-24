@@ -343,7 +343,7 @@ def _validate_alternate_search_request(
         raise ValueError("min_year must be less than or equal to max_year")
     if not isinstance(open_access_only, bool) or not isinstance(has_fulltext, bool):
         raise TypeError("open_access_only and has_fulltext must be booleans")
-    if has_fulltext and source not in {"europe_pmc", "core"}:
+    if has_fulltext and source != "europe_pmc":
         raise ValueError(f"{source} does not support a fulltext availability filter")
     if open_access_only and source == "core":
         raise ValueError("CORE does not expose a verified open-access-only filter")
@@ -523,14 +523,13 @@ async def _run_core_adapter(
     has_fulltext: bool,
     email: str | None,
 ) -> SourceAdapterResult[dict[str, Any]]:
-    del open_access_only, email
+    del open_access_only, has_fulltext, email
     client = get_core_client()
     result = await client.search(
         query=query,
         limit=limit,
         year_from=min_year,
         year_to=max_year,
-        has_fulltext=has_fulltext,
     )
     if not isinstance(result, dict):
         raise TypeError("CORE returned a malformed response")
@@ -544,7 +543,6 @@ async def _run_core_adapter(
             query,
             year_from=min_year,
             year_to=max_year,
-            has_fulltext=has_fulltext,
         ),
         items=result.get("results"),
         total_count=raw_total,

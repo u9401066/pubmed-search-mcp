@@ -8,7 +8,6 @@ API Documentation: https://api.core.ac.uk/docs/v3
 
 Features:
 - 200M+ metadata records, 42M+ full text
-- Full text search capability
 - Access to 14,000+ data providers
 - Free API key required for better rate limits
 """
@@ -16,10 +15,13 @@ Features:
 from __future__ import annotations
 
 import logging
+import re
+import unicodedata
 import urllib.parse
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from pubmed_search.domain.value_objects import normalize_doi, normalize_pmid
+from pubmed_search.domain.value_objects import normalize_doi, try_normalize_doi
 from pubmed_search.infrastructure.sources.base_client import (
     _CONTINUE,
     APIRequestError,
@@ -39,6 +41,73 @@ CORE_API_BASE = "https://api.core.ac.uk/v3"
 
 # Default values
 DEFAULT_EMAIL = "pubmed-search-mcp@example.com"
+
+# CORE sends this sentence instead of the text when the request has no API key.
+_WITHHELD_FULLTEXT = "not available for public api users."
+
+_PMC_OAI_ID = re.compile(r"oai:pubmedcentral\.nih\.gov:([1-9][0-9]*)", re.IGNORECASE)
+_ORCID_SUFFIX = re.compile(r";\s*id_orcid\b.*$", re.IGNORECASE)
+_NAME_TOKEN = re.compile(r"[^\W_]+")
+
+
+def _provider_fulltext(record: dict[str, Any]) -> str | None:
+    """Return the full text of a CORE record, or ``None`` when CORE withheld it."""
+    text = record.get("fullText")
+    if not isinstance(text, str) or text.strip().casefold() in {"", _WITHHELD_FULLTEXT}:
+        return None
+    return text
+
+
+def _author_names(raw_authors: Any) -> list[str]:
+    """Return author names once each, in the order CORE lists them.
+
+    A CORE work merges the author lists of every repository copy, so one person
+    appears as ``Hide, Michihiro``, ``Michihiro Hide`` and ``Hide Michihiro``.
+    Only names made of the same words are joined. Initials-only variants stay,
+    because a shared surname and initial can be two people.
+    """
+    names: list[str] = []
+    seen: set[tuple[str, ...]] = set()
+    for author in raw_authors or []:
+        name = author.get("name") if isinstance(author, dict) else author
+        if not isinstance(name, str):
+            continue
+        name = _ORCID_SUFFIX.sub("", name).strip().rstrip(",").rstrip()
+        folded = "".join(char for char in unicodedata.normalize("NFKD", name) if not unicodedata.combining(char))
+        key = tuple(sorted(_NAME_TOKEN.findall(folded.casefold())))
+        # CORE serializes a missing name as "null null".
+        if not name or key in seen or (key and set(key) == {"null"}):
+            continue
+        seen.add(key)
+        names.append(name)
+    return names
+
+
+def _single_doi(work: dict[str, Any], typed_identifiers: list[tuple[str, Any]]) -> str | None:
+    """Return the DOI of a work.
+
+    The identifier list also holds DOIs of repository copies, so it is used
+    only when CORE names no DOI for the work and the list agrees on one.
+    """
+    if doi := try_normalize_doi(work.get("doi")):
+        return doi
+    listed = {doi for kind, value in typed_identifiers if kind == "DOI" and (doi := try_normalize_doi(value))}
+    return listed.pop() if len(listed) == 1 else None
+
+
+def _single_pmcid(work: dict[str, Any], typed_identifiers: list[tuple[str, Any]]) -> str | None:
+    """Return the PMCID named by PubMed Central's own repository identifier.
+
+    CORE's ``pubmed_id`` type is ignored: it holds the PMC number, not a PMID.
+    """
+    candidates = [value for _, value in typed_identifiers]
+    candidates.append(work.get("oai"))  # outputs carry one identifier here instead of a list
+    matches = {
+        f"PMC{match.group(1)}"
+        for value in candidates
+        if isinstance(value, str) and (match := _PMC_OAI_ID.fullmatch(value.strip()))
+    }
+    return matches.pop() if len(matches) == 1 else None
 
 
 class COREClient(BaseAPIClient):
@@ -102,7 +171,23 @@ class COREClient(BaseAPIClient):
         """Treat only a real provider 404 as an absent CORE record."""
         if response.status_code == 404:
             return None
+        if response.status_code == 429 and not response.headers.get("Retry-After"):
+            # CORE names the reset time in its own header. It also sends that
+            # header on successful responses, where it is only the current time.
+            delay = self._seconds_until(response.headers.get("x-ratelimit-retry-after"))
+            if delay is not None:
+                raise RetryableOperationError("HTTP 429", retry_after=delay, status_code=429)
         return _CONTINUE
+
+    @staticmethod
+    def _seconds_until(value: str | None) -> float | None:
+        """Return the seconds until an ISO 8601 time, or ``None`` if unusable or past."""
+        try:
+            reset_at = datetime.strptime(value or "", "%Y-%m-%dT%H:%M:%S%z")
+        except ValueError:
+            return None
+        delay = (reset_at - datetime.now(tz=timezone.utc)).total_seconds()
+        return delay if delay > 0 else None
 
     @staticmethod
     def compile_query(
@@ -110,7 +195,6 @@ class COREClient(BaseAPIClient):
         *,
         year_from: int | None = None,
         year_to: int | None = None,
-        has_fulltext: bool = False,
     ) -> str:
         """Compile the exact CORE query string sent in the ``q`` parameter."""
 
@@ -119,8 +203,6 @@ class COREClient(BaseAPIClient):
             query_parts.append(f'yearPublished>="{year_from}"')
         if year_to:
             query_parts.append(f'yearPublished<="{year_to}"')
-        if has_fulltext:
-            query_parts.append("_exists_:fullText")
         return " AND ".join([f"({query})", *query_parts[1:]]) if len(query_parts) > 1 else query
 
     async def search(
@@ -131,7 +213,6 @@ class COREClient(BaseAPIClient):
         entity_type: str = "works",
         year_from: int | None = None,
         year_to: int | None = None,
-        has_fulltext: bool = False,
         sort: str | None = None,
     ) -> dict[str, Any]:
         """
@@ -144,7 +225,6 @@ class COREClient(BaseAPIClient):
             entity_type: "works" (deduplicated) or "outputs" (raw)
             year_from: Minimum publication year
             year_to: Maximum publication year
-            has_fulltext: Only return items with full text
             sort: Sort order (e.g., "relevance", "recency")
 
         Returns:
@@ -155,7 +235,6 @@ class COREClient(BaseAPIClient):
                 query,
                 year_from=year_from,
                 year_to=year_to,
-                has_fulltext=has_fulltext,
             )
 
             params = {
@@ -167,7 +246,8 @@ class COREClient(BaseAPIClient):
             if sort:
                 params["sort"] = sort
 
-            url = f"{CORE_API_BASE}/search/{entity_type}?{urllib.parse.urlencode(params)}"
+            # Without the slash CORE answers with a redirect that costs quota too.
+            url = f"{CORE_API_BASE}/search/{entity_type}/?{urllib.parse.urlencode(params)}"
             data = await self._make_request(url)
 
             if not isinstance(data, dict):
@@ -204,36 +284,6 @@ class COREClient(BaseAPIClient):
         except Exception as exc:
             logger.warning("CORE search failed (%s)", type(exc).__name__)
             raise APIRequestError(self._service_name) from exc
-
-    async def search_fulltext(
-        self,
-        query: str,
-        limit: int = 10,
-        year_from: int | None = None,
-        year_to: int | None = None,
-    ) -> dict[str, Any]:
-        """
-        Search within full text content.
-
-        Args:
-            query: Text to search in full text
-            limit: Maximum results
-            year_from: Minimum publication year
-            year_to: Maximum publication year
-
-        Returns:
-            Dict with results containing full text matches
-        """
-        # Search in fullText field specifically
-        fulltext_query = f'fullText:"{query}"'
-        return await self.search(
-            query=fulltext_query,
-            limit=limit,
-            entity_type="outputs",  # Outputs have full text
-            year_from=year_from,
-            year_to=year_to,
-            has_fulltext=True,
-        )
 
     async def get_work(self, work_id: int | str) -> dict[str, Any] | None:
         """
@@ -326,54 +376,27 @@ class COREClient(BaseAPIClient):
             return result["results"][0]
         return None
 
-    async def search_by_pmid(self, pmid: str) -> dict[str, Any] | None:
-        """
-        Find a work by PubMed ID.
-
-        Args:
-            pmid: PubMed ID
-
-        Returns:
-            Work details or None
-        """
-        pmid = normalize_pmid(pmid)
-        result = await self.search(f"pubmedId:{pmid}", limit=1)
-        if result.get("results"):
-            return result["results"][0]
-        return None
-
     def _normalize_work(self, work: dict) -> dict:
         """Normalize CORE work to common format."""
-        # Extract authors
-        authors = []
-        for author in work.get("authors") or []:
-            if isinstance(author, dict):
-                name = author.get("name")
-                if isinstance(name, str) and name.strip():
-                    authors.append(name.strip())
-            elif isinstance(author, str):
-                authors.append(author)
+        authors = _author_names(work.get("authors"))
+        full_text = _provider_fulltext(work)
 
-        # Extract identifiers
-        identifiers = work.get("identifiers") or []
-        doi = None
+        # Works list typed identifiers; outputs carry a plain mapping instead.
+        raw_identifiers = work.get("identifiers")
+        typed_identifiers = [
+            (str(ident.get("type") or "").upper(), ident.get("identifier"))
+            for ident in (raw_identifiers if isinstance(raw_identifiers, list) else [])
+            if isinstance(ident, dict)
+        ]
         pmid = None
         arxiv_id = None
-
-        for ident in identifiers:
-            if isinstance(ident, dict):
-                ident_type = str(ident.get("type") or "").upper()
-                ident_value = ident.get("identifier", "")
-                if ident_type == "DOI":
-                    doi = ident_value
-                elif ident_type == "PMID":
-                    pmid = ident_value
-                elif ident_type == "ARXIV":
-                    arxiv_id = ident_value
+        for ident_type, ident_value in typed_identifiers:
+            if ident_type == "PMID":
+                pmid = ident_value
+            elif ident_type == "ARXIV":
+                arxiv_id = ident_value
 
         # Also check direct fields
-        if not doi:
-            doi = work.get("doi")
         if not pmid:
             pmid = work.get("pubmedId")
         if not arxiv_id:
@@ -409,16 +432,15 @@ class COREClient(BaseAPIClient):
             "year": work.get("yearPublished"),
             "journal": journal,
             "publisher": work.get("publisher", ""),
-            "doi": doi,
+            "doi": _single_doi(work, typed_identifiers),
             "pmid": pmid,
+            "pmc_id": _single_pmcid(work, typed_identifiers),
             "arxiv_id": arxiv_id,
             "language": work.get("language", {}).get("name") if isinstance(work.get("language"), dict) else None,
             "document_type": work.get("documentType", []),
-            "has_fulltext": bool(work.get("fullText")),
-            "fulltext_available": bool(
-                work.get("fullText") or download_url or pdf_url or work.get("sourceFulltextUrls")
-            ),
-            "full_text": work.get("fullText"),
+            "has_fulltext": full_text is not None,
+            "fulltext_available": bool(full_text or download_url or pdf_url or work.get("sourceFulltextUrls")),
+            "full_text": full_text,
             "download_url": download_url,
             "source_fulltext_urls": work.get("sourceFulltextUrls", []),
             "pdf_url": pdf_url,
@@ -435,7 +457,6 @@ class COREClient(BaseAPIClient):
 
         # Add output-specific fields
         normalized["output_id"] = output.get("id")
-        normalized["full_text"] = output.get("fullText")
         normalized["fulltext_status"] = output.get("fulltextStatus")
 
         # Repository info

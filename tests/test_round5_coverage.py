@@ -158,29 +158,11 @@ class TestCOREClient:
                 "test",
                 year_from=2020,
                 year_to=2024,
-                has_fulltext=True,
                 sort="recency",
             )
         assert mock_req.called
         url_arg = mock_req.call_args[0][0]
         assert "2020" in url_arg
-        assert "fullText" in url_arg
-
-    async def test_search_fulltext(self):
-        from pubmed_search.infrastructure.sources.core import COREClient
-
-        c = COREClient()
-        with patch.object(
-            c,
-            "search",
-            new_callable=AsyncMock,
-            return_value={"total_hits": 0, "results": []},
-        ) as mock_s:
-            await c.search_fulltext("deep learning", limit=5)
-        assert mock_s.called
-        # search_fulltext wraps query in fullText:"..."
-        call_query = mock_s.call_args[1].get("query") or mock_s.call_args[0][0]
-        assert "fullText" in call_query
 
     async def test_get_work_success(self):
         from pubmed_search.infrastructure.sources.core import COREClient
@@ -263,19 +245,6 @@ class TestCOREClient:
             result = await c.search_by_doi("10.9999/none")
         assert result is None
 
-    async def test_search_by_pmid(self):
-        from pubmed_search.infrastructure.sources.core import COREClient
-
-        c = COREClient()
-        with patch.object(
-            c,
-            "search",
-            new_callable=AsyncMock,
-            return_value={"results": [{"title": "Found by PMID", "pmid": "111"}]},
-        ):
-            result = await c.search_by_pmid("111")
-        assert result["title"] == "Found by PMID"
-
     async def test_normalize_work_identifiers(self):
         from pubmed_search.infrastructure.sources.core import COREClient
 
@@ -285,7 +254,7 @@ class TestCOREClient:
             "title": "Test",
             "authors": [{"name": "Alice"}, "Bob"],
             "identifiers": [
-                {"type": "DOI", "identifier": "10.1/doi"},
+                {"type": "DOI", "identifier": "10.1234/doi"},
                 {"type": "PMID", "identifier": "12345"},
                 {"type": "ARXIV", "identifier": "2301.00001"},
             ],
@@ -299,7 +268,7 @@ class TestCOREClient:
             "citationCount": 42,
         }
         result = c._normalize_work(work)
-        assert result["doi"] == "10.1/doi"
+        assert result["doi"] == "10.1234/doi"
         assert result["pmid"] == "12345"
         assert result["arxiv_id"] == "2301.00001"
         assert result["journal"] == "J of Test"

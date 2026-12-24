@@ -408,7 +408,6 @@ class TestFromPubmed:
             (UnifiedArticle.from_crossref, "is-referenced-by-count"),
             (UnifiedArticle.from_openalex, "cited_by_count"),
             (UnifiedArticle.from_semantic_scholar, "citationCount"),
-            (UnifiedArticle.from_core, "citation_count"),
             (UnifiedArticle.from_scopus, "cited_by_count"),
             (UnifiedArticle.from_web_of_science, "cited_by_count"),
         ],
@@ -799,6 +798,10 @@ class TestFromCore:
         assert a.title == "Unknown Title"
         assert a.core_id == "1"
         assert a.primary_source == "core"
+
+    async def test_core_zero_citation_count_is_unknown(self):
+        """CORE sends 0 for every work, including heavily cited trials."""
+        assert UnifiedArticle.from_core({"title": "T", "citation_count": 0}).citation_metrics is None
 
     async def test_core_with_citation_count(self):
         data = {

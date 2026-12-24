@@ -15,6 +15,7 @@ from pubmed_search.infrastructure.sources.clinical_trials import (
     BASE_URL,
     DEFAULT_TIMEOUT,
     ClinicalTrialsClient,
+    format_trials_section,
 )
 
 # =============================================================================
@@ -305,6 +306,22 @@ class TestNormalizeStudy:
         result = client._normalize_study(study)
 
         assert result["phase"] == "PHASE1, PHASE2"
+
+    @pytest.mark.parametrize("phases", [["NA"], [], None])
+    async def test_not_applicable_phase_has_one_spelling(self, phases):
+        """Device and behavioural trials (e.g. NCT07471893) send phases ["NA"]."""
+        study = {
+            "protocolSection": {
+                "identificationModule": {"nctId": "NCT07471893", "briefTitle": "Device trial"},
+                "statusModule": {"overallStatus": "COMPLETED"},
+                "designModule": {"studyType": "INTERVENTIONAL", "phases": phases},
+            }
+        }
+
+        trial = ClinicalTrialsClient()._normalize_study(study)
+
+        assert trial["phase"] == "N/A"
+        assert "(N" not in format_trials_section([trial])
 
     async def test_normalize_multiple_interventions(self):
         """Test normalization with multiple interventions."""

@@ -196,8 +196,8 @@ class ClinicalTrialsClient:
                 }
             )
 
-        # Extract phases
-        phases = design_module.get("phases", [])
+        # Extract phases ("NA" is the API's own "not applicable")
+        phases = [phase for phase in design_module.get("phases") or [] if phase != "NA"]
         phase_str = ", ".join(phases) if phases else "N/A"
 
         # Extract enrollment

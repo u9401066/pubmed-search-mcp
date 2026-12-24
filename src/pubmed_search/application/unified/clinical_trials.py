@@ -15,8 +15,38 @@ ClinicalTrialsRetrievalStatus = Literal["not_requested", "pending", "complete", 
 ClinicalTrialsFormatStatus = Literal["not_requested", "pending", "complete", "not_applicable", "error"]
 ClinicalTrialsStatus = Literal["not_requested", "pending", "complete", "empty", "timeout", "error", "format_error"]
 
+_BOOLEAN_OPERATOR_RE = re.compile(r"\b(?:AND|OR|NOT)\b")
+# "respiratory failure (AHRF)": one bracketed token with two capitals, after other text.
+_BRACKETED_ABBREVIATION_RE = re.compile(r"(?<=\S)\s*\((?=[^()\s]*[A-Z][^()\s]*[A-Z])[^()\s]+\)")
+_PHRASE_OR_WORD_RE = re.compile(r'"[^"]*[^"\s][^"]*"|[^\s"]+')
+_PLAIN_QUERY_WORDS = 5
 _NCT_ID_RE = re.compile(r"^NCT[0-9]{8}$")
 _RETRYABLE_HTTP_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
+
+
+def clinical_trials_search_text(neutral_query: str) -> str:
+    """Return the query text sent to ClinicalTrials.gov.
+
+    A query with an uppercase Boolean operator is sent whole: a cut leaves an
+    invalid expression or silently drops a required concept. Any other query is
+    shortened to about five words, because the registry requires every word and
+    a long one matches nothing. The cut never splits a quoted phrase and leaves
+    no bracket or lone quote behind, which the registry rejects.
+    """
+    # Abbreviations go first: "operating room (OR)" holds no operator.
+    plain_query = _BRACKETED_ABBREVIATION_RE.sub(" ", neutral_query)
+    if _BOOLEAN_OPERATOR_RE.search(plain_query):
+        return neutral_query
+
+    kept: list[str] = []
+    word_count = 0
+    for part in _PHRASE_OR_WORD_RE.findall(re.sub(r"[()]", " ", plain_query)):
+        if word_count >= _PLAIN_QUERY_WORDS:
+            break
+        kept.append(part)
+        word_count += len(part.split())
+    # A query of nothing but punctuation stays as it is: empty text matches every trial.
+    return " ".join(kept) or neutral_query
 
 
 class ClinicalTrialsResponseError(TypeError):

@@ -206,7 +206,7 @@ class TestOpenIClientMapper:
 
         assert isinstance(result, ImageResult)
         assert result.source == ImageSource.OPENI
-        assert result.source_id == "openi-001"
+        assert result.source_id == "12345"  # the image file, not the article uid
         assert result.pmid == "12345678"
         assert result.pmcid == "PMC1234567"
         assert result.article_title == "Chest X-ray findings in pneumonia patients"
@@ -231,6 +231,86 @@ class TestOpenIClientMapper:
         item = {"image": "not a dict", "uid": "test", "imgLarge": "/img/test.png"}
         with pytest.raises(TypeError, match="image metadata"):
             OpenIClient._map_to_image_result(item)
+
+
+def _live_row(uid: str, file_name: str, **fields: Any) -> dict[str, Any]:
+    """One Open-i row with the fields every collection sent on 2026-12-23."""
+    source = uid[:3]
+    return {
+        "docSource": source,
+        "uid": uid,
+        "pmcid": uid[3:],
+        "imgLarge": f"/imgs/512/29/{uid[3:]}/{file_name}.png",
+        "imgThumb": f"/imgs/100/29/{uid[3:]}/{file_name}.png",
+        "image": {"caption": "", "id": "F1", "mention": "", "modalityMajor": "x"},
+        "title": "Title",
+        "authors": "",
+        **fields,
+    }
+
+
+class TestOpenILivePayload:
+    """The Open-i payload shape seen in December 2026, per collection."""
+
+    async def test_cxr_page_with_null_minor_mesh(self, openi_client):
+        rows = [
+            _live_row(
+                "CXR3638",
+                f"CXR3638_IM-1804-{view}",
+                MeSH={"major": ["<b>Cardiomegaly</b>"], "minor": None},
+                journal_date={"day": "01", "month": "08", "year": "2013"},
+            )
+            for view in ("1001", "2001")
+        ]
+        with patch.object(openi_client, "_make_request", return_value={"total": 2, "list": rows}):
+            result = await _image_search_service(openi_client).search("cardiomegaly", collection="cxr")
+
+        assert result.search_status == "completed"
+        # Both views of one case survive deduplication.
+        assert [image.source_id for image in result.images] == ["CXR3638_IM-1804-1001", "CXR3638_IM-1804-2001"]
+        image = result.images[0]
+        assert image.mesh_terms == ["Cardiomegaly"]
+        assert (image.pub_year, image.image_type, image.collection) == (2013, "x", "cxr")
+        assert image.pmcid is None
+        assert image.has_article_link is False
+
+    async def test_pmc_row(self):
+        row = _live_row(
+            "PMC9630070",
+            "PMC9630070_13198_2022_1788_Fig2_HTML",
+            image={"caption": "<b>Pneumonia</b> <b>chest</b> X-Ray, p<0.05", "modalityMajor": "mp"},
+            title="A deep neural architecture for SOTA <b>pneumonia</b> detection",
+            MeSH={"major": ["<b>Diabetic</b> <b>Retinopathy</b>*/diagnosis"], "minor": []},
+        )
+        image = OpenIClient._map_to_image_result(row)
+
+        assert image.pmcid == "PMC9630070"
+        assert image.best_identifier == "PMC9630070"
+        assert image.caption == "Pneumonia chest X-Ray, p<0.05"
+        assert image.article_title == "A deep neural architecture for SOTA pneumonia detection"
+        assert image.mesh_terms == ["Diabetic Retinopathy*/diagnosis"]
+        assert image.image_type == "multipanel"
+        assert image.collection == "pmc"
+        assert image.pub_year is None
+
+    async def test_medpix_case_number_is_not_a_pmcid(self):
+        image = OpenIClient._map_to_image_result(_live_row("MPX1901", "MPX1901_synpic19697"))
+
+        assert image.pmcid is None
+        assert image.best_identifier == "MPX1901_synpic19697"
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"journal_date": {"year": ""}, "docSource": "NEW", "image": {"modalityMajor": "zz"}},
+            {"journal_date": "2020", "docSource": 3, "image": {"modalityMajor": ["x"]}},
+            {"journal_date": {"year": "20"}, "docSource": None, "image": None},
+        ],
+    )
+    async def test_unusable_metadata_is_left_empty(self, fields):
+        image = OpenIClient._map_to_image_result(_live_row("PMC1", "PMC1_a", **fields))
+
+        assert (image.pub_year, image.image_type, image.collection, image.pmcid) == (None, None, None, None)
 
 
 class TestOpenIClientMeSH:
@@ -402,14 +482,14 @@ class TestOpenIClientSearch:
     # New API Parameters Tests (v0.3.4)
     # ═══════════════════════════════════════════════════════════════════════════
 
-    async def test_search_sort_by_date(self, openi_client, sample_openi_response):
+    async def test_search_sort_by_diagnosis(self, openi_client, sample_openi_response):
         """sort_by='d' should add favor=d parameter."""
         with patch.object(openi_client, "_make_request", return_value=sample_openi_response) as mock_req:
             await openi_client.search("test", sort_by="d")
             call_url = mock_req.call_args[0][0]
             assert "favor=d" in call_url
 
-    async def test_search_sort_by_relevance(self, openi_client, sample_openi_response):
+    async def test_search_sort_by_newest(self, openi_client, sample_openi_response):
         """sort_by='r' should add favor=r parameter."""
         with patch.object(openi_client, "_make_request", return_value=sample_openi_response) as mock_req:
             await openi_client.search("test", sort_by="r")
@@ -431,14 +511,14 @@ class TestOpenIClientSearch:
         with pytest.raises(ValueError, match="article_type"):
             await openi_client.search("test", article_type="invalid")
 
-    async def test_search_specialty_radiology(self, openi_client, sample_openi_response):
+    async def test_search_specialty_rheumatology(self, openi_client, sample_openi_response):
         """specialty='r' should add sp=r parameter."""
         with patch.object(openi_client, "_make_request", return_value=sample_openi_response) as mock_req:
             await openi_client.search("test", specialty="r")
             call_url = mock_req.call_args[0][0]
             assert "sp=r" in call_url
 
-    async def test_search_specialty_cardiology(self, openi_client, sample_openi_response):
+    async def test_search_specialty_cancer(self, openi_client, sample_openi_response):
         """specialty='c' should add sp=c parameter."""
         with patch.object(openi_client, "_make_request", return_value=sample_openi_response) as mock_req:
             await openi_client.search("test", specialty="c")
@@ -467,7 +547,7 @@ class TestOpenIClientSearch:
         with pytest.raises(ValueError, match="license_type"):
             await openi_client.search("test", license_type="invalid")
 
-    async def test_search_subset_cancer(self, openi_client, sample_openi_response):
+    async def test_search_subset_clinical_journals(self, openi_client, sample_openi_response):
         """subset='c' should add sub=c parameter."""
         with patch.object(openi_client, "_make_request", return_value=sample_openi_response) as mock_req:
             await openi_client.search("test", subset="c")
@@ -913,6 +993,31 @@ class TestSearchBiomedicalImagesTool:
         tools = mcp._tool_manager._tools
         assert "search_biomedical_images" in tools
         return tools["search_biomedical_images"].fn, service
+
+    async def test_option_guide_names_the_codes_open_i_uses(self):
+        """Live totals: at=or 0, at=rw reviews; sp=c cancer, sp=ca cardiology."""
+        tool_fn, _service = self._get_tool()
+        guide = tool_fn.__doc__
+
+        for line in ('"ra": Research Article', '"rw": Review Article', '"ca": Cardiology', '"c": Cancer'):
+            assert line in guide
+        for wrong in ('"or": Original', '"re": Review', '"c": Cardiology', '"r": Radiology', "newest first"):
+            assert wrong not in guide
+
+    async def test_ignored_sort_is_disclosed(self, openi_client):
+        page = {"total": 1, "list": [_live_row("MPX1901", "MPX1901_synpic19697")]}
+        with patch.object(openi_client, "_make_request", return_value=page):
+            service = _image_search_service(openi_client)
+            sorted_result = await service.search("fracture", sort_by="d")
+            default_result = await service.search("fracture")
+
+        tool_fn, _service = self._get_tool(search_result=sorted_result)
+        rendered = await tool_fn(query="fracture", sort_by="d")
+        assert "Open-i currently ignores `sort_by`" in rendered
+        assert "newest" not in rendered
+
+        tool_fn, _service = self._get_tool(search_result=default_result)
+        assert "sort_by" not in await tool_fn(query="fracture")
 
     async def test_empty_query_returns_error(self):
         tool_fn, _service = self._get_tool()

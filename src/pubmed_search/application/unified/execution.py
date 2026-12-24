@@ -41,6 +41,7 @@ from .clinical_trials import (
     ClinicalTrialsCoverage,
     ClinicalTrialsResponseError,
     clinical_trials_error_payload,
+    clinical_trials_search_text,
     validate_clinical_trials_rows,
 )
 from .mesh_agreement import concept_agreement
@@ -350,7 +351,7 @@ async def execute_unified_search(
             markdown_output=request.output_format == "markdown"
         )
         try:
-            clinical_trials_query = " ".join(plan.provider_neutral_query.split()[:5])
+            clinical_trials_query = clinical_trials_search_text(plan.provider_neutral_query)
             clinical_trials_task = asyncio.create_task(
                 source_broker.search_related_trials(clinical_trials_query, limit=3)
             )
