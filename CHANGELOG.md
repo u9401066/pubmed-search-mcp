@@ -31,6 +31,8 @@ samples, so the tests passed. A weekly workflow now checks the live formats.
   Book records are returned with their authors, and local exports write them as
   books. Republished retractions stay linked, title markup is removed, and
   suggested queries keep letters that name the topic, such as "hepatitis A".
+  A spelling correction is applied only when PubMed uses the corrected word far
+  more often, so names such as Ozempic and CRISPR are no longer rewritten.
 - **Full text.** Tables, lists and equations placed directly in a section are
   no longer dropped, cells are separated, and merged cells are repeated across
   the columns and rows they span. References in the second Europe PMC format

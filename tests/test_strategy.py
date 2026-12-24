@@ -53,7 +53,8 @@ class TestSearchStrategyGenerator:
             mock_read.return_value = {"CorrectedQuery": "diabetes"}
             mock_espell.return_value = MagicMock()
 
-            corrected, was_corrected = await strategy_generator.spell_check("diabetis")
+            with patch.object(strategy_generator, "analyze_query", side_effect=[{"count": 3}, {"count": 900_000}]):
+                corrected, was_corrected = await strategy_generator.spell_check("diabetis")
 
             assert corrected == "diabetes"
             assert was_corrected is True

@@ -32,6 +32,7 @@ from pubmed_search.domain.services.article_mapper import (
     article_from_pubmed,
 )
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
+from pubmed_search.infrastructure.ncbi.base import NCBIInfrastructureError
 from pubmed_search.infrastructure.ncbi.strategy import SearchStrategyGenerator
 
 if TYPE_CHECKING:
@@ -439,6 +440,47 @@ def test_fallback_queries_keep_the_hepatitis_type() -> None:
     ]
 
 
+def test_fallback_queries_quote_numbers() -> None:
+    materials = build_fallback_query_materials(
+        "type 2 diabetes metformin", strategy="focused", include_suggestions=True, fallback_reason="test"
+    )
+
+    assert materials["suggested_queries"][2]["query"] == '(type AND "2" AND diabetes AND metformin)'
+
+
+#: Titles and abstracts in PubMed with each word, live 2026-12-24. A word not listed is as common as any real word.
+_PUBMED_HITS = {
+    "crispr": 67708,
+    "crisp": 1992,
+    "crispri": 3000,
+    "ozempic": 320,
+    "oze mpic": 0,
+    "tirzepatide": 2986,
+    "irzepatide": 1,
+    "rehydration": 11148,
+    "dehydration": 43879,
+    "treatment": 5_000_000,
+    "reatment": 100,
+    "hearttransplant": 227,
+    "heart transplant": 15194,
+    "arterybypass": 18,
+    "artery bypass": 55790,
+    "kemotherapy": 0,
+    "chemotherapy": 542993,
+    "tyroid": 27,
+    "hyroid": 40,
+}
+_TYPOS = {
+    "vacine", "sedaton", "hepatits", "deficency", "inhibitr", "disese", "diseese", "dementa", "depresion", "retinopaty",
+    "pneumona", "sepssis", "phsyiotherapy", "readmision", "metformn", "diarea",
+}  # fmt: skip
+
+
+async def _pubmed_count(_self: SearchStrategyGenerator, query: str) -> dict[str, int]:
+    word = query.removesuffix("[tiab]").strip('"')
+    return {"count": _PUBMED_HITS.get(word, 5 if word in _TYPOS else 50_000)}
+
+
 @contextmanager
 def _espell_returning(topic: str, corrected: str) -> Iterator[None]:
     body = (
@@ -451,6 +493,7 @@ def _espell_returning(topic: str, corrected: str) -> Iterator[None]:
     with (
         patch("pubmed_search.infrastructure.ncbi.strategy.Entrez.espell", return_value=MagicMock()),
         patch("pubmed_search.infrastructure.ncbi.strategy.Entrez.read", return_value=parsed),
+        patch.object(SearchStrategyGenerator, "analyze_query", _pubmed_count),
     ):
         yield
 
@@ -494,6 +537,47 @@ def _espell_returning(topic: str, corrected: str) -> Iterator[None]:
             "asthma at af and heart failureiti",
             ('asthma[tiab] AND "hart failure"[ti]', False),
         ),
+        # A typo next to a word that ESpell split or joined.
+        (
+            "Alzheimers diseese and dementa",
+            "alzheimer s disease and dementia",
+            ("Alzheimers disease and dementia", True),
+        ),
+        (
+            "breastfeeding & post partum depresion",
+            "breastfeeding postpartum depression",
+            ("breastfeeding & post partum depression", True),
+        ),
+        ("bevacizumab: is it safe?", "bevacizumabs it safe", ("bevacizumab: is it safe?", False)),
+        # Two words written as one.
+        (
+            "coronary arterybypass graft surgery outcomes",
+            "coronary artery bypass graft surgery outcomes",
+            ("coronary artery bypass graft surgery outcomes", True),
+        ),
+        ("hearttransplant rejection", "heart transplant rejection", ("heart transplant rejection", True)),
+        ("SEDATON WITH REMIMAZOLAM", "sedat n with remimazolam", ("SEDATON WITH REMIMAZOLAM", False)),
+        # A topic all in capitals.
+        ("DIABETIC RETINOPATY SCREENING", "diabetic retinopathy screening", ("DIABETIC RETINOPATHY SCREENING", True)),
+        (
+            "VENTILATOR ASSOCIATED PNEUMONA",
+            "ventilator associated pneumonia",
+            ("VENTILATOR ASSOCIATED PNEUMONIA", True),
+        ),
+        ("STAGE IIIB NSCLC TREATMENT", "tage iii nsclc treatment", ("STAGE IIIB NSCLC TREATMENT", False)),
+        ("CRISPR SCREENING CANCER", "crispri screening cancer", ("CRISPR SCREENING CANCER", False)),
+        # A quoted phrase stays, the words around it do not have to.
+        ('"heart failure" readmision', "heart failure readmission", ('"heart failure" readmission', True)),
+        ('"hart failure" metformn', "heart failure metformin", ('"hart failure" metformin', True)),
+        # ESpell loses first letters, and offers rarer words than the one typed.
+        ("crispr gene therapy", "crisp gene therapy", ("crispr gene therapy", False)),
+        ("ozempic side effects", "oze mpic side effects", ("ozempic side effects", False)),
+        ("tyroid cancer", "hyroid cancer", ("tyroid cancer", False)),
+        ("adjuvant kemotherapy", "adjuvant chemotherapy", ("adjuvant chemotherapy", True)),
+        ("TREATMENT OF SEPSSIS", "reatment of sepsis", ("TREATMENT OF SEPSIS", True)),
+        ("tirzepatide weight loss", "irzepatide weight loss", ("tirzepatide weight loss", False)),
+        ("diarea rehydration", "di area dehydration", ("diarea rehydration", False)),
+        ("low back pain phsyiotherapy", "low back in physiotherapy", ("low back pain physiotherapy", True)),
     ],
 )
 async def test_spelling_changes_only_the_misspelled_words(
@@ -502,6 +586,19 @@ async def test_spelling_changes_only_the_misspelled_words(
     generator = SearchStrategyGenerator(email="test@example.invalid")
     with _espell_returning(topic, returned):
         assert await generator.spell_check(topic) == expected
+
+
+async def test_a_word_stays_as_typed_when_pubmed_cannot_count_it() -> None:
+    generator = SearchStrategyGenerator(email="test@example.invalid")
+    with (
+        _espell_returning("metformn", "metformin"),
+        patch.object(
+            SearchStrategyGenerator,
+            "analyze_query",
+            side_effect=NCBIInfrastructureError("count", upstream_type="TimeoutError", retryable=True),
+        ),
+    ):
+        assert await generator.spell_check("metformn") == ("metformn", False)
 
 
 @pytest.mark.parametrize(
@@ -544,6 +641,35 @@ async def test_suggestions_after_spell_check_read_the_letter_a_as_written(
 
     assert result["corrected_topic"] == topic
     assert result["suggested_queries"][0]["query"] == first_query
+
+
+@pytest.mark.parametrize(
+    ("topic", "returned", "and_query"),
+    [
+        # PubMed reads a bare number as a PMID.
+        ("type 2 diabetes metformin", "type diabetes metformin", '(type AND "2" AND diabetes AND metformin)'),
+        ("COVID 19 vaccine myocarditis", "covid vaccine myocarditis", '(COVID AND "19" AND vaccine AND myocarditis)'),
+        (
+            "30 day mortality after hip fracture",
+            "day mortality after hip fracture",
+            '("30" AND day AND mortality AND after AND hip AND fracture)',
+        ),
+        (
+            "aspirin 100 mg/day for preeclampsia",
+            "aspirin mg day for preeclampsia",
+            '(aspirin AND "100" AND mg/day AND preeclampsia)',
+        ),
+    ],
+)
+async def test_suggestions_after_spell_check_never_search_a_number_as_a_pmid(
+    topic: str, returned: str, and_query: str
+) -> None:
+    generator = SearchStrategyGenerator(email="test@example.invalid")
+    with _espell_returning(topic, returned):
+        result = await generator.generate_strategies(topic, use_mesh=False, analyze_queries=False)
+
+    assert result["corrected_topic"] == topic
+    assert result["suggested_queries"][2]["query"] == and_query
 
 
 # --- PICO heuristic -------------------------------------------------------------

@@ -31,6 +31,7 @@ def topic_terms(topic: str) -> list[str] | None:
     split. Stopwords are dropped because PubMed finds nothing for a tagged
     stopword (``of[ti]``). A stopword that names part of the topic stays in a
     quoted phrase with its neighbour: "hepatitis A", "type I", "childhood ALL".
+    A number is quoted, because PubMed reads a bare one as a PMID.
     Where "a" may be an article or part of a name ("obesity a risk factor",
     "hepatitis a vaccine", "Sedation A Review"), the topic is not split either.
     """
@@ -51,7 +52,8 @@ def topic_terms(topic: str) -> list[str] | None:
             after_term = False
             continue
         if term.casefold() not in PUBMED_STOPWORDS | _COMPARISON_WORDS and not resembles_operator(term):
-            terms.append(f'"{acronym} {term}"' if acronym else term)
+            is_number = not any(character.isalpha() for character in term)
+            terms.append(f'"{acronym} {term}"' if acronym else f'"{term}"' if is_number else term)
             acronym = ""
             after_term = word[-1].isalnum()
             continue

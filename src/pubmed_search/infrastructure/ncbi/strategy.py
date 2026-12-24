@@ -12,7 +12,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from difflib import SequenceMatcher
+from difflib import SequenceMatcher, get_close_matches
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 from Bio import Entrez
@@ -65,27 +66,47 @@ _ATM_VOCABULARY_TERM = re.compile(r'"([^"]+)"\[(?:MeSH Terms|Supplementary Conce
 _SPELLED_WORD = re.compile(r"(?=\d*[^\W\d_])[^\W_]+")
 #: Only plain words take a correction. ESpell also rewrites names: "SGLT2" to "sgly", "vitamin D" to "vitamin c".
 _PLAIN_WORD = re.compile(r"[A-Za-z][a-z]{3,}")
+_PLAIN_CAPITALS = re.compile(r"[A-Z]{5,}")
+_QUOTED_PHRASE = re.compile(r'"[^"]*"')
+#: A correction must be this many times as common in PubMed titles and abstracts as the word typed. Measured
+#: 2026-12-24: real typos 67 times or more ("hearttransplant"), wrong answers at most 4 ("rehydration" to
+#: "dehydration"); "crispr" to "crisp" and "ozempic" to "oze mpic" are rarer than what was typed.
+_CORRECTION_MIN_RATIO = 50
 
 
-def _with_corrected_words(query: str, corrected: str) -> str:
-    """``query`` with its misspelled words replaced in place; everything else stays as written.
+def _proposed_corrections(query: str, corrected: str) -> list[tuple[int, int, str]]:
+    """``(start, end, replacement)`` for each plain word ESpell changed, in the order written.
 
     ESpell returns the whole query in lower case, without punctuation, numbers
-    or query syntax. A correction that splits or joins words is not applied.
+    or query syntax. A word takes the close match found at its place, which may
+    be the word split in two. Quoted phrases and tagged queries stay as written.
     """
-    if re.search(r'["\[]', query):
-        return query
+    if "[" in query:
+        return []
+    quoted = [match.span() for match in _QUOTED_PHRASE.finditer(query)]
+    plain = _PLAIN_CAPITALS if query.isupper() else _PLAIN_WORD
     words = list(_SPELLED_WORD.finditer(query))
     fixed = corrected.split()
+    proposals: list[tuple[int, int, str]] = []
     blocks = SequenceMatcher(None, [word.group().lower() for word in words], fixed, autojunk=False).get_opcodes()
-    for tag, start, end, fixed_start, fixed_end in reversed(blocks):
-        if tag != "replace" or end - start != fixed_end - fixed_start:
+    for tag, start, end, fixed_start, fixed_end in blocks:
+        if tag != "replace":
             continue
-        for word, replacement in reversed(list(zip(words[start:end], fixed[fixed_start:fixed_end], strict=True))):
-            if _PLAIN_WORD.fullmatch(word.group()):
-                fixed_word = replacement if word.group().islower() else replacement.capitalize()
-                query = query[: word.start()] + fixed_word + query[word.end() :]
-    return query
+        found = fixed[fixed_start:fixed_end]
+        splits = {left + right: f"{left} {right}" for left, right in pairwise(found) if min(len(left), len(right)) > 2}
+        for match in words[start:end]:
+            word = match.group()
+            if not plain.fullmatch(word) or any(left < match.start() < right for left, right in quoted):
+                continue
+            spelled = word.lower()
+            # Where ESpell split or joined words, one inside the other is a part, not a correction.
+            whole = found if len(found) == end - start else [w for w in found if w not in spelled and spelled not in w]
+            for close in get_close_matches(spelled, [*splits, *whole], n=1, cutoff=0.8):
+                replacement = splits.get(close, close)
+                if not word.islower():
+                    replacement = replacement.upper() if word.isupper() else replacement.title()
+                proposals.append((*match.span(), replacement))
+    return proposals
 
 
 def _mesh_page(result: Any) -> tuple[int, list[str]]:
@@ -241,7 +262,7 @@ class SearchStrategyGenerator:
 
     async def spell_check(self, query: str) -> tuple[str, bool]:
         """
-        Check and correct spelling using NCBI ESpell.
+        Correct words that NCBI ESpell and their frequency in PubMed both mark as typos.
 
         Returns:
             Tuple of (corrected_query, was_corrected)
@@ -269,7 +290,12 @@ class SearchStrategyGenerator:
             corrected = result.get("CorrectedQuery", "")
         except (AttributeError, TypeError, ValueError) as exc:
             raise_ncbi_infrastructure_error("strategy spelling response", exc)
-        corrected = _with_corrected_words(query, str(corrected or ""))
+        proposals = _proposed_corrections(query, str(corrected or ""))
+        accepted = await asyncio.gather(*(self._is_typo(query[start:end], word) for start, end, word in proposals))
+        corrected = query
+        for (start, end, word), typo in reversed(list(zip(proposals, accepted, strict=True))):
+            if typo:
+                corrected = corrected[:start] + word + corrected[end:]
         if corrected != query:
             logger.info(
                 "NCBI spelling correction applied (input_length=%s, output_length=%s)",
@@ -278,6 +304,16 @@ class SearchStrategyGenerator:
             )
             return corrected, True
         return query, False
+
+    async def _is_typo(self, word: str, correction: str) -> bool:
+        """Whether PubMed's own usage supports the correction; an unanswered count leaves the word as typed."""
+        try:
+            typed, proposed = await asyncio.gather(
+                *(self.analyze_query(f'"{text.lower()}"[tiab]') for text in (word, correction))
+            )
+        except NCBIInfrastructureError:
+            return False
+        return proposed["count"] >= _CORRECTION_MIN_RATIO * max(typed["count"], 1)
 
     async def lookup_mesh_records(self, phrases: Iterable[str]) -> dict[str, tuple[MeshRecord, ...]]:
         """Find MeSH records holding a phrase as an exact term, keyed by ``term_key``.

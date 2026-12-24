@@ -812,7 +812,8 @@ class TestNCBIStrategy:
                 return_value=mock_record,
             ),
         ):
-            corrected, changed = await sg.spell_check("diabtes")
+            with patch.object(sg, "analyze_query", side_effect=[{"count": 3}, {"count": 900_000}]):
+                corrected, changed = await sg.spell_check("diabtes")
         assert corrected == "diabetes"
         assert changed is True
 
