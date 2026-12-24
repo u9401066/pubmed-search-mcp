@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
+from pubmed_search.infrastructure.sources.base_client import ProviderSchemaError
 from pubmed_search.infrastructure.sources.fulltext_download import (
     DownloadResult,
     FulltextDownloader,
@@ -328,6 +329,20 @@ class TestGetPdfLinks:
             PDFSource.EUROPE_PMC,
             PDFSource.PMC,
         ]
+
+    @pytest.mark.asyncio
+    async def test_a_partial_storage_listing_offers_no_pdf(self):
+        # The newest version of an article with over 1,000 files may be on a later page.
+        d = FulltextDownloader()
+        listing = pmc_oa_listing("PMC12049116.", "PMC12049116.1/PMC12049116.1.pdf").replace(
+            "<IsTruncated>false", "<IsTruncated>true"
+        )
+        response = httpx.Response(200, text=listing, request=httpx.Request("GET", "https://provider.example/"))
+        with (
+            patch.object(d._discovery_phase, "_request_bounded", new_callable=AsyncMock, return_value=response),
+            pytest.raises(ProviderSchemaError),
+        ):
+            await d._discovery_phase.get_pmc_open_access_links("PMC12049116")
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

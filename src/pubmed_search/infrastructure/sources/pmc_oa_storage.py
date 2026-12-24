@@ -32,13 +32,17 @@ def parse_pmc_oa_listing(payload: str | bytes, pmcid: str) -> dict[str, str] | N
 
     Returns:
         The mapping (empty when the article is not in the Open Access subset),
-        or ``None`` when the payload is not a bucket listing.
+        or ``None`` when the payload is not a complete bucket listing: an
+        article with over 1,000 files is listed in pages, and the newest
+        version may be on a later one.
     """
     try:
         root = ElementTree.fromstring(payload)
     except Exception:
         return None
     if root.tag.rsplit("}", 1)[-1] != "ListBucketResult":
+        return None
+    if any(element.tag.rsplit("}", 1)[-1] == "IsTruncated" and element.text != "false" for element in root):
         return None
     key_pattern = re.compile(rf"{normalize_pmcid(pmcid)}\.(\d+)/([^/]+)")
     versions: dict[int, dict[str, str]] = {}

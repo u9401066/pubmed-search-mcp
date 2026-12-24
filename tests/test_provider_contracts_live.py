@@ -7,8 +7,9 @@ services and check the values the rest of the server relies on. They run weekly
 
     PUBMED_RUN_LIVE_TESTS=1 uv run pytest -q -m integration tests/test_provider_contracts_live.py
 
-A provider that is down, rate limited or needs a key is skipped with its reason:
-only an answer in an unexpected shape fails.
+A provider that is down, rate limited or needs a key is skipped with its reason.
+Anything else fails: a refused request, a payload the client rejects, or an
+exception while mapping it.
 """
 
 from __future__ import annotations
@@ -24,9 +25,11 @@ import pytest
 from pubmed_search.application.search.result_aggregator import ResultAggregator
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 from pubmed_search.infrastructure.sources.unified_broker import UnifiedSourceBroker
+from pubmed_search.shared.async_utils import RetryableOperationError
 
 if TYPE_CHECKING:
     from pubmed_search.domain.entities.article import UnifiedArticle
+    from pubmed_search.shared.source_contracts import SourceAdapterError
 
 pytestmark = pytest.mark.integration
 
@@ -44,12 +47,20 @@ def searcher() -> LiteratureSearcher:
     return LiteratureSearcher(email=os.environ.get("NCBI_EMAIL", "test@example.com"))
 
 
+def _is_outage(error: SourceAdapterError) -> bool:
+    if error.kind == "http" and error.status_code is not None:
+        return error.status_code in {401, 403, 408, 425, 429} or error.status_code >= 500
+    return error.kind in {"timeout", "transport", "retryable"}
+
+
 async def _search(searcher: LiteratureSearcher, source: str, query: str = QUERY) -> list[UnifiedArticle]:
     runner = UnifiedSourceBroker(searcher).build_search_functions()[source]
     try:
         result = await runner(query, 20, None, None, {})
-    except Exception as error:  # an outage is not a contract change
+    except RetryableOperationError as error:  # still rate limited or down after the client's own retries
         pytest.skip(f"{source} is unavailable: {error}")
+    unexpected = [f"{error.kind}: {error.message}" for error in result.errors if not _is_outage(error)]
+    assert unexpected == [], f"{source} no longer answers as expected"
     if not result.items and result.errors:
         pytest.skip(f"{source} is unavailable: {result.errors[0].message}")
     assert result.items, f"{source} returned nothing for {query!r}"

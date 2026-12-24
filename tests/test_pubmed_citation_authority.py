@@ -24,7 +24,13 @@ from pubmed_search.application.pipeline.run_recorder import _article_record
 from pubmed_search.application.search.query_analyzer import QueryAnalyzer
 from pubmed_search.application.search.query_materials import build_fallback_query_materials, topic_terms
 from pubmed_search.application.search.result_aggregator import ResultAggregator
-from pubmed_search.domain.entities.article import ArticleType, Author, OpenAccessStatus, UnifiedArticle
+from pubmed_search.domain.entities.article import (
+    ArticleType,
+    Author,
+    OpenAccessStatus,
+    SourceMetadata,
+    UnifiedArticle,
+)
 from pubmed_search.domain.services.article_mapper import (
     article_from_crossref,
     article_from_europe_pmc,
@@ -190,6 +196,39 @@ def test_pubmed_citation_does_not_change_provenance_open_access_or_metrics() -> 
         "https://orcid.org/0000-0002-3080-1007",
     ]
     assert all(author.orcid is None for author in pubmed.authors)  # the merged-in record is not modified
+
+
+@pytest.mark.parametrize(
+    ("pubmed", "provider", "expected"),
+    [
+        # Same people in another order; accents, initials and middle names differ between sources.
+        ([("Smith", "Alice"), ("Smith", "Bob")], [("Bob Smith", "b"), ("Alice Smith", "a")], ["a", "b"]),
+        ([("Müller", "J P"), ("de la Cruz", "Ana M")], [("Jean P. Muller", "j"), ("Ana de la Cruz", "c")], ["j", "c"]),
+        # Different people: a similar surname, another given name.
+        ([("Chen", "Wei")], [("Wei Cheng", "x")], [None]),
+        ([("Smith", "Alice")], [("Bob Smith", "x")], [None]),
+        # Two people who fit equally well.
+        ([("Wang", "Y"), ("Li", "Na")], [("Yan Wang", "x"), ("Yu Wang", "y")], [None, None]),
+        ([("Wang", "Y"), ("Wang", "Yan")], [("Yan Wang", "x"), ("Na Li", "y")], [None, None]),
+    ],
+)
+def test_orcids_are_only_copied_to_the_same_person(
+    pubmed: list[tuple[str, str]], provider: list[tuple[str, str]], expected: list[str | None]
+) -> None:
+    merged = UnifiedArticle(
+        title="T", primary_source="openalex", authors=[Author(full_name=name, orcid=orcid) for name, orcid in provider]
+    )
+
+    merged.merge_from(
+        UnifiedArticle(
+            title="T",
+            primary_source="pubmed",
+            authors=[Author(family_name=family, given_name=given) for family, given in pubmed],
+            sources=[SourceMetadata(source="pubmed")],
+        )
+    )
+
+    assert [author.orcid for author in merged.authors] == expected
 
 
 def test_fields_pubmed_does_not_have_are_still_filled() -> None:

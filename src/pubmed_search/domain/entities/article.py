@@ -36,6 +36,8 @@ from __future__ import annotations
 
 import contextlib
 import re
+import unicodedata
+from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -301,18 +303,40 @@ class Author:
         )
 
 
+def _name_words(name: str | None) -> list[str]:
+    """Lower-case words of a name without accents or punctuation."""
+    plain = "".join(char for char in unicodedata.normalize("NFKD", name or "") if not unicodedata.combining(char))
+    return re.findall(r"[^\W\d_]+", plain.casefold())
+
+
+def _names_same_person(author: Author, other: Author) -> bool:
+    """Whether ``other`` carries the author's whole surname and a first given name that agrees with theirs."""
+    family, given, rest = (
+        _name_words(author.family_name),
+        _name_words(author.given_name),
+        _name_words(other.display_name),
+    )
+    if not family or not given or any(rest.count(word) < family.count(word) for word in family):
+        return False
+    for word in family:
+        rest.remove(word)
+    return bool(rest) and (rest[0].startswith(given[0]) or given[0].startswith(rest[0]))
+
+
 def _authors_with_orcids(authors: list[Author], other: list[Author]) -> list[Author]:
-    """Copy ``authors``, adding ORCIDs from ``other`` where both lists name the same people."""
+    """Copy ``authors``, adding ORCIDs from ``other`` where exactly one person on each list fits.
+
+    Two authors who share a surname and initial cannot be told apart, so neither gets one.
+    """
     if len(authors) != len(other):
         return authors.copy()
+    matches = [[j for j, person in enumerate(other) if _names_same_person(author, person)] for author in authors]
+    claims = Counter(j for found in matches for j in found)
     return [
-        replace(author, orcid=match.orcid)
-        if not author.orcid
-        and match.orcid
-        and author.family_name
-        and author.family_name.casefold() in match.display_name.casefold()
+        replace(author, orcid=other[found[0]].orcid)
+        if not author.orcid and len(found) == 1 and claims[found[0]] == 1 and other[found[0]].orcid
         else author
-        for author, match in zip(authors, other, strict=True)
+        for author, found in zip(authors, matches, strict=True)
     ]
 
 
