@@ -225,7 +225,7 @@ def test_converted_references_take_identifiers_from_ext_links() -> None:
         # PMC10719099: an old SICI DOI, as efetch returns it in <pub-id>.
         (
             "10.1002/(SICI)1096-9861(19991220)415:3&lt;285::AID-CNE1&gt;3.0.CO;2-0",
-            "10.1002/(SICI)1096-9861(19991220)415:3<285::AID-CNE1>3.0.CO;2-0",
+            "10.1002/(sici)1096-9861(19991220)415:3<285::aid-cne1>3.0.co;2-0",
         ),
         ("https://example.org/not-a-doi", ""),
         ("10.1002/two words<x>", ""),

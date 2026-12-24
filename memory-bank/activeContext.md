@@ -1,5 +1,15 @@
 # Active Context
 
+## Release record — v0.19.1 provider format corrections (2026-12-24)
+
+Audit of nine provider groups against live responses: 116 findings, 114
+confirmed, fixed in two waves with adversarial review on live data. Rules that
+came out of it: a value that is not a PMCID is no identity; source record
+numbers never veto a DOI/PMID merge; PubMed is the citation authority in
+`UnifiedArticle.merge_from`; when a parser cannot tell, it returns nothing
+instead of a guess. `tests/test_provider_contracts_live.py` runs weekly in
+`provider-contracts.yml` (offline tests skip it).
+
 ## Current focus — capability amplifier framing (2026-12-22)
 
 Manuscript `docs/publication/main.tex` rewritten for v0.19.0 (amplifier thesis;

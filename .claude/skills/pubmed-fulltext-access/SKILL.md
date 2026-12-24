@@ -52,6 +52,7 @@ get_fulltext(source={"kind":"doi","value":"10.1038/s41586-021-03819-2"})
 | `source_errors[].code = rate_limited` | 上游限流，`retry_after_seconds` 為已套用的冷卻秒數 | 冷卻後只重讀這篇 |
 | `upstream_retries_exhausted` / `upstream_connection_error` / `timeout` | 上游重試後仍失敗、連線中斷或逾時 | 稍後重讀；其他來源的正文仍可用 |
 | `deadline_exceeded` 或 `sources_skipped` | 總時限到了，該來源沒查完或沒開始 | 不可據此判定沒有全文 |
+| `configuration_required` | Unpaywall 沒查：伺服器沒有設定真實的聯絡信箱 | 不可判定沒有開放全文；請操作者設定 `NCBI_EMAIL` 或 `UNPAYWALL_EMAIL` |
 | `cache_error` | 本機全文快取故障，上游狀態未知 | 重讀一次；持續發生再回報 |
 | `source_notices[].code = front_matter_only` | PMC 有這篇，但出版者不允許 XML 下載，只回傳前置資料 | 不當成全文；伺服器會在單篇請求改讀 PMC 文章頁，仍失敗時照 `fulltext_plan` 的 `host_fetch` 進行 |
 | `source_notices[].code = no_body` | 該來源完成但沒有正文 | 看其他來源結果 |
@@ -186,6 +187,10 @@ get_article_figures(source={"kind":"pmid","value":"40384072"})
 - 要單獨抽 figure caption 與 image URL
 - 想快速找到流程圖、結果圖、顯微圖
 - 需要比全文更結構化的圖像資料
+
+`image_url_unverified` 表示圖檔網址是依規則組出、沒有確認過；開不了時改用文章頁。
+
+全文表格的合併儲存格會展開到它涵蓋的每一欄與列；無法展開的表格會附說明，不要自行推測對應的欄。
 
 ---
 

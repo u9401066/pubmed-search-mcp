@@ -16,6 +16,10 @@
 
 第 1、2、4 項都用 S12 量，可以共用同一組單獨作業的對照。R7（研究缺口的前瞻查核）的結果要靠時間累積，和上表並行。方法與論證見[論文工作稿](docs/publication/README.md)。
 
+## Available in v0.19.1
+
+Every provider parser was compared with live responses: 114 confirmed defects are corrected, including duplicates across sources, failed official exports, dropped or shifted full-text tables, empty ClinVar fields and a preprint search that read one page of a date feed. A weekly workflow checks the live formats. Next: v0.20.0, which finds studies that the searches missed from the ones already included.
+
 ## Available in v0.19.0
 
 Prioritized evidence-ledger screening reports two stopping rules (a gain-curve budget and 100 consecutive excludes): replayed on 12 CLEF TAR reviews they stopped after 38% of the records on average (18% on sets of 1,600 or more) and kept at least 98% of the final includes. `record` can return the next batch, and tool descriptions lead with the tasks they answer. R5 measured a 2,074-record screening that does not fit in one context: guided ledger screening reached F2 0.651 (recall 0.91) against 0.536 (0.82) for Opus alone, in a third of the time at 2.6 times the cost; unprompted, Opus screened titles with `fetch_article_details` instead. Unprompted chronicle use on the history task went from 0/5 to 5/5. A structure review fixed cross-process session races, hidden refusals, unbudgeted replies and silently dropped filters, and removed the legacy pipeline search path ([report, 繁中](docs/reports/beyond_context_r5_2026-12-18.md), [friction log](memory-bank/frictionLog.md)). Next: R6, cutting the ledger's context cost with a title-only first pass and screening each batch in a fresh subagent context, then measuring unprompted ledger adoption on the same task; the prospective research-gap study (announced as R5 in the R4 report, renamed R7 because this round took the name) and the remaining R4 follow-ups below.

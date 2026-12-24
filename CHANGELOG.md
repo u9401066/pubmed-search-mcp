@@ -10,7 +10,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-24
+
+Corrects what the server reads from its data providers. An audit compared each
+parser with live responses from every provider and confirmed 114 defects. Many
+came from formats that providers had changed while the tests still used old
+samples, so the tests passed. A weekly workflow now checks the live formats.
+
+### Fixed
+
+- **Duplicates across sources.** A paper returned by several sources is merged
+  again. OpenAlex's new PMCID format had produced malformed identifiers, and a
+  source's own record number could block a merge although DOI or PMID agreed.
+- **Merged citations.** Type, title, date, journal, volume, issue, pages and
+  authors come from the PubMed copy when there is one.
+- **PubMed.** Official RIS, MEDLINE and single-record CSL export work again.
+  Book records are returned with their authors, and local exports write them as
+  books. Republished retractions stay linked, title markup is removed, and
+  suggested queries keep letters that name the topic, such as "hepatitis A".
+- **Full text.** Tables, lists and equations placed directly in a section are
+  no longer dropped, cells are separated, and merged cells are repeated across
+  the columns and rows they span. References in the second Europe PMC format
+  keep their PMID and DOI. Structured abstracts replace journal teasers. Links
+  that only return a browser check or consumer-health pages are not offered.
+- **OpenAlex.** Semantic search with a year limit, wildcard queries and keyless
+  paging work. Star alleles such as CYP2C19*2 are searched as phrases. Dates
+  known only to the year no longer show 1 January. Volume, issue, pages, diamond
+  open access and new work types are read.
+- **Semantic Scholar.** No match is reported as 0 results, not a source error.
+  Author lookups and reference lists work, and preprints, publication types and
+  open-access status are recognized.
+- **Europe PMC, medRxiv, bioRxiv and arXiv.** Text-mined terms use the current
+  Annotations API. Records carry abstracts, publication types and real journal
+  names. medRxiv and bioRxiv are searched by keyword instead of one page of a
+  date feed, and arXiv searches require every term.
+- **Crossref and Unpaywall.** A new version of a Cochrane review is no longer
+  labelled a notice, and a retraction notice is no longer labelled retracted.
+  SICI DOIs are accepted and abstracts are plain text. Unpaywall is reported as
+  `configuration_required` when no real contact address is set.
+- **NCBI Gene, PubChem and ClinVar.** ClinVar clinical significance, review
+  status, conditions and coordinates are filled. The organism filter works,
+  results are ordered by relevance, and replaced Gene IDs are marked.
+- **ClinicalTrials.gov, CORE and Open-i.** Boolean queries reach the trial
+  registry whole. CORE placeholder text is no longer served as full text. Open-i
+  labels match its codes, and different figures of one article are kept.
+
 ### Changed
+
+- Gene results rename `gene_type` to `genetic_source`, which is what it always
+  held, and add `record_status` and `replaced_by`.
+- PubChem charge and counts are integers or null, never empty strings.
+- `first_author` in compact records uses the citation form (`Takaki R`).
+- Open-i `source_id` is the image file name instead of the article's number.
+- `semantic_type` for text-mined terms accepts `GO_TERM` and no longer `EFO`.
+- medRxiv and bioRxiv searches report `provider_mode: europe_pmc_keyword`.
+
+### Removed
+
+- CORE full-text search, lookup by PMID and the `has_fulltext` filter in the
+  Python client. The CORE API no longer supports them.
+
+### Added
+
+- A weekly workflow, `provider-contracts.yml`, that checks live provider formats.
+
+### Documentation
 
 - The working manuscript now describes v0.19.0 and argues for the server as a
   capability amplifier. It reports the R1 to R5 agent experiments, including the

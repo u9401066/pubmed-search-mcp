@@ -748,7 +748,8 @@ async def test_published_paper_with_the_venue_of_its_preprint_is_not_a_preprint(
 
     pubmed = UnifiedArticle.from_pubmed({"pmid": "37535618", "title": article.title, "journal": "PloS one"})
     article.merge_from(pubmed)
-    assert article.journal == "PLOS ONE"
+    # PubMed is the citation authority, down to its spelling of the journal.
+    assert article.journal == "PloS one"
     assert not is_preprint(article, ArticleType)
 
 

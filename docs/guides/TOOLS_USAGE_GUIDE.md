@@ -381,6 +381,13 @@ arguments; run it unchanged before rewriting the query. `kind: "unexpected"`
 with `retryable: false` is a non-transient failure and keeps the usual
 suggestions.
 
+When several sources return the same paper, the merged record takes its type,
+title, abstract, date, journal, volume, issue, pages and authors from the PubMed
+copy if there is one. `primary_source` and open-access data can still come from
+another source. An `action_required` with code `configuration_required` means a
+source was not checked because the server lacks a setting, not that it found
+nothing.
+
 JSON and TOON `articles` are **summary records** by default, sized for an agent
 context (about 1-1.5 KB per PubMed record):
 
@@ -388,7 +395,7 @@ context (about 1-1.5 KB per PubMed record):
 | --- | --- |
 | `rank`, `pmid`, `doi`, `pmc` | Result position and identifiers (`openalex_id`, `s2_id`, `core_id`, `arxiv_id` when present) |
 | `title`, `year`, `journal` | Bibliographic anchors |
-| `first_author`, `author_count` | First author display name and total number of authors |
+| `first_author`, `author_count` | First author in citation form (`Takaki R`; OpenAlex and Semantic Scholar names stay as sent) and total number of authors |
 | `publication_types`, `article_type` | Provider-indexed types (PubMed `PublicationType`) and the normalized type derived from them (a notice is `other`, a protocol is not typed as its trial); not a quality grade |
 | `abstract_snippet`, `abstract_truncated` | First 400 characters of the abstract (word boundary, `…` when cut) |
 | `source`, `sources` | Primary and contributing providers |

@@ -54,6 +54,8 @@ fetch_article_details(pmids="12345678,87654321")
 ```
 
 > `get_gene_literature` 走的是 NCBI curated gene-to-publication links，通常比單純 keyword 搜尋更準。
+>
+> `organism` 接受物種名稱或 NCBI taxonomy ID。`record_status` 是 `replaced` 時，改查 `replaced_by` 的 Gene ID；`discontinued` 表示已停用。
 
 ---
 
@@ -104,6 +106,11 @@ search_clinvar(query="CYP2C9 drug response")
 - 查 gene-level 臨床意義：`search_clinvar(query="BRCA1 pathogenic")`
 - 查精確變異：用 HGVS，例如 `NM_007294.4:c.5266dupC`
 - 查藥物基因體學：用基因 + phenotype，例如 `CYP2C9 drug response`
+
+### 判讀結果
+
+- `clinical_significance` 只代表 germline 分類。BRAF V600E、EGFR L858R 這類 somatic 變異另看 `clinical_impact_classification` 與 `oncogenicity_classification`。
+- 座標要連同 `assembly` 一起讀；haplotype、diplotype 與只有蛋白質層級的紀錄沒有座標。
 
 > 目前公開介面沒有獨立的 ClinVar detail 工具。要更精準，就把 `search_clinvar` 的查詢寫得更具體。
 
