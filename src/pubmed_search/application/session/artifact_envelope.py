@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 from pubmed_search.application.unified.clinical_trials import (
+    MAX_TRIALS,
     ClinicalTrialsCoverage,
     ClinicalTrialsResponseError,
     validate_clinical_trials_rows,
@@ -165,7 +166,7 @@ def normalize_unified_search_artifact_input(
         else:
             clinical_trials_coverage = ClinicalTrialsCoverage()
         raw_clinical_trials = getattr(execution, "prefetched_trials", [])
-        clinical_trials = validate_clinical_trials_rows(raw_clinical_trials, limit=3)
+        clinical_trials = validate_clinical_trials_rows(raw_clinical_trials, limit=MAX_TRIALS)
         normalized_execution = UnifiedSearchArtifactExecution(
             ranked=list(getattr(execution, "ranked", []) or []),
             stats=getattr(execution, "stats", None),

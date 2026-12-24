@@ -4,6 +4,7 @@ These rules decide whether a PubMed record is the cited work and, if it is,
 which cited fields disagree with it. They are deliberately conservative:
 
 - ``verified`` still requires every supplied field to agree (see the service).
+  A field PubMed has no value for is unconfirmed, neither a match nor a mismatch.
 - A record found by a search that ignored the cited year is only *accepted* as
   the cited work when its title agrees with the cited title and the first
   author or journal also agree (or, without a cited title, when author,
@@ -30,21 +31,47 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pubmed_search.shared.article_identity import normalize_article_doi, normalize_article_title, plain_title
 
-from .parsing import first_page_token
+from .parsing import first_page_token, last_page_token, split_supplement
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from .parsing import ParsedReference
 
-COMPARED_FIELDS = ("pmid", "doi", "year", "journal", "volume", "first_page", "first_author", "title")
-CORRECTABLE_FIELDS = ("year", "volume", "first_page", "journal", "first_author", "title", "doi", "pmid")
+COMPARED_FIELDS = (
+    "pmid",
+    "doi",
+    "year",
+    "journal",
+    "volume",
+    "issue",
+    "first_page",
+    "last_page",
+    "first_author",
+    "title",
+)
+CORRECTABLE_FIELDS = (
+    "year",
+    "volume",
+    "issue",
+    "first_page",
+    "last_page",
+    "journal",
+    "first_author",
+    "title",
+    "doi",
+    "pmid",
+)
+# Fields every article citation can carry; an identifier is optional in all styles.
+BIBLIOGRAPHIC_FIELDS = frozenset(COMPARED_FIELDS) - {"pmid", "doi"}
 
 TITLE_DICE_THRESHOLD = 0.8
 TITLE_CONTAINMENT_THRESHOLD = 0.9
 MIN_CONTAINMENT_TOKENS = 5
 MIN_IDENTITY_LOCATOR_MATCHES = 3
 MIN_CORROBORATING_FIELDS = 2
+NOT_IN_RECORD = "PubMed has no value"
+NOT_IN_CITATION = "not found in the cited text"
 NEAR_YEAR_TOLERANCE = 1
 AMBIGUITY_SCORE_MARGIN = 5.0
 
@@ -76,6 +103,11 @@ _LOOKUP_KEY_FIELDS: dict[str, frozenset[str]] = {
 CorrectionBlocker = Literal["title_conflict", "few_locators", "weak_corroboration"]
 _IZE_RE = re.compile(r"(?<=[a-z])is(ation|ations|e|ed|es|ing)$")
 _TITLE_WORD_RE = re.compile(r"[^\W_]+")
+_ISSUE_PART_RE = re.compile(r"\d+|[^\W\d_]+")
+_SUPPLEMENT_WORDS = frozenset({"s", "sup", "supp", "suppl", "supplement"})
+# PubMed's marker on the title of a retracted or withdrawn article; ``integrity`` reports it.
+_WITHDRAWAL_MARKER_RE = re.compile(r"^\W*(?:retracted|withdrawn)(?: article)?\s*:\s*", re.IGNORECASE)
+_JOURNAL_PLACE_RE = re.compile(r"\s*\([^()]*\)\s*$")
 
 
 def fold_text(value: object) -> str:
@@ -93,6 +125,22 @@ def normalize_field(value: object) -> str:
     return normalized.strip()
 
 
+def name_key(value: object) -> str:
+    """Normalize an author or journal name: ``The Lancet`` and ``Lancet (London, England)`` are one journal."""
+    name = _JOURNAL_PLACE_RE.sub("", str(value or "")).replace("&", " and ")
+    return re.sub(r"^the ", "", normalize_field(name))
+
+
+def issue_key(value: object) -> tuple[str, ...]:
+    """Normalize an issue label: ``Suppl 1``, ``1 Suppl`` and ``S1`` are the same issue."""
+    parts = _ISSUE_PART_RE.findall(fold_text(value))
+    return tuple(sorted("suppl" if part in _SUPPLEMENT_WORDS else part.lstrip("0") or "0" for part in parts))
+
+
+def _bare_title(title: object) -> str:
+    return _WITHDRAWAL_MARKER_RE.sub("", plain_title(title))
+
+
 def title_tokens(title: object) -> list[str]:
     """Tokenize a title into letter/digit runs of any script, folding British/American spelling.
 
@@ -100,7 +148,7 @@ def title_tokens(title: object) -> list[str]:
     different Chinese or Cyrillic titles no longer both reduce to ``[]``.
     """
     tokens: list[str] = []
-    for word in _TITLE_WORD_RE.findall(fold_text(plain_title(title))):
+    for word in _TITLE_WORD_RE.findall(fold_text(_bare_title(title))):
         folded = word.replace("ae", "e").replace("oe", "e")
         tokens.append(_IZE_RE.sub(r"iz\1", folded))
     return tokens
@@ -154,6 +202,13 @@ def article_first_author(article: dict[str, Any]) -> str:
     return surnames[0] if surnames else ""
 
 
+def _first_personal_author(article: dict[str, Any]) -> str:
+    """The first person of a record whose author list starts with a study group."""
+    authors = article.get("authors_full")
+    people = (author.get("last_name") for author in authors or () if isinstance(author, dict))
+    return next((str(name) for name in people if name), "")
+
+
 def author_order_agreement(cited_authors: Sequence[str], article: dict[str, Any]) -> float:
     """Fraction of cited authors found at the same position in the PubMed author list."""
     if not cited_authors:
@@ -168,43 +223,60 @@ def author_order_agreement(cited_authors: Sequence[str], article: dict[str, Any]
 
 
 def build_comparison(parsed: ParsedReference, article: dict[str, Any] | None) -> dict[str, bool | None]:
-    """Build field-level comparison evidence for a candidate article."""
-    if article is None:
-        return {field: (False if getattr(parsed, field) else None) for field in COMPARED_FIELDS}
+    """Compare each cited field with a candidate record.
 
+    ``None`` means there was nothing to compare: the field was not cited, the
+    record has no value for it, or there is no record.
+    """
     comparisons: dict[str, bool | None] = dict.fromkeys(COMPARED_FIELDS)
-    if parsed.pmid:
-        comparisons["pmid"] = parsed.pmid == str(article.get("pmid", ""))
-    if parsed.doi:
-        comparisons["doi"] = parsed.doi == normalize_article_doi(article.get("doi", ""))
-    if parsed.year:
-        comparisons["year"] = parsed.year == str(article.get("year", ""))
-    if parsed.journal:
-        normalized_journal = normalize_field(parsed.journal)
-        comparisons["journal"] = any(
-            normalized_journal and normalized_journal == normalize_field(candidate)
-            for candidate in (article.get("journal", ""), article.get("journal_abbrev", ""))
-        )
-    if parsed.volume:
-        comparisons["volume"] = normalize_field(parsed.volume) == normalize_field(article.get("volume", ""))
-    if parsed.first_page:
-        comparisons["first_page"] = normalize_field(parsed.first_page) == normalize_field(
-            first_page_token(article.get("pages", ""))
-        )
-    if parsed.first_author:
-        comparisons["first_author"] = normalize_field(parsed.first_author) == normalize_field(
-            article_first_author(article)
-        )
-    if parsed.title:
+    if article is None:
+        return comparisons
+    for field in COMPARED_FIELDS:
+        if getattr(parsed, field) and record_value(article, field):
+            comparisons[field] = _field_matches(parsed, article, field)
+    return comparisons
+
+
+def _field_matches(parsed: ParsedReference, article: dict[str, Any], field: str) -> bool:
+    """Whether one cited field equals the record's value, ignoring differences of notation only."""
+    cited = str(getattr(parsed, field))
+    if field == "pmid":
+        return cited == str(article.get("pmid", ""))
+    if field == "doi":
+        return cited == normalize_article_doi(article.get("doi", ""))
+    if field == "journal":
+        key = name_key(cited)
+        return bool(key) and key in {name_key(article.get("journal")), name_key(article.get("journal_abbrev"))}
+    if field == "first_author":
+        # PubMed may list a study group before the first person ("CRASH-2 trial collaborators, Shakur H").
+        return name_key(cited) in {name_key(article_first_author(article)), name_key(_first_personal_author(article))}
+    if field == "issue":
+        return issue_key(cited) == issue_key(record_value(article, "issue"))
+    if field == "title":
         # Same words in the same order; punctuation, hyphenation, diacritics and
         # British/American spelling are not citation errors.
-        cited_title = normalize_article_title(fold_text(plain_title(parsed.title)))
-        record_title = plain_title(article.get("title", ""))
-        cited_tokens = title_tokens(parsed.title)
-        comparisons["title"] = cited_title == normalize_article_title(fold_text(record_title)) or (
+        cited_title = normalize_article_title(fold_text(_bare_title(cited)))
+        record_title = _bare_title(article.get("title", ""))
+        cited_tokens = title_tokens(cited)
+        return cited_title == normalize_article_title(fold_text(record_title)) or (
             bool(cited_tokens) and cited_tokens == title_tokens(record_title)
         )
-    return comparisons
+    return normalize_field(cited) == normalize_field(record_value(article, field))
+
+
+def fields_not_checked(
+    parsed: ParsedReference, article: dict[str, Any], comparison: dict[str, bool | None]
+) -> dict[str, str]:
+    """Name the fields that could not be compared although one side has a value, and why."""
+    reasons: dict[str, str] = {}
+    for field, matched in comparison.items():
+        if matched is not None:
+            continue
+        if getattr(parsed, field):
+            reasons[field] = NOT_IN_RECORD
+        elif field in BIBLIOGRAPHIC_FIELDS and record_value(article, field):
+            reasons[field] = NOT_IN_CITATION
+    return reasons
 
 
 def score_candidate(parsed: ParsedReference, article: dict[str, Any], comparison: dict[str, bool | None]) -> float:
@@ -221,7 +293,7 @@ def score_candidate(parsed: ParsedReference, article: dict[str, Any], comparison
         score += max(0.0, _NEAR_YEAR_WEIGHT - _NEAR_YEAR_PENALTY_PER_YEAR * year_gap)
     if len(parsed.authors) > 1:
         score += _AUTHOR_ORDER_WEIGHT * author_order_agreement(parsed.authors, article)
-    if parsed.issue and normalize_field(parsed.issue) == normalize_field(article.get("issue", "")):
+    if comparison.get("issue") is True:
         score += _ISSUE_WEIGHT
     return score
 
@@ -235,8 +307,9 @@ def search_candidate_rejection(
     if parsed.title:
         if not is_strong_title_match(parsed.title, article.get("title", "")):
             return "its title does not match the cited title"
-        if comparison.get("first_author") is False and comparison.get("journal") is False:
-            return "the title matches but both the first author and the journal differ"
+        # A record without an author or journal cannot vouch for the cited one either.
+        if all(getattr(parsed, field) and comparison.get(field) is not True for field in ("first_author", "journal")):
+            return "its title is close, but neither its first author nor its journal agrees"
         return None
     if all(comparison.get(field) is True for field in _LOCATOR_FIELDS):
         return None
@@ -264,6 +337,14 @@ class IdentityEvidence:
         """Whether enough independent fields agree to propose corrections."""
         return len(self.agreeing) >= MIN_CORROBORATING_FIELDS
 
+    @property
+    def different_work(self) -> bool:
+        """Whether the record is another paper: nothing agrees, or title, first author and first page all differ.
+
+        A mistyped PMID often lands in the same journal volume, so that much agreeing proves little.
+        """
+        return not self.agreeing or {"title", "first_author", "first_page"} <= set(self.conflicting)
+
 
 def lookup_key_fields(method: str | None, comparison: dict[str, bool | None]) -> frozenset[str]:
     """Return the fields a resolution strategy matched by construction."""
@@ -278,6 +359,11 @@ def record_value(article: dict[str, Any], field: str) -> str:
     """Return the PubMed value of one compared field in citation form."""
     if field == "first_page":
         return first_page_token(article.get("pages", ""))
+    if field == "last_page":
+        return last_page_token(article.get("pages", ""))
+    if field in {"volume", "issue"}:
+        volume, issue = split_supplement(str(article.get("volume") or ""), str(article.get("issue") or ""))
+        return volume if field == "volume" else issue
     if field == "journal":
         return str(article.get("journal_abbrev", "") or article.get("journal", "") or "")
     if field == "first_author":
@@ -334,14 +420,32 @@ def build_corrections(
     parsed: ParsedReference,
     article: dict[str, Any],
     comparison: dict[str, bool | None],
+    *,
+    source: str = "pubmed",
 ) -> list[dict[str, str]]:
-    """List cited-vs-PubMed values for every mismatched field the record can correct."""
+    """List the cited value and the ``source`` value of every mismatched field.
+
+    A cited title that only stops early also names the ``omitted`` words.
+    """
     corrections: list[dict[str, str]] = []
     for field in CORRECTABLE_FIELDS:
-        pubmed_value = record_value(article, field)
-        if comparison.get(field) is False and pubmed_value:
-            corrections.append({"field": field, "cited": str(getattr(parsed, field)), "pubmed": pubmed_value})
+        if comparison.get(field) is False:
+            cited, value = str(getattr(parsed, field)), record_value(article, field)
+            correction = {"field": field, "cited": cited, source: value}
+            if field == "title" and (omitted := _omitted_title_words(cited, value)):
+                correction["omitted"] = omitted
+            corrections.append(correction)
     return corrections
+
+
+def _omitted_title_words(cited: str, record: str) -> str:
+    """The rest of a record title whose opening words are exactly the cited title."""
+    title = _bare_title(record)
+    cited_tokens, words = title_tokens(cited), list(_TITLE_WORD_RE.finditer(title))
+    count = len(cited_tokens)
+    if not count or len(words) <= count or title_tokens(title[: words[count].start()]) != cited_tokens:
+        return ""
+    return title[words[count].start() :]
 
 
 def _field_agreement(

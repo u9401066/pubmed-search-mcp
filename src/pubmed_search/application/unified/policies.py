@@ -9,6 +9,8 @@ from pubmed_search.domain.value_objects import preprint_server_for_doi
 from pubmed_search.shared.article_identity import normalize_article_doi
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from pubmed_search.domain.entities.article import UnifiedArticle
 
 logger = logging.getLogger(__name__)
@@ -29,6 +31,15 @@ def exclude_seen_articles(
 ) -> list[UnifiedArticle]:
     """Keep ranked candidates without a previously returned PMID or DOI."""
     return [article for article in articles if not is_seen_article(article, seen_pmids, seen_dois)]
+
+
+def mark_published_preprints(articles: Sequence[UnifiedArticle]) -> None:
+    """Point each preprint at its published version in ``articles``, so one study is not counted twice."""
+    published = {identifier: article for article in articles for identifier in article.earlier_versions}
+    for article in articles:
+        final = published.get(article.pmid or "") or published.get((article.doi or "").casefold())
+        if final is not None and final is not article:
+            article.published_as = final.best_identifier
 
 
 def is_preprint(article: UnifiedArticle, article_type_class: type) -> bool:  # type: ignore[type-arg]

@@ -5,7 +5,8 @@ Design goals:
     - Reuse existing PubMed evidence paths first: explicit PMID, DOI search,
       ECitMatch, then year-tolerant title and author/journal/locator searches.
     - Return structured evidence instead of a black-box yes/no verdict,
-      including field-level corrections when a real record was mis-cited.
+      including field-level corrections when a real record was mis-cited and
+      what stands at the cited place when no record was found.
 
 This is intentionally the first-stage implementation for reference-list
 verification only. It does not attempt to extract references from arbitrary
@@ -15,13 +16,15 @@ full manuscripts yet.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
+from pubmed_search.application.integrity_report import add_notice_titles, integrity_not_checked, pubmed_integrity
 from pubmed_search.application.search.source_models import SourceSearchPage
-from pubmed_search.domain.services.publication_integrity import STATUS_CORRECTED, assess_integrity
+from pubmed_search.domain.services.publication_integrity import STATUS_CORRECTED
 from pubmed_search.shared.article_identity import normalize_article_doi
 from pubmed_search.shared.bounded_tasks import BoundedTaskSupervisor
 from pubmed_search.shared.exceptions import PublicRequestError
@@ -29,22 +32,28 @@ from pubmed_search.shared.exceptions import PublicRequestError
 from .matching import (
     AMBIGUITY_SCORE_MARGIN,
     MIN_CORROBORATING_FIELDS,
+    NOT_IN_RECORD,
     IdentityEvidence,
     article_first_author,
     build_comparison,
     build_corrections,
     correction_blocker,
+    fields_not_checked,
     identity_evidence,
+    is_strong_title_match,
     score_candidate,
     search_candidate_rejection,
 )
-from .parsing import REFERENCE_MARKER_RE, ParsedReference, fold_ascii, parse_reference_text
-from .queries import metadata_query, safe_phrase, title_word_query
+from .parsing import ParsedReference, fold_ascii, parse_reference_text, split_reference_list
+from .queries import metadata_query, title_word_query
+from .unresolved import cited_place, crossref_work, pending_follow_up, retry_queries
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable
+    from collections.abc import Awaitable, Callable
 
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
+
+    from .unresolved import CrossrefTitleSearch
 
 ReferenceStatus = Literal[
     "verified",
@@ -64,7 +73,13 @@ MAX_SOURCE_NAME_CHARS = 255
 MAX_SOURCE_NAME_BYTES = 512
 MAX_REFERENCES = 200
 DEFAULT_MAX_CONCURRENCY = 8
+# Crossref throttles anonymous clients that open more connections.
+CROSSREF_CONCURRENCY = 2
+# NCBI allows three requests a second; more slots would let retry queries overtake the cited places.
+PUBMED_FOLLOW_UP_CONCURRENCY = 3
 DEFAULT_TOTAL_TIMEOUT_SECONDS = 60.0
+# The follow-up is optional evidence: a throttled source must not hold back finished verdicts.
+FOLLOW_UP_TIMEOUT_SECONDS = 15.0
 SEARCH_CANDIDATE_LIMIT = 10
 MAX_ALTERNATIVE_NOTES = 3
 _T = TypeVar("_T")
@@ -115,7 +130,7 @@ class _IdentifierCheck:
     """A cited PMID/DOI whose PubMed record the other cited fields do not corroborate.
 
     The identifier is only the lookup key, so its own match proves nothing
-    about the citation. When no other cited field agrees, the identifier is
+    about the citation. When the record is another paper, the identifier is
     probably wrong (a typo or a fabricated reference).
     """
 
@@ -130,8 +145,8 @@ class _IdentifierCheck:
 
     @property
     def probably_wrong(self) -> bool:
-        """Whether every other comparable cited field contradicts the record."""
-        return not self.evidence.agreeing
+        """Whether the record is a different paper from the cited one."""
+        return self.evidence.different_work
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,16 +172,23 @@ class ReferenceVerificationService:
     corrections. Results are returned with field-level evidence rather than a
     binary pass/fail only.
 
+    A row left unresolved is followed up once every verdict is known, under a
+    short limit of its own, so the extra lookups never cost another row its
+    check or the caller a long wait.
+
     Args:
         searcher: Existing LiteratureSearcher instance.
+        crossref: Crossref title search for works PubMed does not index.
     """
 
     def __init__(
         self,
         searcher: LiteratureSearcher,
         *,
+        crossref: CrossrefTitleSearch | None = None,
         max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
         total_timeout_seconds: float = DEFAULT_TOTAL_TIMEOUT_SECONDS,
+        follow_up_timeout_seconds: float = FOLLOW_UP_TIMEOUT_SECONDS,
     ):
         if (
             isinstance(max_concurrency, bool)
@@ -182,9 +204,11 @@ class ReferenceVerificationService:
         ):
             raise ReferenceVerificationInputError("total_timeout_seconds must be finite and greater than zero")
         self._searcher = searcher
+        self._crossref = crossref
         self._max_concurrency = max_concurrency
         self._total_timeout_seconds = total_timeout_seconds
-        self._task_supervisor = BoundedTaskSupervisor(max_pending=MAX_REFERENCES * 2)
+        self._follow_up_timeout_seconds = follow_up_timeout_seconds
+        self._task_supervisor = BoundedTaskSupervisor(max_pending=MAX_REFERENCES * 4)
 
     def extract_references(self, reference_text: str, *, limit: int = 100) -> list[str]:
         """Split a plain-text reference block into individual entries.
@@ -198,7 +222,7 @@ class ReferenceVerificationService:
         """
         self._validate_limit(limit)
         self._validate_reference_text(reference_text)
-        entries = self._split_references(reference_text)[:limit]
+        entries = split_reference_list(reference_text)[:limit]
         self._validate_entries(entries)
         return entries
 
@@ -234,7 +258,24 @@ class ReferenceVerificationService:
             Structured verification report with per-reference evidence.
         """
         self._validate_request(reference_text, source_name=source_name, limit=limit)
-        entries = self._split_references(reference_text)
+        entries = split_reference_list(reference_text)
+        if len(entries) > limit:
+            raise ReferenceVerificationInputError(f"reference_text contains more than max_references ({limit}) entries")
+        return await self.verify_references(entries, source_name=source_name)
+
+    def split_references(self, reference_text: str) -> list[str]:
+        """Every valid entry of a plain-text list, however long the list is.
+
+        Raises:
+            ReferenceVerificationInputError: An entry is too long or has forbidden characters.
+        """
+        entries = split_reference_list(reference_text)
+        for position, entry in enumerate(entries, start=1):
+            self._validate_reference_text_entry(entry, index=position)
+        return entries
+
+    async def verify_references(self, entries: list[str], *, source_name: str = "") -> dict[str, Any]:
+        """Verify up to :data:`MAX_REFERENCES` entries that are already separate."""
         if not entries:
             return {
                 "success": False,
@@ -260,8 +301,6 @@ class ReferenceVerificationService:
                 "hint": "Provide one reference per line or a numbered reference list",
             }
 
-        if len(entries) > limit:
-            raise ReferenceVerificationInputError(f"reference_text contains more than max_references ({limit}) entries")
         self._validate_entries(entries)
 
         parsed_entries = [self.parse_reference(entry, index=i) for i, entry in enumerate(entries, start=1)]
@@ -337,6 +376,7 @@ class ReferenceVerificationService:
                 )
 
         results = [results_by_index[index] for index in sorted(results_by_index)]
+        await self._follow_up(parsed_entries, results, deadline=deadline)
         summary = {
             status: sum(1 for row in results if row["status"] == status)
             for status in (
@@ -366,17 +406,14 @@ class ReferenceVerificationService:
             report_status = "timeout" if summary["not_checked"] else "source_unavailable"
         elif is_partial:
             report_status = "partial"
-        review_workflow = self._build_review_workflow(results)
         integrity_alerts = [
             {
                 "index": row["index"],
                 "pmid": (row.get("matched_article") or {}).get("pmid", ""),
                 "status": row["integrity"]["status"],
-                "notices": row["integrity"]["notices"],
             }
             for row in results
-            if isinstance(row.get("integrity"), dict)
-            and (row["integrity"].get("caution") or row["integrity"].get("status") == STATUS_CORRECTED)
+            if row["integrity"]["caution"] or row["integrity"]["status"] == STATUS_CORRECTED
         ]
         return {
             "success": assessed_count > 0,
@@ -392,14 +429,11 @@ class ReferenceVerificationService:
             "summary": summary,
             "integrity_alerts": integrity_alerts,
             "results": results,
-            "review_workflow": review_workflow,
             "next_steps": [
                 "Report integrity_alerts (retractions, expressions of concern, errata) to the user first",
-                "Review partial_match rows for field-level mismatches",
                 "Apply a row's corrections only after confirming matched_article is the intended work",
                 "Retry source_unavailable and not_checked rows before treating them as unresolved",
-                "Review unresolved rows for non-PubMed citations or parser misses before calling them fabricated",
-                "Use PMID/DOI evidence before title-only matches when making editorial decisions",
+                "An unresolved row is not proof of fabrication: read its cited_place and crossref evidence",
             ],
         }
 
@@ -415,16 +449,83 @@ class ReferenceVerificationService:
         """
         self._validate_reference_entry(reference_text, index=index)
         parsed = self.parse_reference(reference_text, index=index)
+        deadline = asyncio.get_running_loop().time() + self._total_timeout_seconds
         try:
-            return await self._await_owned(
+            row = await self._await_owned(
                 self._verify_parsed_reference(parsed),
                 timeout=self._total_timeout_seconds,
             )
+            await self._follow_up([parsed], [row], deadline=deadline)
+            return row
         except asyncio.TimeoutError:
             return self._not_checked_row(
                 parsed,
                 reason="The reference verification time budget was exhausted",
             )
+
+    async def _follow_up(
+        self, parsed_entries: list[ParsedReference], results: list[dict[str, Any]], *, deadline: float
+    ) -> None:
+        """Investigate unresolved rows and name integrity notices within the follow-up limit."""
+        loop = asyncio.get_running_loop()
+        follow_up_deadline = min(deadline, loop.time() + self._follow_up_timeout_seconds)
+        pubmed_slots = asyncio.Semaphore(PUBMED_FOLLOW_UP_CONCURRENCY)
+        crossref_slots = asyncio.Semaphore(CROSSREF_CONCURRENCY)
+
+        async def limited(slots: asyncio.Semaphore, lookup: Callable[..., Awaitable[Any]], *args: Any) -> Any:
+            async with slots:
+                return await lookup(*args)
+
+        tasks: dict[asyncio.Future[Any], tuple[dict[str, Any], str]] = {}
+        unresolved = [pair for pair in zip(parsed_entries, results, strict=True) if pair[1]["status"] == "unresolved"]
+        for _parsed, row in unresolved:
+            row.update(pending_follow_up("no answer within the time limit; verify this reference on its own"))
+        # The slots are first come, first served: every row's cited place goes before any retry query.
+        for key, slots, lookup, source in (
+            ("cited_place", pubmed_slots, cited_place, self._search),
+            ("crossref", crossref_slots, crossref_work, self._crossref),
+            ("retry_queries", pubmed_slots, retry_queries, self._search),
+        ):
+            for parsed, row in unresolved:
+                if (task := self._task_supervisor.schedule(limited(slots, lookup, parsed, source))) is not None:
+                    tasks[task] = (row, key)
+        if tasks:
+            try:
+                await asyncio.wait(tasks, timeout=max(0.0, follow_up_deadline - loop.time()))
+            finally:
+                finished = [task for task in tasks if task.done() and not task.cancelled() and not task.exception()]
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.sleep(0)
+            for task in finished:
+                row, key = tasks[task]
+                self._add_evidence(row, key, task.result())
+
+        reports = [row["integrity"] for row in results if row["integrity"]["notices"]]
+        if reports and deadline > loop.time():
+            with contextlib.suppress(asyncio.TimeoutError):
+                await self._await_owned(
+                    add_notice_titles(reports, self._searcher.fetch_details), timeout=deadline - loop.time()
+                )
+
+    @staticmethod
+    def _add_evidence(row: dict[str, Any], key: str, evidence: Any) -> None:
+        """Merge one follow-up lookup into its unresolved row, disclosing a failed one."""
+        row[key] = evidence
+        if key == "retry_queries":
+            return
+        if evidence["status"] == "unavailable":
+            source = "Crossref title search" if key == "crossref" else "PubMed cited-place search"
+            row.setdefault("source_warnings", []).append({"source": source, "error": "upstream source unavailable"})
+        elif evidence["status"] == "found":
+            row["integrity"] = evidence.pop("integrity")
+
+    async def _search(self, query: str, limit: int) -> SourceSearchPage[dict[str, Any]]:
+        """Run one bounded PubMed search and reject malformed pages."""
+        page = await self._searcher.search_page(query, limit=limit)
+        self._validated_search_items(page)
+        return page
 
     async def _await_owned(self, awaitable: Awaitable[_T], *, timeout: float) -> _T:
         """Bound the response deadline while retaining unfinished provider work."""
@@ -454,22 +555,9 @@ class ReferenceVerificationService:
         cover this row, ``""`` when it ran without a match, or the matched PMID.
         """
         if not parsed.cleaned_text:
-            return {
-                "index": parsed.index,
-                "status": "invalid_input",
-                "resolution_method": None,
-                "attempted_strategies": [],
-                "input_reference": parsed.raw_text,
-                "parsed_reference": parsed.to_dict(),
-                "matched_article": None,
-                "comparison": {},
-                "matched_fields": [],
-                "mismatched_fields": [],
-                "corrections": [],
-                "notes": ["Reference entry is empty after normalization"],
-                "review_required": False,
-                "review_strategy": {"retry_queries": [], "review_checklist": []},
-            }
+            return self._recordless_row(
+                parsed, "invalid_input", ["Reference entry is empty after normalization"], review_required=False
+            )
 
         outcome = await self._resolve_reference(
             parsed,
@@ -488,7 +576,8 @@ class ReferenceVerificationService:
         comparison = build_comparison(parsed, article)
         matched_fields = [field for field, matched in comparison.items() if matched is True]
         mismatched_fields = [field for field, matched in comparison.items() if matched is False]
-        status = self._determine_status(parsed, article, comparison)
+        unchecked = fields_not_checked(parsed, article, comparison) if article is not None else {}
+        status = self._determine_status(article, comparison, unchecked)
         corrections, withheld_reason = self._corrections_for(parsed, outcome, comparison, status)
 
         notes = self._build_notes(
@@ -500,8 +589,6 @@ class ReferenceVerificationService:
             corrections=corrections,
             withheld_reason=withheld_reason,
         )
-        review_required = status in {"partial_match", "unresolved"}
-        review_strategy = self._build_retry_strategy(parsed, method=method, status=status)
         result: dict[str, Any] = {
             "index": parsed.index,
             "status": status,
@@ -513,22 +600,25 @@ class ReferenceVerificationService:
             "comparison": comparison,
             "matched_fields": matched_fields,
             "mismatched_fields": mismatched_fields,
+            "fields_not_checked": unchecked,
             "corrections": corrections,
             "notes": notes,
-            "review_required": review_required,
-            "review_strategy": review_strategy,
+            "review_required": status in {"partial_match", "unresolved"},
         }
-        if withheld_reason:
+        if article is not None and withheld_reason:
             result["corrections_withheld_reason"] = withheld_reason
-        integrity = assess_integrity([("pubmed", article or {})])
-        result["integrity"] = integrity.to_dict()
-        if integrity.caution:
+            result["differences"] = build_corrections(parsed, article, comparison)
+        if outcome.selection is not None:
+            result |= self._other_candidates(parsed, outcome.selection, matched=article is not None)
+        integrity = pubmed_integrity(article) if article is not None else integrity_not_checked()
+        result["integrity"] = integrity
+        if integrity["caution"]:
             notes.insert(
                 0,
-                f"Cited work is flagged {integrity.status.replace('_', ' ')} in PubMed; "
+                f"Cited work is flagged {integrity['status'].replace('_', ' ')} in PubMed; "
                 "do not cite it as valid evidence without disclosing the notice",
             )
-        elif integrity.is_notice:
+        elif integrity.get("is_notice"):
             notes.insert(0, "Matched record is a published notice (erratum or retraction), not the original article")
         if outcome.identifier_check is not None:
             result["identifier_assessment"] = self._identifier_assessment(parsed, outcome)
@@ -537,6 +627,23 @@ class ReferenceVerificationService:
                 {"source": source, "error": "upstream source unavailable"} for source in outcome.unavailable_sources
             ]
         return result
+
+    @staticmethod
+    def _other_candidates(parsed: ParsedReference, selection: _SearchSelection, *, matched: bool) -> dict[str, Any]:
+        """Name the same-title records besides the match, or the same-title hit that was not accepted."""
+        if matched:
+            others = [
+                {"pmid": item.get("pmid", ""), "year": item.get("year", "")}
+                for item in selection.alternatives[:MAX_ALTERNATIVE_NOTES]
+            ]
+            return {"same_title_records": others} if others else {}
+        nearest = selection.article or selection.rejected_article
+        if nearest is None or (parsed.title and not is_strong_title_match(parsed.title, nearest.get("title", ""))):
+            return {}
+        reason = selection.rejected_reason or "too few cited fields agree with it"
+        return {
+            "closest_candidate": {"pmid": nearest.get("pmid", ""), "title": nearest.get("title", ""), "reason": reason}
+        }
 
     async def _verify_with_semaphore(
         self,
@@ -562,10 +669,40 @@ class ReferenceVerificationService:
         attempted: tuple[ResolutionMethod, ...] = (),
     ) -> dict[str, Any]:
         """Build a row that cannot be adjudicated because evidence sources failed."""
-        unique_sources = tuple(dict.fromkeys(source for source in sources if source))
+        row = self._recordless_row(
+            parsed,
+            "source_unavailable",
+            [
+                "Verification could not be completed because an upstream evidence source was unavailable",
+                "Retry this row before classifying it as unresolved",
+            ],
+            attempted=attempted,
+        )
+        row["source_errors"] = [
+            {"source": source, "error": "upstream source unavailable"}
+            for source in dict.fromkeys(source for source in sources if source)
+        ]
+        return row
+
+    def _not_checked_row(self, parsed: ParsedReference, *, reason: str) -> dict[str, Any]:
+        """Build a deterministic row for work cancelled by the total time budget."""
+        return self._recordless_row(
+            parsed, "not_checked", [reason, "Retry this row before classifying it as unresolved"]
+        )
+
+    @staticmethod
+    def _recordless_row(
+        parsed: ParsedReference,
+        status: ReferenceStatus,
+        notes: list[str],
+        *,
+        attempted: tuple[ResolutionMethod, ...] = (),
+        review_required: bool = True,
+    ) -> dict[str, Any]:
+        """Build the row of a reference that was never compared with a record."""
         return {
             "index": parsed.index,
-            "status": "source_unavailable",
+            "status": status,
             "resolution_method": None,
             "attempted_strategies": list(attempted),
             "input_reference": parsed.raw_text,
@@ -574,41 +711,11 @@ class ReferenceVerificationService:
             "comparison": {},
             "matched_fields": [],
             "mismatched_fields": [],
+            "fields_not_checked": {},
             "corrections": [],
-            "notes": [
-                "Verification could not be completed because an upstream evidence source was unavailable",
-                "Retry this row before classifying it as unresolved",
-            ],
-            "source_errors": [{"source": source, "error": "upstream source unavailable"} for source in unique_sources],
-            "review_required": True,
-            "review_strategy": self._build_retry_strategy(
-                parsed,
-                method=None,
-                status="source_unavailable",
-            ),
-        }
-
-    def _not_checked_row(self, parsed: ParsedReference, *, reason: str) -> dict[str, Any]:
-        """Build a deterministic row for work cancelled by the total time budget."""
-        return {
-            "index": parsed.index,
-            "status": "not_checked",
-            "resolution_method": None,
-            "attempted_strategies": [],
-            "input_reference": parsed.raw_text,
-            "parsed_reference": parsed.to_dict(),
-            "matched_article": None,
-            "comparison": {},
-            "matched_fields": [],
-            "mismatched_fields": [],
-            "corrections": [],
-            "notes": [reason, "Retry this row before classifying it as unresolved"],
-            "review_required": True,
-            "review_strategy": self._build_retry_strategy(
-                parsed,
-                method=None,
-                status="not_checked",
-            ),
+            "notes": notes,
+            "review_required": review_required,
+            "integrity": integrity_not_checked(),
         }
 
     @staticmethod
@@ -658,11 +765,16 @@ class ReferenceVerificationService:
         for index, entry in enumerate(entries, start=1):
             self._validate_reference_entry(entry, index=index)
 
-    @staticmethod
-    def _validate_reference_entry(reference_text: str, *, index: int) -> None:
+    @classmethod
+    def _validate_reference_entry(cls, reference_text: str, *, index: int) -> None:
         """Enforce per-reference size and index boundaries."""
         if isinstance(index, bool) or not isinstance(index, int) or not 1 <= index <= MAX_REFERENCES:
             raise ReferenceVerificationInputError(f"reference index must be an integer between 1 and {MAX_REFERENCES}")
+        cls._validate_reference_text_entry(reference_text, index=index)
+
+    @staticmethod
+    def _validate_reference_text_entry(reference_text: str, *, index: int) -> None:
+        """Enforce the size and characters of one entry, whatever its position."""
         if not isinstance(reference_text, str):
             raise ReferenceVerificationInputError(f"reference entry {index} must be a string")
         if _UNSAFE_REFERENCE_TEXT_RE.search(reference_text):
@@ -679,28 +791,6 @@ class ReferenceVerificationService:
             )
 
     @staticmethod
-    def _split_references(reference_text: str) -> list[str]:
-        """Split every entry without silently truncating the caller's input."""
-        normalized_lines = [line.strip() for line in reference_text.splitlines() if line.strip()]
-        if not normalized_lines:
-            return []
-        if not any(REFERENCE_MARKER_RE.match(line) for line in normalized_lines):
-            return normalized_lines
-
-        entries: list[str] = []
-        current: list[str] = []
-        for line in normalized_lines:
-            if REFERENCE_MARKER_RE.match(line):
-                if current:
-                    entries.append(" ".join(current).strip())
-                current = [REFERENCE_MARKER_RE.sub("", line, count=1).strip()]
-            else:
-                current.append(line)
-        if current:
-            entries.append(" ".join(current).strip())
-        return entries
-
-    @staticmethod
     def _validated_search_items(page: object) -> list[dict[str, Any]]:
         """Return article items from the sole typed PubMed page contract."""
         if not isinstance(page, SourceSearchPage) or page.source != "pubmed":
@@ -715,214 +805,6 @@ class ReferenceVerificationService:
         if any(not str(item.get("pmid") or "").strip() for item in results):
             raise RuntimeError("PubMed search returned an invalid article row")
         return results
-
-    def _build_review_workflow(self, results: list[dict[str, Any]]) -> dict[str, Any]:
-        """Build a manual-review queue for partial and unresolved references."""
-        queue = [
-            {
-                "index": row.get("index"),
-                "status": row.get("status"),
-                "resolution_method": row.get("resolution_method"),
-                "review_priority": self._review_priority(row),
-                "review_reason": self._review_reason(row),
-                "retry_queries": row.get("review_strategy", {}).get("retry_queries", []),
-                "review_checklist": row.get("review_strategy", {}).get("review_checklist", []),
-            }
-            for row in results
-            if row.get("review_required")
-        ]
-
-        queue.sort(
-            key=lambda item: (
-                self._priority_rank(item.get("review_priority", "low")),
-                int(item.get("index") or 0),
-            )
-        )
-
-        return {
-            "requires_manual_review": bool(queue),
-            "review_count": len(queue),
-            "reviewed_count": 0,
-            "review_queue": queue,
-            "suggested_actions": [
-                "Use retry_queries to run targeted re-search before manual acceptance/rejection",
-                "Mark each queue item as accepted/rejected with a reviewer note in your client workflow",
-                "Prioritize high-risk entries first, then process medium and low-risk entries",
-            ],
-        }
-
-    @staticmethod
-    def _priority_rank(priority: str) -> int:
-        """Map review priority labels to sortable ranks."""
-        ranks = {"high": 0, "medium": 1, "low": 2}
-        return ranks.get(priority, 2)
-
-    def _review_priority(self, row: dict[str, Any]) -> Literal["high", "medium", "low"]:
-        """Assign manual-review priority for queue ordering."""
-        status = str(row.get("status", ""))
-        parsed = row.get("parsed_reference", {}) or {}
-        comparison = row.get("comparison", {}) or {}
-
-        if status in {"source_unavailable", "not_checked"}:
-            return "high"
-        if status == "unresolved" and (parsed.get("doi") or parsed.get("pmid")):
-            return "high"
-        if status == "unresolved" and parsed.get("title"):
-            return "medium"
-        if status == "partial_match" and any(
-            comparison.get(field) is False for field in ("doi", "pmid", "year", "journal")
-        ):
-            return "high"
-        if status == "partial_match":
-            return "medium"
-        return "low"
-
-    def _review_reason(self, row: dict[str, Any]) -> str:
-        """Generate a concise reason for manual review."""
-        status = str(row.get("status", ""))
-        parsed = row.get("parsed_reference", {}) or {}
-        mismatched_fields = row.get("mismatched_fields", []) or []
-
-        if status == "source_unavailable":
-            return "An upstream PubMed evidence source was unavailable; retry before adjudication"
-        if status == "not_checked":
-            return "This reference was not checked before the operation time budget expired"
-        assessment = row.get("identifier_assessment") or {}
-        if status == "unresolved" and assessment.get("assessment") == "probably_wrong":
-            label = str(assessment.get("field", "")).upper()
-            return (
-                f"Cited {label} {assessment.get('cited', '')} is probably wrong: its PubMed record disagrees with "
-                "every other comparable cited field and no other strategy found the cited work"
-            )
-        if status == "unresolved":
-            if parsed.get("doi"):
-                return "DOI present but unresolved; verify DOI transcription and index coverage"
-            if parsed.get("title"):
-                return (
-                    "No PubMed record found by citation match, year-tolerant title search, or "
-                    "author/journal/locator search; check non-PubMed indexes and parsed fields"
-                )
-            return "Insufficient structured fields; manually inspect author/journal/year extraction"
-        corrections = row.get("corrections") or []
-        pmid = (row.get("matched_article") or {}).get("pmid", "")
-        if corrections:
-            changes = ", ".join(f"{item['field']} ({item['cited']} -> {item['pubmed']})" for item in corrections)
-            return f"Cited fields differ from PubMed PMID {pmid}: {changes}"
-        if withheld_reason := row.get("corrections_withheld_reason"):
-            return f"PubMed PMID {pmid} is a candidate, but no corrections are proposed: {withheld_reason}"
-        if mismatched_fields:
-            return f"Candidate found but mismatched fields: {', '.join(mismatched_fields)}"
-        return "Manual review requested"
-
-    def _build_retry_strategy(
-        self,
-        parsed: ParsedReference,
-        *,
-        method: ResolutionMethod | None,
-        status: ReferenceStatus,
-    ) -> dict[str, Any]:
-        """Build deterministic re-search guidance for manual review workflows."""
-        if status not in {"partial_match", "unresolved", "source_unavailable", "not_checked"}:
-            return {"retry_queries": [], "review_checklist": []}
-
-        retry_queries: list[dict[str, str]] = []
-        if parsed.pmid:
-            retry_queries.append(
-                {
-                    "label": "pmid_direct",
-                    "query": f'"{parsed.pmid}"[PMID]',
-                    "purpose": "Verify the explicitly provided PMID",
-                }
-            )
-        if parsed.doi:
-            retry_queries.append(
-                {
-                    "label": "doi_aid",
-                    "query": f'"{parsed.doi}"[AID]',
-                    "purpose": "DOI-anchored recheck in PubMed",
-                }
-            )
-            retry_queries.append(
-                {
-                    "label": "doi_all_fields",
-                    "query": f'"{parsed.doi}"[All Fields]',
-                    "purpose": "Fallback DOI match when AID indexing is incomplete",
-                }
-            )
-        if parsed.title:
-            safe_title = safe_phrase(parsed.title)
-            retry_queries.append(
-                {
-                    "label": "title_exact",
-                    "query": f'"{safe_title}"[Title]',
-                    "purpose": "Exact-title recheck",
-                }
-            )
-            title_words = title_word_query(parsed.title)
-            if title_words:
-                retry_queries.append(
-                    {
-                        "label": "title_words",
-                        "query": title_words,
-                        "purpose": "Year-tolerant title-word search (stopwords removed, spelling variants OR-ed)",
-                    }
-                )
-            if parsed.year:
-                retry_queries.append(
-                    {
-                        "label": "title_year",
-                        "query": f'"{safe_title}"[Title] AND "{parsed.year}"[Date - Publication]',
-                        "purpose": "Narrow title search with publication year",
-                    }
-                )
-        if parsed.journal and parsed.year:
-            journal_norm = re.sub(r"\s+", " ", parsed.journal).strip()
-            retry_queries.append(
-                {
-                    "label": "journal_year_author",
-                    "query": self._build_journal_year_author_query(parsed, journal_norm),
-                    "purpose": "Metadata-driven fallback for noisy titles",
-                }
-            )
-        locator_query = metadata_query(parsed)
-        if locator_query:
-            retry_queries.append(
-                {
-                    "label": "author_journal_locator",
-                    "query": locator_query,
-                    "purpose": "Year-tolerant first-author + journal + volume/first-page lookup",
-                }
-            )
-
-        review_checklist = [
-            "Confirm author surname, journal abbreviation, and year were parsed correctly",
-            "Run retry queries in order until one yields a convincing candidate",
-            "Accept only when at least two cited fields besides the DOI/PMID agree with its record, or when "
-            "year+journal plus one field (page/author/volume) agree",
-            "Document acceptance/rejection rationale for each unresolved reference",
-        ]
-        if method in {"title_search", "metadata_search"}:
-            review_checklist.insert(
-                1,
-                "Search candidates found without the cited year are weaker evidence; confirm the record "
-                "is the intended work before applying corrections",
-            )
-
-        return {
-            "retry_queries": retry_queries,
-            "review_checklist": review_checklist,
-        }
-
-    def _build_journal_year_author_query(self, parsed: ParsedReference, journal_norm: str) -> str:
-        """Build a compact metadata fallback query for manual retries."""
-        clauses = [f'"{journal_norm}"[Journal]', f'"{parsed.year}"[Date - Publication]']
-        if parsed.first_author:
-            clauses.append(f'"{parsed.first_author}"[Author]')
-        if parsed.volume:
-            clauses.append(f'"{parsed.volume}"[All Fields]')
-        if parsed.first_page:
-            clauses.append(f'"{parsed.first_page}"[All Fields]')
-        return " AND ".join(clauses)
 
     async def _resolve_reference(
         self,
@@ -1056,7 +938,7 @@ class ReferenceVerificationService:
     ) -> _IdentifierCheck | None:
         """Flag an identifier record that conflicts with the citation and is not corroborated."""
         evidence = identity_evidence(parsed, article, build_comparison(parsed, article), method=method)
-        if evidence.corroborated or not evidence.conflicting:
+        if not evidence.conflicting or (evidence.corroborated and not evidence.different_work):
             return None
         return _IdentifierCheck(method, article, evidence)
 
@@ -1084,8 +966,8 @@ class ReferenceVerificationService:
 
     async def _search_candidates(self, query: str) -> list[dict[str, Any]]:
         """Run one bounded PubMed search without a publication-year filter."""
-        page = await self._searcher.search_page(query, limit=SEARCH_CANDIDATE_LIMIT)
-        return self._validated_search_items(page)
+        page = await self._search(query, SEARCH_CANDIDATE_LIMIT)
+        return [dict(item) for item in page.items]
 
     @staticmethod
     def _citation_payload(parsed: ParsedReference) -> dict[str, str]:
@@ -1238,22 +1120,20 @@ class ReferenceVerificationService:
             ambiguous=ambiguous,
         )
 
+    @staticmethod
     def _determine_status(
-        self,
-        parsed: ParsedReference,
         article: dict[str, Any] | None,
         comparison: dict[str, bool | None],
+        unchecked: dict[str, str],
     ) -> ReferenceStatus:
-        """Determine the overall verification status from field-level evidence."""
-        if not parsed.cleaned_text:
-            return "invalid_input"
+        """Determine the overall status; a cited field PubMed cannot confirm rules out ``verified``."""
         if article is None:
             return "unresolved"
 
         mismatches = [field for field, matched in comparison.items() if matched is False]
         matched_fields = [field for field, matched in comparison.items() if matched is True]
 
-        if mismatches:
+        if mismatches or NOT_IN_RECORD in unchecked.values():
             return "partial_match" if matched_fields else "unresolved"
 
         if comparison.get("doi") is True or comparison.get("pmid") is True:
@@ -1442,8 +1322,8 @@ class ReferenceVerificationService:
         conflicting = ", ".join(check.evidence.conflicting)
         if check.probably_wrong:
             finding = (
-                f"The cited {label} {getattr(parsed, check.field)} resolves to {resolved}, which disagrees with "
-                f"every other comparable cited field ({conflicting}); the {label} is probably wrong"
+                f"The cited {label} {getattr(parsed, check.field)} resolves to {resolved}, which disagrees on "
+                f"{conflicting}; the {label} is probably wrong"
             )
         else:
             finding = (

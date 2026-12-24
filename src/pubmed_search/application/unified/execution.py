@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.search.channel_fusion import (
@@ -25,6 +25,7 @@ from pubmed_search.application.search.channel_fusion import (
     hybrid_channel_limit,
 )
 from pubmed_search.application.search.query_validator import pubmed_field_tags
+from pubmed_search.application.search.question_wording import reword_question
 from pubmed_search.application.search.result_aggregator import ResultAggregator
 from pubmed_search.domain.entities.article import RetrievalProvenance, UnifiedArticle
 from pubmed_search.domain.services.mesh_correction import find_mesh_terms
@@ -41,12 +42,20 @@ from .clinical_trials import (
     ClinicalTrialsCoverage,
     ClinicalTrialsResponseError,
     clinical_trials_error_payload,
+    clinical_trials_limit,
     clinical_trials_search_text,
     validate_clinical_trials_rows,
 )
 from .mesh_agreement import concept_agreement
 from .mesh_correction import MESH_CORRECTED_SUFFIX, PubMedMeshCorrector, diagnostics_from_metadata
-from .policies import enrich_with_rank_percentiles, exclude_seen_articles, is_preprint, is_seen_article
+from .policies import (
+    enrich_with_rank_percentiles,
+    exclude_seen_articles,
+    is_preprint,
+    is_seen_article,
+    mark_published_preprints,
+)
+from .search_notes import FEW_MATCHES, citation_ranking_note, executed_query_note, narrow_question_note
 from .tiering import (
     UNADMITTED_PHASES,
     build_broadening_disclosure,
@@ -61,6 +70,7 @@ if TYPE_CHECKING:
     from pubmed_search.application.search.mesh_correction import MeshCorrectionService
     from pubmed_search.application.search.ranking_algorithms import SourceDisagreement
     from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan
+    from pubmed_search.application.search.source_models import SourceSearchPage
     from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
 
     from .helpers import RelaxationResult, SearchDepthMetrics
@@ -70,6 +80,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 SOURCE_SEARCH_TIMEOUT_SECONDS = 25.0
+TOPIC_COUNT_TIMEOUT_SECONDS = 5.0
 CLINICAL_TRIALS_PREFETCH_TIMEOUT_SECONDS = 0.5
 TRANSIENT_SOURCE_FAILURE_SUGGESTION = (
     "Transient upstream failure, not a query problem: repeat the same unified_search call "
@@ -132,6 +143,10 @@ class UnifiedSearchExecutionResult:
     mesh_correction: dict[str, Any] | None = None
     hybrid: dict[str, Any] | None = None
     """Channel-fusion disclosure for ``options="hybrid"``; ``None`` otherwise."""
+    notes: dict[str, str] = field(default_factory=dict)
+    """``pubmed_query``: what PubMed ran, when that differs from the input or matched
+    nothing; ``ranking``: the pool ``ranking="impact"`` compared; ``narrow_query``: a
+    question whose words left few records, with the count of its topic alone."""
 
 
 def _source_error_payload(error: Any) -> dict[str, Any]:
@@ -162,6 +177,32 @@ def _source_error_payload(error: Any) -> dict[str, Any]:
     return payload
 
 
+def _scope_retry_advice(source_errors: list[dict[str, Any]], source_statuses: Mapping[str, str]) -> None:
+    """Advise repeating one failed source alone when the search itself was answered.
+
+    Repeating the whole search is worth it when PubMed failed or no source answered.
+    """
+    answered = {source for source, status in source_statuses.items() if status != "error"}
+    if not answered or source_statuses.get("pubmed") == "error":
+        return
+    for error in source_errors:
+        source = error["source"]
+        if error.get("suggestion") == TRANSIENT_SOURCE_FAILURE_SUGGESTION and source not in answered:
+            error["retry_sources"] = source
+            error["suggestion"] = (
+                f"Transient failure of this source only; the other sources answered. "
+                f'If it matters for the question, repeat with sources="{source}".'
+            )
+
+
+def _pubmed_options(request: UnifiedSearchRequest) -> dict[str, Any]:
+    """Add the citation ranking, which PubMed must apply to its matches, not to one page."""
+    options: dict[str, Any] = dict(request.advanced_filters)
+    if request.ranking == "impact":
+        options["_ranking"] = "impact"
+    return options
+
+
 async def _search_single_source(
     source: str,
     plan: UnifiedSearchPlan,
@@ -175,6 +216,8 @@ async def _search_single_source(
     min_year = plan.effective_min_year
     max_year = plan.effective_max_year
     runner_options: dict[str, Any] = dict(plan.request.advanced_filters)
+    if source == "pubmed":
+        runner_options = _pubmed_options(plan.request)
     if source in {"openalex", "semantic_scholar"}:
         runner_options["_retrieval_mode"] = plan.request.retrieval_mode
     if plan.request.hybrid and source == "openalex" and plan.hybrid_semantic_query and query_override is None:
@@ -290,6 +333,40 @@ def _pubmed_exact_diagnostics(
     return diagnostics_from_metadata(dict(pubmed_metadata) if pubmed_metadata is not None else None)
 
 
+async def _narrow_question_note(
+    plan: UnifiedSearchPlan,
+    search_functions: Mapping[str, SearchRunner],
+    deep_metrics: SearchDepthMetrics | None,
+    total: int | None,
+) -> str | None:
+    """Say how many records a question's topic alone matches when its full wording matched few."""
+    request = plan.request
+    if not request.auto_relax or total is None or total >= FEW_MATCHES:
+        return None
+    if (wording := reword_question(request.query)) is None:
+        return None
+    counted = [
+        row.total_available
+        for row in (deep_metrics.strategy_results if deep_metrics is not None else [])
+        if row.query == wording.topic and row.total_available is not None
+    ]
+    if not counted:
+
+        async def count_topic() -> SourceAdapterResult[UnifiedArticle]:
+            return await search_functions["pubmed"](
+                wording.topic, 1, plan.effective_min_year, plan.effective_max_year, dict(request.advanced_filters)
+            )
+
+        (result,) = await gather_source_adapter_calls(
+            [SourceAdapterCall(source="pubmed", operation="search", execute=count_topic)],
+            per_call_timeout=TOPIC_COUNT_TIMEOUT_SECONDS,
+        )
+        topic_total = result.metadata.get("total_available") if result.status != "error" else None
+        counted = [topic_total] if isinstance(topic_total, int) else []
+    filtered = bool(request.advanced_filters or plan.effective_min_year or plan.effective_max_year)
+    return narrow_question_note(total, wording.topic, counted[0] if counted else None, filtered=filtered)
+
+
 def _deferred_fill(
     plan: UnifiedSearchPlan, allowed_sources: set[str]
 ) -> Callable[[], Awaitable[tuple[EnhancedQuery, list[SearchPlan]] | None]]:
@@ -343,7 +420,7 @@ async def execute_unified_search(
     source_metadata: dict[str, dict[str, Any]] = {}
 
     pubmed_exact_metadata: Mapping[str, Any] | None = None
-    clinical_trials_task: asyncio.Task[list[dict[str, Any]]] | None = None
+    clinical_trials_task: asyncio.Task[SourceSearchPage[dict[str, Any]]] | None = None
     clinical_trials_query: str | None = None
     clinical_trials_coverage = ClinicalTrialsCoverage()
     if request.include_clinical_trials:
@@ -351,9 +428,11 @@ async def execute_unified_search(
             markdown_output=request.output_format == "markdown"
         )
         try:
+            trials_limit = clinical_trials_limit(request.limit)
             clinical_trials_query = clinical_trials_search_text(plan.provider_neutral_query)
+            clinical_trials_coverage.registry_query = clinical_trials_query
             clinical_trials_task = asyncio.create_task(
-                source_broker.search_related_trials(clinical_trials_query, limit=3)
+                source_broker.search_related_trials(clinical_trials_query, limit=trials_limit)
             )
 
             def consume_trial_outcome(task: asyncio.Task[Any]) -> None:
@@ -393,7 +472,7 @@ async def execute_unified_search(
                 channel_limit,
                 plan.effective_min_year,
                 plan.effective_max_year,
-                request.advanced_filters,
+                _pubmed_options(request),
                 strategies=deep_strategies,
                 eligibility=eligibility,
                 # The no_relax option opts out of every automatic broadening path;
@@ -654,6 +733,7 @@ async def execute_unified_search(
         # Captured before auto-relaxation overwrites the PubMed counts: relaxed
         # records must never also be counted as exact-tier records.
         exact_pubmed_returned, exact_pubmed_total = source_api_counts.get("pubmed", (0, None))
+        narrow_note = await _narrow_question_note(plan, search_functions, deep_search_metrics, pubmed_total_count)
 
         if (
             request.auto_relax
@@ -777,22 +857,29 @@ async def execute_unified_search(
         )
         if hybrid_fusion:
             # Order by provider ranks; the local score above only breaks ties
-            # between records no channel ranked.
+            # between records no channel ranked. A citation ranking keeps its own
+            # order over every channel's records, so fusion only labels the page.
             fusion_pool = (
                 exclude_seen_articles(ranked, request.seen_pmids, request.seen_dois)
                 if request.exclude_seen and request.seen_search_count is not None
                 else ranked
             )
+            by_citations = plan.ranking_config.by_citations
+            if by_citations and request.limit:
+                fusion_pool = fusion_pool[: request.limit]
             fused, fusion_report = fuse_channels(
                 fusion_pool,
                 channel_results,
                 limit=request.limit or len(fusion_pool),
-                breadth_quota=DEFAULT_BREADTH_QUOTA if request.breadth_quota else 0.0,
+                breadth_quota=DEFAULT_BREADTH_QUOTA if request.breadth_quota and not by_citations else 0.0,
             )
+            if by_citations:
+                fused = fusion_pool
             fused_ids = {id(article) for article in fused}
             ranked = [*fused, *(article for article in ranked if id(article) not in fused_ids)]
             hybrid_disclosure = {
                 **fusion_report.to_dict(),
+                **({"policy": "citations"} if by_citations else {}),
                 "queries": {
                     source: metadata.get("physical_query")
                     for source, metadata in source_metadata.items()
@@ -826,12 +913,14 @@ async def execute_unified_search(
                 )
         if request.limit and len(ranked) > request.limit:
             ranked = ranked[: request.limit]
+        mark_published_preprints(ranked)
         mesh_correction_disclosure = corrector.disclosure() if corrector is not None else None
         broadening = build_broadening_disclosure(
             requested_limit=request.limit,
             deep_metrics=deep_search_metrics,
             relaxation=relaxation_result,
             broadening_enabled=request.auto_relax,
+            runs_as_written=request.runs_as_written,
             exact_pubmed_total=exact_pubmed_total,
             mesh_correction=mesh_correction_disclosure,
             pubmed_returned=exact_pubmed_returned,
@@ -892,9 +981,14 @@ async def execute_unified_search(
                 )
                 if not completed:
                     raise asyncio.TimeoutError  # noqa: TRY301 - shared adjunct failure handling
-                raw_trials = clinical_trials_task.result()
-                prefetched_trials = validate_clinical_trials_rows(raw_trials, limit=3)
-                clinical_trials_coverage.record_retrieval(len(prefetched_trials))
+                trials_page = clinical_trials_task.result()
+                prefetched_trials = validate_clinical_trials_rows(
+                    trials_page.items, limit=clinical_trials_limit(request.limit)
+                )
+                clinical_trials_coverage.record_retrieval(
+                    len(prefetched_trials),
+                    registry_total=trials_page.total,
+                )
             except asyncio.TimeoutError as exc:
                 clinical_trials_coverage.record_failure(exc, status="timeout")
                 logger.debug(
@@ -912,6 +1006,16 @@ async def execute_unified_search(
             if error_payload is not None:
                 source_errors.append(error_payload)
 
+        _scope_retry_advice(source_errors, source_statuses)
+        notes = {
+            "pubmed_query": executed_query_note(
+                request.query, source_metadata.get("pubmed"), zero_hits=not exact_pubmed_returned
+            ),
+            "ranking": citation_ranking_note(source_metadata, source_api_counts)
+            if plan.ranking_config.by_citations
+            else None,
+            "narrow_query": narrow_note,
+        }
         return UnifiedSearchExecutionResult(
             exclude_seen_message=exclude_seen_message,
             ranked=ranked,
@@ -933,6 +1037,7 @@ async def execute_unified_search(
             broadening=broadening,
             mesh_correction=mesh_correction_disclosure,
             hybrid=hybrid_disclosure,
+            notes={key: note for key, note in notes.items() if note},
         )
     finally:
         plan.cancel_pending_enhancement()

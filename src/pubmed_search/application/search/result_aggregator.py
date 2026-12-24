@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import TYPE_CHECKING, Any, cast
 
+from pubmed_search.domain.services.study_design import FAMILY_PROTOCOL, classify_study_design
 from pubmed_search.shared.article_identity import (
     canonical_article_key,
     normalize_article_doi,
@@ -47,6 +48,8 @@ from pubmed_search.shared.article_identity import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from pubmed_search.domain.entities.article import UnifiedArticle
 
 # Lazy imports for ranking algorithms (avoid circular)
@@ -148,7 +151,7 @@ class RankingConfig:
 
     Presets:
     - DEFAULT: Balanced weights
-    - IMPACT_FOCUSED: Emphasizes citation metrics
+    - IMPACT_FOCUSED: Orders by citation count alone
     - RECENCY_FOCUSED: Emphasizes recent publications
     - QUALITY_FOCUSED: Emphasizes publication quality
     - ENTITY_FOCUSED: Emphasizes PubTator3 entity matching (Phase 3)
@@ -161,6 +164,9 @@ class RankingConfig:
     impact_weight: float = 0.20
     source_trust_weight: float = 0.10
     entity_match_weight: float = 0.10  # Phase 3: PubTator3 entity match
+
+    # Order by citation count; the weighted ranking only breaks ties.
+    by_citations: bool = False
 
     # Deduplication settings
     dedup_strategy: DeduplicationStrategy = DeduplicationStrategy.MODERATE
@@ -200,15 +206,8 @@ class RankingConfig:
 
     @classmethod
     def impact_focused(cls) -> RankingConfig:
-        """Get impact-focused configuration (emphasizes citations)."""
-        return cls(
-            relevance_weight=0.20,
-            quality_weight=0.10,
-            recency_weight=0.10,
-            impact_weight=0.40,
-            source_trust_weight=0.10,
-            entity_match_weight=0.10,
-        )
+        """Order by citation count, most cited first and unknown counts last."""
+        return cls(by_citations=True)
 
     @classmethod
     def recency_focused(cls) -> RankingConfig:
@@ -267,6 +266,31 @@ class RankingConfig:
         if self.quality_article_type_weights:
             return self.quality_article_type_weights.get(article_type, 0.0)
         return ARTICLE_TYPE_WEIGHTS.get(article_type, 0.0)
+
+
+def most_cited_first(articles: Iterable[UnifiedArticle]) -> list[UnifiedArticle]:
+    """Order by known citation count; records without one keep their order at the end."""
+
+    def count(article: UnifiedArticle) -> int:
+        metrics = getattr(article, "citation_metrics", None)
+        value = getattr(metrics, "citation_count", None)
+        return value if isinstance(value, int) else -1
+
+    return sorted(articles, key=count, reverse=True)
+
+
+def _is_protocol(article: UnifiedArticle) -> bool:
+    """Whether the record is indexed as a protocol or titled as one."""
+    # PubMed indexes some protocols as the trial they announce; the title still says so.
+    designs = classify_study_design(article.publication_types), classify_study_design(title=article.title)
+    return any(design.family == FAMILY_PROTOCOL for design in designs)
+
+
+def _studies_before_protocols(articles: list[UnifiedArticle], query: str | None) -> list[UnifiedArticle]:
+    """Put study protocols, which report no results, after completed studies."""
+    if query and "protocol" in query.casefold():
+        return articles
+    return sorted(articles, key=_is_protocol)
 
 
 @dataclass
@@ -699,6 +723,10 @@ class ResultAggregator:
                 lambda_param=config.mmr_lambda,
             )
             sorted_articles = cast("list[UnifiedArticle]", mmr_result.articles)
+
+        sorted_articles = _studies_before_protocols(sorted_articles, query)
+        if config.by_citations:
+            sorted_articles = most_cited_first(sorted_articles)
 
         # Filter by minimum score
         if config.min_score > 0:

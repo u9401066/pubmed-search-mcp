@@ -24,7 +24,12 @@ from pubmed_search.application.search.channel_fusion import DEFAULT_CHANNEL_WEIG
 from pubmed_search.application.search.query_analyzer import AnalyzedQuery, QueryAnalyzer
 from pubmed_search.application.search.query_dialect import neutralize_pubmed_query
 from pubmed_search.application.search.query_validator import pubmed_field_tags
-from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan, SemanticEnhancer
+from pubmed_search.application.search.semantic_enhancer import (
+    QUESTION_TRIALS,
+    EnhancedQuery,
+    SearchPlan,
+    SemanticEnhancer,
+)
 
 from .decisions import EnhancementDecision, PlanDecision, SourceChoice, plan_decisions
 from .helpers import DispatchStrategy, detect_and_expand_icd_codes, expand_icd_matches, ranking_config_for
@@ -136,7 +141,16 @@ def deep_tier_strategies(request: UnifiedSearchRequest, strategies: list[SearchP
     Hybrid search keeps the precision-first PubMed retrieval (exact query
     first, disclosed fill tiers) as its primary channel and runs the
     provider-neutral channels beside it, one ranked request each.
+
+    A reworded question never runs beside the caller's query when the caller
+    turned automatic changes off, nor when its records would compete with the
+    query's own matches on citations; it can then only fill open slots.
     """
+    if not request.auto_relax or request.ranking == "impact":
+        strategies = [
+            replace(strategy, tier="wording") if strategy.name == QUESTION_TRIALS else strategy
+            for strategy in strategies
+        ]
     if request.hybrid:
         return [strategy for strategy in strategies if strategy.source == "pubmed"]
     return list(strategies)
@@ -392,7 +406,7 @@ async def build_unified_search_plan(
     source_registry_factory: Callable[[], Any],
 ) -> UnifiedSearchPlan:
     """Analyze the query and resolve an execution plan."""
-    query = request.query
+    query = request.pubmed_query
     provider_neutral_query = request.query
     icd_matches: list[dict[str, Any]] = []
     expanded_query, icd_matches = detect_and_expand_icd_codes(query)
@@ -407,7 +421,7 @@ async def build_unified_search_plan(
 
     await progress(1, 10, "Analyzing query...")
     analyzer = analyzer_factory()
-    analysis = analyzer.analyze(query)
+    analysis = analyzer.analyze(query if icd_matches else request.query)
     logger.info("Query analysis: complexity=%s, intent=%s", analysis.complexity.value, analysis.intent.value)
 
     enhanced_query: EnhancedQuery | None = None

@@ -27,6 +27,8 @@ from typing import Any, Literal, Protocol
 
 from pubmed_search.shared.tenancy import current_tenant_id
 
+from .question_wording import reword_question
+
 logger = logging.getLogger(__name__)
 _ENTITY_CACHE_KEY_SECRET = secrets.token_bytes(32)
 
@@ -130,14 +132,20 @@ class ExpandedTerm:
 
 # Precision tier of one strategy.
 #
-# ``exact``: the caller's own query for a source (authoritative).
+# ``exact``: the caller's own query for a source (authoritative), and the topic of a
+#     question that names trials, among randomized trials.
 # ``narrow``: a strict subset of the exact query; it cannot add records.
+# ``wording``: a plain-language question without its phrasing.
 # ``semantic``: an entity-based reformulation that may drop unresolved concepts.
 # ``broad``: a high-recall OR/title-abstract variant.
-StrategyTier = Literal["exact", "narrow", "semantic", "broad"]
+StrategyTier = Literal["exact", "narrow", "wording", "semantic", "broad"]
 
 # Execution order of fill tiers; ``narrow`` is never executed for filling.
-STRATEGY_TIER_RANKS: dict[str, int] = {"exact": 0, "semantic": 1, "broad": 2}
+STRATEGY_TIER_RANKS: dict[str, int] = {"exact": 0, "wording": 1, "semantic": 2, "broad": 3}
+
+
+#: The strategy that answers a question about trials with randomized trials.
+QUESTION_TRIALS = "question_trials"
 
 
 @dataclass
@@ -240,6 +248,40 @@ class EnhancedQuery:
 # =============================================================================
 # SemanticEnhancer
 # =============================================================================
+
+
+def _question_strategies(query: str) -> list[SearchPlan]:
+    """PubMed queries for a plain-language question, closest first.
+
+    A question that names trials ("placebo", "randomized") is also run as one:
+    its topic among records PubMed indexes as randomized trials. Every other
+    rewording only fills slots the caller's own query leaves open.
+    """
+    wording = reword_question(query)
+    if wording is None:
+        return []
+    among_trials = " AND randomized controlled trial[pt]"
+    trial_tier: StrategyTier = "exact" if wording.names_trials else "wording"
+    rewordings: list[tuple[str, str, StrategyTier]] = []
+    if wording.asks_effect:
+        rewordings.append((QUESTION_TRIALS, wording.topic + among_trials, trial_tier))
+        if wording.wider:
+            rewordings.append(("question_wider_trials", wording.wider + among_trials, "wording"))
+    rewordings.append(("question_topic", wording.topic, "wording"))
+    if wording.wider:
+        rewordings.append(("question_wider", wording.wider, "wording"))
+    return [
+        SearchPlan(
+            name=name,
+            query=text,
+            source="pubmed",
+            priority=1,
+            expected_precision=0.7,
+            expected_recall=0.6,
+            tier=tier,
+        )
+        for name, text, tier in rewordings
+    ]
 
 
 class SemanticEnhancer:
@@ -363,7 +405,7 @@ class SemanticEnhancer:
             enhanced.expanded_terms = terms
 
             # Phase 2: Generate search strategies
-            enhanced.strategies = self._generate_strategies(query, entities, terms)
+            enhanced.strategies = self._generate_strategies(query, entities)
 
             # Add metadata
             enhanced.metadata["enhancement_version"] = "1.0"
@@ -520,11 +562,12 @@ class SemanticEnhancer:
 
     @staticmethod
     def exact_strategies(query: str) -> list[SearchPlan]:
-        """The caller's query on each baseline source: the ``exact`` tier.
+        """The plans that depend on no entity resolution.
 
-        These plans depend on no entity resolution, so the unified search can
-        start them while PubTator3 resolution is still in flight;
-        :meth:`enhance` returns the same plans alongside its fill tiers.
+        The unified search starts them while PubTator3 resolution is still in
+        flight; :meth:`enhance` returns the same plans alongside its own.
+        They are the caller's query on each baseline source and the rewordings
+        of a plain-language question.
         """
         return [
             SearchPlan(
@@ -543,19 +586,19 @@ class SemanticEnhancer:
                 expected_precision=0.5,
                 expected_recall=0.8,
             ),
+            *_question_strategies(query),
         ]
 
     def _generate_strategies(
         self,
         query: str,
         entities: list[ResolvedEntity],
-        terms: list[ExpandedTerm],
     ) -> list[SearchPlan]:
         """
         Generate tiered search strategies for precision-first deep search.
 
-        The original query is the authoritative ``exact`` tier. Semantic and
-        broad variants are declared as lower-precision fill tiers; the unified
+        The original query is the authoritative ``exact`` tier. The semantic
+        variant is declared as a lower-precision fill tier; the unified
         broker executes them only when the exact tier under-fills the request.
         The returned order is by priority, so ``strategies[0]`` keeps its
         historical meaning for callers such as the pipeline ``expand`` action.
@@ -580,8 +623,9 @@ class SemanticEnhancer:
                 )
             )
 
-        # Strategy 3: Entity-based semantic search (via PubTator3 IDs)
-        if entities:
+        # Strategy 3: Entity-based semantic search (via PubTator3 IDs). One
+        # concept alone matches a whole field, so it is no version of the query.
+        if len({entity.mesh_id or entity.resolved_name.casefold() for entity in entities}) > 1:
             entity_query = self._build_entity_query(entities)
             strategies.append(
                 SearchPlan(
@@ -594,21 +638,6 @@ class SemanticEnhancer:
                     # Unresolved concepts are dropped, so this reformulation
                     # can match records the caller's query would not.
                     tier="semantic",
-                )
-            )
-
-        # Strategy 5: Broad title/abstract search
-        broad_query = self._build_broad_query(terms)
-        if broad_query and broad_query != query:
-            strategies.append(
-                SearchPlan(
-                    name="broad_tiab",
-                    query=broad_query,
-                    source="pubmed",
-                    priority=0,
-                    expected_precision=0.4,
-                    expected_recall=0.9,
-                    tier="broad",
                 )
             )
 
@@ -630,7 +659,7 @@ class SemanticEnhancer:
 
         # Keep the user's complete constraints. Removing resolved words from
         # a Boolean expression can leave dangling AND/NOT or change its scope.
-        # Entity-only and broad strategies provide separate recall variants.
+        # The entity strategy is the separate recall variant.
         mesh_clause = " OR ".join(mesh_parts)
         return f"({mesh_clause}) AND ({original_query})"
 
@@ -640,22 +669,6 @@ class SemanticEnhancer:
         for entity in entities:
             parts.append(entity.to_search_term())
         return " AND ".join(parts)
-
-    def _build_broad_query(self, terms: list[ExpandedTerm]) -> str:
-        """Build broad query for high recall."""
-        # Use OR for expanded terms
-        unique_terms = []
-        seen = set()
-
-        for term in terms:
-            if term.term.lower() not in seen:
-                seen.add(term.term.lower())
-                unique_terms.append(f'"{term.term}"[Title/Abstract]')
-
-        if len(unique_terms) <= 1:
-            return unique_terms[0] if unique_terms else ""
-
-        return " OR ".join(unique_terms[:5])  # Limit to 5 terms
 
     def _basic_enhancement(self, query: str) -> EnhancedQuery:
         """

@@ -6,6 +6,10 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from pubmed_search.application.reference_verification.queries import PUBMED_STOPWORDS
+from pubmed_search.application.search.query_dialect import neutralize_pubmed_query
+from pubmed_search.application.search.query_validator import pubmed_field_tags
+from pubmed_search.application.search.question_wording import drop_question_phrasing
 from pubmed_search.shared.source_contracts import (
     SourceAdapterError,
     normalize_source_adapter_error,
@@ -27,6 +31,9 @@ _BRACKETED_ABBREVIATION_RE = re.compile(
 _BRACKET_RE = re.compile(r'(\((?:[^()\s"]|\([^()\s"]+\))+\))|[()]')
 _PHRASE_OR_WORD_RE = re.compile(r'"[^"]*[^"\s][^"]*"|[^\s"]+')
 _PLAIN_QUERY_WORDS = 5
+DEFAULT_TRIALS = 3
+MAX_TRIALS = 50
+_DEFAULT_REQUEST_LIMIT = 10
 _NCT_ID_RE = re.compile(r"^NCT[0-9]{8}$")
 _RETRYABLE_HTTP_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
 
@@ -38,23 +45,36 @@ def clinical_trials_search_text(neutral_query: str) -> str:
     uppercase Boolean operator is not cut: a cut leaves an invalid expression
     or silently drops a required concept. Any other query is shortened to about
     five words, because the registry requires every word and a long one matches
-    nothing. The cut never splits a quoted phrase and leaves no lone bracket or
-    quote behind, which the registry rejects.
+    nothing. PubMed field tags, which the registry rejects, question and trial wording and
+    stopwords are left out first, so the five words name the topic. The cut never splits a
+    quoted phrase and leaves no lone bracket or quote behind, which the registry rejects.
     """
-    query = _SIGN_OR_OPERATOR_PAIR_RE.sub(" ", neutral_query)
+    query = neutral_query
+    if pubmed_field_tags(query):
+        query = neutralize_pubmed_query(query).boolean or query
+    query = _SIGN_OR_OPERATOR_PAIR_RE.sub(" ", query)
     if _BOOLEAN_OPERATOR_RE.search(query):
         return query
 
     query = _BRACKETED_ABBREVIATION_RE.sub("", query)
+    query = drop_question_phrasing(_BRACKET_RE.sub(lambda m: m[1] or " ", query))
     kept: list[str] = []
     word_count = 0
-    for part in _PHRASE_OR_WORD_RE.findall(_BRACKET_RE.sub(lambda m: m[1] or " ", query)):
+    for part in _PHRASE_OR_WORD_RE.findall(query):
         if word_count >= _PLAIN_QUERY_WORDS:
             break
+        # A capital that is not the first word names something: "hepatitis A", "childhood ALL".
+        if part.casefold() in PUBMED_STOPWORDS and not (kept and part.isupper()):
+            continue
         kept.append(part)
         word_count += len(part.split())
     # A query of nothing but punctuation stays as it is: empty text matches every trial.
     return " ".join(re.sub(r"[()]", " ", " ".join(kept)).split()) or neutral_query
+
+
+def clinical_trials_limit(requested: int) -> int:
+    """Three related trials by default; a caller who asked for more records gets as many trials."""
+    return DEFAULT_TRIALS if requested <= _DEFAULT_REQUEST_LIMIT else min(requested, MAX_TRIALS)
 
 
 class ClinicalTrialsResponseError(TypeError):
@@ -74,6 +94,9 @@ class ClinicalTrialsCoverage:
     retrieval_status: ClinicalTrialsRetrievalStatus = "not_requested"
     format_status: ClinicalTrialsFormatStatus = "not_requested"
     returned: int = 0
+    # The text sent, which can be shorter than the caller's query, and how many records match it (None: unknown).
+    registry_query: str | None = None
+    registry_total: int | None = None
     error: SourceAdapterError | None = None
     error_type: str | None = None
     warnings: list[str] = field(default_factory=list)
@@ -109,9 +132,10 @@ class ClinicalTrialsCoverage:
             "not_applicable",
         }
 
-    def record_retrieval(self, returned: int) -> None:
+    def record_retrieval(self, returned: int, *, registry_total: int | None = None) -> None:
         """Record a validated success, preserving a real zero-result outcome."""
         self.returned = returned
+        self.registry_total = registry_total
         self.retrieval_status = "complete" if returned else "empty"
         if not returned:
             self.format_status = "not_applicable"
@@ -188,6 +212,8 @@ class ClinicalTrialsCoverage:
             "retrieval_status": self.retrieval_status,
             "format_status": self.format_status,
             "returned": self.returned,
+            "registry_query": self.registry_query,
+            "registry_total": self.registry_total,
             "complete": self.complete,
             "warnings": list(self.warnings),
             "error": error_payload,
@@ -251,7 +277,7 @@ def validate_clinical_trials_rows(raw_rows: Any, *, limit: int) -> list[dict[str
         raise ClinicalTrialsResponseError
 
     rows: list[dict[str, Any]] = []
-    scalar_fields = ("title", "official_title", "status", "phase", "start_date", "url", "sponsor")
+    scalar_fields = ("title", "official_title", "status", "phase", "start_date", "url", "sponsor", "allocation")
     for raw_row in raw_rows:
         if not isinstance(raw_row, dict):
             raise ClinicalTrialsResponseError
@@ -276,6 +302,10 @@ def validate_clinical_trials_rows(raw_rows: Any, *, limit: int) -> list[dict[str
         ):
             raise ClinicalTrialsResponseError
 
+        linked = raw_row.get("linked_pmids", [])
+        if not isinstance(linked, list) or any(not isinstance(pmid, str) or not pmid.isdigit() for pmid in linked):
+            raise ClinicalTrialsResponseError
+
         row = dict(raw_row)
         row["url"] = f"https://clinicaltrials.gov/study/{nct_id}"
         rows.append(row)
@@ -286,6 +316,8 @@ __all__ = [
     "ClinicalTrialsCoverage",
     "ClinicalTrialsFormatError",
     "ClinicalTrialsResponseError",
+    "clinical_trials_limit",
+    "clinical_trials_search_text",
     "clinical_trials_error_payload",
     "normalize_clinical_trials_error",
     "validate_clinical_trials_rows",

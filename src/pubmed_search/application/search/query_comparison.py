@@ -1,4 +1,4 @@
-"""Bounded PubMed set comparisons for an agent's explicit Boolean concept blocks."""
+"""PubMed counts for a Boolean strategy: every block alone, cumulated and dropped, and the known papers it misses."""
 
 from __future__ import annotations
 
@@ -9,128 +9,195 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from pubmed_search.application.search.query_validator import MAX_QUERY_LENGTH, validate_query
+from pubmed_search.application.search.pubmed_query import (
+    pubmed_query,
+    require_operators_read,
+    without_misread_names,
+)
 from pubmed_search.shared.credential_sanitizer import contains_credential_material
 from pubmed_search.shared.exceptions import APIError
 
 BlockId = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,15}$")]
-BlockText = Annotated[str, Field(min_length=1, max_length=512)]
+BlockText = Annotated[str, Field(min_length=1, max_length=4_000)]
 SeedPmid = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,19}$", max_length=20)]
 Probe = Callable[[str, int], Awaitable[dict[str, Any]]]
+TitleLookup = Callable[[list[str]], Awaitable[dict[str, str]]]
+
+SAMPLE_SIZE = 3
+MAX_ATTEMPTS = 3
+RETRY_DELAY = 1.0
+MAX_WARNINGS_PER_BLOCK = 3
+#: Name of the optional fixed clause in ``lost_by`` and ``warnings``; no block may take it.
+SCOPE = "scope"
 
 
 class QueryComparison(BaseModel):
-    """The query argument fixes scope. Every named block is required in the baseline."""
+    """Named clauses of one strategy, all ANDed."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     blocks: Annotated[dict[BlockId, BlockText], Field(min_length=2, max_length=5)]
-    seed_pmids: Annotated[list[SeedPmid], Field(max_length=16)] = Field(default_factory=list)
+    seed_pmids: Annotated[list[SeedPmid], Field(max_length=100)] = Field(
+        default_factory=list, description="Known relevant papers."
+    )
 
 
 def _checked_clause(clause: str) -> str:
+    """One bracketed clause, as PubMed has to be given it."""
     if contains_credential_material(clause):
         raise ValueError("A comparison clause contains credential material")
-    validation = validate_query(clause)
-    if not validation.is_valid:
-        raise ValueError("; ".join(validation.errors))
-    return f"({clause.strip()})"
+    if not clause.strip():
+        raise ValueError("A comparison clause is empty")
+    return pubmed_query(f"({clause.strip()})")
+
+
+def _failure(exc: Exception) -> str:
+    if isinstance(exc, asyncio.TimeoutError):
+        return "timeout"
+    status = getattr(exc, "status_code", None)
+    return f"HTTP {status}" if status else str(getattr(exc, "failure_kind", None) or "unreadable response")
+
+
+class _Meter:
+    """Count probes with retries, inside one deadline; remembers what could not be counted and why."""
+
+    def __init__(self, probe: Probe, timeout: float) -> None:
+        self._probe = probe
+        self._deadline = asyncio.get_running_loop().time() + timeout
+        self.counted = 0
+        self.missing: list[str] = []
+        self.reasons: dict[str, None] = {}
+
+    async def measure(self, name: str, query: str, limit: int) -> dict[str, Any]:
+        observed: dict[str, Any] = {"query": query, "observed_at": datetime.now(timezone.utc).isoformat()}
+        status = "deadline"
+        for attempt in range(MAX_ATTEMPTS):
+            remaining = self._deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                self.reasons["time limit of this call"] = None
+                break
+            try:
+                result = await asyncio.wait_for(self._probe(query, limit), remaining)
+            except (asyncio.TimeoutError, APIError) as exc:
+                status = "unavailable"
+                if attempt + 1 < MAX_ATTEMPTS:
+                    await asyncio.sleep(max(0.0, min(RETRY_DELAY * 2**attempt, remaining)))
+                    continue
+                self.reasons[_failure(exc)] = None
+                break
+            self.counted += 1
+            require_operators_read(query, result["warnings"], result["translation"])
+            if not result["count"] and (reread := without_misread_names(query, result["translation"])):
+                raise ValueError(
+                    f"PubMed searched two plain words of {query} as an author's name and matched nothing. "
+                    f"Tag the terms, or leave the function word out: {reread}"
+                )
+            return {**observed, **result, "status": "warning" if result["warnings"] else "ok"}
+        self.missing.append(name)
+        return {**observed, "status": status}
+
+
+def _seed_report(seeds: list[str], matched: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Which seeds the whole strategy finds; a miss names every clause that does not match it."""
+    found_by = {name: set(item["pmids"]) for name, item in matched.items() if "pmids" in item}
+    lost_by = {seed: [name for name, pmids in found_by.items() if seed not in pmids] for seed in seeds}
+    missed = [{"pmid": seed, "lost_by": names} for seed, names in lost_by.items() if names]
+    complete = len(found_by) == len(matched)
+    return {"found": len(seeds) - len(missed) if complete else None, "of": len(seeds), "missed": missed}
 
 
 async def compare_queries(
-    fixed: str, spec: QueryComparison, probe: Probe, *, timeout: float = 15.0
+    fixed: str | None,
+    spec: QueryComparison,
+    probe: Probe,
+    *,
+    titles: TitleLookup | None = None,
+    timeout: float = 45.0,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Observe the all-block set and each mutually exclusive single-omission set."""
-    fixed = _checked_clause(fixed)
-    blocks = {key: _checked_clause(value) for key, value in sorted(spec.blocks.items())}
-    if len({key.casefold() for key in blocks}) != len(blocks):
-        raise ValueError("Block identifiers must be distinct ignoring case")
+    """Count the all-block set, each block alone, cumulated and dropped, and place every seed.
+
+    Returns the table for the caller and the evidence files behind it
+    (``plan.json`` and one ``drop-<block>.json`` per block).
+    """
+    scope = [_checked_clause(fixed)] if fixed and fixed.strip() else []
+    blocks = {key: _checked_clause(value) for key, value in spec.blocks.items()}
+    if len({key.casefold() for key in (*blocks, SCOPE)}) != len(blocks) + 1:
+        raise ValueError(f"Block identifiers must be distinct ignoring case, and none may be {SCOPE!r}")
     if len({value.casefold() for value in blocks.values()}) != len(blocks):
-        raise ValueError("Adjustable blocks must be distinct")
-    baseline = " AND ".join([fixed, *blocks.values()])
-    seeds = sorted(set(spec.seed_pmids))
-    seed_clause = " OR ".join(f"{pmid}[uid]" for pmid in seeds)
-    if len(baseline) + len(seed_clause) + 32 > MAX_QUERY_LENGTH:
-        raise ValueError("The combined PubMed comparison exceeds the query length limit")
-    deadline = asyncio.get_running_loop().time() + timeout
-    calls = 0
-    warning_examples: list[str] = []
+        raise ValueError("Blocks must be distinct")
+    seeds = list(dict.fromkeys(spec.seed_pmids))
+    meter = _Meter(probe, timeout)
 
-    async def measure(query: str, limit: int) -> dict[str, Any]:
-        nonlocal calls
-        observed: dict[str, Any] = {"query": query, "observed_at": datetime.now(timezone.utc).isoformat()}
-        remaining = deadline - asyncio.get_running_loop().time()
-        if remaining <= 0:
-            return {**observed, "status": "deadline"}
-        calls += 1
-        try:
-            result = await asyncio.wait_for(probe(query, limit), remaining)
-        except (asyncio.TimeoutError, APIError):
-            return {**observed, "status": "unavailable"}
-        for warning in result["warnings"]:
-            excerpt = " ".join(str(warning).split())[:120]
-            if excerpt and excerpt not in warning_examples and len(warning_examples) < 2:
-                warning_examples.append(excerpt)
-        return {**observed, **result, "status": "warning" if result["warnings"] else "ok"}
-
-    initial = await measure(baseline, 3)
+    baseline = " AND ".join([*scope, *blocks.values()])
+    total = await meter.measure("total", baseline, SAMPLE_SIZE)
+    names = list(blocks)
+    alone: dict[str, dict[str, Any]] = {}
+    dropped: dict[str, dict[str, Any]] = {}
     files: dict[str, Any] = {}
-    changes: list[dict[str, Any]] = []
-    failed: list[str] = []
     for key, block in blocks.items():
-        relaxed = " AND ".join([fixed, *(term for label, term in blocks.items() if label != key)])
-        difference = f"({relaxed}) NOT {block}"
-        item = await measure(difference, 3)
-        files[f"drop-{key}.json"] = {"relaxed_query": relaxed, "difference": item}
-        if item["status"] != "ok":
-            failed.append(key)
-            continue
-        if not item["count"]:
-            continue
-        changes.append({"drop": key, "add": item["count"]})
+        alone[key] = await meter.measure(f"{key}:count", " AND ".join([*scope, block]), 0)
+        relaxed = " AND ".join([*scope, *(term for label, term in blocks.items() if label != key)])
+        dropped[key] = await meter.measure(f"{key}:added_if_dropped", f"({relaxed}) NOT {block}", SAMPLE_SIZE)
+        files[f"drop-{key}.json"] = {"relaxed_query": relaxed, "difference": dropped[key]}
+    cumulative = {names[0]: alone[names[0]], names[-1]: total}
+    for position, key in enumerate(names[1:-1], start=2):
+        clause = " AND ".join([*scope, *list(blocks.values())[:position]])
+        cumulative[key] = await meter.measure(f"{key}:cumulative", clause, 0)
 
-    for change in changes:
-        if seeds:
-            key = change["drop"]
-            evidence = files[f"drop-{key}.json"]
-            item = evidence["difference"]
-            # A complete small sample already settles membership for every seed.
-            hits = sorted(set(item["pmids"]) & set(seeds))
-            if item["count"] > len(item["pmids"]) and len(hits) < len(seeds):
-                known = await measure(f"({item['query']}) AND ({seed_clause})", len(seeds))
-                evidence["seed_probe"] = known
-                if known["status"] == "ok" and set(known["pmids"]).issubset(seeds):
-                    hits = known["pmids"]
-                else:
-                    failed.append(f"{key}:seeds")
-            if hits:
-                change["seed_hits"] = hits
+    summary: dict[str, Any] = {"status": "ok", "total": total.get("count")}
+    matched: dict[str, dict[str, Any]] = {}
+    if seeds:
+        seed_clause = "(" + " OR ".join(f"{pmid}[uid]" for pmid in seeds) + ")"
+        for name, clause in {**({SCOPE: scope[0]} if scope else {}), **blocks}.items():
+            matched[name] = await meter.measure(f"{name}:seeds", f"{clause} AND {seed_clause}", len(seeds))
+        summary["seeds"] = _seed_report(seeds, matched)
+        missed = summary["seeds"]["missed"]
+        if missed and titles is not None:
+            try:
+                known = await titles([item["pmid"] for item in missed])
+            except APIError:
+                meter.missing.append("titles of missed seeds")
+            else:
+                for item in missed:
+                    item["title"] = known.get(item["pmid"]) or "(PubMed returned no record)"
+    summary["blocks"] = [
+        {
+            "block": key,
+            "count": alone[key].get("count"),
+            "cumulative": cumulative[key].get("count"),
+            "added_if_dropped": dropped[key].get("count"),
+            "sample_added": dropped[key].get("pmids", []),
+        }
+        for key in names
+    ]
 
-    changes.sort(key=lambda change: (not bool(change.get("seed_hits")), -change["add"], change["drop"]))
-    summary: dict[str, Any] = {
-        "status": "partial" if failed or initial["status"] != "ok" else "ok",
-        "baseline": initial.get("count") if initial["status"] == "ok" else None,
-        "changes": changes[:2],
-        "relevance": "unassessed",
-    }
-    if failed or initial["status"] != "ok":
-        summary["incomplete"] = ([] if initial["status"] == "ok" else ["baseline"]) + failed
-    if warning_examples:
-        summary["warning_examples"] = warning_examples
-    if len(changes) > 2:
-        summary["more"] = len(changes) - 2
-    plan = {
+    warnings = {key: item["warnings"] for key, item in alone.items() if item.get("warnings")}
+    attributed = {warning for values in warnings.values() for warning in values}
+    if rest := [warning for warning in total.get("warnings", []) if warning not in attributed]:
+        warnings[SCOPE] = rest
+    if warnings:
+        summary["warnings"] = {
+            key: [" ".join(str(value).split())[:120] for value in values[:MAX_WARNINGS_PER_BLOCK]]
+            + ([f"{len(values) - MAX_WARNINGS_PER_BLOCK} more"] if len(values) > MAX_WARNINGS_PER_BLOCK else [])
+            for key, values in warnings.items()
+        }
+    if meter.missing:
+        summary["status"] = "partial"
+        summary["not_counted"] = meter.missing
+        summary["reason"] = (
+            f"PubMed did not answer every request, retries included ({', '.join(meter.reasons) or 'record lookup'}). "
+            "null means unknown, not zero. Repeat this call."
+        )
+    files["plan.json"] = {
         "source": "pubmed",
-        "fixed": fixed,
+        "fixed": scope[0] if scope else None,
         "blocks": blocks,
         "seed_pmids": seeds,
-        "baseline": initial,
-        "changes": changes,
-        "calls": calls,
+        "baseline": total,
+        "alone": alone,
+        "cumulative": cumulative,
+        "seed_probes": matched,
+        "calls": meter.counted,
         "difference_files": list(files),
+        "summary": dict(summary),
     }
-    if len(blocks) == 2:
-        plan["either_query"] = f"{fixed} AND ({' OR '.join(blocks.values())})"
-        if summary["baseline"] is not None and all(key not in failed for key in blocks):
-            summary["either_total"] = summary["baseline"] + sum(item["add"] for item in changes)
-    files["plan.json"] = {**plan, "summary": dict(summary)}
     return summary, files
