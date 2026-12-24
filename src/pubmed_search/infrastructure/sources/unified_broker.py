@@ -60,6 +60,7 @@ from pubmed_search.infrastructure.sources import (
 )
 from pubmed_search.infrastructure.sources.base_client import APIRequestError
 from pubmed_search.shared.async_utils import RetryableOperationError
+from pubmed_search.shared.exceptions import PublicRequestError
 from pubmed_search.shared.source_contracts import (
     SourceAdapterError,
     SourceAdapterResult,
@@ -122,6 +123,8 @@ def _sanitized_search_exception(service: str, error: Exception) -> Exception:
 
     if isinstance(error, TimeoutError):
         return TimeoutError(f"{service} search timed out")
+    if isinstance(error, PublicRequestError):
+        return error
     # Keep the transient class (timeout/transport/http) and the upstream
     # exception *name* so agents learn the failure is worth repeating; the
     # upstream message (URL, query, contact email, API key) is dropped.
@@ -343,7 +346,7 @@ class UnifiedSourceBroker:
             advanced_filters,
         )
 
-    async def search_related_trials(self, query: str, *, limit: int) -> list[dict[str, Any]]:
+    async def search_related_trials(self, query: str, *, limit: int) -> SourceSearchPage[dict[str, Any]]:
         """Run the optional ClinicalTrials.gov adjunct through infrastructure."""
         from pubmed_search.infrastructure.sources.clinical_trials import search_related_trials
 
@@ -504,6 +507,9 @@ async def _execute_deep_search(
             runner = _require_deep_runner(runners, strategy.source)
             options = dict(advanced_filters)
             options["_retrieval_mode"] = "auto"
+            if strategy_tier(strategy) != "exact":
+                # A looser query must fill with its closest matches, not its most cited ones.
+                options.pop("_ranking", None)
             # Acquire the source gate first so queued variants from one
             # provider cannot occupy every global slot and starve other APIs.
             async with source_semaphores[strategy.source], global_semaphore:
@@ -801,7 +807,13 @@ async def _execute_deep_search(
         outcome.broadened_records += len(admission.accepted)
         broadened_any = True
     if outcome.broadening_needed and not broadened_any and outcome.broadening_blocked_reason is None:
-        outcome.broadening_blocked_reason = BLOCKED_NO_BROADER_STRATEGY
+        outcome.broadening_blocked_reason = (
+            SKIP_EXACT_TIER_FAILED
+            if failed_exact_sources
+            else SKIP_BROADENING_DISABLED
+            if not allow_broadening
+            else BLOCKED_NO_BROADER_STRATEGY
+        )
     outcome.eligible_unique = tracker.eligible_unique
     metrics.tier_outcome = outcome
 
@@ -911,6 +923,8 @@ async def _search_pubmed_adapter(
         for key, value in {"min_year": min_year, "max_year": max_year, **advanced_filters}.items()
         if not key.startswith("_") and value is not None
     }
+    if advanced_filters.get("_ranking") == "impact":
+        search_filters["strategy"] = "most_cited"
     try:
         page = await searcher.search_page(query=query, limit=limit, **search_filters)
         if (

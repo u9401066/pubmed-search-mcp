@@ -1,12 +1,18 @@
-"""Text rendering of HTML-model tables, shared by the JATS and PMC page parsers.
+"""Text rendering of HTML-model tables and superscripts, shared by the JATS and PMC page parsers.
 
 Values are read by position, so merged cells are expanded: the text of a
-spanning cell is repeated in every column and row it covers.
+spanning data cell is repeated in every column and row it covers. A heading over
+several columns is written once and :data:`COVERED_COLUMN` stands in the others:
+repeated, a unit would claim a column the authors gave another meaning
+("no./total no. (%)" over the risk ratio).
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+
+from pubmed_search.application.fulltext.explain import COVERED_COLUMN
 
 MERGED_CELLS_NOTICE = "[Merged cells in this table could not be expanded; values may not line up with their headers.]"
 _MAX_COLSPAN = 100
@@ -14,13 +20,25 @@ _MAX_ROWSPAN = 65_534  # The HTML limit; a span ends with its row group anyway.
 _MAX_EXPANDED_CHARS = 2_000_000
 
 
+_NUMERIC_SUPERSCRIPT_RE = re.compile(r"[+\-\u2212\u2013]?\d+(?:\.\d+)?")
+
+
 @dataclass(frozen=True, slots=True)
 class TableCell:
-    """One ``<td>`` or ``<th>``: its text and its raw span attributes."""
+    """One ``<td>`` or ``<th>``: its text, its raw span attributes and whether it heads columns."""
 
     text: str
     colspan: str | None = None
     rowspan: str | None = None
+    heading: bool = False
+
+
+def superscript_text(text: str, *, is_reference: bool) -> str:
+    """Keep a raised citation or exponent apart from the number it follows ("2020" + "2", "10" + "5")."""
+    text = text.strip()
+    if is_reference and text and text[0] not in "[(":
+        return f"[{text}]"
+    return f"^{text}" if _NUMERIC_SUPERSCRIPT_RE.fullmatch(text) else text
 
 
 def table_row_lines(rows: list[list[TableCell]]) -> list[str]:
@@ -31,15 +49,19 @@ def table_row_lines(rows: list[list[TableCell]]) -> list[str]:
     group whose spans are invalid is written unexpanded under a notice.
     """
     grid = _expand(rows)
-    if grid is None:
-        grid = [[cell.text for cell in row] for row in rows]
-        lines = [MERGED_CELLS_NOTICE]
-    else:
-        lines = []
-    for row, texts in zip(rows, grid, strict=True):
-        if any(cell.text for cell in row):
-            lines.append(" ".join(" | ".join(texts).split()))
-    return lines
+    lines = [MERGED_CELLS_NOTICE] if grid is None else []
+    return lines + [" ".join(" | ".join(texts).split()) for texts in _filled(rows, grid)]
+
+
+def table_row_cells(rows: list[list[TableCell]]) -> list[list[str]]:
+    """The same rows as lists of cell texts, for output that separates columns itself."""
+    return [[" ".join(text.split()) for text in texts] for texts in _filled(rows, _expand(rows))]
+
+
+def _filled(rows: list[list[TableCell]], grid: list[list[str]] | None) -> list[list[str]]:
+    """The rows that hold any text, expanded when *grid* could be computed."""
+    texts = grid if grid is not None else [[cell.text for cell in row] for row in rows]
+    return [line for row, line in zip(rows, texts, strict=True) if any(cell.text for cell in row)]
 
 
 def _expand(rows: list[list[TableCell]]) -> list[list[str]] | None:
@@ -65,9 +87,10 @@ def _expand(rows: list[list[TableCell]]) -> list[list[str]] | None:
             for position in range(column, column + colspan):
                 if position in filled or size > _MAX_EXPANDED_CHARS:
                     return None
-                filled[position] = cell.text
+                text = COVERED_COLUMN if cell.heading and cell.text and position > column else cell.text
+                filled[position] = text
                 if covered > 1:
-                    carried[position] = (covered - 1, cell.text)
+                    carried[position] = (covered - 1, text)
             column += colspan
         width = max(filled, default=-1) + 1
         grid.append([filled.get(position, "") for position in range(width)])
@@ -85,4 +108,4 @@ def _span(value: str | None, limit: int) -> int | None:
     return number if number <= limit else None
 
 
-__all__ = ["MERGED_CELLS_NOTICE", "TableCell", "table_row_lines"]
+__all__ = ["MERGED_CELLS_NOTICE", "TableCell", "superscript_text", "table_row_cells", "table_row_lines"]

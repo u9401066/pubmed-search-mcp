@@ -14,8 +14,7 @@ WorkspaceDirSource = Literal["PUBMED_WORKSPACE_DIR", "CLAUDE_PROJECT_DIR"]
 
 DEFAULT_EMAIL = "pubmed-search@example.com"
 DEFAULT_DATA_DIR = str(Path.home() / ".pubmed-search-mcp")
-DEFAULT_FULLTEXT_INLINE_MAX_CHARS = 20_000
-DEFAULT_FULLTEXT_DEADLINE_SECONDS = 90.0
+DEFAULT_FULLTEXT_DEADLINE_SECONDS = 60.0
 DEFAULT_TENANT_MAX_CONCURRENCY = 8
 DEFAULT_PIPELINE_RUN_TIMEOUT_SECONDS = 120.0
 DEFAULT_PIPELINE_MAX_EXTERNAL_CALLS = 40
@@ -42,12 +41,6 @@ class AppSettings(BaseSettings):
     local_allow_container_bind: bool = Field(default=False, alias="PUBMED_LOCAL_ALLOW_CONTAINER_BIND")
     disabled_sources_raw: str = Field(default="", alias="PUBMED_SEARCH_DISABLED_SOURCES")
     artifact_include_local_paths: bool = Field(default=False, alias="PUBMED_ARTIFACT_INCLUDE_LOCAL_PATHS")
-    fulltext_inline_max_chars: int = Field(
-        default=DEFAULT_FULLTEXT_INLINE_MAX_CHARS,
-        alias="PUBMED_FULLTEXT_INLINE_MAX_CHARS",
-        ge=256,
-        le=200_000,
-    )
     fulltext_prefetch_limit: int = Field(
         default=3,
         alias="PUBMED_FULLTEXT_PREFETCH_LIMIT",
@@ -90,7 +83,8 @@ class AppSettings(BaseSettings):
     )
 
     # Public tool surface: "full" (every tool) or "core" (agent research core).
-    tool_profile: Literal["full", "core"] = Field(default="full", alias="PUBMED_TOOL_PROFILE")
+    # Unset leaves the choice to the launcher: core for stdio, full for HTTP.
+    tool_profile: Literal["full", "core"] | None = Field(default=None, alias="PUBMED_TOOL_PROFILE")
 
     # Multi-agent deployment: auth, tenant isolation, and per-tenant fairness.
     auth_tokens_raw: str = Field(default="", alias="PUBMED_AUTH_TOKENS")

@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import httpx
 
+from pubmed_search.application.records import read_metrics
+from pubmed_search.application.search.citation_counts import apply_icite_metrics
 from pubmed_search.domain.entities.article import CitationMetrics, JournalMetrics, OpenAccessLink, OpenAccessStatus
 from pubmed_search.domain.services.article_mapper import article_from_crossref
 from pubmed_search.infrastructure.sources import (
@@ -31,7 +33,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-EnrichmentSource = Literal["crossref", "journal_metrics", "unpaywall"]
+EnrichmentSource = Literal["crossref", "journal_metrics", "unpaywall", "icite"]
 EnrichmentFailureCategory = Literal[
     "configuration_required",
     "invalid_response",
@@ -46,7 +48,10 @@ _ENRICHMENT_ORDER: dict[EnrichmentSource, int] = {
     "crossref": 0,
     "journal_metrics": 1,
     "unpaywall": 2,
+    # Last: iCite's count replaces another provider's for a PubMed record.
+    "icite": 3,
 }
+_ICITE_BUDGET_SECONDS = 6.0
 _MAX_ITEM_ENRICHMENTS = 10
 _CONTACT_REQUIRED_ACTION = (
     "This provider refuses requests without the operator's own contact email, so open-access links were not "
@@ -65,6 +70,7 @@ class ArticleEnrichmentPatch:
     is_open_access: bool | None = None
     oa_status: OpenAccessStatus | None = None
     oa_links: tuple[OpenAccessLink, ...] = ()
+    icite: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -540,6 +546,30 @@ async def _enrich_with_unpaywall(articles: list[UnifiedArticle]) -> EnrichmentOu
     )
 
 
+# ============================================================================
+# iCite citation counts
+# ============================================================================
+
+
+async def _enrich_with_icite(articles: list[UnifiedArticle], searcher: Any) -> EnrichmentOutcome:
+    """Return citation counts for every record with a PMID; unanswered ones stay unknown."""
+    pmids = {index: str(article.pmid) for index, article in enumerate(articles) if article.pmid}
+    counts = await read_metrics(searcher, pmids.values(), budget_seconds=_ICITE_BUDGET_SECONDS)
+    failed = set(counts.failed)
+    items = [
+        _EnrichmentItemResult(
+            article_index=index,
+            status="succeeded" if pmid in counts.rows else "failed" if pmid in failed else "skipped",
+            patch=ArticleEnrichmentPatch(source="icite", article_index=index, icite=counts.rows[pmid])
+            if pmid in counts.rows
+            else None,
+            failure_category="provider_unavailable" if pmid in failed else None,
+        )
+        for index, pmid in pmids.items()
+    ]
+    return _outcome_from_items("icite", total_articles=len(articles), attempted=len(pmids), items=items)
+
+
 def _apply_enrichment_outcomes(
     articles: list[UnifiedArticle],
     outcomes: list[EnrichmentOutcome] | tuple[EnrichmentOutcome, ...],
@@ -555,6 +585,8 @@ def _apply_enrichment_outcomes(
                 article.merge_from(patch.crossref_article)
             if patch.journal_metrics is not None and article.journal_metrics is None:
                 article.journal_metrics = patch.journal_metrics
+            if patch.icite is not None:
+                apply_icite_metrics(article, patch.icite)
             if patch.is_open_access is not None:
                 article.is_open_access = patch.is_open_access
             if patch.oa_status is not None:
@@ -574,6 +606,7 @@ async def run_unified_enrichments(
     include_crossref: bool,
     include_journal_metrics: bool,
     include_unpaywall: bool,
+    citation_searcher: Any = None,
 ) -> EnrichmentReport:
     """Gather pure enrichment outcomes, then apply their patches once."""
     tasks: list[tuple[EnrichmentSource, asyncio.Task[EnrichmentOutcome]]] = []
@@ -583,6 +616,8 @@ async def run_unified_enrichments(
         tasks.append(("journal_metrics", asyncio.create_task(_enrich_with_journal_metrics(articles))))
     if include_unpaywall:
         tasks.append(("unpaywall", asyncio.create_task(_enrich_with_unpaywall(articles))))
+    if citation_searcher is not None and any(article.pmid for article in articles):
+        tasks.append(("icite", asyncio.create_task(_enrich_with_icite(articles, citation_searcher))))
     if not tasks:
         return EnrichmentReport()
 
@@ -619,7 +654,13 @@ async def run_unified_enrichments(
 
 @dataclass(frozen=True, slots=True)
 class UnifiedEnrichmentAdapter:
-    """Infrastructure implementation of the application enrichment port."""
+    """Infrastructure implementation of the application enrichment port.
+
+    ``citation_searcher`` answers iCite lookups; without it PubMed records keep
+    whatever count another source reported.
+    """
+
+    citation_searcher: Any = None
 
     async def enrich(
         self,
@@ -635,4 +676,5 @@ class UnifiedEnrichmentAdapter:
             include_crossref=include_crossref,
             include_journal_metrics=include_journal_metrics,
             include_unpaywall=include_unpaywall,
+            citation_searcher=self.citation_searcher,
         )
