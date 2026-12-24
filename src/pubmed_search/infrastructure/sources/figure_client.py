@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 from pubmed_search.domain.entities.figure import ArticleFigure, ArticleFiguresResult
 from pubmed_search.domain.value_objects import normalize_pmcid
 from pubmed_search.infrastructure.sources.base_client import _CONTINUE, BaseAPIClient
+from pubmed_search.infrastructure.sources.europe_pmc import EPMC_FULLTEXT_ACCEPT, is_fulltext_not_served
 from pubmed_search.infrastructure.sources.jats import figure_caption, graphic_reference, inline_text
 from pubmed_search.infrastructure.sources.pmc_html import is_bot_challenge
 from pubmed_search.infrastructure.sources.pmc_oa_storage import (
@@ -214,7 +215,7 @@ class FigureClient(BaseAPIClient):
         try:
             result = await self._make_request(
                 url,
-                headers={"Accept": "application/xml"},
+                headers={"Accept": EPMC_FULLTEXT_ACCEPT},
                 expect_json=False,
             )
             return result if isinstance(result, str) else None
@@ -543,8 +544,8 @@ class FigureClient(BaseAPIClient):
         return inline_text(elem)
 
     def _handle_expected_status(self, response: Any, url: str) -> dict[str, Any] | str | None:
-        """Handle 404 (article not found) as expected."""
-        if hasattr(response, "status_code") and response.status_code == 404:
+        """Handle 404 and Europe PMC's "full text not served" answer as expected."""
+        if hasattr(response, "status_code") and (response.status_code == 404 or is_fulltext_not_served(response, url)):
             return {"error": "not_found"}
         return _CONTINUE  # type: ignore[return-value]
 

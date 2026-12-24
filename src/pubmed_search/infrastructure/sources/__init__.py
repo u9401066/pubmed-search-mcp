@@ -484,6 +484,7 @@ async def _run_europe_pmc_adapter(
     result = await get_europe_pmc_client(email).search(
         query=query,
         limit=limit,
+        result_type="core",  # "lite" has no abstracts
         min_year=min_year,
         max_year=max_year,
         open_access_only=open_access_only,

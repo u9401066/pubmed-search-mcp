@@ -58,5 +58,4 @@ async def test_article_tools_expose_required_discriminated_source_contracts():
         "CHEMICAL",
         "ORGANISM",
         "GO_TERM",
-        "EFO",
     }

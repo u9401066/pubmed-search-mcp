@@ -224,8 +224,12 @@ async def test_http_clients_strictly_distinguish_transport_failure_from_empty() 
         with patch.object(rxiv, "_make_request", new=AsyncMock(return_value=None)):
             with pytest.raises(APIRequestError):
                 await rxiv.search_medrxiv(PRIVATE_QUERY)
-        with patch.object(rxiv, "_make_request", new=AsyncMock(return_value={"collection": []})):
-            assert await rxiv.search_biorxiv(PRIVATE_QUERY) == []
+        with patch.object(
+            rxiv,
+            "_make_request",
+            new=AsyncMock(return_value={"hitCount": 0, "resultList": {"result": []}}),
+        ):
+            assert (await rxiv.search_biorxiv(PRIVATE_QUERY)).items == []
 
         scopus._official_client.search_documents = AsyncMock(return_value=None)  # type: ignore[method-assign]
         with pytest.raises(APIRequestError):

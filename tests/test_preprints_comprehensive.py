@@ -6,13 +6,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.infrastructure.sources.base_client import APIRequestError
 from pubmed_search.infrastructure.sources.preprints import (
     ArXivClient,
     MedBioRxivClient,
     PreprintArticle,
     PreprintSearcher,
-    compile_rxiv_local_terms,
+    compile_arxiv_query,
+    compile_rxiv_query,
 )
 
 # ============================================================
@@ -20,18 +22,52 @@ from pubmed_search.infrastructure.sources.preprints import (
 # ============================================================
 
 
-def test_compile_rxiv_local_terms_is_exact_and_rejects_boolean_syntax():
-    assert compile_rxiv_local_terms("CRISPR therapy") == ("crispr", "therapy")
-    for query in ("crispr AND therapy", "crispr OR therapy", "NOT review", '"gene therapy"', "(crispr)"):
-        with pytest.raises(ValueError, match="does not support"):
-            compile_rxiv_local_terms(query)
+@pytest.mark.parametrize(
+    ("query", "compiled"),
+    [
+        # Sent as "all:a b c", arXiv answered 485 records matching any of the words.
+        ("remimazolam delirium elderly", "all:remimazolam AND all:delirium AND all:elderly"),
+        ('"heart failure" machine learning', 'all:"heart failure" AND all:machine AND all:learning'),
+        ("sepsis OR shock", "all:sepsis OR all:shock"),
+        ("(sepsis OR shock) prediction", "(all:sepsis OR all:shock) AND all:prediction"),
+        ("sepsis NOT neonatal", "all:sepsis ANDNOT all:neonatal"),
+        ("sepsis AND NOT neonatal", "all:sepsis ANDNOT all:neonatal"),
+        # arXiv does not index stop words; requiring one matches nothing.
+        ("Effect of fluids on the kidney?", "all:Effect AND all:fluids AND all:kidney"),
+        ("COVID-19: IL-6/STAT3", "all:COVID-19 AND all:IL-6/STAT3"),
+        # Nor does it index punctuation or "and/or".
+        ("sepsis - prediction", "all:sepsis AND all:prediction"),
+        ("sepsis \u2013 prediction", "all:sepsis AND all:prediction"),
+        ("Obesity & diabetes", "all:Obesity AND all:diabetes"),
+        ("sepsis > 65 years", "all:sepsis AND all:65 AND all:years"),
+        ("sepsis and/or mortality", "all:sepsis AND all:mortality"),
+        ('sepsis OR "-" shock', "all:sepsis OR all:shock"),
+        ("(-) TNF-\u03b1 >65 5%", "all:TNF-\u03b1 AND all:>65 AND all:5%"),
+        # Unbalanced parentheses and quotes are dropped.
+        ('sepsis) OR (shock "x', "all:sepsis OR all:shock AND all:x"),
+        ("sepsis AND () OR", "all:sepsis"),
+    ],
+)
+def test_compile_arxiv_query_requires_every_term(query: str, compiled: str):
+    assert compile_arxiv_query(query) == compiled
+    assert compile_arxiv_query(query, ["q-bio", "stat"]) == f"({compiled}) AND (cat:q-bio* OR cat:stat*)"
 
 
-def test_compile_rxiv_local_terms_rejects_empty_or_non_string():
+@pytest.mark.parametrize(
+    "query", ["NOT review", "sepsis OR NOT review", "(NOT review) sepsis", "of the", "()", "- & and/or"]
+)
+def test_compile_arxiv_query_rejects_what_arxiv_cannot_express(query: str):
+    with pytest.raises(ValueError, match="arXiv"):
+        compile_arxiv_query(query)
+
+
+def test_compile_rxiv_query_keeps_the_callers_syntax():
+    assert compile_rxiv_query("a OR b", "medrxiv") == '(a OR b) AND SRC:PPR AND PUBLISHER:"medRxiv"'
+    assert compile_rxiv_query("a", "biorxiv", max_year=2025) == (
+        '((a) AND SRC:PPR AND PUBLISHER:"bioRxiv") AND FIRST_PDATE:[* TO 2025-12-31]'
+    )
     with pytest.raises(ValueError, match="non-empty"):
-        compile_rxiv_local_terms("")
-    with pytest.raises(ValueError, match="non-empty"):
-        compile_rxiv_local_terms(123)  # type: ignore[arg-type]
+        compile_rxiv_query(" ", "medrxiv")
 
 
 class TestPreprintArticleExtended:
@@ -262,140 +298,58 @@ class TestArXivClientExtended:
 # ============================================================
 
 
+def _ppr_response(*records: dict[str, object]) -> MagicMock:
+    response = MagicMock()
+    response.status_code = 200
+    response.headers = {}
+    response.json.return_value = {"hitCount": len(records), "resultList": {"result": list(records)}}
+    return response
+
+
+def _ppr_record(publisher: str, **fields: object) -> dict[str, object]:
+    return {
+        "id": "PPR1",
+        "source": "PPR",
+        "doi": "10.64898/2026.01.01.123456",
+        "title": "Study",
+        "authorString": "Smith J, Doe A.",
+        "pubYear": "2026",
+        "firstPublicationDate": "2026-01-15",
+        "bookOrReportDetails": {"publisher": publisher},
+        **fields,
+    }
+
+
 class TestMedBioRxivClientExtended:
-    @patch("httpx.AsyncClient")
-    async def test_search_medrxiv_success(self, MockClient):
-        mock_client = AsyncMock()
-        mock_client.is_closed = False
-        MockClient.return_value = mock_client
-
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.headers = {}
-        mock_response.json.return_value = {
-            "collection": [
-                {
-                    "doi": "10.1101/2023.01.01.123456",
-                    "title": "COVID-19 Treatment Study",
-                    "abstract": "A study about COVID-19 treatment options",
-                    "authors": "Smith J; Doe A",
-                    "date": "2023-01-15",
-                    "category": "infectious diseases",
-                },
-            ]
-        }
-        mock_response.raise_for_status = MagicMock()
-
+    @pytest.mark.parametrize(("server", "publisher"), [("medrxiv", "medRxiv"), ("biorxiv", "bioRxiv")])
+    async def test_search_maps_the_servers_own_preprints(self, server: str, publisher: str):
         client = MedBioRxivClient()
-        client._execute_request = AsyncMock(return_value=mock_response)
-        results = await client.search_medrxiv("COVID-19 treatment")
+        client._execute_request = AsyncMock(
+            return_value=_ppr_response(_ppr_record(publisher), _ppr_record("Research Square"))
+        )
+        page = await getattr(client, f"search_{server}")("COVID-19 treatment")
 
-        assert len(results) == 1
-        assert results[0].source == "medrxiv"
+        assert [item.source for item in page.items] == [server]
+        assert page.items[0].authors == ["Smith J", "Doe A"]
+        assert page.total == 2
 
-    @patch("httpx.AsyncClient")
-    async def test_search_biorxiv_success(self, MockClient):
-        mock_client = AsyncMock()
-        mock_client.is_closed = False
-        MockClient.return_value = mock_client
-
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.headers = {}
-        mock_response.json.return_value = {
-            "collection": [
-                {
-                    "doi": "10.1101/2023.02.01.999",
-                    "title": "CRISPR gene editing advances",
-                    "abstract": "CRISPR gene editing study",
-                    "authors": "Lee K",
-                    "date": "2023-02-01",
-                    "category": "molecular biology",
-                },
-            ]
-        }
-        mock_response.raise_for_status = MagicMock()
-
+    async def test_a_preprint_without_a_doi_keeps_its_europe_pmc_id(self):
         client = MedBioRxivClient()
-        client._execute_request = AsyncMock(return_value=mock_response)
-        results = await client.search_biorxiv("CRISPR gene editing")
+        client._execute_request = AsyncMock(return_value=_ppr_response(_ppr_record("medRxiv", doi=None)))
+        item = (await client.search_medrxiv("COVID")).items[0]
+        assert (item.id, item.doi) == ("PPR1", None)
 
-        assert len(results) == 1
-        assert results[0].source == "biorxiv"
-
-    @patch("httpx.AsyncClient")
-    async def test_filter_by_query_terms(self, MockClient):
-        mock_client = AsyncMock()
-        mock_client.is_closed = False
-        MockClient.return_value = mock_client
-
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.headers = {}
-        mock_response.json.return_value = {
-            "collection": [
-                {
-                    "doi": "1",
-                    "title": "COVID Treatment",
-                    "abstract": "Treatment study",
-                    "authors": "A",
-                    "date": "2023-01-01",
-                    "category": "",
-                },
-                {
-                    "doi": "2",
-                    "title": "Cancer Research",
-                    "abstract": "Oncology study",
-                    "authors": "B",
-                    "date": "2023-01-01",
-                    "category": "",
-                },
-            ]
-        }
-        mock_response.raise_for_status = MagicMock()
-
-        client = MedBioRxivClient()
-        client._execute_request = AsyncMock(return_value=mock_response)
-        results = await client.search_medrxiv("COVID")
-        assert len(results) == 1
-
-    @patch("httpx.AsyncClient")
-    async def test_search_error(self, MockClient):
-        mock_client = AsyncMock()
-        mock_client.is_closed = False
-        MockClient.return_value = mock_client
+    async def test_search_error(self):
         client = MedBioRxivClient()
         client._execute_request = AsyncMock(side_effect=Exception("network error"))
         with pytest.raises(APIRequestError):
             await client.search_medrxiv("test")
 
-    @patch("httpx.AsyncClient")
-    async def test_limit_applied(self, MockClient):
-        mock_client = AsyncMock()
-        mock_client.is_closed = False
-        MockClient.return_value = mock_client
-
-        articles = [
-            {
-                "doi": f"doi{i}",
-                "title": f"Study {i} about test",
-                "abstract": f"Test abstract {i}",
-                "authors": "A",
-                "date": "2023-01-01",
-                "category": "",
-            }
-            for i in range(20)
-        ]
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.headers = {}
-        mock_response.json.return_value = {"collection": articles}
-        mock_response.raise_for_status = MagicMock()
-
+    async def test_limit_is_sent_to_the_provider(self):
         client = MedBioRxivClient()
-        client._execute_request = AsyncMock(return_value=mock_response)
-        results = await client.search_medrxiv("test", limit=5)
-        assert len(results) <= 5
+        client._execute_request = AsyncMock(return_value=_ppr_response())
+        assert (await client.search_medrxiv("test", limit=5)).items == []
+        assert "pageSize=5" in client._execute_request.await_args.args[0]
 
 
 # ============================================================
@@ -422,21 +376,25 @@ class TestPreprintSearcherExtended:
                 doi=None,
             ),
         ]
-        mock_med.return_value = [
-            PreprintArticle(
-                id="2",
-                title="medRxiv paper",
-                abstract="",
-                authors=[],
-                published="",
-                updated=None,
-                source="medrxiv",
-                categories=[],
-                pdf_url=None,
-                doi=None,
-            ),
-        ]
-        mock_bio.return_value = []
+        mock_med.return_value = SourceSearchPage(
+            source="medrxiv",
+            total=370,
+            items=[
+                PreprintArticle(
+                    id="2",
+                    title="medRxiv paper",
+                    abstract="",
+                    authors=[],
+                    published="",
+                    updated=None,
+                    source="medrxiv",
+                    categories=[],
+                    pdf_url=None,
+                    doi=None,
+                ),
+            ],
+        )
+        mock_bio.return_value = SourceSearchPage.empty("biorxiv")
 
         searcher = PreprintSearcher()
         result = await searcher.search("deep learning")
@@ -444,6 +402,7 @@ class TestPreprintSearcherExtended:
         assert "arxiv" in result["by_source"]
         assert "medrxiv" in result["by_source"]
         assert "biorxiv" in result["by_source"]
+        assert result["total_available"] == {"medrxiv": 370}
 
     @patch.object(ArXivClient, "search", new_callable=AsyncMock)
     async def test_search_specific_sources(self, mock_arxiv):

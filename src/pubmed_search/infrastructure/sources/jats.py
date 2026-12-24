@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import re
+from itertools import groupby
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -32,6 +33,7 @@ from pubmed_search.domain.value_objects.article_identifiers import (
     try_normalize_pmcid,
     try_normalize_pmid,
 )
+from pubmed_search.infrastructure.sources.table_text import TableCell, table_row_lines
 from pubmed_search.shared.exceptions import ParseError
 
 if TYPE_CHECKING:
@@ -45,6 +47,7 @@ _DOCTYPE_RE = re.compile(r"<!DOCTYPE[^>]*>")
 _XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
 _NESTED_ARTICLE_TAGS = frozenset({"sub-article", "response"})
 _WHITESPACE_RE = re.compile(r"[ \t\r\n]+")
+_BARE_DOI_RE = re.compile(r"10\.[0-9]{4,9}/\S+")
 
 # Elements that start and end a line; everything else runs inline.
 _BLOCK_TAGS = frozenset(
@@ -65,16 +68,16 @@ _BLOCK_TAGS = frozenset(
         "preformat",
         "sec",
         "statement",
-        "table",
         "table-wrap",
         "table-wrap-foot",
         "title",
     }
 )
+_TABLE_ROW_PARENTS = frozenset({"table", "tbody", "tfoot", "thead"})
 # Blocks whose label belongs on the same line as their text.
 _LABELLED_BLOCK_TAGS = frozenset({"def-item", "disp-formula", "fn", "list-item"})
-# Machine copies of a formula that is already rendered.
-_SILENT_TAGS = frozenset({"annotation", "annotation-xml"})
+# Machine copies of a formula that is already rendered, and file identifiers.
+_SILENT_TAGS = frozenset({"annotation", "annotation-xml", "object-id"})
 _PERSON_TAGS = frozenset({"anonymous", "collab", "etal", "name", "string-name"})
 _TITLE_TAGS = ("article-title", "chapter-title", "part-title", "data-title")
 
@@ -194,6 +197,9 @@ def parse_jats_article(
                 section = _parse_section(sec)
                 if section:
                     result["sections"].append(section)
+            floating_tables = _floating_tables(article, body)
+            if floating_tables:
+                result["sections"].append({"title": "Tables", "content": "\n\n".join(floating_tables)})
 
         result["figures"] = _parse_figures(article)
         result["license"] = _parse_license(front_scope)
@@ -252,10 +258,13 @@ def _render(elem: Element, parts: list[str]) -> None:
         parts.append(_tex_math_text(elem))
     elif tag == "alternatives":
         parts.append(_alternatives_text(elem))
-    elif tag == "tr":
-        cells = [inline_text(cell) for cell in elem if cell.tag in {"td", "th"}]
-        # Empty cells stay so that every value keeps its column.
-        parts.append("\n" + " | ".join(cells) + "\n" if any(cells) else "\n")
+    elif tag in _TABLE_ROW_PARENTS:
+        for is_rows, children in groupby(elem, key=lambda child: child.tag == "tr"):
+            if is_rows:
+                parts.append("\n" + "\n".join(table_row_lines([_table_cells(row) for row in children])) + "\n")
+            else:
+                for child in children:
+                    _render(child, parts)
     elif tag in _LABELLED_BLOCK_TAGS:
         parts.append(f"\n{_labelled_block_text(elem)}\n")
     elif tag in _BLOCK_TAGS:
@@ -267,6 +276,14 @@ def _render(elem: Element, parts: list[str]) -> None:
             # Identifiers often follow the page range without a space.
             parts.append(" ")
         _render_content(elem, parts)
+
+
+def _table_cells(row: Element) -> list[TableCell]:
+    return [
+        TableCell(inline_text(cell), cell.get("colspan"), cell.get("rowspan"))
+        for cell in row
+        if cell.tag in {"td", "th"}
+    ]
 
 
 def _ends_in_text(parts: list[str]) -> bool:
@@ -415,6 +432,20 @@ def _content_blocks(container: Element) -> list[str]:
     return [block for block in blocks if block]
 
 
+def _floating_tables(article: Element, body: Element) -> list[str]:
+    """Tables kept in ``<floats-group>``, outside the section that cites them."""
+    floats = article.find("floats-group")
+    if floats is None:
+        return []
+    in_body = {node.get("id") for node in body.iter("table-wrap")}
+    tables = [
+        element_text(node)
+        for node in floats
+        if node.tag == "table-wrap-group" or (node.tag == "table-wrap" and (node.get("id") or "") not in in_body)
+    ]
+    return [table for table in tables if table]
+
+
 def _parse_section(sec_elem: Element) -> dict[str, Any] | None:
     title_elem = sec_elem.find("title")
     title = inline_text(title_elem) if title_elem is not None else ""
@@ -442,8 +473,14 @@ def _parse_reference(ref_elem: Element) -> dict[str, Any] | None:
         "label": inline_text(label) if label is not None else "",
         "text": _citation_text(mixed_citation),
         "pmid": _citation_id(mixed_citation, "pmid", try_normalize_pmid),
-        "doi": _citation_id(mixed_citation, "doi", try_normalize_doi),
+        "doi": _citation_id(mixed_citation, "doi", _linked_doi),
     }
+
+
+def _linked_doi(value: object) -> str | None:
+    """A DOI link target; old SICI DOIs contain ``<`` and ``>``, which the strict form rejects."""
+    text = str(value).strip()
+    return try_normalize_doi(text) or (text if _BARE_DOI_RE.fullmatch(text) else None)
 
 
 def _citation_id(citation: Element, kind: str, normalize: Callable[[object], str | None]) -> str:

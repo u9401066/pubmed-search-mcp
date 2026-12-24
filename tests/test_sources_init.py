@@ -155,6 +155,7 @@ class TestAlternateSourceAdapter:
         mock_client.search.assert_awaited_once_with(
             query="cancer",
             limit=10,
+            result_type="core",
             min_year=2020,
             max_year=None,
             open_access_only=True,

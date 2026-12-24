@@ -49,6 +49,7 @@ from tests.fixtures.pmc_html import (
     pmc_article_page,
 )
 from tests.fixtures.pmc_jats import PMC_EFETCH_FRONT_MATTER_ONLY_PARAGRAPH
+from tests.fixtures.pmc_live_shapes import PMC_PAGE_MERGED_HEADER_TABLE
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -242,6 +243,23 @@ def test_table_and_panel_text_from_a_live_page_shape() -> None:
     assert parsed["figures"][0]["caption_text"] == (
         "Forest plot for the incidence of hypotension. (a) Remimazolam decreased the risk."
     )
+
+
+def test_merged_table_headers_on_a_live_page_stay_over_their_values() -> None:
+    body = f'<section id="S1"><h2 class="pmc_sec_title">Results</h2>{PMC_PAGE_MERGED_HEADER_TABLE}</section>'
+
+    parsed = parse_pmc_article_html(pmc_article_page(body=body), pmcid=FIXTURE_PMCID)
+
+    visits = "Estimated Mean Averaged Across All Follow-Up Visits"
+    difference = "Estimated Difference (95% CI) RBCX - SOC"
+    assert parsed["sections"][0]["content"].split("\n") == [
+        "Table 3:",
+        "Secondary Functional Endpoints",
+        f"Panel A. Continuous Outcomes | {visits} | {visits} | {difference}",
+        f"Panel A. Continuous Outcomes | Mean (95% CI) RBCX | Mean (95% CI) SOC | {difference}",
+        "CARDIOVASCULAR FUNCTION",
+        "TRV (m/s) | 2.63 (2.56, 2.70) | 2.75 (2.68, 2.82) | −0.12 (−0.22, −0.02)",
+    ]
 
 
 def test_parser_keeps_a_declared_open_license_verbatim_with_its_link() -> None:

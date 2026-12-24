@@ -53,6 +53,39 @@ JAMA_ABSTRACTS = """<article><front><article-meta><title-group><article-title>WH
 <abstract abstract-type="key-points"><title>Key Points</title><sec><title>Question</title><p>Does activity help?</p></sec></abstract>
 <abstract><sec><title>Importance</title><p>Physical inactivity and sedentary behavior.</p></sec></abstract></article-meta></front><body><p>Body.</p></body></article>"""
 
+# efetch db=pmc id=13878526, Table 2: merged header cells, one <td> per column below them.
+EFETCH_MERGED_HEADER_TABLE = """<table-wrap position="float" id="hoi260073t2" orientation="portrait"><label>Table 2. </label><caption><title>Outcomes by Intervention Arm, All Participants</title></caption><table frame="hsides" rules="groups"><col width="23.04%" span="1"/><col width="14.11%" span="1"/><thead><tr><th rowspan="2" valign="top" align="left" scope="col" colspan="1">Primary outcomes</th><th colspan="2" valign="top" align="left" scope="colgroup" rowspan="1">Intervention (n = 24 657)</th><th colspan="2" valign="top" align="left" scope="colgroup" rowspan="1">Comparison (n = 24 674)</th><th rowspan="2" valign="top" align="left" scope="col" colspan="1">HR (95% CI)<xref rid="hoi260073t2n1" ref-type="table-fn"><sup>a</sup></xref></th><th rowspan="2" valign="top" align="left" scope="col" colspan="1"><italic toggle="yes">P</italic> value<xref rid="hoi260073t2n1" ref-type="table-fn"><sup>a</sup></xref></th></tr><tr><th valign="top" colspan="1" align="left" scope="colgroup" rowspan="1">Patients with events, No.</th><th valign="top" align="left" scope="col" rowspan="1" colspan="1">Annualized, %</th><th valign="top" align="left" scope="col" rowspan="1" colspan="1">Patients with events, No.</th><th valign="top" align="left" scope="col" rowspan="1" colspan="1">Annualized, %</th></tr></thead><tbody><tr><td valign="top" align="left" scope="row" rowspan="1" colspan="1">CVD (MI, stroke, CVD death)</td><td valign="top" align="left" rowspan="1" colspan="1">5231</td><td valign="top" align="left" rowspan="1" colspan="1">2.88</td><td valign="top" align="left" rowspan="1" colspan="1">5324</td><td valign="top" align="left" rowspan="1" colspan="1">2.92</td><td valign="top" align="left" rowspan="1" colspan="1">0.99 (0.95-1.02)</td><td valign="top" align="left" rowspan="1" colspan="1">.49</td></tr></tbody></table></table-wrap>"""
+
+# https://pmc.ncbi.nlm.nih.gov/articles/PMC13871302/, Table 3: headers in <tbody>, full-width sub-headings.
+PMC_PAGE_MERGED_HEADER_TABLE = """<section class="tw xbox font-sm" id="T3"><h4 class="obj_head">Table 3:</h4>
+<div class="caption p"><p id="P46">Secondary Functional Endpoints</p></div>
+<div class="tbl-box p" tabindex="0"><table class="content" frame="box" rules="all">
+<colgroup span="1"><col align="left" valign="middle" span="1"></colgroup>
+<tbody>
+<tr>
+<th rowspan="2" align="center" valign="top" colspan="1">Panel A. Continuous Outcomes</th>
+<th colspan="2" align="center" valign="top" rowspan="1">Estimated Mean Averaged Across All Follow-Up Visits</th>
+<th rowspan="2" align="center" valign="top" colspan="1">Estimated Difference (95% CI) RBCX - SOC</th>
+</tr>
+<tr>
+<th align="center" valign="top" rowspan="1" colspan="1">Mean (95% CI) RBCX</th>
+<th align="center" valign="top" rowspan="1" colspan="1">Mean (95% CI) SOC</th>
+</tr>
+<tr><td colspan="4" align="left" valign="top" rowspan="1">
+<strong>CARDIOVASCULAR FUNCTION</strong>
+</td></tr>
+<tr>
+<td align="left" valign="top" rowspan="1" colspan="1"> TRV (m/s)</td>
+<td align="center" valign="top" rowspan="1" colspan="1">2.63 (2.56, 2.70)</td>
+<td align="center" valign="top" rowspan="1" colspan="1">2.75 (2.68, 2.82)</td>
+<td align="center" valign="top" rowspan="1" colspan="1">−0.12 (−0.22, −0.02)</td>
+</tr>
+</tbody></table></div></section>"""
+
+# Europe PMC /PMC6412837/fullTextXML: tables stand outside <body>.
+EUROPE_PMC_FLOATS_GROUP = """<article><front/><body><sec sec-type="intro" id="sec1-nutrients-11-00473"><title>1. Introduction</title><p>Recommendations differ (<xref ref-type="table" rid="nutrients-11-00473-t001">Table 1</xref>).</p></sec></body>
+<floats-group><fig id="f1"><label>Figure 1</label><caption><p>Iron intake.</p></caption></fig><table-wrap id="nutrients-11-00473-t001" orientation="portrait" position="float"><object-id pub-id-type="pii">nutrients-11-00473-t001_Table 1</object-id><label>Table 1</label><caption><p>Examples of cereal recommendations.</p></caption><table frame="hsides" rules="groups"><thead><tr><th rowspan="1" colspan="1">Country</th><th rowspan="1" colspan="1">Wording</th></tr></thead><tbody><tr><td rowspan="2" colspan="1">France</td><td rowspan="1" colspan="1">0–4 months: no cereal intake</td></tr><tr><td rowspan="1" colspan="1">5–6 months: cereals without gluten</td></tr></tbody></table></table-wrap></floats-group></article>"""
+
 # https://pmc-oa-opendata.s3.amazonaws.com/?list-type=2&prefix=PMC7092803.
 _S3_OBJECT = "<Contents><Key>{key}</Key><LastModified>2026-02-22T03:51:14.000Z</LastModified><Size>179952</Size><StorageClass>STANDARD</StorageClass></Contents>"
 

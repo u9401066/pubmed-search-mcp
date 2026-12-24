@@ -200,6 +200,7 @@ async def test_search_biorxiv_runner_filters_by_year():
     ) as mock_search:
         mock_search.return_value = {
             "by_source": {"biorxiv": [payload_old, payload_new]},
+            "total_available": {"biorxiv": 77},
             "total": 2,
         }
         outcome = await _search_biorxiv_adapter("crispr", 5, min_year=2020, max_year=None, advanced_filters={})
@@ -211,15 +212,12 @@ async def test_search_biorxiv_runner_filters_by_year():
         "excluded_unknown_year": 0,
         "eligible": 1,
     }
+    assert outcome.metadata["total_available"] == 77
     assert outcome.metadata["coverage"] == {
-        "corpus_total_known": False,
-        "provider_window": {
-            "kind": "rolling_date_feed",
-            "from": outcome.metadata["physical_query"].split("/")[2],
-            "to": outcome.metadata["physical_query"].split("/")[3],
-        },
+        "corpus_total_known": True,
+        "provider_window": {"kind": "provider_query", "from": None, "to": None},
         "provider_result_limit": 5,
-        "keyword_filter": "local_all_terms_case_insensitive",
+        "keyword_filter": "provider_query",
     }
 
 
@@ -270,18 +268,26 @@ async def test_arxiv_coverage_reports_provider_query_without_claiming_corpus_tot
 
 
 @pytest.mark.asyncio
-async def test_rxiv_boolean_syntax_fails_before_provider_io():
+async def test_rxiv_boolean_syntax_reaches_europe_pmc():
+    with patch(
+        "pubmed_search.infrastructure.sources.preprints.PreprintSearcher.search",
+        new_callable=AsyncMock,
+        return_value={"by_source": {"biorxiv": []}},
+    ) as mock_search:
+        outcome = await _search_biorxiv_adapter("crispr AND therapy", 5, None, None, {})
+
+    assert outcome.status == "empty"
+    assert outcome.metadata["physical_query"] == '(crispr AND therapy) AND SRC:PPR AND PUBLISHER:"bioRxiv"'
+    mock_search.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_arxiv_exclusion_without_a_base_term_fails_before_provider_io():
     with patch(
         "pubmed_search.infrastructure.sources.preprints.PreprintSearcher.search",
         new_callable=AsyncMock,
     ) as mock_search:
-        outcome = await _search_biorxiv_adapter(
-            "crispr AND therapy",
-            5,
-            None,
-            None,
-            {},
-        )
+        outcome = await _search_arxiv_adapter("NOT review", 5, None, None, {})
 
     assert outcome.status == "error"
     assert outcome.errors[0].kind == "validation"

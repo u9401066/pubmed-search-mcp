@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -23,6 +24,8 @@ from pubmed_search.domain.entities.article import (
     SourceMetadata,
     UnifiedArticle,
 )
+from pubmed_search.domain.services.article_mapper import article_from_europe_pmc, article_from_openalex
+from pubmed_search.infrastructure.sources.europe_pmc import EuropePMCClient
 from pubmed_search.infrastructure.sources.unified_enrichment import (
     ArticleEnrichmentPatch,
     EnrichmentOutcome,
@@ -74,6 +77,87 @@ async def test_crossref_partial_failure_returns_patches_without_in_task_mutation
     assert articles[0].citation_metrics is not None
     assert articles[0].citation_metrics.citation_count == 42
     assert articles[1].citation_metrics is None
+
+
+# Europe PMC search?resultType=lite and Crossref works, PMID 40536760
+_EUROPE_PMC_RECORD = {
+    "id": "40536760",
+    "source": "MED",
+    "pmid": "40536760",
+    "doi": "10.1007/s12325-025-03261-0",
+    "title": "Obesity and Schizophrenia: Results of a Feasibility Study with Semaglutide to Assist Weight Loss.",
+    "authorString": "Heald AH, Reynolds G, Nash I.",
+    "journalTitle": "Adv Ther",
+    "pubYear": "2025",
+    "pubType": "research-article; journal article",
+    "citedByCount": 4,
+    "firstPublicationDate": "2025-06-19",
+}
+_CROSSREF_WORK = {
+    "DOI": "10.1007/s12325-025-03261-0",
+    "title": ["Obesity and Schizophrenia: Results of a Feasibility Study with Semaglutide to Assist Weight Loss"],
+    "publisher": "Springer Science and Business Media LLC",
+    "type": "journal-article",
+    "is-referenced-by-count": 8,
+    "published": {"date-parts": [[2025, 6, 19]]},
+}
+
+
+async def _europe_pmc_article(cited_by: int) -> UnifiedArticle:
+    client = EuropePMCClient()
+    try:
+        return article_from_europe_pmc(client._normalize_article(_EUROPE_PMC_RECORD | {"citedByCount": cited_by}))
+    finally:
+        await client.close()
+
+
+async def _enrich_from_crossref(article: UnifiedArticle) -> EnrichmentOutcome:
+    client = AsyncMock()
+    client.get_work.return_value = _CROSSREF_WORK
+    with patch(
+        "pubmed_search.infrastructure.sources.unified_enrichment.get_crossref_client",
+        return_value=client,
+    ):
+        outcome = await _enrich_with_crossref([article])
+    _apply_enrichment_outcomes([article], [outcome])
+    return outcome
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("merged_into_pubmed", [False, True])
+@pytest.mark.parametrize(("cited_by", "expected"), [(0, 8), (4, 8), (9, 9)])
+async def test_europe_pmc_citation_count_does_not_replace_crossref(
+    cited_by: int, expected: int, merged_into_pubmed: bool
+) -> None:
+    article = await _europe_pmc_article(cited_by)
+    if merged_into_pubmed:
+        pubmed = UnifiedArticle(
+            title=article.title,
+            primary_source="pubmed",
+            pmid=article.pmid,
+            sources=[SourceMetadata(source="pubmed", raw_data={"pmid": article.pmid})],
+        )
+        pubmed.merge_from(article)
+        article = pubmed
+    assert article.citation_metrics is not None
+    assert article.citation_metrics.citation_count == cited_by
+
+    outcome = await _enrich_from_crossref(article)
+
+    assert (outcome.attempted, outcome.succeeded) == (1, 1)
+    assert article.publisher == "Springer Science and Business Media LLC"
+    assert article.publication_date == date(2025, 6, 19)
+    assert article.citation_metrics.citation_count == expected
+
+
+@pytest.mark.asyncio
+async def test_article_counted_by_another_index_needs_no_crossref_request() -> None:
+    article = await _europe_pmc_article(4)
+    article.merge_from(
+        article_from_openalex({"title": article.title, "doi": article.doi, "cited_by_count": 5}),
+    )
+
+    assert (await _enrich_from_crossref(article)).attempted == 0
 
 
 @pytest.mark.asyncio

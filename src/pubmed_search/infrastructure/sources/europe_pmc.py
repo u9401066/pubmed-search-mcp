@@ -11,13 +11,14 @@ Features:
 - 6.5 million open access full text articles
 - Full text XML retrieval (unique feature!)
 - Citations and references network
-- Text-mined annotations (genes, diseases, chemicals)
+- Text-mined annotations (genes, diseases, chemicals) from the annotations API
 - No API key required
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import urllib.parse
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +31,7 @@ from pubmed_search.infrastructure.sources.base_client import (
     raise_sanitized_retryable_error,
 )
 from pubmed_search.infrastructure.sources.jats import parse_jats_article
+from pubmed_search.shared.article_identity import plain_title
 from pubmed_search.shared.async_utils import RetryableOperationError
 
 if TYPE_CHECKING:
@@ -41,9 +43,55 @@ logger = logging.getLogger(__name__)
 EPMC_API_BASE = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 EPMC_SEARCH_URL = f"{EPMC_API_BASE}/search"
 EPMC_ARTICLE_URL = f"{EPMC_API_BASE}/article"
+EPMC_ANNOTATIONS_URL = "https://www.ebi.ac.uk/europepmc/annotations_api/annotationsByArticleIds"
+
+# Europe PMC sends the JSON error body that ``is_fulltext_not_served`` reads only
+# when JSON is acceptable; with XML alone the error body is empty.
+EPMC_FULLTEXT_ACCEPT = "application/xml, application/json;q=0.5"
+
+# Tool semantic types and their names in the annotations API. An unknown name is
+# answered with an empty list, so nothing outside this table may be sent.
+_ANNOTATION_TYPES = {
+    "GENE_PROTEIN": "Gene_Proteins",
+    "DISEASE": "Diseases",
+    "CHEMICAL": "Chemicals",
+    "ORGANISM": "Organisms",
+    "GO_TERM": "Gene Ontology",
+}
+_SEMANTIC_TYPES_BY_ANNOTATION = {name: semantic_type for semantic_type, name in _ANNOTATION_TYPES.items()}
+
+_ABSTRACT_HEADING_RE = re.compile(r"<(h4|title)>\s*(.*?)\s*:?\s*</\1>", re.IGNORECASE | re.DOTALL)
+_ABSTRACT_BLOCK_RE = re.compile(r"</?(?:h4|title|p|br|sec)\s*/?>", re.IGNORECASE)
+_ABSTRACT_JATS_INLINE_RE = re.compile(r"</?(?:bold|italic)>", re.IGNORECASE)
 
 # Default email for contact
 DEFAULT_EMAIL = "pubmed-search-mcp@example.com"
+
+
+def is_fulltext_not_served(response: httpx.Response, url: str) -> bool:
+    """Return whether Europe PMC answered that it has no full text for this article.
+
+    ``fullTextXML`` answers 500, not 404, for an article outside the open-access
+    subset, with a JSON body that names the path. A real application error on this
+    path would look the same; callers then still try their next source. A gateway
+    error has no such body and stays retryable.
+    """
+    if response.status_code != 500 or not url.endswith("/fullTextXML"):
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("status") == 500 and str(body.get("path") or "").endswith("/fullTextXML")
+
+
+def _plain_abstract(value: object) -> str:
+    """Return an abstract without markup, keeping section headings as ``Heading: text``."""
+    text = plain_title(value)
+    text = _ABSTRACT_HEADING_RE.sub(r" \2: ", text)
+    text = _ABSTRACT_BLOCK_RE.sub(" ", text)
+    text = _ABSTRACT_JATS_INLINE_RE.sub("", text)
+    return " ".join(text.split())
 
 
 class EuropePMCClient(BaseAPIClient):
@@ -79,9 +127,13 @@ class EuropePMCClient(BaseAPIClient):
         )
 
     def _handle_expected_status(self, response: httpx.Response, url: str) -> Any:
-        """Treat only a real provider 404 as an absent Europe PMC record."""
+        """Treat only a real provider answer as an absent Europe PMC record or full text."""
 
-        if response.status_code == 404:
+        # The annotations API answers 200 with an empty list for an unknown
+        # article, so a 404 there means that the endpoint itself is gone.
+        if response.status_code == 404 and not url.startswith(EPMC_ANNOTATIONS_URL):
+            return None
+        if is_fulltext_not_served(response, url):
             return None
         return _CONTINUE
 
@@ -220,6 +272,9 @@ class EuropePMCClient(BaseAPIClient):
             result = data.get("result")
             if not isinstance(result, dict):
                 raise_provider_schema_error(self._service_name)
+            if not result:
+                # An unknown record is a 200 with an empty result.
+                return None
             return self._normalize_article(result)
 
         except APIRequestError:
@@ -247,7 +302,7 @@ class EuropePMCClient(BaseAPIClient):
             pmcid = normalize_pmcid(pmcid)
 
             url = f"{EPMC_API_BASE}/{pmcid}/fullTextXML"
-            result = await self._make_request(url, headers={"Accept": "application/xml"}, expect_json=False)
+            result = await self._make_request(url, headers={"Accept": EPMC_FULLTEXT_ACCEPT}, expect_json=False)
             if result is None:
                 return None
             if not isinstance(result, str):
@@ -368,30 +423,31 @@ class EuropePMCClient(BaseAPIClient):
         Args:
             source: Source database
             article_id: Article identifier
-            semantic_type: Filter by type (e.g., "GENE_PROTEIN", "DISEASE", "CHEMICAL")
+            semantic_type: Filter by type ("GENE_PROTEIN", "DISEASE", "CHEMICAL", "ORGANISM", "GO_TERM")
 
         Returns:
-            List of text-mined term dictionaries
+            One dictionary per annotation: ``term`` is the text found in the
+            article, ``tags`` the vocabulary entries that Europe PMC linked to it.
+            A tag can name the wrong entity, so it never replaces the term.
         """
+        if semantic_type is not None and semantic_type not in _ANNOTATION_TYPES:
+            raise ValueError(f"Unsupported Europe PMC annotation type: {semantic_type}")
         try:
-            params = {"format": "json"}
+            params = {"articleIds": f"{source}:{article_id}", "format": "JSON"}
             if semantic_type:
-                params["semanticType"] = semantic_type
+                params["type"] = _ANNOTATION_TYPES[semantic_type]
 
-            url = f"{EPMC_API_BASE}/{urllib.parse.quote(source, safe='')}/{urllib.parse.quote(article_id, safe='')}/textMinedTerms?{urllib.parse.urlencode(params)}"
-            data = await self._make_request(url)
+            data: Any = await self._make_request(f"{EPMC_ANNOTATIONS_URL}?{urllib.parse.urlencode(params)}")
 
-            if data is None:
-                return []
-            if not isinstance(data, dict):
+            if not isinstance(data, list) or any(not isinstance(article, dict) for article in data):
                 raise_provider_schema_error(self._service_name)
 
-            semantic_type_list = data.get("semanticTypeList")
-            if not isinstance(semantic_type_list, dict):
-                raise_provider_schema_error(self._service_name)
-            terms = semantic_type_list.get("semanticType")
-            if not isinstance(terms, list) or any(not isinstance(term, dict) for term in terms):
-                raise_provider_schema_error(self._service_name)
+            terms: list[dict[str, Any]] = []
+            for article in data:
+                annotations = article.get("annotations")
+                if not isinstance(annotations, list) or any(not isinstance(item, dict) for item in annotations):
+                    raise_provider_schema_error(self._service_name)
+                terms.extend(self._normalize_annotation(annotation) for annotation in annotations)
             return terms
 
         except APIRequestError:
@@ -401,6 +457,23 @@ class EuropePMCClient(BaseAPIClient):
         except Exception as exc:
             logger.warning("Europe PMC text-mining lookup failed (%s)", type(exc).__name__)
             raise APIRequestError(self._service_name) from exc
+
+    @staticmethod
+    def _normalize_annotation(annotation: dict[str, Any]) -> dict[str, Any]:
+        """Normalize one text-mined annotation."""
+        annotation_type = str(annotation.get("type") or "")
+        tags = [
+            {"name": tag.get("name") or "", "uri": tag.get("uri") or ""}
+            for tag in annotation.get("tags") or []
+            if isinstance(tag, dict)
+        ]
+        return {
+            "term": annotation.get("exact") or next((tag["name"] for tag in tags if tag["name"]), ""),
+            "semantic_type": _SEMANTIC_TYPES_BY_ANNOTATION.get(annotation_type, annotation_type),
+            # "Abstract (http://purl.org/dc/terms/abstract)" -> "Abstract"
+            "section": str(annotation.get("section") or "").split(" (http", 1)[0],
+            "tags": tags,
+        }
 
     def _normalize_article(self, article: dict[str, Any]) -> dict[str, Any]:
         """
@@ -412,7 +485,7 @@ class EuropePMCClient(BaseAPIClient):
         doi = article.get("doi", "")
 
         # Extract authors
-        author_string = article.get("authorString", "")
+        author_string = article.get("authorString") or ""
         author_list = (article.get("authorList") or {}).get("author") or []
 
         authors = []
@@ -428,23 +501,34 @@ class EuropePMCClient(BaseAPIClient):
                         "initials": auth.get("initials", ""),
                     }
                 )
+            elif collective_name := auth.get("collectiveName"):
+                authors.append(collective_name)
+                authors_full.append({"collective_name": collective_name})
 
-        if not authors and author_string:
-            authors = [a.strip() for a in author_string.split(",")]
+        if not authors:
+            # The string ends with a full stop: "Dolce V, Capobianco L."
+            authors = [a.strip() for a in author_string.strip().removesuffix(".").split(",") if a.strip()]
 
-        # Extract date
-        pub_year = article.get("pubYear", "")
+        # Extract date. The first publication date is the online date, often in
+        # an earlier year than the issue, so its month and day are used only
+        # when they belong to the publication year.
         first_pub_date = article.get("firstPublicationDate") or ""
+        year = str(article.get("pubYear") or first_pub_date[:4])
+        same_year = first_pub_date[:4] == year
+        month = first_pub_date[5:7] if same_year else ""
+        day = first_pub_date[8:10] if same_year else ""
 
-        year = pub_year or (first_pub_date[:4] if first_pub_date else "")
-        month = first_pub_date[5:7] if len(first_pub_date) >= 7 else ""
-        day = first_pub_date[8:10] if len(first_pub_date) >= 10 else ""
+        # Extract journal info. Lite results carry the ISO abbreviation as
+        # ``journalTitle``, citation rows as ``journalAbbreviation``.
+        journal_info = article.get("journalInfo") or {}
+        journal_names = journal_info.get("journal") or {}
+        short_journal = article.get("journalTitle") or article.get("journalAbbreviation") or ""
+        journal = journal_names.get("title") or short_journal
+        journal_abbrev = journal_names.get("isoabbreviation") or short_journal
 
-        # Extract journal info
-        journal = article.get("journalTitle", "") or ((article.get("journalInfo") or {}).get("journal") or {}).get(
-            "title", ""
-        )
-        journal_abbrev = ((article.get("journalInfo") or {}).get("journal") or {}).get("isoabbreviation", "")
+        pub_types = (article.get("pubTypeList") or {}).get("pubType") or []
+        if isinstance(pub_types, list):
+            pub_types = "; ".join(str(pub_type) for pub_type in pub_types)
 
         # Extract keywords and MeSH
         keywords = []
@@ -467,8 +551,8 @@ class EuropePMCClient(BaseAPIClient):
         return {
             # Core fields - matching PubMed format
             "pmid": pmid,
-            "title": article.get("title", ""),
-            "abstract": article.get("abstractText", ""),
+            "title": plain_title(article.get("title")).strip(),
+            "abstract": _plain_abstract(article.get("abstractText")),
             "year": year,
             "month": month,
             "day": day,
@@ -476,22 +560,24 @@ class EuropePMCClient(BaseAPIClient):
             "authors_full": authors_full,
             "journal": journal,
             "journal_abbrev": journal_abbrev,
-            "volume": article.get("journalVolume", ""),
-            "issue": article.get("issue", ""),
+            "volume": article.get("journalVolume") or article.get("volume") or journal_info.get("volume") or "",
+            "issue": article.get("issue") or journal_info.get("issue") or "",
             "pages": article.get("pageInfo", ""),
             "doi": doi,
             "pmc_id": pmcid,
             "keywords": keywords,
             "mesh_terms": mesh_terms,
             # Metrics
-            "citation_count": article.get("citedByCount", 0),
+            "citation_count": article.get("citedByCount"),
             # Access
             "is_open_access": is_oa,
             "has_fulltext": has_fulltext,
             "has_pdf": has_pdf,
             # Europe PMC specific
             "source": article.get("source", ""),  # MED, PMC, etc.
-            "pub_type": article.get("pubType", ""),
+            "pub_type": article.get("pubType") or pub_types or article.get("citationType") or "",
+            # The preprint server for "PPR" records.
+            "publisher": (article.get("bookOrReportDetails") or {}).get("publisher") or "",
             # Source marker
             "_source": "europe_pmc",
             "_epmc_id": article.get("id", ""),
@@ -501,7 +587,7 @@ class EuropePMCClient(BaseAPIClient):
         """Normalize reference to common format."""
         return {
             "pmid": ref.get("id", "") if ref.get("source") == "MED" else "",
-            "title": ref.get("title", ""),
+            "title": plain_title(ref.get("title")),
             "authors": ref.get("authorString", ""),
             "journal": ref.get("journalAbbreviation", ""),
             "year": ref.get("pubYear", ""),

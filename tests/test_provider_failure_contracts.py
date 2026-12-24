@@ -146,8 +146,12 @@ async def test_real_empty_payloads_remain_successful_empty_results() -> None:
             new=AsyncMock(return_value='<feed xmlns="http://www.w3.org/2005/Atom"></feed>'),
         ):
             assert await arxiv.search("query") == []
-        with patch.object(rxiv, "_make_request", new=AsyncMock(return_value={"collection": []})):
-            assert await rxiv.search_biorxiv("query") == []
+        with patch.object(
+            rxiv,
+            "_make_request",
+            new=AsyncMock(return_value={"hitCount": 0, "resultList": {"result": []}}),
+        ):
+            assert (await rxiv.search_biorxiv("query")).items == []
     finally:
         for client in (europe_pmc, core, semantic_scholar, openalex, arxiv, rxiv):
             await client.close()

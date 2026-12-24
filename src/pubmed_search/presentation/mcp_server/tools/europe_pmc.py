@@ -76,8 +76,8 @@ logger = logging.getLogger(__name__)
 
 SectionFilter = Annotated[str, Field(strict=True, min_length=1, max_length=500)]
 StrictBool = Annotated[bool, Field(strict=True)]
-SemanticType = Literal["GENE_PROTEIN", "DISEASE", "CHEMICAL", "ORGANISM", "GO_TERM", "EFO"]
-_SEMANTIC_TYPES: frozenset[str] = frozenset({"GENE_PROTEIN", "DISEASE", "CHEMICAL", "ORGANISM", "GO_TERM", "EFO"})
+SemanticType = Literal["GENE_PROTEIN", "DISEASE", "CHEMICAL", "ORGANISM", "GO_TERM"]
+_SEMANTIC_TYPES: frozenset[str] = frozenset({"GENE_PROTEIN", "DISEASE", "CHEMICAL", "ORGANISM", "GO_TERM"})
 
 
 def _validate_semantic_type(semantic_type: str | None) -> None:
@@ -1265,7 +1265,6 @@ def register_europe_pmc_tools(mcp: MCPServer):
                 "CHEMICAL": "💊",
                 "ORGANISM": "🦠",
                 "GO_TERM": "📋",
-                "EFO": "🔬",
             }
 
             for term_type, type_terms in sorted(by_type.items()):

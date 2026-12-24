@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import httpx
 
-from pubmed_search.domain.entities.article import JournalMetrics, OpenAccessLink, OpenAccessStatus
+from pubmed_search.domain.entities.article import CitationMetrics, JournalMetrics, OpenAccessLink, OpenAccessStatus
 from pubmed_search.domain.services.article_mapper import article_from_crossref
 from pubmed_search.infrastructure.sources import (
     get_crossref_client,
@@ -264,10 +264,24 @@ def _provider_initialization_failure(
 # ============================================================================
 
 
+def _needs_crossref(article: UnifiedArticle) -> bool:
+    """Whether the article has no citation data yet, or only Europe PMC's own count.
+
+    Europe PMC counts citations within its own collection only, and its records
+    carry no full date or publisher, so its count must not stand in for Crossref.
+    """
+    return not article.citation_metrics or any(
+        source.source == "europe_pmc"
+        and source.raw_data is not None
+        and article.citation_metrics == CitationMetrics(citation_count=source.raw_data.get("citation_count"))
+        for source in article.sources
+    )
+
+
 async def _enrich_with_crossref(articles: list[UnifiedArticle]) -> EnrichmentOutcome:
     """Return Crossref patches without mutating the shared article list."""
     candidates = [
-        (index, article.doi) for index, article in enumerate(articles) if article.doi and not article.citation_metrics
+        (index, article.doi) for index, article in enumerate(articles) if article.doi and _needs_crossref(article)
     ][:_MAX_ITEM_ENRICHMENTS]
     if not candidates:
         return _outcome_from_items(

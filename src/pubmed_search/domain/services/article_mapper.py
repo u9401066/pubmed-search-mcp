@@ -616,9 +616,19 @@ def article_from_europe_pmc(data: dict[str, Any]) -> UnifiedArticle:
     normalized = dict(data)
     if "pmc_id" in normalized and not normalized.get("pmc"):
         normalized["pmc"] = normalized["pmc_id"]
+    # One string holds all types: "review-article; review; journal article".
+    normalized["publication_types"] = [
+        value.strip() for value in str(data.get("pub_type") or "").split(";") if value.strip()
+    ]
     article = article_from_pubmed(normalized)
     # Europe PMC's ``source`` is a provider code such as "MED", never a journal.
     article.journal_abbrev = data.get("journal_abbrev") or None
+    if data.get("source") == "PPR":
+        article.article_type = ArticleType.PREPRINT
+        if not article.journal and data.get("publisher"):
+            article.journal = f"{data['publisher']} (preprint)"
+    if data.get("citation_count") is not None:
+        article.citation_metrics = CitationMetrics(citation_count=data["citation_count"])
     article.primary_source = "europe_pmc"
     article.sources = [SourceMetadata(source="europe_pmc", raw_data=normalized)]
     return article

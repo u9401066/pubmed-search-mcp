@@ -50,6 +50,7 @@ from pubmed_search.infrastructure.sources.base_client import (
     APIResponseTooLargeError,
     raise_provider_schema_error,
 )
+from pubmed_search.infrastructure.sources.table_text import TableCell, table_row_lines
 from pubmed_search.shared.async_utils import RetryableOperationError, get_rate_limiter, parse_retry_after
 from pubmed_search.shared.exceptions import RateLimitError
 from pubmed_search.shared.tenancy import current_tenant
@@ -426,14 +427,23 @@ def _table_wrap_text(table_wrap: _Element) -> str:
         if _is_dropped(node) or _is_viewer_link(node):
             continue
         if node.tag == "tr":
-            cells = [_text(cell) for cell in node.elements() if cell.tag in {"td", "th"}]
-            # Empty cells stay so that every value keeps its column.
-            lines.append(" ".join(" | ".join(cells).split()) if any(cells) else "")
+            rows = [_table_cells(node)]
+            while pending and pending[-1].tag == "tr":
+                rows.append(_table_cells(pending.pop()))
+            lines.extend(table_row_lines(rows))
         elif node.tag in _TABLE_CONTAINER_TAGS or _has_class(node, "tbl-box", "tw-foot"):
             pending.extend(reversed(list(node.elements())))
         else:
             lines.append(_text(node))
     return "\n".join(line for line in lines if line)
+
+
+def _table_cells(row: _Element) -> list[TableCell]:
+    return [
+        TableCell(_text(cell), cell.attrs.get("colspan"), cell.attrs.get("rowspan"))
+        for cell in row.elements()
+        if cell.tag in {"td", "th"}
+    ]
 
 
 def _is_viewer_link(node: _Element) -> bool:

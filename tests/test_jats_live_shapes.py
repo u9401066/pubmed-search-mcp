@@ -7,10 +7,13 @@ from typing import Any
 import pytest
 
 from pubmed_search.infrastructure.sources.jats import parse_jats_article
+from pubmed_search.infrastructure.sources.table_text import MERGED_CELLS_NOTICE
 from tests.fixtures.pmc_live_shapes import (
     EFETCH_FORMULA_ALTERNATIVES,
+    EFETCH_MERGED_HEADER_TABLE,
     EFETCH_TABLE_IN_PARAGRAPH,
     EUROPE_PMC_CONVERTED,
+    EUROPE_PMC_FLOATS_GROUP,
     JAMA_ABSTRACTS,
 )
 
@@ -55,6 +58,89 @@ def test_table_directly_under_a_section_is_kept_in_document_order() -> None:
         "a Mean ± standard deviation.",
     ]
     assert blocks[2] == "The risk of bias assessment is shown in SDC 2."
+
+
+def test_merged_header_cells_are_repeated_over_their_columns_and_rows() -> None:
+    parsed = _parse(f"<article><body><sec><title>Results</title>{EFETCH_MERGED_HEADER_TABLE}</sec></body></article>")
+
+    # Each value stands under its own arm and statistic.
+    assert _content(parsed, "Results").split("\n") == [
+        "Table 2.",
+        "Outcomes by Intervention Arm, All Participants",
+        "Primary outcomes | Intervention (n = 24 657) | Intervention (n = 24 657) | Comparison (n = 24 674) | "
+        "Comparison (n = 24 674) | HR (95% CI)a | P valuea",
+        "Primary outcomes | Patients with events, No. | Annualized, % | Patients with events, No. | "
+        "Annualized, % | HR (95% CI)a | P valuea",
+        "CVD (MI, stroke, CVD death) | 5231 | 2.88 | 5324 | 2.92 | 0.99 (0.95-1.02) | .49",
+    ]
+
+
+def _table_lines(*groups: str) -> list[str]:
+    table = "".join(f"<tbody>{group}</tbody>" for group in groups)
+    parsed = _parse(
+        f"<article><body><sec><title>R</title><table-wrap><table>{table}</table></table-wrap></sec></body></article>"
+    )
+    return _content(parsed, "R").split("\n")
+
+
+def test_body_rowspans_are_carried_down_and_end_with_their_row_group() -> None:
+    assert _table_lines(
+        '<tr><td rowspan="3">Death</td><td>30 d</td><td>1</td></tr><tr><td>90 d</td><td>4</td></tr>',
+        "<tr><td>Stroke</td><td>30 d</td><td>7</td></tr>",
+    ) == ["Death | 30 d | 1", "Death | 90 d | 4", "Stroke | 30 d | 7"]
+    # rowspan="0" covers the rest of the group, and an interior span shifts the cells after it.
+    assert _table_lines(
+        '<tr><td>A</td><td rowspan="0">.03</td><td>1</td></tr><tr><td>B</td><td>2</td></tr><tr><td>C</td><td>3</td></tr>'
+    ) == ["A | .03 | 1", "B | .03 | 2", "C | .03 | 3"]
+
+
+def test_a_sub_heading_across_the_table_is_written_once() -> None:
+    assert _table_lines(
+        '<tr><td colspan="3" rowspan="1">Safety outcomes</td></tr><tr><td colspan="100%">All</td></tr>'
+        "<tr><td>Fall</td><td>1</td><td>2</td></tr>"
+    ) == ["Safety outcomes", "All", "Fall | 1 | 2"]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        '<tr><td colspan="two">Arm</td><td>P</td></tr>',
+        '<tr><td colspan="100000">Arm</td><td>P</td></tr>',
+        # The second cell runs into the column that "P" still covers.
+        '<tr><td>Arm</td><td rowspan="2">P</td></tr><tr><td colspan="2">x</td><td>y</td></tr>',
+    ],
+    ids=["not-a-number", "absurd", "overlap"],
+)
+def test_a_table_that_cannot_be_expanded_says_so(rows: str) -> None:
+    lines = _table_lines(rows)
+
+    assert lines[0] == MERGED_CELLS_NOTICE
+    assert lines[1] == "Arm | P"
+
+
+def test_tables_outside_the_body_are_kept_in_their_own_section() -> None:
+    parsed = _parse(EUROPE_PMC_FLOATS_GROUP)
+
+    assert [section["title"] for section in parsed["sections"]] == ["1. Introduction", "Tables"]
+    assert _content(parsed, "Tables").split("\n") == [
+        "Table 1",
+        "Examples of cereal recommendations.",
+        "Country | Wording",
+        "France | 0–4 months: no cereal intake",
+        "France | 5–6 months: cereals without gluten",
+    ]
+    assert [figure["label"] for figure in parsed["figures"]] == ["Figure 1"]
+
+
+def test_a_floating_table_already_in_the_body_or_without_a_body_adds_no_section() -> None:
+    table = '<table-wrap id="t1"><label>Table 1</label></table-wrap>'
+    repeated = _parse(
+        f"<article><body><sec><title>Results</title>{table}</sec></body><floats-group>{table}</floats-group></article>"
+    )
+    front_matter_only = _parse(f"<article><front/><floats-group>{table}</floats-group></article>")
+
+    assert [section["title"] for section in repeated["sections"]] == ["Results"]
+    assert front_matter_only["sections"] == []
 
 
 def test_lists_and_boxed_text_are_kept_once() -> None:
@@ -131,6 +217,28 @@ def test_converted_references_take_identifiers_from_ext_links() -> None:
             "doi": "10.1177/2151458510394606",
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("href", "doi"),
+    [
+        # PMC10719099: an old SICI DOI, as efetch returns it in <pub-id>.
+        (
+            "10.1002/(SICI)1096-9861(19991220)415:3&lt;285::AID-CNE1&gt;3.0.CO;2-0",
+            "10.1002/(SICI)1096-9861(19991220)415:3<285::AID-CNE1>3.0.CO;2-0",
+        ),
+        ("https://example.org/not-a-doi", ""),
+        ("10.1002/two words<x>", ""),
+    ],
+)
+def test_converted_references_keep_sici_dois(href: str, doi: str) -> None:
+    parsed = _parse(
+        '<article xmlns:xlink="http://www.w3.org/1999/xlink"><back><ref-list><ref><mixed-citation>Old study.'
+        f'<ext-link ext-link-type="doi" xlink:href="{href.replace("<", "&lt;").replace(">", "&gt;")}"/>'
+        "</mixed-citation></ref></ref-list></back></article>"
+    )
+
+    assert parsed["references"][0]["doi"] == doi
 
 
 def test_efetch_references_are_readable_and_keep_pub_ids() -> None:
