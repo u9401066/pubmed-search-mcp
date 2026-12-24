@@ -19,7 +19,8 @@
 
 全部 46 個工具共用輸入契約（metadata `contractVersion: 4`）。系統會先自動校正
 可確定原意的格式，再完整驗證參數，通過後才執行工具。建議優先傳原生 JSON；
-`tools/list.inputSchema` 也會列出可接受的替代表示法。
+`tools/list.inputSchema` 也會列出容器、數字與布林值的文字表示法；選項只列出標準值，
+大小寫與空白不同的寫法仍會接受。
 
 | 宣告的欄位 | 自動校正 |
 | --- | --- |
@@ -56,7 +57,7 @@ PMID 網址限 `pubmed.ncbi.nlm.nih.gov/<PMID>/`；PMCID 網址限
 NaN/Infinity、Python list 表示法仍會拒絕。容器字串上限為 1,000,000 字元，
 schema 遞迴深度上限為 32。
 
-Schema 宣告傳輸格式；`contentSchema` / `x-pubmed-decodedSchema`、識別碼 format 和數字分支的 bounds 說明
+Schema 宣告傳輸格式；可接受 JSON 文字的欄位會有一個字串分支說明，解析後的結構看原生分支。識別碼 format 和數字分支的 bounds 說明
 解析後的驗證規則。一般 JSON Schema client 不一定執行這些語意檢查，server 會執行。
 自動校正記錄在回應 `_meta.pubmed-search.normalizations`，只含欄位路徑與規則名稱
 （最多 20 筆不同記錄），成功回應原有的 Markdown／JSON／TOON 內容保持相容。
@@ -129,6 +130,40 @@ Agent 應一起修正已列出的欄位，
 
 Zotero Keeper 應維持在外部整合邊界。PubMed Search MCP 負責產生 official RIS/MEDLINE/CSL JSON、local RIS/BibTeX/CSV/MEDLINE/JSON 匯出與本機 wiki notes；Zotero 匯入、duplicate 處理、library-specific policy 交給 Zotero Keeper 或其他 client。
 
+## Shell 指令 `pubmed-search`
+
+有 shell 的 agent 可以把整批結果存成檔案，不必逐頁讀回應。`pubmed-search` 呼叫與上述工具相同的服務，用 `uvx --from pubmed-search-mcp pubmed-search ...` 執行；已安裝套件時直接用 `pubmed-search`。
+
+要存檔、過濾、計數或合併大量紀錄，只讀全文的某些部分，或在腳本中查核參考文獻時，用指令。只想先看幾篇、需要 PubMed 以外的來源，或需要留下紀錄時（pipeline、PRISMA-S、證據帳本、編年史），用 MCP 工具：指令不保存研究狀態。
+
+| 指令 | 輸出 |
+| --- | --- |
+| `search QUERY` | 照原樣執行 PubMed 查詢。預設 50 筆，可用 `-n N` 或 `--all`（上限 100,000 筆）。`--type rct,meta`、`--since`、`--until`、`--sort relevance\|date\|citations`（引用數排序涵蓋整個集合；若 `-n` 切在引用數相同的紀錄之間，stderr 會說明） |
+| `count QUERY...` | 每個查詢一行：筆數、PubMed 的解讀、沒找到的詞。`--file` 讀取 `名稱: 查詢` 的檔案，可用 `#名稱` 引用；`--seeds IDS`（檔案或 `a,b,c`）列出每行漏掉哪些已知文獻 |
+| `fetch ID...` | 依 PMID、PMCID 或 DOI 取得紀錄 |
+| `citing`、`refs`、`similar ID...` | 所有相連的紀錄，附加欄位標明屬於哪一篇輸入文獻 |
+| `shared ID...` | 多篇論文共同引用的文獻（`--min`）及彼此的引用關係；`--edges` 列出引用配對 |
+| `expand --included F --screened F` | 與 `evidence_ledger` 的 `expand` 相同的候選排名，不需要帳本；總數是套用 `--since`/`--until` 之後的數字，並說明年份排除了幾筆 |
+| `fulltext ID...` | Markdown 全文，含補充資料的圖表說明與參考文獻；`--toc`、`--section NAME`、`--table N`、`--grep REGEX`（符合的句子與表格列，附位置；樣式含大寫字母時區分大小寫）。表格標題列中的 `←` 表示該欄屬於左邊的標題。取得的全文若是 PubMed 紀錄的較早版本（例如 preliminary report），stderr 會說明。不截斷；多篇時讀完一篇就輸出一篇 |
+| `check-refs FILE` | 參考文獻可以每行一筆、編號（`1.`、`1)`、`(1)` 或 `[1]`），或以空行分隔並把續行縮排；每筆一個判定：`OK`、`FIX`、`RETRACTED`、`CONCERN`、`CORRECTED`、`NOT_FOUND`、`UNSURE`、`NOT_CHECKED`。`--format jsonl` 另有 `corrections`、`notices` 與比對到的 `record`（含 DOI）；`UNSURE` 時該紀錄可能是另一篇，差異列在 `differences`，`corrections` 為空 |
+| `check-quotes FILE` | 每行一段引文（PMID、tab、引文），與 `evidence_check` 相同，逐字比對 PubMed 的標題與摘要：`OK`、`FAIL`、`NOT_FOUND`、`RETRACTED` 等；屬於紀錄本身的判定，`detail` 仍會說明引文是否逐字相符 |
+
+- **輸入：** 識別碼可以是參數、檔案，或 `-`（stdin）。含 `pmid` 欄位（沒有時用 `pmcid` 或 `doi`）的 TSV、CSV、JSONL 可直接使用，因此凡是印出 `pmid` 欄位的指令，輸出都能接到下一個指令；`count`、`fulltext`、`shared --edges` 沒有這一欄。
+- **輸出：** TSV，前幾欄固定為 `pmid year journal type integrity citations title`。`--fields abstract,doi` 選欄位，`--fields +doi` 增加欄位；說明紀錄與輸入文獻關係的欄位一定保留。`registry` 是 PubMed 記載的試驗註冊號與資料庫編號。值中的 tab 與換行變成一個空格；未知的值留空，不會猜測。標題中的特殊空格照 PubMed 原樣保留。`--format jsonl` 保留換行，未知為 `null`。`-o FILE` 寫入檔案，並印出各類型筆數與已撤稿的 PMID。
+- **`integrity`：** `retracted`、`partially_retracted`、`expression_of_concern`、`corrected`、`updated` 或 `none_found`；已發表的勘誤、撤稿聲明或關切聲明本身標為 `notice_record`。有更正的論文仍是有效證據，因此請過濾 `retracted`，不要只留 `none_found`。
+- **`type`：** `rct`、`clinical_trial`、`non_randomized_trial`、`meta_analysis`、`systematic_review`、`systematic_review_meta_analysis`、`review`、`guideline`、`observational`、`trial_protocol`、`review_protocol`、`case_report`、`editorial`、`comment` 等；看不出設計時留空（JSONL 為 `null`）。結尾的 `?` 表示 PubMed 尚未標記，設計是從標題或摘要讀出的；重複試驗標題的評論或回覆為 `comment?`，標題或摘要只預告研究者為計畫書（protocol）。`--type` 依 PubMed 的標記，新紀錄常還沒有，有些則只有別的標記（例如統合分析只標為 Systematic Review）；stderr 會說明同一查詢與年份中有幾筆在標題或摘要自述為該類型卻沒有該標記，`--untagged` 可一併列出，並以加 `?` 的自述類型顯示（適用 `rct`、`trial`、`meta`、`systematic review`）。要涵蓋多種寫法請用樣式比對：`awk -F'\t' '$4 ~ /meta_analysis/'`。
+- **stderr：** 一行寫出筆數與實際執行的查詢，每個問題另外一行。過長的查詢在此會截短；`count` 印出 PubMed 的完整解讀。
+- **結束碼：** `0` 完整；`1` 查核發現問題；`2` 參數錯誤；`3` 結果不完整或來源失敗。
+
+```bash
+pubmed-search count --file strategy.txt --seeds known.txt
+pubmed-search search "$QUERY" --all --type rct -o trials.tsv
+awk -F'\t' 'NR==1 || $5!="retracted"' trials.tsv | pubmed-search shared - --min 5
+pubmed-search fulltext PMC9531607 --grep 'delirium.*%'
+```
+
+`integrity` 是 PubMed 的紀錄；`none_found` 不代表研究有效。設計見[命令列入口](design/SHELL_COMMAND.md)。
+
 ## 能力工作流程圖
 
 每個功能族都補上 workflow 圖，讓使用者與開發者能看出工具在完整研究流程中的位置。
@@ -193,22 +228,21 @@ MeSH subheading 時才被辨識，並會核對該 heading 允許的 qualifier。
 
 #### 比較 PubMed 概念組合
 
-PubMed 標記有問題的詞時，`warning_examples` 最多顯示兩段警告，可先核對保存的翻譯再修正式子。系統性搜尋 skill 隨附離線腳本，可列出差集樣本 PMID、選定的搜尋式和理由。[四題盲測與用法](#/mesh-preflight)
-
-把固定範疇放入 `query`，在 `comparison.blocks` 命名 2–5 個可調概念。基準式要求每個概念都命中。每個差集保留其他全部條件，排除該概念。同義詞可用括號與 OR 寫在同一區塊內。調換區塊輸入順序會產生相同的預查。
+在 `comparison.blocks` 命名 2–5 個 PubMed 條件（每個最多 4,000 字元），依給定順序全部以 AND 相連。此時 `query` 可省略；有給時是套用到每個筆數的固定範疇。同一概念的同義詞放在同一個 OR 區塊內。範疇或條件可以用 NOT 開頭；PubMed 忽略運算子的比較會被拒絕，不會給出筆數。
 
 ```python
-analyze_search_query(query='"Cochlear Implants"[mh] AND 1980:1990[dp]',
-    comparison={"blocks": {"B": '"Speech Perception"[mh]', "C": '"Speech Intelligibility"[mh]'}})
-read_session(request={"action":"artifact","locator":{"kind":"artifact_uri","value":"<回傳的 URI>"},
-    "artifact_file":"drop-B.json"})
+analyze_search_query(comparison={
+    "blocks": {"drug": 'esketamine[tiab] OR ketamine[tiab]',
+               "population": 'treatment-resistant[tiab] AND depress*[tiab]',
+               "trial": 'randomized controlled trial[pt]'},
+    "seed_pmids": ["31109201", "10686270"]})
 ```
 
-2026-11-20 實測基準命中 12 筆，放寬 C 多 190 筆，放寬 B 多 10 筆，任一概念命中合計 212 筆。程式用三次 ESearch 測量基準與兩個互斥差集。筆數反映查詢當時的索引狀態，研究適格性仍需判讀。
+回應是一張小表：`total` 是整個式子的筆數；每個區塊有 `count`（單獨命中，含範疇）、`cumulative`（累計到此區塊）、`added_if_dropped`（移除此區塊會多出幾筆）與最多三篇 `sample_added`。`seed_pmids`（最多 100 篇式子必須找到的文獻）回報 `found`／`of`，並為每篇漏掉的文獻列出標題與沒有命中它的所有區塊（`lost_by`）。`warnings` 依區塊列出 PubMed 找不到的詞。筆數反映查詢當時的索引狀態，研究適格性仍需判讀。
 
-摘要最多列兩個有命中的改動。可提供最多 16 篇 `seed_pmids`，優先提醒找回指定文獻的改動，再依新增筆數排序。基準與差集最多六次查詢，有指定文獻時最多再做五次比對，共用 15 秒的供應端預算。遇到逾時或轉譯警告會標出未完成項目。兩個區塊的三個計數均可用時才推算 `either_total`。
+每個筆數失敗時會在同一次呼叫內重試。仍有缺漏時 `status` 為 `partial`，`not_counted` 與 `reason` 說明缺了什麼、為什麼，未知值是 `null`（不是零），重送同一個呼叫即可。
 
-讀 `plan.json` 可見全部變體和原式。讀 `drop-<區塊>.json` 可見放寬後的檢索式、差集檢索式、查詢時間、PubMed 轉譯和最多三篇 PMID，再用 `fetch_article_details` 檢視。選定的式子可用 `save_pipeline` 保存，決定理由與 artifact URI 可記入 `research_workspace`。無持久儲存時直接回傳摘要所列差集的 PMID 樣本。單獨傳入 `query` 仍執行本機分析：列出預設 `unified_search(query=...)` 會執行的來源、排序與規劃決策（含可改變各決策的參數），不會實際搜尋。`unified_search` JSON 的 `analysis` 區塊不再附上分析器自己的 `recommended_sources`／`recommended_strategies`；實際執行的內容以 `source_counts` 與規劃決策為準。
+完整工具組會另存證據：`read_with` 給出讀取 `plan.json` 的 `read_session` 呼叫，`drop-<區塊>.json` 保存放寬後的檢索式、差集檢索式、查詢時間與 PubMed 轉譯。artifact URI 可記入 `research_workspace` 保留決定理由，也可用系統性搜尋 skill 的離線腳本列表（[四題盲測與用法](#/mesh-preflight)）。核心工具組或沒有持久儲存時不保存，也不會提到 artifact。單獨傳入 `query` 仍執行本機分析：列出預設 `unified_search(query=...)` 會執行的來源、排序與規劃決策（含可改變各決策的參數），不會實際搜尋。`unified_search` JSON 的 `analysis` 區塊不再附上分析器自己的 `recommended_sources`／`recommended_strategies`；實際執行的內容以 `source_counts` 與規劃決策為準。
 
 通用文獻搜尋只有一個 tool。使用 `options` 選 retrieval policy，不要尋找
 provider-specific search tool：
@@ -240,11 +274,15 @@ filter token 必須使用支援的 `key:value`；year bounds 必須在 1000–21
 正確；未知 option、ranking mode 或 output format 會直接被拒絕，不會無聲忽略。
 Source identifier 必須是 `semantic_scholar`、`europe_pmc`、`web_of_science` 等完全相等的 canonical key；alias、大小寫變體、token 前後空白、空 token 與重複 token 均會被拒絕。Canonical filter keys 是 `year`、`age_group`、`sex`、`species`、`language` 與 `clinical_query`。
 一般 deep mode 採**精準優先（precision-first）**。使用者的查詢（`exact` tier）
-在每個規劃的 source 上使用該 source 完整的 `limit`；含欄位標籤或布林運算的專家查詢
-已足額時絕不會被稀釋。只有 exact tier 的 eligible unique 筆數（去重並套用
+在每個規劃的 source 上使用該 source 完整的 `limit`；含 PubMed 欄位標籤或 AND/OR/NOT 的查詢
+照原文執行，只有加上 `options="relax"` 才會放寬。其他查詢只有在 exact tier 的 eligible unique 筆數（去重並套用
 `exclude_seen`／detected-preprint 過濾後）少於 `limit` 時，broker 才會先在同一個
-exact query 往下取，再依精準度遞減逐一執行 `semantic`、`broad` 策略，且每個策略只補
-剩餘名額。exact query 失敗的 source 不會被放寬；`options="no_relax"` 會同時關閉這個
+exact query 往下取，再依精準度遞減逐一執行 `wording`、`semantic` 策略，且每個
+策略只補剩餘名額。對白話問句，`wording` 只拿掉問句用語（versus、adults、effect of），
+保留所有主題字，並先找 randomized trial；只有句中仍有 surgery 時才拿掉 postoperative。問句本身
+提到試驗（placebo、sham、randomized）時，另外在 PubMed 的 randomized trial 中與原查詢並列執行，
+但 `no_relax` 或 `ranking="impact"` 時不會。任何步驟都不會把查詢縮成單一概念，也不會改用 OR 連接。問句符合的紀錄少於 100 筆時，
+**Few matches** 行（JSON/TOON 的 `narrow_query`）會列出較短的主題查詢與它的 PubMed 筆數。除非查詢要找 protocol，研究計畫書一律排在已完成的研究之後。exact query 失敗的 source 不會被放寬；`options="no_relax"` 會同時關閉這個
 補足與零結果 auto-relaxation。有界的全域／每來源 concurrency、adapter clipping 與
 strategy deadline 仍然有效。
 
@@ -255,12 +293,20 @@ strategy deadline 仍然有效。
 | --- | --- |
 | `needed` / `applied` | exact tier 是否不足 `limit`，以及自動查詢變更（MeSH 更正、deepen、broaden 或 relax）是否執行且得到 provider 回應 |
 | `failed_attempts` | 失敗或逾時的放寬／relax 請求；一律回報為失敗，不會當成空結果 |
-| `summary` | 一行原因，例如 `original returned 6 of requested 15 (PubMed total 6) → broadened with broad_tiab, adding 9 lower-precision record(s)` 或 `no broadening needed (original total 45 ≥ limit 15)` |
+| `summary` | 一行原因，例如 `original returned 6 of requested 15 (PubMed total 6) → broadened with question_topic, adding 9 lower-precision record(s)` 或 `no broadening needed (original total 45 ≥ limit 15)` |
 | `attempts[]` | 每個策略的 `tier`、`phase`、實際查詢、`total_available`、`returned`、去重後 `contributed` 與 `skip_reason` |
 | `articles[].retrieval` | 紀錄層級 provenance；`broadened=true`（Markdown 🔻）代表只有較低精準度查詢找到該筆 |
 
 放寬取得的紀錄一律排在符合原始查詢的紀錄之後。零結果 auto-relaxation 也使用同一個
 物件，並標示 `mechanisms=["auto_relax"]` 與 `tier="relaxed"`。
+
+**PubMed query** 行（JSON/TOON 的 `pubmed_query`）在 PubMed 實際執行的查詢與輸入不同時顯示，
+並指出 PubMed 忽略的欄位標籤；零命中時另附 PubMed 的查詢轉譯。語法錯誤的查詢會附原因直接拒絕。
+
+`ranking="impact"` 依引用數排序。PubMed 會比較最相關 5,000 筆命中（不足則為全部）的 iCite
+引用數，**Ranking** 行（`ranking`）寫明比較範圍，例如 `among 291 of 291 PubMed matches`。其他
+來源只排序回傳的那一頁，使用自己的引用數並標示來源。所有排序方式都會顯示已知的引用數；未知
+就標示未知並排在最後，不當成零。
 
 JSON/TOON 與 persistent artifact 會保存 `retrieval_mode` 及每來源
 `source_metadata`，包括 requested/provider mode、canonical 或 compiled query、
@@ -276,17 +322,22 @@ Claude Code 會把更大的結果存成檔案，agent 只能再用 grep 讀）�
 metadata）、降低紀錄詳細度（summary → compact → 一行的 `list`：排名、PMID、年份、標題、
 第一作者、期刊），最後才省略排名最後的紀錄。JSON 在 `response_budget`（`detail`、`shown`、
 `omitted`、`trimmed`）逐步揭露；Markdown 在 **Response budget** 說明下每筆一行列出。明確指定
-`options="full_records"` 時保留完整紀錄、改為省略尾端。`fetch_article_details` 保持紀錄完整，
-並寫出取得其餘 PMID 的呼叫。
+`options="full_records"` 時保留完整紀錄、改為省略尾端。`fetch_article_details` 保持紀錄與摘要完整；
+放不下時，第一行就說明顯示幾筆，並給出取得其餘紀錄的呼叫。
 
 要求超過 20 筆紀錄視為瀏覽：每筆一行（PMID、年份、標題、期刊、類型、完整性），結構化回應省略搜尋 artifact 已保存的段落（來源中繼資料、來源說明、工具描述、放寬細節）與 JSON 縮排。任何筆數都要摘要片段請用 `options="summary"`；少於 20 筆也要一行一筆請用 `options="list"`。要閱讀選中的紀錄，請只向 `fetch_article_details` 要需要的欄位：`fetch_article_details(pmids="...", fields="abstract")`；要分類數百筆紀錄則用 `fields="publication_types,integrity"`（每筆一小列，PubMed 沒有回傳的紀錄列在 `missing_pmids`）。
 
 `unified_search(query=..., sources="pubmed", options="all")` 回傳查詢的每一筆 PubMed
 紀錄，而不是排序樣本：以 E-utilities History Server 取回完整 PMID 集合（上限 10,000 筆，
 超過時拒絕而非截斷），以查詢與年份範圍命名存成 exhaustive pipeline（含 PRISMA-S 紀錄），
-回傳第一頁 100 筆一行紀錄（PMID、標題、年份、期刊）、`next_page`（下一頁的
-`get_pipeline_history(view="records")` 呼叫）與 `screen`（附摘要的 `pipeline_screening`
-佇列）。排序搜尋的 `limit` 至少 20、且 PubMed 命中數多於回傳數時，回應會先給這個呼叫：
+回傳整個集合的 `summary`（依 PubMed `[pt]` 計法的各文獻類型筆數、已撤稿 PMID、引用最多的紀錄）、第一頁 100 筆
+一行紀錄（150 筆以內一次給完），每筆附文獻類型、完整性狀態與 iCite 引用數、`next_page`
+（接續的 `get_pipeline_history(view="records")` 呼叫）與 `screen`（附摘要的
+`pipeline_screening` 佇列）；沒有來源回報的欄位不會出現。`options="pmids"` 以同一份摘要加上
+全部 PMID 取代逐筆紀錄，已存的 run 用 `get_pipeline_history(view="pmids")`。之後的
+`pmids="last"` 指整個集合；超過 1,000 筆時工具會明說，不會只取一部分。取回失敗時，錯誤訊息
+會指出失敗的步驟並列出已取得的 PMID。要摘要與完整欄位，把 PMID 交給 `fetch_article_details`，
+或用 `prepare_export(pipeline_run="<name>@<run_id>")` 匯出。排序搜尋的 `limit` 至少 20、且 PubMed 命中數多於回傳數時，回應會先給這個呼叫：
 JSON/TOON 緊接在 `tool` 之後的 `completeness.full_set.calls`，Markdown 第一行的
 **Not the complete set**。排序過的樣本不是全集：被要求找出所有符合條件研究的 agent，
 應逐頁篩選，而不是只看樣本。
@@ -300,8 +351,11 @@ attempted/successful/failed/retryable sources、有 continuation 的 sources 與
 
 ClinicalTrials.gov 是明確選擇的 adjunct，不是另一個 literature-search leg。
 只有需要相關 registry records 時才使用 `options="clinical_trials"`。預設不會
-發出請求，也不影響 article ranking 或 literature-source counts。Markdown 最多
-顯示三筆；JSON/TOON 保留 structured rows。Response 與 artifact 都會帶同一份版本化
+發出請求，也不影響 article ranking 或 literature-source counts。預設列出三筆；
+`limit` 大於 10 時最多列出 `limit` 筆（上限 50）。順序採用 registry 自己的 relevance 排序，並標示
+registry 總數（"3 of 205 matches shown"）與實際送出的 registry query：registry 要求每個字都符合，
+所以一般問句只送出前五個主題字。Registry 有提供時，每列會顯示 allocation、是否已公布結果，
+以及該試驗本身發表論文的 PMID。Response 與 artifact 都會帶同一份版本化
 `clinical-trials-adjunct/v1` retrieval/format coverage 與 sanitized failure。
 
 #### 撤稿、關切聲明與勘誤
@@ -309,7 +363,7 @@ ClinicalTrials.gov 是明確選擇的 adjunct，不是另一個 literature-searc
 每篇文章都有 `integrity` 區塊，不需額外請求，來源是 PubMed 的 `CommentsCorrections` 連結與出版類型、OpenAlex 的
 `is_retracted` 與 Crossref 的 `updated-by` 通知：`status` 為 `retracted`、`partially_retracted`、
 `expression_of_concern`、`corrected`、`updated` 或 `none_found`，並附 `caution` 說明、通知的 PMID 或 DOI 與檢查過的來源。
-Markdown 只對有通知的紀錄顯示 **Integrity** 行；摘要與精簡 JSON 只在有通知時才帶 `integrity`。`none_found` 代表沒有任何
+Markdown 只對有通知的紀錄顯示 **Integrity** 行；摘要與精簡 JSON 只在有通知時才帶 `integrity`，通知本身（勘誤、撤稿聲明）標為 `notice_record`；取代自身預印本的文章是一般紀錄。`none_found` 代表沒有任何
 來源記錄通知，不代表該研究成立。
 
 ### 論文探索與引用脈絡
@@ -318,12 +372,28 @@ Markdown 只對有通知的紀錄顯示 **Integrity** 行；摘要與精簡 JSON
 
 已有 seed PMID 後使用這條路徑。它涵蓋 `fetch_article_details`、`find_related_articles`、`find_citing_articles`、`get_article_references`、`build_citation_tree` 與 `get_citation_metrics`。
 
-`fetch_article_details` 支援 Markdown、JSON、TOON。引用指標描述影響力；
+`fetch_article_details` 支援 Markdown、JSON、TOON。摘要是純文字並保留段落標籤（`RESULTS: ...`），數字後的上標寫成 `10^6`；
+沒有摘要的紀錄在 Markdown 寫「no abstract in PubMed」，在 JSON 與 TOON 的 `abstract` 為空字串。`design` 欄位是研究設計類別：以 PubMed 標引為準，除非標題或摘要說明該研究自行隨機分派受試者（PubMed 標引為病例報告、回溯性、病例對照或橫斷面研究時只採信標題）。引用指標描述影響力；
 論文類型與期刊引用均值不能直接當成證據品質。明確設定零門檻時，缺少該指標的文章不會被當成零值通過。
 
-`get_article_references` 先讀 PubMed 的參考文獻連結，但這些連結只涵蓋存入 PMC 的參考文獻；
-PubMed 沒有時改由 NIH iCite 提供參考文獻 PMID，回覆會註明清單來源。探索類工具的回覆維持在
-`PUBMED_RESPONSE_BUDGET_CHARS` 之內，未列出的紀錄會以一個後續呼叫列出。
+`find_citing_articles`、`get_article_references`、`find_related_articles` 每筆紀錄一行
+（PMID、年份、期刊、類型、被引次數、撤稿或更正標記、標題）。第一行寫明總數；只要有紀錄未列出
+（包括受 `PUBMED_RESPONSE_BUDGET_CHARS` 限制時），最後一行就是下一頁的呼叫。
+`output_format` 可用 `abstracts`、`pmids`（只有識別碼）或 `json`。
+
+引用與參考文獻取 PubMed 引用連結（只涵蓋存入 PMC 的參考文獻）與 NIH iCite 的聯集，回覆會列出
+各來源筆數，iCite 無法讀取時也會說明。`find_citing_articles` 的 `min_year`、`max_year`、
+`publication_type`（`rct`、`meta` 或任何 PubMed 文獻類型，多個用逗號分隔）套用在全部引用文章上，並可依
+`newest`（PMID 由大到小）或 `most_cited` 排序。年份依 PubMed 的紙本或電子出版日期，列出的年份可能差一年。PubMed 只標記已編目的紀錄，因此標題或摘要寫明設計但沒有標記的文章會另外列出。
+
+給多個 PMID、`pmids="last"` 或 PubMed `query` 時，`get_article_references` 回答「這組論文建立在什麼
+之上」：組內最常被引用的參考文獻（`n/N`）、總被引次數，以及前 25 篇之間誰引用誰。同一篇論文刊登於
+多本期刊的版本（標題正規化後相同、同年、期刊不同且有共同的前幾位作者）合併計算並列出 PMID；
+其他作者的同名綜論、讀者來函與作者回覆分開計算。`"last"` 只涵蓋該次搜尋回傳的 PMID，回覆會寫明
+該搜尋共符合幾筆。參考文獻清單是 NIH iCite
+與 PubMed 連結的聯集；兩個來源都沒有清單的論文數會寫在回覆中。超過 200 篇時，只對 iCite 沒有清單的論文讀取 PubMed 連結，回覆會註明。
+
+`get_citation_metrics` 依一項 iCite 指標排序；`top=10` 只取前 10 名，沒有 iCite 資料的 PMID 會列出。
 
 ### 引用驗證
 
@@ -331,9 +401,13 @@ PubMed 沒有時改由 NIH iCite 提供參考文獻 PMID，回覆會註明清單
 
 當 manuscript、bibliography 或 agent 產生的回答需要 PubMed-backed citation checking 時，使用 `verify_reference_list`。match / mismatch 應視為 audit trail，而不是只看生成摘要。
 
-`verified` 代表書目資料與解析出的 PubMed 紀錄一致。即使 DOI 或 PMID 相符，
-也不會蓋過衝突或無法確認的其他欄位。引用的 PMID／DOI 與其他欄位不一致時，會繼續以 ECitMatch
-與不限年份的搜尋解析；`identifier_assessment` 會標示 `probably_wrong`（該列為 `unresolved`）或
+預設回覆每筆引用一行：狀態、PMID、每個錯誤欄位（引用值 -> PubMed 值），以及每則撤稿或勘誤公告的標題與年份，
+因此部分撤稿與全文撤稿看得出差別。`output_format="json"` 回傳完整報告，含解析欄位、對應紀錄與逐欄證據。
+
+`verified` 代表引用寫出的每個欄位都與 PubMed 紀錄一致，包含期號與末頁（`1368-77` 等同 `1368-1377`）。
+PubMed 沒有值、或引用文字中找不到的欄位會列為 not checked；前者不會判為 `verified`。即使 DOI 或 PMID 相符，
+也不會蓋過衝突或無法確認的其他欄位。引用的 PMID／DOI 與其他欄位不一致，或指向標題、第一作者與起始頁都不同的文獻時，會繼續以 ECitMatch
+與不限年份的搜尋解析；`identifier_assessment` 會標示 `probably_wrong`（找不到引用的文獻時該列為 `unresolved`）或
 `weakly_corroborated`（`partial_match` 但不提供更正）。
 DOI 解析須精確比對正規化 DOI；PMID 查詢也會核對回傳紀錄的識別碼。
 單篇查詢失敗會保留其他結果並回報 `source_unavailable`，不當成文獻不存在。
@@ -347,14 +421,18 @@ ECitMatch 找不到時，會以**不限定引用年份**的標題字詞搜尋，
 並附 `corrections`，例如 `{"field": "year", "cited": "2018", "pubmed": "2019"}`。
 只有在找到該紀錄的標題、定位資訊或識別碼之外，還有至少兩個獨立的引用欄位相符時才提供更正；否則以
 `corrections_withheld_reason` 交由人工複核。若引用標題與紀錄衝突，或多個版本同樣吻合，也不提供更正。套用前請先確認 `matched_article` 是要引用的文獻。
-`unresolved` 列會列出 `attempted_strategies`，代表 PubMed 沒有可接受的紀錄，不等於該文獻是捏造的。
 
+`unresolved` 代表 PubMed 沒有可接受的紀錄，不等於該文獻是捏造的。這類列另附三項查詢：`cited_place`
+（引用卷次中起始於、包含、緊鄰該頁的 PubMed 文獻）、`crossref`（以標題與作者查詢 PubMed 未收錄的文獻，並列出不同的欄位）
+與 `retry_queries`（確實有結果的較寬搜尋及其筆數）。這些查詢合計限時 15 秒。查詢失敗、被限流或時間用盡，以及 PubMed 沒有引用的期刊名稱或卷次時，
+都會明確說明，不會看起來像查無資料。
 
-每個驗證列另有 `integrity`；若引用的研究已撤稿或有關切聲明，回應會先列出 `integrity_alerts`，請優先告知使用者。
+每列都有 `integrity`；沒有對應紀錄時為 `not_checked`，不會是 `none_found`。若引用的研究已撤稿、更正或有關切聲明，
+JSON 報告會列出 `integrity_alerts`，請優先告知使用者。
 
 #### 交付前檢查答案
 
-`evidence_check` 套用 Claude Code harness 評分 agent 時使用的同一套確定性規則，讓答案在讀者看到之前先經過檢查。每個 item 是一筆引用的 `pmid`，可附逐字 `quote` 與該引文必須包含的整數 `number`。檢查會回報 PubMed 不認得的 PMID、不是逐字出自該紀錄標題或摘要的引文（比對前會統一大小寫、空白、破折號與引號；`...` 依序分隔片段）、不在引文中的數字、已撤稿或有 expression of concern 的引用紀錄，以及被當成研究引用的撤稿或勘誤公告。提供 `expected_pmids`（例如篩選後的納入集合）時，還會列出答案遺漏的預期紀錄、集合外的紀錄與重複引用。只有什麼都沒回報時 `passed` 才為 true。
+`evidence_check` 套用 Claude Code harness 評分 agent 時使用的同一套確定性規則，讓答案在讀者看到之前先經過檢查。每個 item 是一筆引用的 `pmid`，可附逐字 `quote` 與該引文必須包含的整數 `number`。回覆每筆一行（通過的也列出），包含引文與數字的判定及各公告標題；更正只顯示，不算未通過。檢查會回報 PubMed 不認得的 PMID、不是逐字出自該紀錄標題或摘要的引文（比對前會統一大小寫、空白、破折號與引號；`...` 依序分隔片段）、不在引文中的數字、已撤稿或有 expression of concern 的引用紀錄，以及被當成研究引用的撤稿或勘誤公告。提供 `expected_pmids`（例如篩選後的納入集合）時，還會列出答案遺漏的預期紀錄、集合外的紀錄與重複引用。只有什麼都沒回報時 `passed` 才為 true。
 
 ```text
 evidence_check(
@@ -370,9 +448,12 @@ evidence_check(
 `evidence_ledger` 把一個問題的證據保存在伺服器上，讓多個 agent（或同一個 agent 跨 session）分工處理而不重複、不遺失。帳本包含主張、候選紀錄、納入/排除決定、發現（每篇研究對每個主張的方向與逐字引文），以及每一次加入紀錄的搜尋。
 
 - **加入紀錄**：來自 PMID、已存 pipeline（`unified_search(options="all")` 存下的 PubMed 完整集合），或一個目的：`counter`（否定結果用語、評論與讀者來信、撤稿與勘誤公告、提前終止的試驗）、`conflict`（原始研究）、`consensus`（系統性回顧、統合分析、指引、試驗）、`evolution`、`related`（種子 PMID 的相似、被引與引用紀錄）或 `gap`（只計數的格狀搜尋）。每次搜尋都記錄筆數，「搜過、沒有找到」也是結果。
-- **分工**：用 `next_batch` 與 `record`。批次會以呼叫的 `agent` 為名租出，租期內其他 agent 不會拿到同一筆；租約到期的項目回到佇列，重複呼叫會先拿回自己持有的項目。`reviews_per_record: 2` 代表每筆需要兩個獨立 agent。附 `submission_id` 的提交重送時只會重放，不會重複計數。`record` 帶 `next_limit`（1–50）時，若沒有判定被拒，同一個回應會帶回該 agent 的下一批。`seed` 的 PMID 可給清單，也可給以逗號、分號或空白分隔的文字。
+- **分工**：用 `next_batch` 與 `record`。批次會以呼叫的 `agent` 為名租出，租期內其他 agent 不會拿到同一筆；租約到期的項目回到佇列，重複呼叫會先拿回自己持有的項目。`reviews_per_record: 2` 代表每筆需要兩個獨立 agent。附 `submission_id` 的提交重送時只會重放，不會重複計數。`record` 帶 `next_limit`（1–200）時，若沒有判定被拒，同一個回應會帶回該 agent 的下一批。`seed` 的 PMID 可給清單，也可給以逗號、分號或空白分隔的文字。
+- **先看標題**：`next_batch` 加 `titles_only`（`limit` 最多 200），每筆一行 `pmid | year | title`。先記錄明顯排除的，再不加 `titles_only` 呼叫 `next_batch`，取得仍持有紀錄的摘要。帳本只給過該 agent 標題時所做的判定會如實標記，並計入 `progress.decided_on_title_only`；報告時請寫成標題篩選，不是讀過摘要。PubMed 沒有摘要的紀錄同樣計入；帳本從未顯示過的紀錄，其判定不會標記。
 - **順序**：篩選批次會把可能納入的紀錄排在前面（`priority_rank`、`prioritized_by`）。帳本還沒有一筆納入和一筆排除時，依紀錄和帳本問題的字詞重疊（BM25）排序，有選用決策模型時與模型分數融合；之後改由依已記錄判定重新訓練的分類器單獨排序。在七個 CLEF TAR 回顧上重播，篩完前 10% 時找到 59% 的納入研究，依加入順序只有 9%。只改順序，不排除任何紀錄。`PUBMED_SCREENING_DECIDERS=off` 恢復加入順序；`pubmed://decisions/policies` 列出目前啟用的決策者。
 - **停止**：依優先序給的批次，以及其後的最後一批，附 `stopping`（規則版本 `screening-stop/1`）：`budget`（篩過 75%，或增益曲線膝點的斜率比達 6，且篩過的筆數 ≥ 10 × 候選數 ÷ 已找到的納入數）與 `consecutive_excludes`（出現納入後，最近 100 筆判定都是排除），並列出已篩與未篩的筆數。在 12 個 CLEF TAR 回顧（64–5,220 筆）上重播，在第一條規則成立時停止，平均篩 38%（1,600 筆以上為 18%），最終納入研究至少保留 98%（[R5 報告](reports/beyond_context_r5_2026-12-18.md)）。停不停由審查團隊決定：伺服器不排除也不結案。要停時，用 `force` 執行 `close`，附註寫明依據的規則與未篩的紀錄，並向使用者報告。
+- **匯入**在別處完成的篩選：`seed` 加上 `decision`（`include` 或 `exclude`），把 PMID 或 pipeline 記為已篩。先匯入納入的，再把整批搜尋以 `exclude` 匯入；帳本已有的判定不會被覆蓋。匯入的判定會用來訓練排序，但不計入停止規則。
+- **補漏**用 `expand` 找回查詢式漏掉的研究。種子是帳本裡已納入的論文；伺服器收集它們的參考文獻、引用它們的論文（iCite；iCite 尚無參考文獻時加上 PubMed 連結）與 PubMed 相似文章，依和納入論文的關聯強度排序，把帳本沒有的前 50 筆（`limit`，最多 200）加入。回應由強到弱逐行列出：PMID、年份、分數、關聯（`cites 2, similar to 1` 計的是你的納入論文數）與標題。篩完這一輪再呼叫一次，新納入的論文會成為種子。連續兩輪篩完都沒有納入時，`recall.finished` 為 true。`min_year` 與 `max_year` 限定出版年份（以 PubMed 所載為準）。以 40 篇已發表回顧重播，平均召回率由 0.90 升到 0.97（25 篇診斷回顧）、由 0.68 升到 0.84（另外 15 篇）；讀同樣筆數的放寬查詢式是 0.92 與 0.70。重播採用回顧作者自己的判定；在 6 篇回顧的實測中，能寫程式的 agent 不用本伺服器也找回一樣多，而且比較便宜（[報告](reports/recall_completion_2026-12-23.md)）。
 - **寫入時檢查**：發現的引文必須逐字出自該紀錄的標題或摘要；宣告為 `full_text` 的引文會保留但標示未驗證。決定或方向不一致會成為衝突，用 `adjudicate` 裁決；`link` 把同一試驗的多篇報告合併為一個研究。
 - **完成**：`summary` 依主張與研究設計列出方向、引文、衝突與搜尋紀錄；`check` 以最新的 PubMed 紀錄重新比對每段引文並讀取撤稿狀態；仍有紀錄、發現或衝突未完成時 `close` 會拒絕，強制結案需附說明並標示為不完整。
   `summary` 另列 `integrity_events`：租戶事件紀錄（來自 chronicle build 或 ledger `check`）中，關於納入報告的撤稿或關切聲明，而 ledger 已存的中繼資料沒有顯示者。
@@ -409,9 +490,25 @@ XML，省去再次解析 PMID 的請求。這是排程當下的快照，**不必
 XML 快取。只需要文字時可設定 `include_pdf_links=False`，XML 成功後便省去額外 OA 連結查詢。
 詳見[完整評估與成本比較](design/FULLTEXT_PREFETCH.md)。
 
-指定結構化章節時，`section_selection` 提供要求、可用與未找到的正文標題。
+一般長度的文章會完整回傳：摘要、正文（標題顯示階層，例如 `## Results > Efficacy`）、
+列在引用章節之下的表格（`### Results > Efficacy > Table 3`）、圖說，以及經費來源等附屬資訊。
+超過 `PUBMED_RESPONSE_BUDGET_CHARS` 時只省略整個章節：摘要一定保留，表格最多用一半空間，
+其餘依結果優先、前言與附屬資訊最後的順序填入正文；開頭幾行會列出可取回其餘內容的
+`get_fulltext(sections=...)` 呼叫。JSON 以 `status: partial`、`content_truncated`、
+`omitted_sections` 與 `read_omitted` 標示。單一章節超過一次回應時，會拆成
+`Title (part 1/3)` 逐段讀取，表格的每一段都重複表格標題與欄名列。`Results (own text)`
+是直接寫在標題下的文字，不含子章節與表格。JSON 的正文只在 `content_sections` 出現一次。
+後續呼叫會讀取同一份快取全文。
+
+`sections` 以逗號分隔，可用 `abstract`、`introduction`、`methods`、`results`、`discussion`、
+`conclusion`（含其子章節）、`tables`、`Table 3`、`figures`、`Figure 2`，或任何標題與階層路徑。
+`methods`、`results` 依 JATS 章節類型、標題與編號對應；期刊都沒有標示時，只依已辨識標題之間的
+順序推定，否則回報找不到。
+
+指定結構化章節時，`section_selection` 提供要求、可用與未找到的標題。
 缺少章節不會以摘要冒充，也不會因此再次抓取 PDF；改用回應列出的標題或省略 `sections`，
 一次修正便可共用原 XML。空白篩選項目會忽略、沒有文字的章節會排除，無標題正文以 `Body` 列出。
+沒有標題結構的文字（PDF 抽取、CORE）會完整回傳並註明。
 只有摘要的 XML 不算全文成功，仍保留正常備援取得流程。
 延伸來源的初始化或關閉失敗，會保留先前已成功取得的全文。
 
@@ -438,7 +535,7 @@ XML 快取。只需要文字時可設定 `include_pdf_links=False`，XML 成功�
 | `download_oa_pdf` | 找到經確認為開放取用的 PDF | 下載到允許的資料夾；asset-aware-mcp `ingest_documents` 取得 citation-ready spans；`register_fulltext(file_path=...)` |
 | `download_pdf` | 可免費閱讀（不一定是開放授權）或屬機構授權的 PDF | 同上，只限使用者自己的研究 |
 | `check_access` | 存取權不明的 PDF（例如 CrossRef 的出版社連結） | 先確認使用者有權使用再下載 |
-| `expand_discovery` | 尚未跑擴展來源 | `get_fulltext(..., extended_sources=true)` |
+| `expand_discovery` | 有擴展來源尚未查詢 | `get_fulltext(..., extended_sources=true)` |
 | `institutional` | 已設定 OpenURL、EZproxy 或 browser broker | `get_institutional_link` 或 broker；只在使用者自己的工作階段 |
 | `zotero_attachment` | 有 DOI 或 PMID 可比對 | Zotero Keeper `check_articles_owned`，再登錄附件 |
 | `ask_user_for_pdf` | 永遠最後一步 | 請使用者提供有權使用的副本 |
@@ -514,7 +611,7 @@ PMC 網站系統性或大量下載；大量再利用請改用 PMC Open Access su
 
 分支描述選定 query / PMID / source / year 範圍裡觀察到的模式，不是因果演化。`earliest_observed_in_scope` 只標示 retrieved candidates 中最早的有日期文章，不證明它是整個領域的 first report。只有在日期 precision 所代表的區間互不重疊時，graph 才會宣稱 `precedes` 或 `supersedes`。
 
-每個 chronicle entry 都帶有研究設計標籤、一行附引用的 claim、supporting / contradicting / updating 證據、所屬研究分支 (lineage)，以及 confidence。標籤優先來自 PubMed PublicationType，其次是 MeSH 研究設計 descriptor；只有 PubMed 尚未標引設計時才以標題或摘要文字推斷，並標示 `[heuristic]`。文字樣式也判斷不了時，由同一母體已標引論文訓練的本機分類器在最高類別領先次一類別達 0.3 時命名，標示 `[learned]`（修訂的 `design_classifier` 摘要列出訓練筆數；`PUBMED_DESIGN_CLASSIFIER=false` 可關閉）；選用的決策模型啟用 `study_design` 時，只處理仍無法分類的論文，並標示 `[model]`。已標引的研究設計優先於文字樣式 milestone，因此摘要提到 adverse events 的 RCT 不會被標成 safety alert。有摘要時，claim 會逐字引用該論文的結論句，並附章節與指向保存摘要的字元位置（`provenance.extractive_highlight`）；這是摘錄，不是詮釋。PMID 模式也會套用經驗證的 iCite metrics 計算 landmark score，但不重新排序指定集合；只是重述主題的 descriptor 不會形成分支（見 `lineage_diagnostics.excluded_topic_signals`）。型別化 provenance graph 以 Topic → Branch → Entry → EvidenceArticle 相連，並依 edge invariants 驗證。audit 會回報證據覆蓋率、識別碼覆蓋率、分支覆蓋率、語意 lineage 的依據與覆蓋率、heuristic 研究設計標籤、引文完整性、引用指標覆蓋率、graph 完整性、時序缺口與各來源回傳量。
+每個 chronicle entry 都帶有研究設計標籤、一行附引用的 claim、supporting / contradicting / updating 證據、所屬研究分支 (lineage)，以及 confidence。標籤優先來自 PubMed PublicationType，其次是 MeSH 研究設計 descriptor；只有 PubMed 尚未標引設計，或論文自述隨機分派受試者而標引與此矛盾時，才以標題或摘要文字推斷，並標示 `[heuristic]`。文字樣式也判斷不了時，由同一母體已標引論文訓練的本機分類器在最高類別領先次一類別達 0.3 時命名，標示 `[learned]`（修訂的 `design_classifier` 摘要列出訓練筆數；`PUBMED_DESIGN_CLASSIFIER=false` 可關閉）；選用的決策模型啟用 `study_design` 時，只處理仍無法分類的論文，並標示 `[model]`。已標引的研究設計優先於文字樣式 milestone，因此摘要提到 adverse events 的 RCT 不會被標成 safety alert。有摘要時，claim 會逐字引用該論文的結論句，並附章節與指向保存摘要的字元位置（`provenance.extractive_highlight`）；這是摘錄，不是詮釋。PMID 模式也會套用經驗證的 iCite metrics 計算 landmark score，但不重新排序指定集合；只是重述主題的 descriptor 不會形成分支（見 `lineage_diagnostics.excluded_topic_signals`）。型別化 provenance graph 以 Topic → Branch → Entry → EvidenceArticle 相連，並依 edge invariants 驗證。audit 會回報證據覆蓋率、識別碼覆蓋率、分支覆蓋率、語意 lineage 的依據與覆蓋率、heuristic 研究設計標籤、引文完整性、引用指標覆蓋率、graph 完整性、時序缺口與各來源回傳量。
 
 Topic mode 會在 relevance-capped fetch 前，先把 `min_year`／`max_year` 套用到 PubMed request。最後的 event selection 固定保留觀察到的首篇與末篇，優先選明確的 landmark importance／citation，再用最大的時間缺口補足容量。source coverage audit 會區分 PubMed `returned` 與 `available`，並針對 capped sample、後續選取或未知總量提出警告。上游失敗或零篇回傳時會回報錯誤。PubMed 無法存取期間，可讀取既有 revision 繼續查證，並記下採用的版次。
 
@@ -578,7 +675,7 @@ scheduler，除非維運者另外提供單一 external leader/lease。
 History read 採 fail-closed。持久化 run record 只要有一筆無法解析，就回報
 sanitized error，不會跳過後產生誤導的部分清單或空歷史。
 
-`snowball` 模板要求 `query`，可選 `seed_limit`（1–10，預設 5）與 `limit`（預設 20）：
+`snowball` 模板給 `query`（可選 `seed_limit`，1–10，預設 5）或 `pmids`（1–10 篇種子論文），`limit` 預設 20：
 search → citing + references → union merge，保留原始搜尋結果。自訂 DAG 的
 `related`／`citing`／`references` 可用 `inputs` + `seed_limit`，與 `pmid` 互斥；
 依輸入順序取前幾個不重複 PMID，每個 seed 消耗一次外部呼叫預算，合併去重、
@@ -664,7 +761,7 @@ reload 時，store 只會發現 session index 缺少、但結構完整且 checks
 manifests，再透過 `search_run_id` 把 recovered search artifact 連回 run；只有早於該
 metadata 的舊 artifacts 才使用保守的同 query fallback。
 
-`local_path` 與 `manifest_path` 是 MCP server host 上的路徑，預設會被遮蔽。大型 `get_fulltext` 在已有 artifact 時會先回 inline preview；完整內容請用 locator 讀取。這就是持久化 query memory：agent 可以用 artifact ID 重新打開同一份已保存的 search/fulltext output，不必重跑外部來源呼叫。全文 artifact 可能包含文章正文，保存與分享時請遵守 publisher license 與機構授權條款。
+`local_path` 與 `manifest_path` 是 MCP server host 上的路徑，預設會被遮蔽。`get_fulltext` 的 artifact 一律保存完整文章。這就是持久化 query memory：agent 可以用 artifact ID 重新打開同一份已保存的 search/fulltext output，不必重跑外部來源呼叫。全文 artifact 可能包含文章正文，保存與分享時請遵守 publisher license 與機構授權條款。
 
 ## 本機 Wiki Note 匯出
 

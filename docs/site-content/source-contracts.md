@@ -211,7 +211,8 @@ PubTator at all.
 - Deep-mode fill broadening and zero-result auto-relaxation share one
   `search-broadening/v1` disclosure and record-level `retrieval` provenance;
   broadened records rank after exact-query records, and `options="no_relax"`
-  disables both mechanisms.
+  disables both mechanisms. A query with field tags or operators is broadened
+  only with `options="relax"`.
 - A PubMed MeSH clause that PubMed reports as not found (`QuotedPhraseNotFound`
   or `PhraseNotFound`) is corrected before either mechanism: the corrected query
   replaces the PubMed exact tier and is disclosed as `mesh_correction` (first
@@ -381,7 +382,7 @@ records and rate-limit failures.
 | PMC Open Access / FigureClient | Structured figure extraction and PMC-backed visual retrieval | 0.2 s minimum interval in figure client | No dedicated key | Direct figure metadata and image URLs only for PMC Open Access-compatible articles | Article-level OA license; figure reuse depends on the article's license | Mixed. FigureClient uses Europe PMC XML, PMC efetch XML, and PMC BioC fallback |
 | FulltextDownloader chain | PDF/fulltext link collection and fallback routing | Concurrency-limited downloader with per-source fallbacks; no single shared interval | No single key; downstream keys come from CORE, Unpaywall, and source-specific services | Can return direct PDF links, text, or structured sections depending on the source | License varies by the final OA host | Yes. This layer is intentionally indirect and should cite the final host it selected |
 | Open-i | Biomedical image discovery across image-bearing biomedical articles | 1.0 s minimum interval | No API key | Image metadata and URLs; not general article full text | Supports license filtering by CC-style Open-i license codes | Yes. Open-i is an image-focused aggregator rather than the canonical publisher host |
-| ClinicalTrials.gov | Explicit `options="clinical_trials"` Markdown adjunct; never an implicit literature-search leg | One bounded request, three displayed records, 0.5 s prefetch budget | No key | Structured registry records only; no article full text | Registry data, not article-license content | Low. Canonical trial registry, but not a paper/full-text source; query/outcome are stored separately under artifact `adjunct_queries` |
+| ClinicalTrials.gov | Explicit `options="clinical_trials"` Markdown adjunct; never an implicit literature-search leg | One bounded request in the registry's relevance order, three displayed records or up to `limit` (50) when it is above 10, 0.5 s prefetch budget | No key | Structured registry records only; no article full text | Registry data, not article-license content | Low. Canonical trial registry, but not a paper/full-text source; query/outcome are stored separately under artifact `adjunct_queries` |
 | OpenURL resolver | Institutional subscription handoff | No outbound fetch in resolver builder itself | `OPENURL_RESOLVER` or preset config | Subscription access handoff only; not a content corpus | Governed by your institution's subscription agreements | Yes. This is a redirect/access layer, not a source of record |
 
 ## Licensed AI Evidence Adapters

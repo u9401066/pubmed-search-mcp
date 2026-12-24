@@ -145,6 +145,8 @@ docs/design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md,design-records,status-in-docu
 docs/design/RESEARCH_CHRONICLE_REFACTOR_SPEC.md,design-records,status-in-document,docs/design/RESEARCH_CHRONICLE_REFACTOR_SPEC.md
 docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md,design-records,status-in-document,docs/design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md
 docs/design/RESEARCH_GAPS.md,design-records,status-in-document,docs/design/RESEARCH_GAPS.md
+docs/design/SHELL_COMMAND.md,design-records,status-in-document,docs/design/SHELL_COMMAND.md
+docs/design/SHELL_NONINFERIORITY_BENCHMARK.md,design-records,status-in-document,docs/design/SHELL_NONINFERIORITY_BENCHMARK.md
 docs/development/COPILOT_HOOKS_PIPELINE_ENFORCEMENT.md,contributor-guides,current,docs/development/COPILOT_HOOKS_PIPELINE_ENFORCEMENT.md
 docs/development/DEVELOPER_GUIDE.md,contributor-guides,current,docs/development/DEVELOPER_GUIDE.md
 docs/development/DEVELOPER_GUIDE.zh-TW.md,contributor-guides,current,docs/development/DEVELOPER_GUIDE.zh-TW.md
@@ -199,6 +201,8 @@ docs/reports/mesh-preflight-2017/README.md,measurements-and-audits,dated-evidenc
 docs/reports/mesh-vocabulary-2026/README.md,measurements-and-audits,dated-evidence,docs/reports/mesh-vocabulary-2026/README.md
 docs/reports/performance_round_2026-12-01.md,measurements-and-audits,dated-evidence,docs/reports/performance_round_2026-12-01.md
 docs/reports/r5-2026/README.md,measurements-and-audits,dated-evidence,docs/reports/r5-2026/README.md
+docs/reports/recall-completion-2026/r6-protocol.md,measurements-and-audits,dated-evidence,docs/reports/recall-completion-2026/r6-protocol.md
+docs/reports/recall_completion_2026-12-23.md,measurements-and-audits,dated-evidence,docs/reports/recall_completion_2026-12-23.md
 docs/reports/release_v074_2026-09-18.md,measurements-and-audits,dated-evidence,docs/reports/release_v074_2026-09-18.md
 docs/reports/release_v075_2026-10-01.md,measurements-and-audits,dated-evidence,docs/reports/release_v075_2026-10-01.md
 docs/reports/release_v076_2026-10-01.md,measurements-and-audits,dated-evidence,docs/reports/release_v076_2026-10-01.md
@@ -216,6 +220,7 @@ docs/reports/research_gaps_r4_2026-12-09.md,measurements-and-audits,dated-eviden
 docs/reports/search_execution_2026-09-18.md,measurements-and-audits,dated-evidence,docs/reports/search_execution_2026-09-18.md
 docs/reports/search_payload_incident_2026-05-14.md,measurements-and-audits,dated-evidence,docs/reports/search_payload_incident_2026-05-14.md
 docs/reports/second_look_2026-12-22.md,measurements-and-audits,dated-evidence,docs/reports/second_look_2026-12-22.md
+docs/reports/tool_preference_2026-12-24.md,measurements-and-audits,dated-evidence,docs/reports/tool_preference_2026-12-24.md
 docs/research/ACADEMIC_RETRIEVAL_BENCHMARKS.md,research-and-evaluation,dated-evidence,docs/research/ACADEMIC_RETRIEVAL_BENCHMARKS.md
 docs/research/BIOMCP_ARCHITECTURE_ANALYSIS.md,research-and-evaluation,dated-evidence,docs/research/BIOMCP_ARCHITECTURE_ANALYSIS.md
 docs/research/REPOSITORY_RELIABILITY_AUDIT.md,research-and-evaluation,dated-evidence,docs/research/REPOSITORY_RELIABILITY_AUDIT.md

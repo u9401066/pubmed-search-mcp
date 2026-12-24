@@ -115,7 +115,7 @@ Template pipeline 適合 80% 的常見需求。它不是把 YAML 原封不動送
 | `comprehensive` | `query` | `sources`, `limit`, `min_year`, `max_year` | 多來源全面搜尋 |
 | `exploration` | `pmid` | `limit` | 從一篇 seed paper 往外探索 |
 | `gene_drug` | `term` | `sources`, `limit`, `min_year`, `max_year` | 基因或藥物主題搜尋 |
-| `snowball` | `query` | `seed_limit`, `limit` | 多種子 citing／references 擴展 |
+| `snowball` | `query` 或 `pmids` | `seed_limit`, `limit` | 多種子 citing／references 擴展 |
 
 ### Canonical `template_params`
 
@@ -203,7 +203,8 @@ template_params:
 ```
 
 流程：search → citing + references → union merge（含原始搜尋結果）。
-`seed_limit` 預設 5（1–10）；`limit` 預設 20。
+`seed_limit` 預設 5（1–10）；`limit` 預設 20。若已有種子論文，
+改給 `pmids`（1–10 個種子 PMID），不給 `query` 與 `seed_limit`。
 
 ### 範例檔
 

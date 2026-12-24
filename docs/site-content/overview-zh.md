@@ -16,7 +16,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.19.1 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.19.1`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。套件提供 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.20.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.20.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -27,7 +27,18 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 
 四個回顧主題的盲測記錄了 agent 看過 MeSH 預查後的選擇、找回的已知納入篇目與新增待篩筆數。[方法與逐題結果](#/mesh-preflight)
 
-## v0.19.1 更新
+## v0.20.0 更新
+
+v0.20.0 為「也會自己寫程式」的 agent 而做。八位評測者在不知道工具是誰做的情況下，用本伺服器、原生 PubMed 連接器和自己寫的程式完成真實的文獻任務，指出本伺服器 56 個問題。這一版處理了其中大部分。
+
+用 10 個新題目重測時，10 位評測者全部先選新的 shell 指令，平均 90 分；自己寫程式 63 分，本伺服器的 MCP 工具 75 分，原生連接器 33 分。這量的是偏好，不代表研究成果更好。[報告](reports/tool_preference_2026-12-24.md)
+
+- **新增 shell 指令 `pubmed-search`**：與 MCP 工具同一套服務，每筆一行，附研究類型、撤稿狀態與引用數，不截斷；結果不完整時有獨立的結束碼。見[在 shell 中使用](#在-shell-中使用)。
+- **完整集合先講重點**：`options="all"` 開頭就列出各類文獻的篇數、撤稿論文與引用最多的紀錄。
+- **整篇全文**：`get_fulltext` 會回傳一般長度文章的摘要、內文與所有表格；放不下的部分列在最前面，並附上取得它的呼叫。
+- **引用關係一目了然**：引用、參考文獻與相似文章每篇一行並附總數；`get_article_references` 可列出一整組論文共同引用的文獻。
+- **找回搜尋漏掉的研究**：`evidence_ledger` 的 `expand` 從已納入的研究排出候選。在 40 個回顧的重播中優於放寬查詢式，但對有 shell 的 Opus 沒有量到幫助。[報告](reports/recall_completion_2026-12-23.md)
+- **不相容變更**：stdio 指令預設提供 14 個核心工具，設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 46 個；部分回應的格式也改變，見 [CHANGELOG](https://github.com/u9401066/pubmed-search-mcp/blob/master/CHANGELOG.md)。
 
 v0.19.1 修正伺服器讀取各資料來源的方式。這次把每個解析程式和來源的即時回應逐一對照，確認 114 個問題，其中許多是來源改了格式，測試卻仍用舊樣本。最可能影響你結果的是：
 
@@ -89,6 +100,17 @@ v0.12.0 新增 PMC XML 以外的全文、`fulltext_plan`、`register_fulltext` �
 | 交付研究 | 匯出引文或筆記、記錄來源與待辦。Host 可另用獲授權的 Zotero 本機書庫比對。[功能與驗證證據](#/documentation-map#capability-inventory) |
 
 [功能盤點](#/documentation-map#capability-inventory)列出 16 個 registry 類別的證據與限制。[逐工具稽核](#/tool-quality-audit-zh)和[工具索引](#/quick-reference)可查各工具契約。
+
+## 在 shell 中使用
+
+套件同時安裝 `pubmed-search` 指令，給習慣自己存檔、過濾與合併資料的 agent 與使用者。它呼叫與 MCP 工具相同的服務，每筆一行、不截斷；結果不完整時結束碼為 3。
+
+```bash
+uvx --from pubmed-search-mcp pubmed-search search 'remimazolam AND delirium' --all --type rct,meta -o hits.tsv
+cut -f1 hits.tsv | uvx --from pubmed-search-mcp pubmed-search fetch - --fields pmid,title,abstract --format jsonl
+```
+
+其他指令：`count`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`check-refs`、`check-quotes`。[指令說明](#/tools-usage-guide-zh#shell-%E6%8C%87%E4%BB%A4-pubmed-search)
 
 ## 搜尋邊界與可回復的 search runs
 

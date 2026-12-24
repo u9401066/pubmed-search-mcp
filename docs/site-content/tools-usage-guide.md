@@ -20,7 +20,8 @@ Capability-first guide for using the 46-tool PubMed Search MCP surface without t
 All 46 tools use a shared input contract (metadata `contractVersion: 4`).
 The server first corrects unambiguous representations, then validates the entire
 request before executing the tool. Prefer native JSON; `tools/list.inputSchema`
-also advertises the supported alternatives.
+also advertises the text form of containers, numbers and booleans. Choices are
+published as plain enums; other case and spacing is accepted without being listed.
 
 | Declared field | Automatic correction |
 | --- | --- |
@@ -63,7 +64,8 @@ ambiguous meanings also retain their string branch. Unknown fields, duplicate
 JSON keys, NaN/Infinity and Python list literals remain invalid. Encoded containers
 are limited to 1,000,000 characters, with a schema traversal depth limit of 32.
 
-The schema describes transport representations; `contentSchema` / `x-pubmed-decodedSchema`, named identifier
+The schema describes transport representations; a field that also accepts JSON text has a
+string branch saying so, and its native branch describes the value after decoding. Named identifier
 formats and numeric-branch bounds describe validation after decoding. Generic JSON
 Schema clients may not enforce these semantic constraints; the server does.
 Successful normalization is recorded in response `_meta.pubmed-search.normalizations`
@@ -143,6 +145,40 @@ Implementation phases and verification: [agent input contract](design/AGENT_INPU
 
 Zotero Keeper should remain an external integration boundary. PubMed Search MCP produces official RIS/MEDLINE/CSL JSON exports, local RIS/BibTeX/CSV/MEDLINE/JSON exports, and local wiki notes; Zotero Keeper or another client owns Zotero import, duplicate handling, and library-specific policies.
 
+## The `pubmed-search` shell command
+
+An agent with a shell can take whole result sets to files instead of reading them page by page. `pubmed-search` calls the same services as the tools above. Run it as `uvx --from pubmed-search-mcp pubmed-search ...`, or plainly as `pubmed-search` where the package is installed.
+
+Prefer the command to save, filter, count or join many records, to read chosen parts of a full text, or to check a reference list in a script. Prefer the MCP tools for a few results to read now, for sources other than PubMed, and for anything that must be remembered (pipelines, PRISMA-S records, the evidence ledger, chronicles): the command stores no research state.
+
+| Command | Output |
+| --- | --- |
+| `search QUERY` | The PubMed query exactly as written. 50 records by default, `-n N`, or `--all` (up to 100,000). `--type rct,meta`, `--since`, `--until`, `--sort relevance\|date\|citations` (citations order the whole set; a cut among equally cited records is named on stderr) |
+| `count QUERY...` | One line per query: hits, PubMed's translation, terms it did not find. `--file` takes lines of `name: query` that may use `#name`; `--seeds IDS` (a file or `a,b,c`) shows which known studies each line misses |
+| `fetch ID...` | Records by PMID, PMCID or DOI |
+| `citing`, `refs`, `similar ID...` | Every linked record, with the input paper it belongs to in an added column |
+| `shared ID...` | References several papers have in common (`--min`), and which of the papers cite each other; `--edges` lists the citation pairs |
+| `expand --included F --screened F` | The candidates `evidence_ledger` action `expand` would propose, ranked, without a ledger; the total is counted after `--since`/`--until`, and what they left out is said |
+| `fulltext ID...` | The article as Markdown with its supplement legends and reference list; `--toc`, `--section NAME`, `--table N`, `--grep REGEX` (matching sentences and table rows with their place; case-sensitive when the pattern has a capital letter). In the heading rows of a table `←` marks a column covered by the heading to its left. A text that is an earlier version than the PubMed record, such as a preliminary report, is named on stderr. Never cut; several articles are printed as they are read |
+| `check-refs FILE` | References one per line, numbered (`1.`, `1)`, `(1)` or `[1]`), or separated by blank lines with indented continuation lines; one verdict each: `OK`, `FIX`, `RETRACTED`, `CONCERN`, `CORRECTED`, `NOT_FOUND`, `UNSURE`, `NOT_CHECKED`. `--format jsonl` adds `corrections`, `notices` and the matched `record` with its DOI; for `UNSURE`, where the record may be another paper, what differs is in `differences` and `corrections` is empty |
+| `check-quotes FILE` | One quote per line (PMID, tab, quote), checked verbatim against the PubMed title and abstract as `evidence_check` does: `OK`, `FAIL`, `NOT_FOUND`, `RETRACTED` and other notices, whose `detail` also says whether the quote is verbatim |
+
+- **Input:** identifiers as arguments, a file, or `-` for stdin. A TSV, CSV or JSONL with a `pmid` column (or else `pmcid` or `doi`) works as it is, so the output of every command that prints a `pmid` column can be the input of the next; `count`, `fulltext` and `shared --edges` print none.
+- **Output:** TSV with the same first columns everywhere (`pmid year journal type integrity citations title`). `--fields abstract,doi` picks columns, `--fields +doi` adds them; the columns that say how a record is tied to the papers asked about are always kept. `registry` lists the trial registrations and databank numbers PubMed has. Tabs and line breaks in a value become one space; an unknown value is empty, never a guess. Special spaces in titles stay as PubMed has them. `--format jsonl` keeps line breaks and uses `null`. `-o FILE` writes there and prints counts by type and the retracted PMIDs.
+- **`integrity`:** `retracted`, `partially_retracted`, `expression_of_concern`, `corrected`, `updated` or `none_found`; `notice_record` marks a published erratum, retraction notice or expression of concern itself. A corrected paper is still valid evidence, so filter on `retracted`, not on `none_found`.
+- **`type`:** `rct`, `clinical_trial`, `non_randomized_trial`, `meta_analysis`, `systematic_review`, `systematic_review_meta_analysis`, `review`, `guideline`, `observational`, `trial_protocol`, `review_protocol`, `case_report`, `editorial`, `comment` and others; empty (`null` in JSONL) when nothing names a design. A trailing `?` means the design was read from the title or abstract because PubMed has not tagged it; a comment or reply that repeats the title of a trial is `comment?`, and a study whose title or abstract only announces it is a protocol. `--type` uses PubMed's tag, which new records lack, and some have only another one (a meta-analysis tagged Systematic Review); stderr says how many records found by the same query and dates state the type in title or abstract without its tag, and `--untagged` includes them with the stated type and a `?` (for `rct`, `trial`, `meta` and `systematic review`). Match several forms with a pattern: `awk -F'\t' '$4 ~ /meta_analysis/'`.
+- **stderr:** one line with the number of records and the query that ran, and one line per problem. Long queries are cut there; `count` prints PubMed's whole translation.
+- **Exit code:** `0` complete, `1` a check found problems, `2` wrong arguments, `3` incomplete or a source failed.
+
+```bash
+pubmed-search count --file strategy.txt --seeds known.txt
+pubmed-search search "$QUERY" --all --type rct -o trials.tsv
+awk -F'\t' 'NR==1 || $5!="retracted"' trials.tsv | pubmed-search shared - --min 5
+pubmed-search fulltext PMC9531607 --grep 'delirium.*%'
+```
+
+`integrity` is what PubMed records; `none_found` is not a validity judgement. Design: [shell command](design/SHELL_COMMAND.md).
+
 ## Capability Workflow Diagrams
 
 Each feature family has a workflow diagram so users and developers can see where a tool sits in the larger research path.
@@ -221,22 +257,33 @@ instead of reporting them as zero-contribution terms.
 
 #### Compare PubMed concept blocks
 
-If PubMed flags a term, `warning_examples` shows up to two short excerpts. Inspect the stored translation before editing the clause. For offline peer review, the systematic-search skill can render the saved plan, differences, sample PMIDs and chosen query. [Four-review evaluation and usage](#/mesh-preflight)
-
-Pass the fixed scope in `query`. Supply two to five named, adjustable PubMed clauses in `comparison.blocks`. The baseline requires all blocks. Each difference requires every other block and excludes the named block. Keep synonyms that represent one concept inside a parenthesized OR clause. Exchanging the order of the input blocks produces the same probes.
+Name two to five PubMed clauses in `comparison.blocks` (up to 4,000 characters each); all are ANDed, in the order given. `query` is optional here: a fixed scope added to every count. Keep the synonyms of one concept in one OR clause. A scope or block may start with NOT; a comparison in which PubMed ignored an operator is refused, not counted.
 
 ```python
-analyze_search_query(query='"Cochlear Implants"[mh] AND 1980:1990[dp]',
-    comparison={"blocks": {"B": '"Speech Perception"[mh]', "C": '"Speech Intelligibility"[mh]'}})
-read_session(request={"action":"artifact","locator":{"kind":"artifact_uri","value":"<returned URI>"},
-    "artifact_file":"drop-B.json"})
+analyze_search_query(comparison={
+    "blocks": {"drug": 'esketamine[tiab] OR ketamine[tiab]',
+               "population": 'treatment-resistant[tiab] AND depress*[tiab]',
+               "trial": 'randomized controlled trial[pt]'},
+    "seed_pmids": ["31109201", "10686270"]})
 ```
 
-On 2026-11-20 this example returned 12 baseline records. Dropping C added 190 and dropping B added 10. Requiring either yielded 212. Three PubMed ESearch requests measured the baseline and both disjoint differences. Counts describe indexing at retrieval time. A count or a sample PMID alone cannot establish eligibility.
+```json
+{"status": "ok", "total": 220,
+ "seeds": {"found": 1, "of": 2, "missed": [{"pmid": "10686270", "lost_by": ["population"],
+   "title": "Antidepressant effects of ketamine in depressed patients."}]},
+ "blocks": [
+  {"block": "drug", "count": 28645, "cumulative": 28645, "added_if_dropped": 543, "sample_added": ["43160566", "43106725", "42962721"]},
+  {"block": "population", "count": 7975, "cumulative": 2026, "added_if_dropped": 2353, "sample_added": ["43226617", "43188031", "43169498"]},
+  {"block": "trial", "count": 678075, "cumulative": 220, "added_if_dropped": 1806, "sample_added": ["43201318", "43199192", "43197092"]}]}
+```
 
-The preview returns up to two nonempty differences. Optional `seed_pmids` (up to 16) prioritize differences containing a named reference, followed by added count. A run makes at most six baseline/difference requests and up to five further seed checks within a shared 15-second provider deadline. A partial response identifies unavailable or warned probes. The two-block `either_total` is derived only when all three counts are usable.
+(2026-12-24; counts follow PubMed's index.) `count` is the block alone (within the scope), `cumulative` the blocks so far, `added_if_dropped` the records gained by removing the block. `seed_pmids` (up to 100 papers the strategy must find) reports which are missed and every block that does not match them. `warnings` names the terms PubMed did not find, by block. A count or a sample PMID alone cannot establish eligibility.
 
-Read `plan.json` for all changes and the original query, or `drop-<block>.json` for the relaxed query, difference query, observation time, provider translation and up to three sampled PMIDs. Use `fetch_article_details` to inspect those papers. Save the selected query with `save_pipeline` and link the artifact URI from a `research_workspace` record to preserve the rationale. Without durable storage, the compact response includes sample PMIDs inline. Plain `analyze_search_query(query=...)` continues to run locally: it shows the sources, ranking and plan decisions (with the argument that changes each) that a default `unified_search(query=...)` would run, without searching. The `analysis` block of `unified_search` JSON no longer carries the analyzer's own `recommended_sources`/`recommended_strategies`; `source_counts` and the plan decisions report what ran.
+Each count is retried inside the call. If one still fails, `status` is `partial`, `not_counted` and `reason` say what and why, unknown values are `null` (never zero), and repeating the call is the remedy.
+
+In the full tool profile the evidence is also stored: `read_with` gives the `read_session` call for `plan.json`, and `drop-<block>.json` holds each relaxed query, difference query, observation time and PubMed translation. Link the artifact URI from a `research_workspace` record to preserve the rationale, or render it offline with the systematic-search skill ([four-review evaluation and usage](#/mesh-preflight)). In the core profile, or without durable storage, nothing is stored and no artifact is named.
+
+Plain `analyze_search_query(query=...)` continues to run locally: it shows the sources, ranking and plan decisions (with the argument that changes each) that a default `unified_search(query=...)` would run, without searching. The `analysis` block of `unified_search` JSON no longer carries the analyzer's own `recommended_sources`/`recommended_strategies`; `source_counts` and the plan decisions report what ran.
 
 There is exactly one generic literature-search tool. Choose its retrieval
 policy with `options` instead of looking for provider-specific search tools:
@@ -246,7 +293,7 @@ policy with `options` instead of looking for provider-specific search tools:
 | Default | `unified_search(query="sepsis biomarkers")` | Relevance/keyword routing across the normal capable source plan. |
 | Native semantic | `unified_search(query="mechanisms of resistance", sources="openalex", options="native_semantic")` | OpenAlex title/abstract semantic retrieval; provider maximum 50. |
 | Systematic | `unified_search(query="melanoma AND immunotherapy", sources="openalex,semantic_scholar", options="systematic")` | Deterministic, bounded provider execution: OpenAlex cursor and Semantic Scholar bulk. PubMed is keyword-only and is rejected in this mode; the refusal names `options="all"` for the same query. |
-| Hybrid (experimental) | `unified_search(query='"Delirium"[Mesh] AND dexmedetomidine', options="hybrid")` | Your query runs on PubMed as written (default precision-first tiers); a tag-free translation runs on Europe PMC full text and OpenAlex (semantic, keyword fallback). Records are ordered by reciprocal-rank fusion and list `found_by`; the `hybrid` block shows each channel's query and failures. Each channel is read deeper than `limit`; `broadening.channel_limit` names that depth, while `broadening.filled` is still judged against `limit`. `breadth_quota` reserves slots for records PubMed did not return. In a six-topic live pilot it did not improve recall over the default and the quota lowered it ([pilot](reports/hybrid_search_pilot_2026-11-26.md)); use it to explore, not as the default. |
+| Hybrid (experimental) | `unified_search(query='"Delirium"[Mesh] AND dexmedetomidine', options="hybrid")` | Your query runs on PubMed as written (default precision-first tiers); a tag-free translation runs on Europe PMC full text and OpenAlex (semantic, keyword fallback). Records are ordered by reciprocal-rank fusion (by citations with `ranking="impact"`) and list `found_by`; the `hybrid` block shows each channel's query and failures. Each channel is read deeper than `limit`; `broadening.channel_limit` names that depth, while `broadening.filled` is still judged against `limit`. `breadth_quota` reserves slots for records PubMed did not return. In a six-topic live pilot it did not improve recall over the default and the quota lowered it ([pilot](reports/hybrid_search_pilot_2026-11-26.md)); use it to explore, not as the default. |
 
 **Review the plan before searching.** `unified_search(query=..., dry_run=true)`
 returns the plan without searching any source: the sources, the strategies and
@@ -295,13 +342,22 @@ Source identifiers must be exact canonical keys such as `semantic_scholar`,
 whitespace, empty tokens, and duplicates are rejected. Canonical filter keys
 are `year`, `age_group`, `sex`, `species`, `language`, and `clinical_query`.
 Normal deep mode is **precision-first**. Your query (the `exact` tier) runs on
-every planned source with that source's full `limit`; a field-tagged or Boolean
-expert query is never diluted when it already fills the limit. Only when the
+every planned source with that source's full `limit`. A query with PubMed field
+tags or AND/OR/NOT runs as written and is broadened only with `options="relax"`,
+so a few real matches stay a few. For any other query, only when the
 exact tier returns fewer eligible unique records than `limit` (after
 deduplication and the `exclude_seen` / detected-preprint filters) does the
 broker fetch deeper into the same exact query and then run lower-precision
-strategies (`semantic`, then `broad`) one at a time, each filling only the
-remaining slots. A source whose exact query failed is never broadened, and
+strategies (`wording`, then `semantic`) one at a time, each filling only
+the remaining slots. For a plain-language question, `wording` drops its phrasing
+(versus, adults, effect of) and keeps every topic word, trying randomized trials
+first; "postoperative" goes only while "surgery" remains. A question that itself
+names trials (placebo, sham, randomized) also runs among PubMed's randomized
+trials beside the original, except with `no_relax` or `ranking="impact"`. No step reduces a query to one of its
+concepts or joins them with OR. When a question matches fewer than 100 records, the
+**Few matches** line (`narrow_query` in JSON/TOON) names the shorter topic query and its
+PubMed count. Study protocols rank below completed studies unless the query asks for
+protocols. A source whose exact query failed is never broadened, and
 `options="no_relax"` disables both this fill and zero-result auto-relaxation.
 Bounded global and per-source concurrency, adapter clipping, and strategy
 deadlines still apply.
@@ -313,13 +369,24 @@ Markdown **Broadening** line) before interpreting a deep or relaxed result:
 | --- | --- |
 | `needed` / `applied` | Whether the exact tier under-filled `limit`, and whether an automatic query change (MeSH correction, deepening, broadening or relaxation) ran and was answered by the provider |
 | `failed_attempts` | Broadening or relaxation requests that failed or timed out; they are reported as failures, never as empty results |
-| `summary` | One-line reason, e.g. `original returned 6 of requested 15 (PubMed total 6) → broadened with broad_tiab, adding 9 lower-precision record(s)` or `no broadening needed (original total 45 ≥ limit 15)` |
+| `summary` | One-line reason, e.g. `original returned 6 of requested 15 (PubMed total 6) → broadened with question_topic, adding 9 lower-precision record(s)` or `no broadening needed (original total 45 ≥ limit 15)` |
 | `attempts[]` | Per strategy: `tier`, `phase`, executed query, `total_available`, `returned`, `contributed` after deduplication, and `skip_reason` |
 | `articles[].retrieval` | Record provenance; `broadened=true` (Markdown 🔻) means only a lower-precision query found the record |
 
 Broadened records are always ranked after records that match the original query.
 Zero-result auto-relaxation reports through the same object with
 `mechanisms=["auto_relax"]` and `tier="relaxed"`.
+
+The **PubMed query** line (`pubmed_query` in JSON/TOON) shows what PubMed ran when
+that differs from your input and names field tags PubMed ignored; when nothing
+matched it adds PubMed's translation. A malformed query is refused with its reason.
+
+`ranking="impact"` orders by citation count. For PubMed it compares the iCite
+counts of the 5,000 most relevant matches (all of them when there are fewer) and
+the **Ranking** line (`ranking`) states the pool, for example `among 291 of 291
+PubMed matches`. Other sources rank only their returned page by their own count,
+named beside it. Every ranking shows the count when one is known; an unknown count
+is listed as unknown and ranked last, never as zero.
 
 JSON/TOON output and persistent artifacts preserve `retrieval_mode` and
 per-source `source_metadata`, including requested/provider mode, canonical or
@@ -340,7 +407,8 @@ lowest-ranked records. JSON reports every step in `response_budget`
 (`detail`, `shown`, `omitted`, `trimmed`); Markdown lists the records one per
 line under a **Response budget** note. An explicit `options="full_records"`
 keeps full records and omits the tail instead. `fetch_article_details` keeps
-records whole and names the call that returns the omitted PMIDs.
+records and abstracts whole; when some do not fit, its first line says how many
+are shown and gives the call that returns the rest.
 
 Asking for more than 20 records is treated as a scan: each record is one line
 (PMID, year, title, journal, type, integrity) and the structured response
@@ -357,10 +425,18 @@ record, `missing_pmids` for records PubMed did not return).
 PubMed record of the query instead of a ranked sample: it retrieves the
 complete PMID set through the E-utilities History Server (up to 10,000; larger
 sets are refused, not truncated), saves it as an exhaustive pipeline named from
-the query and year range (with its PRISMA-S run record), and returns the first
-100 one-line records (PMID, title, year, journal), `next_page` (the
-`get_pipeline_history(view="records")` call for the next 100) and `screen` (the
-`pipeline_screening` queue with abstracts). When a ranked search has `limit` of
+the query and year range (with its PRISMA-S run record), and returns a `summary`
+of the whole set (counts by publication type as PubMed `[pt]` counts them, retracted PMIDs, most cited), the
+first 100 one-line records (up to 150 when that completes the set) with
+publication types, integrity status and iCite citation count, `next_page` (the
+`get_pipeline_history(view="records")` call that continues) and `screen` (the
+`pipeline_screening` queue with abstracts). A field nobody reported is absent.
+`options="pmids"` returns the same summary with every PMID instead of records, and
+`get_pipeline_history(view="pmids")` does so for a saved run. `pmids="last"` then
+means the whole set; above 1,000 PMIDs the tools say so instead of taking a part.
+If retrieval fails, the error names the step and lists the PMIDs obtained. For
+abstracts and all fields, pass PMIDs to `fetch_article_details` or export the run
+with `prepare_export(pipeline_run="<name>@<run_id>")`. When a ranked search has `limit` of
 at least 20 and PubMed matched more records than were returned, the response
 leads with this call: `completeness.full_set.calls` right after `tool` in
 JSON/TOON, and a **Not the complete set** line first in Markdown. The ranked
@@ -417,8 +493,12 @@ smallest preview and cannot be combined with `full_records`.
 ClinicalTrials.gov is an explicit adjunct, not another literature-search leg.
 Use `options="clinical_trials"` only when related registry records are useful.
 The request is never made by default and does not affect article ranking or
-literature-source counts. Markdown renders up to three rows; JSON/TOON keeps
-the structured rows. Response and artifact both carry the same versioned
+literature-source counts. Three trials are listed, or up to `limit` (at most 50)
+when `limit` is above 10, in the registry's own relevance order. The line above them gives the
+registry total ("3 of 205 matches shown") and the registry query that was sent: a plain question
+is cut to its first five topic words, because the registry requires every word.
+A row shows allocation, whether results are posted and the PMIDs of the trial's own
+publications, when the registry states them. Response and artifact both carry the same versioned
 `clinical-trials-adjunct/v1` retrieval/format coverage and sanitized failures.
 
 #### Retractions, expressions of concern and errata
@@ -429,7 +509,9 @@ and Crossref `updated-by` notices: `status` is `retracted`,
 `partially_retracted`, `expression_of_concern`, `corrected`, `updated` or
 `none_found`, with a `caution` sentence, the notice PMID or DOI and the sources
 checked. Markdown shows an **Integrity** line only for flagged records; summary
-and compact JSON rows include `integrity` only when a notice exists.
+and compact JSON rows include `integrity` only when a notice exists, and a
+published notice itself (an erratum, a retraction) reads `notice_record`. An
+article that supersedes its preprint is an ordinary record.
 `none_found` means no provider recorded a notice, not that the work is valid.
 
 ### Article Discovery And Citation Mapping
@@ -438,15 +520,45 @@ and compact JSON rows include `integrity` only when a notice exists.
 
 Use this path once you have one or more seed PMIDs. It covers `fetch_article_details`, `find_related_articles`, `find_citing_articles`, `get_article_references`, `build_citation_tree`, and `get_citation_metrics`.
 
-`fetch_article_details` supports Markdown, JSON, and TOON. Citation metrics describe
+`fetch_article_details` supports Markdown, JSON, and TOON. Abstracts are plain
+text with their section labels (`RESULTS: ...`), superscript numbers after a
+digit as `10^6`; a record without one says "no abstract in PubMed" in Markdown
+and has an empty `abstract` in JSON and TOON. The `design` field is the
+study-design family: PubMed indexing, unless the title or abstract states that
+the paper randomized its own participants (only the title, when PubMed indexes a
+case report or a retrospective, case-control or cross-sectional study). Citation metrics describe
 impact; publication types and journal citation means do not establish evidence
 quality. Unknown metrics do not pass an explicitly requested zero threshold.
 
-`get_article_references` reads PubMed's reference links first; those exist only
-for references deposited in PMC. When PubMed has none, the reference PMIDs come
-from NIH iCite, and the reply names which source listed them. Discovery replies
-stay within `PUBMED_RESPONSE_BUDGET_CHARS` and name the records they left out as
-one follow-up call.
+`find_citing_articles`, `get_article_references` and `find_related_articles`
+print one line per record (PMID, year, journal, type, citations, integrity flag,
+title). The first line states the total behind the page, and the last line the
+call for the next page when records are left out, also when
+`PUBMED_RESPONSE_BUDGET_CHARS` cut the page. `output_format` can be `abstracts`,
+`pmids` (identifiers only) or `json`.
+
+Citing and referenced articles are the union of PubMed's citation links, which
+exist only for reference lists deposited in PMC, and NIH iCite; the reply counts
+each source and says when iCite could not be read. `find_citing_articles`
+filters by `min_year`, `max_year` and `publication_type` (`rct`, `meta`, any
+PubMed publication type, or several as `rct,meta`) over all citing articles, and sorts by `newest`
+(highest PMID first) or `most_cited`. Years follow PubMed's print or electronic
+date, so a listed year can differ by one. PubMed tags only indexed records, so articles whose title or
+abstract states the design without the tag are listed separately, not mixed in.
+
+With several PMIDs, `pmids="last"` or a PubMed `query`, `get_article_references`
+answers what a set of papers builds on: the references most cited within the set
+as `n/N`, their total citations, and which of the first 25 cite each other.
+Versions of one paper published in several journals (same normalized title and
+year, different journals, a shared leading author) count as one and are named;
+reviews by other authors, letters and replies stay separate. `"last"` covers the
+PMIDs the search returned, and the reply states how many it matched. Reference
+lists are the union of NIH iCite and PubMed's links; papers without a list in either source are
+counted in the reply. In sets over 200 papers PubMed's links are read only for papers iCite has no
+list for, and the reply says so.
+
+`get_citation_metrics` ranks by one iCite metric; `top=10` returns the head of
+the ranking, and PMIDs without iCite data are listed.
 
 ### Reference Verification
 
@@ -454,12 +566,26 @@ one follow-up call.
 
 Use `verify_reference_list` when a manuscript, bibliography, or generated answer needs PubMed-backed citation checking. Treat matches and mismatches as an audit trail, not as prose-only summary.
 
-`verified` confirms bibliographic consistency with the resolved PubMed record.
+The default reply is one line per reference: status, PMID, each wrong field as
+cited -> PubMed, and the title and year of every integrity notice, so a partial
+retraction reads differently from a full one. `output_format="json"` returns the
+full report with parsed fields, matched records and per-field evidence.
+
+```text
+4. partial_match PMID 11794169 (Rivers 2003) | year 2003 -> 2001
+6. unresolved (Smithson 2023) | not found in PubMed | Anesthesiology 138 p 401 is inside 388-402 (issue 4, PMID 36637480); the next article is 403-419 (issue 4, PMID 36716430) | no matching work in Crossref | try `remimazolam[ti] AND (mortality[ti] OR fracture[ti] OR reduces[ti])` (17 hits)
+```
+
+`verified` means every field the reference gives matches the PubMed record,
+issue and last page included (`1368-77` and `1368-1377` are equal). A field
+PubMed has no value for, or that was not found in the cited text, is listed as
+not checked; the former rules out `verified`.
 A matching DOI or PMID does not override conflicting or unconfirmed supplied
-fields. When a cited PMID/DOI disagrees with the other cited fields, resolution
+fields. When a cited PMID/DOI disagrees with the other cited fields, or points to
+a paper with another title, first author and first page, resolution
 continues with ECitMatch and the year-tolerant searches; `identifier_assessment`
-reports it as `probably_wrong` (row `unresolved`) or `weakly_corroborated`
-(`partial_match` without corrections). DOI
+reports it as `probably_wrong` (row `unresolved` unless the cited paper is found)
+or `weakly_corroborated` (`partial_match` without corrections). DOI
 resolution requires an exact normalized DOI, and PMID lookup checks the returned
 record's identity. Individual lookup failures retain successful rows and report
 `source_unavailable`; they are not missing references. This check does not
@@ -479,20 +605,30 @@ when at least two independent cited fields agree with the record besides the tit
 locator or identifier that found it; otherwise the candidate is returned for review
 with `corrections_withheld_reason`. They are also withheld when the cited title
 conflicts with the record or several versions match equally.
-Confirm `matched_article` before applying them. An `unresolved` row lists
-`attempted_strategies`; it means PubMed returned no acceptable record, not that
-the reference is fabricated.
+Confirm `matched_article` before applying them.
 
-Each verified row also carries `integrity`, and the response lists
-`integrity_alerts` first when a cited work was retracted or received an
-expression of concern; report those to the user before anything else.
+An `unresolved` row means PubMed returned no acceptable record, not that the
+reference is fabricated. It carries three further lookups: `cited_place` (the
+PubMed articles that start at, contain, precede or follow the cited page of the
+cited volume), `crossref` (a title and author search for works PubMed does not
+index, with the fields that differ) and `retry_queries` (broader searches that
+return records, with their hit counts). These lookups share a 15-second limit. One
+that failed, was rate limited or ran out of time says so instead of reading as
+absence, and so does a cited journal name or volume PubMed has no records for.
+
+Every row carries `integrity`; without a matched record it is `not_checked`,
+never `none_found`. The JSON report lists `integrity_alerts` when a cited work
+was retracted, corrected or received an expression of concern; report those to
+the user before anything else.
 
 #### Check an answer before delivering it
 
 `evidence_check` applies the same deterministic rules that grade agents in the
 Claude Code harness, so an answer can be checked before a reader sees it. Each
 item is a cited `pmid` with an optional verbatim `quote` and a whole `number`
-the quote must contain. The check reports PMIDs PubMed does not know, quotes
+the quote must contain. The reply has one line per item, passing ones included,
+with the verdict on its quote and number and its integrity notices by title; a
+correction is shown but does not fail the check. The check reports PMIDs PubMed does not know, quotes
 that are not verbatim in the record's title or abstract (after case,
 whitespace, dash and quote-mark normalization; `...` separates fragments in
 order), numbers missing from their quotes, cited records that are retracted or
@@ -535,9 +671,16 @@ search that seeded it.
   a repeated call returns the items the agent already holds. With
   `reviews_per_record: 2` each record needs two independent agents.
   Submissions with a `submission_id` replay instead of double counting.
-  `record` with `next_limit` (1–50) returns the agent's next batch in the
+  `record` with `next_limit` (1–200) returns the agent's next batch in the
   same reply when no decision was rejected. `seed` takes PMIDs as a list or
   as comma-, semicolon- or whitespace-separated text.
+- **Skim titles** with `next_batch` and `titles_only` (`limit` up to 200): one
+  `pmid | year | title` line per record. Record the clear excludes, then call
+  `next_batch` without `titles_only` for the abstracts of the ones you still
+  hold. A decision made when the ledger had shown that agent only the title is
+  stored as such and counted in `progress.decided_on_title_only`; report it as
+  title screening, not as abstracts read. Records without a PubMed abstract count
+  the same way; a decision on a record the ledger never displayed is not marked.
 - **Order.** Screening batches come likely includes first (`priority_rank`,
   `prioritized_by`). Until the ledger holds one include and one exclude the
   order is word overlap (BM25) with the ledger question, fused with an optional
@@ -557,6 +700,26 @@ search that seeded it.
   Stopping is the review team's decision: the server excludes nothing and
   closes nothing. To stop, `close` with `force` and a note naming the rule and
   the records left unscreened, and report them.
+- **Import** a screening done elsewhere: `seed` with `decision` (`include` or
+  `exclude`) records the PMIDs or pipeline as already screened. Import the
+  includes first, then the whole search as `exclude`; a decision the ledger
+  already holds is never overridden. Imported decisions train the ranking but
+  do not count toward the stopping rules.
+- **Find what the searches missed** with `expand`. The seeds are the ledger's
+  includes. The server collects their references, the papers citing them
+  (iCite, and PubMed's links where iCite lists no references yet) and PubMed's similar articles, ranks the candidates by how closely
+  they are tied to the includes, and adds the best 50 (`limit`, up to 200) that
+  the ledger does not hold. The reply lists them, best first, one line each: PMID,
+  year, score, tie (`cites 2, similar to 1` counts your includes) and title.
+  Screen that round, then call `expand` again: new
+  includes become seeds. After two fully screened rounds without an include
+  `recall.finished` is true. `min_year` and `max_year` keep to a publication
+  window (the year PubMed reports). In a replay of 40 published reviews this raised mean recall from
+  0.90 to 0.97 (25 diagnostic reviews) and from 0.68 to 0.84 (15 others),
+  against 0.92 and 0.70 for a broader query with the same reading. The replay
+  used the reviewers' own decisions. An agent that could write scripts found as
+  many missed studies without this server in a six-review test, at a lower cost
+  ([report, 繁中](reports/recall_completion_2026-12-23.md)).
 - **Checks at write time.** A finding's quote must be verbatim in the record's
   title or abstract; a quote declared as `full_text` is kept and shown as
   unverified. Disagreeing dispositions or directions become conflicts for
@@ -613,11 +776,32 @@ Fulltext reads share the XML cache even when prefetch is off. Set
 `include_pdf_links=False` when only text is needed: once XML succeeds, the server
 skips extra OA link enrichment. See the [assessment and measured tradeoff](design/FULLTEXT_PREFETCH.md).
 
+A normal article comes back whole: abstract, body under headings that show their
+path (`## Results > Efficacy`), each table under the section that cites it
+(`### Results > Efficacy > Table 3`), figure captions and back matter such as
+funding. When it exceeds `PUBMED_RESPONSE_BUDGET_CHARS`, whole sections are left
+out. The abstract always stays; tables get up to half of the room, then text fills
+it, with results first and introduction and back matter last. The first lines give
+the `get_fulltext(sections=...)` calls that return the rest; JSON reports `status:
+partial`, `content_truncated`, `omitted_sections` and `read_omitted`. A section
+longer than one reply is offered as `Title (part 1/3)`; every part of a table
+repeats its caption and heading rows. `Results (own text)` is the text directly
+under a heading, without its subsections and tables. JSON carries the text once,
+in `content_sections`. Follow-up calls read the same cached copy of the article.
+
+`sections` takes a comma-separated list of `abstract`, `introduction`, `methods`,
+`results`, `discussion` or `conclusion` (with their subsections), `tables`,
+`Table 3`, `figures`, `Figure 2`, or any title or path. `methods` and `results`
+follow the JATS section types, the headings and their numbers; when a journal
+states none of these, only the order between recognized headings is used, and
+otherwise the request is reported as not found.
+
 When requesting structured sections, `section_selection` reports requested,
-available and unmatched body titles. Missing titles return no substitute abstract
+available and unmatched titles. Missing titles return no substitute abstract
 and do not trigger another PDF download. Use an available title or omit `sections`
 in one corrected read; cached XML is reused. Empty filter entries are ignored,
-empty sections are excluded, and untitled body text is named `Body`. Abstract-only
+empty sections are excluded, and untitled body text is named `Body`. Text without
+headings (extracted PDF, CORE) is returned whole and says so. Abstract-only
 XML cannot establish fulltext availability; normal fallbacks still apply.
 Extended-source initialization or cleanup failures preserve successful content.
 
@@ -648,7 +832,7 @@ steps with `why` and `legal` notes. Only steps that fit the record appear:
 | `download_oa_pdf` | A PDF verified as open access was located | Download into an allowed folder; asset-aware-mcp `ingest_documents` for citation-ready spans; `register_fulltext(file_path=...)` |
 | `download_pdf` | A free-to-read (not necessarily open-licensed) or licensed PDF | As above, for the user's own research only |
 | `check_access` | A PDF of unknown access (for example a publisher link from CrossRef) | Confirm the user may use it before downloading |
-| `expand_discovery` | Extended discovery was not run | `get_fulltext(..., extended_sources=true)` |
+| `expand_discovery` | Some extended discovery sources were not asked | `get_fulltext(..., extended_sources=true)` |
 | `institutional` | OpenURL, EZproxy or the browser broker is configured | `get_institutional_link`, or the broker; only in the user's own session |
 | `zotero_attachment` | A DOI or PMID can be matched | Zotero Keeper `check_articles_owned`, then register the attachment |
 | `ask_user_for_pdf` | Always last | Ask for a copy the user is entitled to |
@@ -732,7 +916,7 @@ A rebuild's default summary compares the preceding revision and lists up to five
 
 Chronology is the primary axis and research branches are a secondary projection of the same stored entries. Branches describe patterns observed in the selected query/PMID/source/year scope, not causal descent. `earliest_observed_in_scope` identifies the earliest dated retrieved candidate only; it does not establish the field's true first report. Date-precision intervals must be disjoint before the graph can assert `precedes` or `supersedes`.
 
-Each chronicle entry carries a study-design label, a one-line claim with inline citations, its supporting/contradicting/updating evidence, a branch (lineage) assignment, and a confidence score. The label comes from PubMed publication types (then MeSH study-design descriptors); a title or abstract pattern is used only when PubMed has not indexed a design and is marked `[heuristic]`. When no pattern matches either, a local classifier trained on the same population's indexed records names the design only if its top family leads the runner-up by 0.3, marked `[learned]` (the revision's `design_classifier` summary gives its training size; `PUBMED_DESIGN_CLASSIFIER=false` turns it off); an optional decision model, when enabled for `study_design`, sees only what is still unclassified and marks its answers `[model]`. Indexed designs outrank text-pattern milestones, so an RCT whose abstract mentions adverse events is not a safety alert. When an abstract exists, the claim quotes the paper's own conclusion sentence verbatim with its section and character offsets into the stored abstract (`provenance.extractive_highlight`); it is extractive, not an interpretation. Explicit-PMID builds apply validated iCite metrics for landmark scoring without re-ranking the set, and descriptors that merely restate the topic are excluded from branch formation (`lineage_diagnostics.excluded_topic_signals`). A typed provenance graph links Topic → Branch → Entry → EvidenceArticle and is validated against edge invariants. The audit reports evidence coverage, identifier coverage, branch coverage, semantic-lineage basis/coverage, heuristic study-design labels, quote integrity, citation-metric coverage, graph integrity, chronology gaps, and per-source retrieval counts.
+Each chronicle entry carries a study-design label, a one-line claim with inline citations, its supporting/contradicting/updating evidence, a branch (lineage) assignment, and a confidence score. The label comes from PubMed publication types (then MeSH study-design descriptors); a title or abstract pattern is used only when PubMed has not indexed a design, or when the paper states that it randomized its own participants and the indexed design contradicts that, and is marked `[heuristic]`. When no pattern matches either, a local classifier trained on the same population's indexed records names the design only if its top family leads the runner-up by 0.3, marked `[learned]` (the revision's `design_classifier` summary gives its training size; `PUBMED_DESIGN_CLASSIFIER=false` turns it off); an optional decision model, when enabled for `study_design`, sees only what is still unclassified and marks its answers `[model]`. Indexed designs outrank text-pattern milestones, so an RCT whose abstract mentions adverse events is not a safety alert. When an abstract exists, the claim quotes the paper's own conclusion sentence verbatim with its section and character offsets into the stored abstract (`provenance.extractive_highlight`); it is extractive, not an interpretation. Explicit-PMID builds apply validated iCite metrics for landmark scoring without re-ranking the set, and descriptors that merely restate the topic are excluded from branch formation (`lineage_diagnostics.excluded_topic_signals`). A typed provenance graph links Topic → Branch → Entry → EvidenceArticle and is validated against edge invariants. The audit reports evidence coverage, identifier coverage, branch coverage, semantic-lineage basis/coverage, heuristic study-design labels, quote integrity, citation-metric coverage, graph integrity, chronology gaps, and per-source retrieval counts.
 
 Topic mode applies `min_year` / `max_year` in the PubMed request before the relevance-capped fetch. Final event selection pins the first and last observed papers, prioritizes explicit landmark importance/citations, then fills the remaining capacity across the largest temporal gaps. Audit source coverage distinguishes PubMed `returned` from `available` and warns for capped samples, downstream selection, or unknown availability. An upstream failure or empty retrieval returns an error. Read a previously saved revision to continue while PubMed is unavailable and record which revision supplied the evidence.
 
@@ -795,8 +979,8 @@ its tenant-derived store; process-wide workspace/file reads are blocked, and
 the service Compose profile disables scheduling unless an operator supplies a
 single external leader/lease.
 
-The `snowball` template requires `query`, with `seed_limit=5` (1–10) and
-`limit=20` defaults: search → citing + references → union merge, including the
+The `snowball` template starts from `query`, with `seed_limit=5` (1–10) and
+`limit=20` defaults, or from known papers in `pmids` (1–10): search → citing + references → union merge, including the
 original search results. In custom DAGs, `related`, `citing`, and `references`
 accept `inputs` plus `seed_limit`, mutually exclusive with `pmid`. They take the
 first unique input PMIDs, spend one external-call budget per seed, then dedupe
@@ -906,8 +1090,7 @@ artifacts that predate that metadata.
 
 `local_path` and `manifest_path` are paths on the MCP server host. `read_session`
 redacts local paths by default unless `include_local_paths=true` is requested.
-Large `get_fulltext` responses are capped inline when an artifact exists; use
-the locator to read the saved full content. This is persistent query memory:
+A `get_fulltext` artifact always holds the whole article. This is persistent query memory:
 agents can reopen the exact saved search/fulltext output by artifact ID without
 rerunning the external source call. Full-text artifacts can contain article body
 text, so handle storage and sharing according to publisher, license, and
