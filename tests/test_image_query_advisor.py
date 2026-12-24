@@ -660,4 +660,4 @@ class TestAdvisorIntegration:
         result = await tool_fn(query="chest x-ray pneumonia")
 
         assert "Query Diagnostics" in result
-        assert "explicit\\_image\\_terms" in result
+        assert "explicit_image_terms" in result

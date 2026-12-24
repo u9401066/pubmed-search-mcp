@@ -28,6 +28,7 @@ import pytest
 from pubmed_search.application.search.query_analyzer import AnalyzedQuery, QueryComplexity, QueryIntent
 from pubmed_search.application.search.semantic_enhancer import SemanticEnhancer
 from pubmed_search.application.search.source_models import SourceSearchPage
+from pubmed_search.application.unified.execution import TRANSIENT_SOURCE_FAILURE_SUGGESTION, _scope_retry_advice
 from pubmed_search.infrastructure.ncbi.base import (
     NCBIInfrastructureError,
     execute_entrez_operation,
@@ -36,6 +37,7 @@ from pubmed_search.infrastructure.ncbi.base import (
 from pubmed_search.infrastructure.sources import search_alternate_source_adapter
 from pubmed_search.infrastructure.sources.base_client import APIRequestError
 from pubmed_search.infrastructure.sources.unified_broker import _search_pubmed_adapter
+from pubmed_search.presentation.mcp_server.tools.unified_formatting import _sources_line
 from pubmed_search.presentation.mcp_server.tools.unified_runner import run_unified_search
 from pubmed_search.shared.async_utils import RetryableOperationError
 from pubmed_search.shared.exceptions import is_retryable_error
@@ -424,8 +426,40 @@ async def test_transient_failure_with_partial_results_still_puts_the_retry_first
     assert payload["search_status"]["state"] == "partial"
     assert payload["search_status"]["retryable_sources"] == ["europe_pmc"]
     assert payload["next_tools"][0]["command"] == (
-        f'unified_search(query="{PILOT_QUERY}", limit=30, sources="pubmed,europe_pmc", '
+        f'unified_search(query="{PILOT_QUERY}", limit=30, sources="europe_pmc", '
         'options="shallow,no_relax", output_format="json")'
     )
     # Partial results keep the ordinary follow-ups after the retry.
     assert "generate_search_queries" in {tool["tool"] for tool in payload["next_tools"]}
+
+
+def test_the_header_accounts_for_every_requested_source() -> None:
+    rows = [
+        {"source": "pubmed", "returned": 9, "total_available": 9},
+        {"source": "openalex", "returned": 10, "total_available": 312},
+        {"source": "semantic_scholar", "returned": 0, "total_available": None},
+        {"source": "core", "returned": 0, "total_available": 0},
+    ]
+    statuses = {"pubmed": "ok", "openalex": "ok", "semantic_scholar": "error", "core": "empty"}
+    errors = [{"source": "semantic_scholar", "status_code": 429}]
+    assert _sources_line(rows, statuses, errors, ["crossref"]) == (
+        "**Sources**: pubmed (9), openalex (10/312), semantic_scholar (failed, HTTP 429), core (no hits), "
+        "crossref (not searched: only adds metadata)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("statuses", "whole_search"),
+    [
+        ({"pubmed": "ok", "core": "error"}, False),
+        ({"pubmed": "error", "core": "error"}, True),
+        ({"pubmed": "error", "core": "ok"}, True),
+    ],
+)
+def test_only_a_failed_main_source_asks_for_the_whole_search_again(
+    statuses: dict[str, str], whole_search: bool
+) -> None:
+    errors: list[dict[str, Any]] = [{"source": "core", "suggestion": TRANSIENT_SOURCE_FAILURE_SUGGESTION}]
+    _scope_retry_advice(errors, statuses)
+    assert (errors[0]["suggestion"] == TRANSIENT_SOURCE_FAILURE_SUGGESTION) is whole_search
+    assert ('sources="core"' in errors[0]["suggestion"]) is not whole_search

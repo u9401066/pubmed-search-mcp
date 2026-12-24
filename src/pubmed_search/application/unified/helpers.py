@@ -20,6 +20,7 @@ from pubmed_search.application.search.query_analyzer import (
     QueryComplexity,
     QueryIntent,
 )
+from pubmed_search.application.search.question_wording import reword_question
 from pubmed_search.application.search.result_aggregator import RankingConfig
 from pubmed_search.domain.value_objects.pubmed_filters import PUBMED_SCOPE_FILTERS
 
@@ -223,10 +224,6 @@ class DispatchStrategy:
         if intent == QueryIntent.SYSTEMATIC:
             return "quality"
 
-        # COMPARISON: Impact focused (favor high-cited comparative studies)
-        if intent == QueryIntent.COMPARISON:
-            return "impact"
-
         # EXPLORATION with recent constraint: Recency focused
         if intent == QueryIntent.EXPLORATION and analysis.year_from:
             return "recency"
@@ -357,6 +354,8 @@ _OPTION_FLAGS: dict[str, tuple[str, bool]] = {
     "breadth_quota": ("breadth_quota", True),
     # Every PubMed record of the query, persisted and paged (not a ranked sample).
     "all": ("all_records", True),
+    # The same set as one list of PMIDs.
+    "pmids": ("pmids_only", True),
     # Purpose searches seed a shared evidence ledger (application.evidence_ledger.purposes).
     "purpose:counter": ("purpose_counter", True),
     "purpose:conflict": ("purpose_conflict", True),
@@ -369,6 +368,8 @@ _OPTION_FLAGS: dict[str, tuple[str, bool]] = {
     "no_next": ("include_next_tools", False),
     "no_provenance": ("include_section_provenance", False),
     "no_relax": ("auto_relax", False),
+    # A query with field tags or Boolean operators is broadened only when asked.
+    "relax": ("auto_relax", True),
     "no_mesh_correction": ("mesh_correction", False),
     "shallow": ("deep_search", False),
 }
@@ -431,39 +432,6 @@ _PUB_TYPE_FILTER_PATTERN = re.compile(
     r"systematic review|clinical trial|review|case reports?)"
     r"(?:\[pt\])?)*(?:\))?",
     re.IGNORECASE,
-)
-
-# Stop words to filter when extracting core keywords
-_STOP_WORDS = frozenset(
-    {
-        "in",
-        "of",
-        "for",
-        "the",
-        "a",
-        "an",
-        "and",
-        "or",
-        "with",
-        "to",
-        "on",
-        "by",
-        "is",
-        "vs",
-        "versus",
-        "from",
-        "at",
-        "as",
-        "not",
-        "between",
-        "during",
-        "after",
-        "before",
-        "using",
-        "through",
-        "about",
-        "into",
-    }
 )
 
 
@@ -713,8 +681,7 @@ def _generate_relaxation_steps(
       Level 2: Remove year constraints
       Level 3: Remove publication type filters (e.g., AND RCT[pt])
       Level 4: Remove PubMed field tags ([Title], [MeSH Terms], etc.)
-      Level 5: Relax Boolean logic (AND → OR)
-      Level 6: Extract core keywords only (most broad)
+      Level 5: Drop a plain-language question's phrasing, keeping every topic word
 
     Only generates steps that are actually applicable to the given query.
     """
@@ -809,48 +776,22 @@ def _generate_relaxation_steps(
             current_query = relaxed
             level += 1
 
-    # --- Level 5: AND → OR ---
-    if re.search(r"\bAND\b", current_query, re.IGNORECASE):
-        relaxed = re.sub(r"\s+AND\s+", " OR ", current_query, flags=re.IGNORECASE)
-        steps.append(
-            RelaxationStep(
-                level=level,
-                action="and_to_or",
-                description="放寬布林邏輯: AND → OR (任一關鍵字即可匹配)",
-                query=relaxed,
-                min_year=current_min_year,
-                max_year=current_max_year,
-                advanced_filters=current_filters,
-            )
-        )
-        current_query = relaxed
-        level += 1
-
-    # --- Level 6: Core keywords only ---
-    # Strip all operators, quotes, parentheses, field tags
-    core = re.sub(r'"([^"]+)"', r"\1", current_query)  # unquote
-    core = re.sub(r"\b(AND|OR|NOT)\b", " ", core, flags=re.IGNORECASE)
-    core = re.sub(r"[\[\]()\"']", " ", core)
-    core = re.sub(r"\s+", " ", core).strip()
-
-    words = core.split()
-    significant = [w for w in words if w.lower() not in _STOP_WORDS and len(w) > 2]
-
-    if len(significant) > 2:
-        # Keep at most 2-3 core keywords
-        core_keywords = significant[:3]
-        core_query = " ".join(core_keywords)
-        if core_query.lower() != current_query.lower().strip():
+    # --- Level 5: the question without its phrasing ---
+    # Never OR the words or keep a few of them: either matches a single concept.
+    wording = reword_question(current_query)
+    for text in (wording.topic, wording.wider) if wording is not None else ():
+        if text:
             steps.append(
                 RelaxationStep(
                     level=level,
-                    action="core_keywords_only",
-                    description=f"簡化為核心關鍵字: {core_query}",
-                    query=core_query,
-                    min_year=None,
-                    max_year=None,
-                    advanced_filters={},
+                    action="question_wording",
+                    description="移除問句用語，保留所有主題字",
+                    query=text,
+                    min_year=current_min_year,
+                    max_year=current_max_year,
+                    advanced_filters=current_filters,
                 )
             )
+            level += 1
 
     return steps

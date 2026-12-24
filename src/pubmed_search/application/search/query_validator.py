@@ -7,7 +7,8 @@ Catches syntax errors that would cause silent failures or unexpected results.
 Validation checks:
 - P0: Parentheses balancing
 - P0: Quote balancing
-- P1: Valid field tags
+- P0: Line numbers of a search history (#1), which PubMed answers with zero results
+- P1: Unknown field tags (warning only)
 - P1: Empty Boolean operands
 - P1: Query length limit
 - P2: Dangling Boolean operators
@@ -95,6 +96,7 @@ VALID_FIELD_TAGS = frozenset(
         "auid",
         # IDs
         "pmid",
+        "uid",
         "doi",
         "pmcid",
         "lid",
@@ -136,6 +138,66 @@ VALID_FIELD_TAGS = frozenset(
         "space flight mission",
         "mhda",
         "date - mesh",
+        # Names EInfo lists for PubMed, which also appear in PubMed's own translations
+        "filt",
+        "titl",
+        "jour",
+        "jid",
+        "affl",
+        "ecno",
+        "ec/rn number",
+        "rn",
+        "subs",
+        "date - entry",
+        "vol",
+        "pagination",
+        "ptyp",
+        "lang",
+        "iss",
+        "is",
+        "subh",
+        "si",
+        "secondary source id",
+        "otrm",
+        "coln",
+        "author - corporate",
+        "cnty",
+        "papx",
+        "grnt",
+        "grants and funding",
+        "lr",
+        "date - modification",
+        "cdat",
+        "dcom",
+        "date - completion",
+        "pid",
+        "publisher id",
+        "faut",
+        "author - first",
+        "full",
+        "finv",
+        "tt",
+        "transliterated title",
+        "laut",
+        "author - last",
+        "ppdt",
+        "ppdat",
+        "print publication date",
+        "epdt",
+        "epdat",
+        "electronic publication date",
+        "location id",
+        "date - create",
+        "editor",
+        "aucl",
+        "author cluster id",
+        "eid",
+        "extended pmid",
+        "author - identifier",
+        "ps",
+        "subject - personal name",
+        "conflict of interest statements",
+        "word",
     }
 )
 
@@ -154,6 +216,9 @@ _OPERATOR_LOOKALIKE = re.compile(rf"{_START}(?i:and|or|not){_STOP}")
 # A lowercase "and" after a complete term, followed by bare words and a field tag: PubMed
 # searches it as part of that phrase (delirium[tiab] and pacu[tiab] -> "and pacu"[tiab]).
 _GLUED_AND = re.compile(r'[\])"]\s+and\s+((?:[^\s()"\[\]]+\s+)*[^\s()"\[\]]+)\s*\[')
+
+# "#1" at the start of a word, quoted or tagged too; PubMed ignores the "#" of "#MeToo" and "C#12".
+_LINE_NUMBER = re.compile(r"(?<!\w)#\d+(?!\w)")
 
 
 def pubmed_field_tags(query: str) -> list[str]:
@@ -211,9 +276,10 @@ class QueryValidator:
         2. Query length
         3. Parentheses balance
         4. Quote balance
-        5. Field tag validity
-        6. Boolean operator issues
-        7. Empty parentheses
+        5. Line numbers of a search history
+        6. Field tag validity
+        7. Boolean operator issues
+        8. Empty parentheses
 
         Args:
             query: The PubMed query string to validate.
@@ -251,19 +317,24 @@ class QueryValidator:
             errors.append(quote_result)
             corrected = self._fix_quotes(corrected)
 
-        # 5. Field tag validity
-        tag_errors, tag_warnings = self._check_field_tags(query)
-        errors.extend(tag_errors)
-        warnings.extend(tag_warnings)
+        # 5. Line numbers of a search history
+        if line_numbers := list(dict.fromkeys(_LINE_NUMBER.findall(query))):
+            errors.append(
+                f"{', '.join(line_numbers)} is a line number of a search history, which PubMed cannot look up here "
+                "and answers with zero results; write the query of that line out"
+            )
 
-        # 6. Boolean operator issues
+        # 6. Field tag validity
+        warnings.extend(self._check_field_tags(query))
+
+        # 7. Boolean operator issues
         bool_errors, bool_warnings = self._check_boolean_operators(query)
         errors.extend(bool_errors)
         warnings.extend(bool_warnings)
         if bool_errors:
             corrected = self._fix_boolean_operators(corrected)
 
-        # 7. Empty parentheses
+        # 8. Empty parentheses
         if re.search(r"\(\s*\)", corrected):
             warnings.append("Query contains empty parentheses '()'. This may cause unexpected results.")
             corrected = re.sub(r"\(\s*\)", "", corrected)
@@ -315,9 +386,12 @@ class QueryValidator:
         return None
 
     @staticmethod
-    def _check_field_tags(query: str) -> tuple[list[str], list[str]]:
-        """Check field tag validity. Returns (errors, warnings)."""
-        errors: list[str] = []
+    def _check_field_tags(query: str) -> list[str]:
+        """Warn about tags outside the known list.
+
+        PubMed accepts more tags than any list here ([uid], [jour], [si]) and
+        reports the ones it ignored, so an unknown tag never blocks a query.
+        """
         warnings: list[str] = []
 
         for match in _FIELD_TAG_CAPTURE.finditer(query):
@@ -329,14 +403,9 @@ class QueryValidator:
             if tag_lower in VALID_FIELD_TAGS:
                 continue
 
-            # Check common misspellings
-            close_matches = sorted(t for t in VALID_FIELD_TAGS if _is_close_match(tag_lower, t))
-            if close_matches:
-                errors.append(f"Invalid field tag [{tag}]. Did you mean [{close_matches[0]}]?")
-            else:
-                warnings.append(f"Unrecognized field tag [{tag}]. This may be valid but is not in our known tags list.")
+            warnings.append(f"Unrecognized field tag [{tag}]. PubMed ignores tags it does not know.")
 
-        return errors, warnings
+        return warnings
 
     @staticmethod
     def _check_boolean_operators(query: str) -> tuple[list[str], list[str]]:
@@ -453,36 +522,6 @@ class QueryValidator:
         query = re.sub(rf"\s+{_OPERATOR}\s*$", "", query)
         # Fix consecutive operators (keep the first one)
         return re.sub(rf"{_START}({_OPERATOR})\s+{_OPERATOR}{_STOP}", r"\1", query)
-
-
-def _is_close_match(a: str, b: str) -> bool:
-    """Check if two strings are close matches (edit distance ≤ 2)."""
-    if abs(len(a) - len(b)) > 2:
-        return False
-    # Simple character-level comparison
-    if a == b:
-        return True
-    # Check if one is a substring of the other
-    if a in b or b in a:
-        return True
-    # Simple edit distance check (Levenshtein ≤ 2)
-    return _edit_distance(a, b) <= 2
-
-
-def _edit_distance(a: str, b: str) -> int:
-    """Compute Levenshtein edit distance between two strings."""
-    if len(a) > len(b):
-        a, b = b, a
-    distances: list[int] = list(range(len(a) + 1))
-    for j, ch_b in enumerate(b):
-        new_distances = [j + 1]
-        for i, ch_a in enumerate(a):
-            if ch_a == ch_b:
-                new_distances.append(distances[i])
-            else:
-                new_distances.append(1 + min(distances[i], distances[i + 1], new_distances[-1]))
-        distances = new_distances
-    return distances[-1]
 
 
 def validate_query(query: str) -> QueryValidationResult:

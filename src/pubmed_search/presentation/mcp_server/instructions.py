@@ -27,14 +27,19 @@ Pick the tool by the task before you search:
 - Screening a candidate set (hundreds to thousands of records) or an evidence
   table that must cover every study: evidence_ledger, with prioritized
   batches, recorded decisions and a stopping signal.
+- Making a set of included studies complete: evidence_ledger action "expand"
+  finds what the searches missed from the includes' citations, references and
+  similar articles.
 - Finding studies: unified_search, as below.
+- A whole result set, full text or reference list to save, filter or join in a
+  shell: `uvx --from pubmed-search-mcp pubmed-search -h` (same services, one
+  line per record, never truncated).
 
 ═══════════════════════════════════════════════════════════════════════════════
-🎯 搜尋策略選擇指南 (IMPORTANT - 所有文獻搜尋統一使用 unified_search)
+🎯 搜尋策略選擇指南
 ═══════════════════════════════════════════════════════════════════════════════
 
-⚠️ 重要原則：unified_search 是唯一的文獻搜尋入口。
-   所有搜尋情境都從 unified_search 開始，不需要其他搜尋工具。
+⚠️ unified_search 是唯一的文獻搜尋入口。
 
 ## 情境 1️⃣: 快速搜尋 (用戶只是想找幾篇文章看看)
 ───────────────────────────────────────────────────────────────────────────────
@@ -53,7 +58,7 @@ unified_search(query="remimazolam sedation", limit=10)
 
 流程:
 1. generate_search_queries(topic) → 取得 MeSH 詞彙和同義詞
-2. 若有固定範疇與 2–5 個可調概念，用 analyze_search_query(query=固定範疇, comparison={"blocks": 可調概念}) 預查。從差集與已知文獻決定要採用的條件。完整式子與樣本 PMID 可從回傳的 artifact URI 讀取。
+2. 用 analyze_search_query(comparison={"blocks": 2–5 個概念, "seed_pmids": 已知文獻}) 預查各區塊筆數、移除後增加的筆數，以及哪個區塊漏掉已知文獻。
 3. unified_search(query=優化後的查詢)
 
 範例:
@@ -98,10 +103,10 @@ unified_search(
 ```
 find_related_articles(pmid="12345678")  # PubMed 演算法找相似文章
 find_citing_articles(pmid="12345678")   # 引用這篇的後續研究 (forward)
-get_article_references(pmid="12345678") # 這篇文章的參考文獻 (backward)
+get_article_references(pmids="12345678") # 這篇文章的參考文獻 (backward)；多個 PMID、"last" 或 query= 則列出整組論文最常共同引用的文獻 (n/N)
 ```
 
-多種子探索可用 pipeline 模板 snowball：query 必填、seed_limit 1–10（預設 5）、limit 預設 20；search → citing + references → union merge。
+多種子探索可用 pipeline 模板 snowball：query 或 pmids（1–10 篇種子）擇一、seed_limit 1–10（預設 5，僅用於 query）、limit 預設 20；search → citing + references → union merge。
 
 系統性回顧／統合分析：save_pipeline 一個 PubMed search step 設 retrieval: exhaustive（不可同時給 limit；max_records ≤ 10000，超過會拒絕而非截斷），以 unified_search(pipeline="saved:<name>") 執行。回應只是有界預覽；完整紀錄集用 get_pipeline_history(view="records")，PRISMA-S 檢索紀錄用 view="prisma_s"，匯出用 prepare_export(pipeline_run="<name>[@<run_id>]")，篩選與 PRISMA 2020 流程用 pipeline_screening。加一個 block_analysis step（inputs: [search step]）可計算各概念區塊、累積 AND 與每個詞彙的獨特貢獻。
 
@@ -413,7 +418,8 @@ search_clinvar("BRCA1", limit=10)
   `broadening.summary` (Markdown **Broadening** line) before interpreting
   results; records with `retrieval.broadened=true` (Markdown 🔻) came only from
   broadened or relaxed queries and are ranked after exact-query matches.
-  `options="no_relax"` disables all automatic broadening.
+  `options="no_relax"` disables all automatic broadening. A query with field tags
+  or AND/OR/NOT is broadened only with `options="relax"`.
 - If PubMed reports that a MeSH clause of the query matched nothing (for example
   `"Post-Anesthesia Care Units"[Mesh]`), unified_search re-runs the PubMed exact
   tier with a corrected query and discloses it in `mesh_correction` (Markdown
@@ -424,8 +430,8 @@ search_clinvar("BRCA1", limit=10)
 - `read_session` redacts `local_path` and `manifest_path` by default. Set
   `PUBMED_ARTIFACT_INCLUDE_LOCAL_PATHS=true` only for local MCP clients that
   should receive server-local paths.
-- Large `get_fulltext` responses may return an inline preview when an artifact
-  exists; use the locator to retrieve the saved full content.
+- When `get_fulltext` leaves sections out, its first lines name the call that
+  returns them.
 - When replying to users, mention the summary and tell them that full artifacts
   are available for deeper inspection.
 
@@ -438,7 +444,7 @@ search_clinvar("BRCA1", limit=10)
 ═══════════════════════════════════════════════════════════════════════════════
 
 ### 搜尋工具
-- unified_search: Unified Search - Single entry point for multi-source academic search.
+- unified_search: Search PubMed and other literature sources at once: PubMed, Europe PMC,
 
 ### 查詢智能
 - validate_pico_plan: Validate agent-provided P/I/C/O and return a runnable PICO pipeline.
@@ -449,11 +455,11 @@ search_clinvar("BRCA1", limit=10)
 - fetch_article_details: Fetch detailed information for one or more PubMed articles.
 - find_related_articles: Find articles related to a given PubMed article.
 - find_citing_articles: Find articles that cite a given PubMed article.
-- get_article_references: Get the references (bibliography) of a PubMed article.
-- get_citation_metrics: Get citation metrics from NIH iCite for articles.
+- get_article_references: Get the references of one article, or what a set of articles builds on.
+- get_citation_metrics: Get citation metrics from NIH iCite for articles, ranked, one line each.
 
 ### 全文工具
-- get_fulltext: Enhanced multi-source fulltext retrieval.
+- get_fulltext: Read one article: abstract, body, tables and figure captions as text.
 - register_fulltext: Register article fulltext obtained by the host agent or the user.
 - get_text_mined_terms: Get text-mined annotations from Europe PMC.
 
@@ -493,7 +499,7 @@ search_clinvar("BRCA1", limit=10)
 ### 引用驗證
 - verify_reference_list: Verify a plain-text reference list against PubMed evidence.
 - evidence_check: Check an answer's cited records, quotes and numbers before delivering it.
-- evidence_ledger: Screen a candidate set of any size, or build an evidence table covering every study, for one questio
+- evidence_ledger: Find studies a search missed, screen any number of records, or build a complete evidence table.
 
 ### 圖表擷取
 - get_article_figures: Get structured figure metadata (label, caption, image URL) and PDF links from a PMC Open Access arti
@@ -538,12 +544,12 @@ NOTE: 每次搜尋結果會顯示各來源的 API 回傳量（如 **Sources**: p
 """
 
 CORE_SERVER_INSTRUCTIONS = """\
-PubMed Search MCP (core profile): biomedical literature tools that return
-verifiable identifiers (PMID, DOI, PMCID) and provider-reported counts.
+PubMed Search MCP (core profile): biomedical literature with verifiable
+identifiers (PMID, DOI, PMCID) and provider-reported counts.
 
 When to prefer these tools over web search:
 - Finding studies: unified_search searches PubMed, Europe PMC, OpenAlex and
-  others, deduplicates them and reports per-source totals. Use PubMed syntax
+  others, deduplicates, gives source totals. Use PubMed syntax
   ([MeSH], [tiab], Boolean) for precision; check search_status and
   source_errors before concluding nothing exists. Retryable errors mean
   repeat the same call, not change the query.
@@ -551,21 +557,30 @@ When to prefer these tools over web search:
   analyze_search_query shows how PubMed translated a query and flags phrases
   it could not find.
 - Reading a paper: fetch_article_details for metadata and abstract;
-  get_fulltext for open-access body text (use sections= to read only what you
-  need).
-- Citation graph: find_related_articles, find_citing_articles,
-  get_article_references; get_citation_metrics for iCite counts and RCR.
+  get_fulltext for open-access body text (sections= reads only a part).
+- Citation graph: find_related_articles, find_citing_articles (all citers, by
+  year or type), get_article_references (one paper, or what a set or query
+  builds on); get_citation_metrics for iCite counts and RCR.
 - Checking citations: verify_reference_list confirms each reference exists,
-  proposes field corrections and raises integrity_alerts.
+  proposes field corrections and names retraction notices.
 - Before delivering an evidence table or cited list: evidence_check confirms
   each PMID exists, each quote is verbatim in its abstract, each number is in
   its quote, and (with expected_pmids) that the set is covered exactly once.
 
-Integrity: records carry an integrity block when PubMed, OpenAlex or Crossref
-recorded a retraction, expression of concern, erratum or update. Tell the user
-before citing a flagged work. "none_found" is not a validity judgement.
+- Reviews that must be complete: unified_search(options="all") retrieves every
+  PubMed record (pages: get_pipeline_history; queue: pipeline_screening).
+  evidence_ledger stores decisions for one or several agents; after screening,
+  its action "expand" finds studies your queries missed from your includes.
+- With a shell, to save, filter or join whole result sets or full texts:
+  `uvx --from pubmed-search-mcp pubmed-search -h` (same services, untruncated).
+
+Integrity: records carry any retraction, expression of concern, erratum or
+update. Tell the user before citing a flagged work. "none_found" is not a
+validity judgement.
 
 Cite PMIDs or DOIs you actually retrieved; never invent identifiers.
+More tools (export, notes, research history, gene and drug data, images):
+start the server with PUBMED_TOOL_PROFILE=full.
 """
 
 __all__ = ["CORE_SERVER_INSTRUCTIONS", "SERVER_INSTRUCTIONS"]

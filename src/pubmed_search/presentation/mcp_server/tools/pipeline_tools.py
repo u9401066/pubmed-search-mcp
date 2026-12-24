@@ -27,11 +27,13 @@ from pubmed_search.application.pipeline.config_parser import (
     MAX_PIPELINE_CONFIG_CHARS,
     parse_pipeline_config_text,
 )
+from pubmed_search.application.pipeline.full_set import FULL_SET_PAGE_SIZE
 from pubmed_search.application.pipeline.prisma_s import (
     render_prisma_s_csv,
     render_prisma_s_markdown,
     strategy_fingerprint,
 )
+from pubmed_search.application.pipeline.record_set import record_row, record_set_summary
 from pubmed_search.application.pipeline.store import (
     PipelineDeletionError,
     PipelineHistoryError,
@@ -48,6 +50,12 @@ from pubmed_search.application.pipeline.validator import (
 )
 from pubmed_search.presentation.mcp_server.tenancy import durable_storage_denied
 from pubmed_search.presentation.mcp_server.tools._common import ResponseFormatter
+from pubmed_search.presentation.mcp_server.tools.agent_output import (
+    fit_record_list_to_budget,
+    serialize_structured_payload,
+)
+from pubmed_search.shared.markdown import escape_markdown_table_cell
+from pubmed_search.shared.settings import load_settings
 from pubmed_search.shared.tenancy import DEFAULT_TENANT_ID, current_tenant, current_tenant_id, tenant_data_dir
 
 if TYPE_CHECKING:
@@ -68,7 +76,8 @@ SaveScope = Literal["auto", "workspace", "global"]
 ListScope = Literal["", "workspace", "global"]
 CronExpression = Annotated[str, Field(strict=True, min_length=1, max_length=200)]
 RunId = Annotated[str, Field(strict=True, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")]
-HistoryView = Literal["runs", "records", "run", "prisma_s"]
+HistoryView = Literal["runs", "records", "pmids", "run", "prisma_s"]
+RecordView = Literal["records", "pmids"]
 MAX_PRISMA_S_RUNS = 20
 
 
@@ -257,7 +266,9 @@ def _list_pipelines_impl(
         if pipeline.scope.value == "workspace" and _shadowed_scopes(store, pipeline.name):
             scope_cell = "workspace (shadows global)"
             shadowing.append(pipeline.name)
-        parts.append(f"| {pipeline.name} | {scope_cell} | {desc} | {tags_str} | {pipeline.run_count} |")
+        parts.append(
+            f"| {pipeline.name} | {scope_cell} | {escape_markdown_table_cell(desc)} | {escape_markdown_table_cell(tags_str)} | {pipeline.run_count} |"
+        )
     if shadowing:
         parts.append("")
         parts.append(
@@ -540,10 +551,7 @@ def _render_history_runs(name: str, runs: list[PipelineRun], total_runs: int) ->
         pmid_str = ",".join(latest.new_pmids[:10])
         parts.append(f'💡 Full details: fetch_article_details(pmids="{pmid_str}")')
     if latest.artifacts.get("records"):
-        parts.append(
-            f'💡 Page the full record set: get_pipeline_history(name="{name}", run_id="{latest.run_id}", '
-            'view="records", offset=0, limit=100)'
-        )
+        parts.append(f"💡 Page the full record set: {record_page_call(name, latest.run_id, 0)}")
         parts.append(f'💡 Export for screening: prepare_export(pipeline_run="{name}@{latest.run_id}", format="ris")')
     if len({_strategy_cell(run) for run in runs if run.config_hash}) > 1:
         parts.append("⚠️ These runs used different strategy versions (see the Strategy column).")
@@ -586,48 +594,85 @@ def _render_prisma_s(name: str, runs: list[PipelineRun], *, truncated: bool) -> 
     return "\n".join(parts)
 
 
-def _render_run_records(
-    store: PipelineStore,
-    name: str,
-    run: PipelineRun,
-    *,
-    offset: int,
-    limit: int,
-) -> str:
-    """Return one bounded JSON page of a run's persisted record set."""
+def record_page_call(name: str, run_id: str, offset: int, *, view: RecordView = "records") -> str:
+    """The call that continues at ``offset``, pinned to this run so the set cannot change mid-paging."""
+    limit = f", limit={FULL_SET_PAGE_SIZE}" if view == "records" else ""
+    return f'get_pipeline_history(name="{name}", run_id="{run_id}", view="{view}", offset={offset}{limit})'
+
+
+def _page_end(offset: int, limit: int, total: int) -> int:
+    """End of the page; a full-size page also takes a remainder of up to half a page."""
+    end = offset + limit
+    if limit >= FULL_SET_PAGE_SIZE and total - end <= limit // 2:
+        return total
+    return min(end, total)
+
+
+def run_records_page(
+    store: PipelineStore, name: str, run: PipelineRun, *, offset: int, limit: int, view: RecordView = "records"
+) -> dict[str, Any]:
+    """One page of a run's records, or every PMID from ``offset`` for ``view="pmids"``."""
     records = store.load_run_records(name, run.run_id) if run.artifacts.get("records") else []
-    if records:
-        rows = records[offset : offset + limit]
-        page = [
-            {
-                "pmid": str(row.get("pmid")),
-                "title": str(row.get("title") or "")[:300],
-                "year": str(row.get("year") or ""),
-                "journal": str(row.get("journal") or ""),
-                "doi": str(row.get("doi") or ""),
-                "metadata_missing": bool(row.get("metadata_missing")),
-            }
-            for row in rows
-        ]
-        total = len(records)
-    else:
-        page = [{"pmid": pmid} for pmid in run.pmids[offset : offset + limit]]
-        total = len(run.pmids)
-    next_offset = offset + limit if offset + limit < total else None
-    return json.dumps(
-        {
-            "type": "pipeline_run_records",
-            "pipeline": name,
-            "run_id": run.run_id,
-            "record_basis": run.record_basis,
-            "retrieval": run.retrieval,
-            "total": total,
-            "offset": offset,
-            "limit": limit,
-            "records": page,
-            "next_offset": next_offset,
-        },
-        ensure_ascii=False,
+    pmids = [str(row.get("pmid")) for row in records] or list(run.pmids)
+    total = len(pmids)
+    page: dict[str, Any] = {
+        "type": "pipeline_run_records",
+        "pipeline": name,
+        "run_id": run.run_id,
+        "record_basis": run.record_basis,
+        "retrieval": run.retrieval,
+        "total": total,
+        "offset": offset,
+    }
+    if records and offset == 0:
+        page["summary"] = record_set_summary(records)
+    elif pmids and not records:
+        page["note"] = "This run stored PMIDs only: types, integrity and citations are unknown here."
+    if view == "pmids":
+        return {**page, "pmids": pmids[offset:], "next_offset": None}
+    end = _page_end(offset, limit, total)
+    rows = [record_row(row) for row in records[offset:end]] or [{"pmid": pmid} for pmid in pmids[offset:end]]
+    return {**page, "limit": limit, "records": rows, "next_offset": end if end < total else None}
+
+
+def _with_next_offset(page: dict[str, Any], next_offset: int | None, view: RecordView) -> dict[str, Any]:
+    call = record_page_call(page["pipeline"], page["run_id"], next_offset, view=view) if next_offset else None
+    return {**page, "next_offset": next_offset, "next_page": call}
+
+
+def render_run_records(page: dict[str, Any], output_format: str = "json") -> str:
+    """Serialize a page within the response budget; ``next_offset`` starts after what was shown."""
+    budget = load_settings().response_budget_chars or None
+    if "pmids" in page:
+        return serialize_structured_payload(fit_pmids(page, budget), output_format, compact=output_format == "json")
+    offset, count = int(page["offset"]), len(page["records"])
+
+    def shown_page(candidate: dict[str, Any], shown: int) -> dict[str, Any]:
+        return _with_next_offset(candidate, offset + shown, "records")
+
+    return fit_record_list_to_budget(
+        _with_next_offset(page, page["next_offset"], "records"),
+        key="records",
+        output_format=output_format,
+        budget_chars=budget,
+        remainder_call=lambda rest: record_page_call(page["pipeline"], page["run_id"], offset + count - len(rest)),
+        adjust=shown_page,
+    )
+
+
+def fit_pmids(page: dict[str, Any], budget_chars: int | None) -> dict[str, Any]:
+    """Join the PMIDs into one string, as many as fit beside the rest of the page."""
+    pmids: list[str] = page["pmids"]
+    joined = ",".join(pmids)
+    shown = len(pmids)
+    if budget_chars:
+        overhead = len(serialize_structured_payload({**page, "pmids": ""}, "json")) + 400
+        room = max(budget_chars - overhead, 0)
+        if len(joined) > room:
+            shown = max(joined.count(",", 0, room), 1)
+    left = shown < len(pmids)
+    return _with_next_offset(
+        {**page, "pmids": ",".join(pmids[:shown])}, int(page["offset"]) + shown if left else None, "pmids"
     )
 
 
@@ -652,7 +697,7 @@ def _get_pipeline_history_impl(
             tool_name=tool_name,
         )
 
-    if view in {"records", "run"} or (view == "prisma_s" and run_id is not None):
+    if view in {"records", "pmids", "run"} or (view == "prisma_s" and run_id is not None):
         try:
             run = store.get_run(name, run_id)
         except FileNotFoundError:
@@ -670,7 +715,14 @@ def _get_pipeline_history_impl(
             return _render_run_detail(run)
         if view == "prisma_s":
             return _render_prisma_s(name, [run], truncated=False)
-        return _render_run_records(store, name, run, offset=offset, limit=limit)
+        try:
+            page = run_records_page(
+                store, name, run, offset=offset, limit=limit, view="pmids" if view == "pmids" else "records"
+            )
+        except (PipelineHistoryError, ValueError) as exc:
+            logger.warning("Pipeline run records are unreadable (%s)", type(exc).__name__)
+            return _history_unavailable(tool_name)
+        return render_run_records(page)
 
     history_limit = min(limit, MAX_PRISMA_S_RUNS) if view == "prisma_s" else limit
     try:
@@ -955,19 +1007,18 @@ def register_pipeline_tools(mcp: MCPServer, *, runtime: PipelineToolRuntime) -> 
         filters, UTC timestamps, server version and the immutable config
         snapshot. view="prisma_s" renders a PRISMA-S search-strategy table
         (Markdown + CSV) for run_id or the latest runs (at most 20).
-        view="records" returns one JSON page (offset/limit) of a run's complete
-        record set. run_id defaults to the latest run.
+        view="records" returns one JSON page of a run's record set with types,
+        integrity, citations and a summary; view="pmids" returns every PMID.
 
         Args:
             name: Name of the saved pipeline.
-            limit: Runs to list, or records per page for view="records" (1-100).
+            limit: Runs to list, or records per page (1-100).
             run_id: Run to read (default: latest run).
-            view: "runs", "run", "prisma_s", or "records".
-            offset: Record offset for view="records" (merged exhaustive sets can
-                exceed 10,000 records; every page up to the run record cap is reachable).
+            view: "runs", "run", "prisma_s", "records" or "pmids".
+            offset: First record or PMID to return.
 
         Returns:
-            Markdown history/PRISMA-S table, or JSON for view="run"/"records".
+            Markdown history/PRISMA-S table, or JSON for the other views.
         """
         return _get_pipeline_history_impl(
             runtime=runtime,

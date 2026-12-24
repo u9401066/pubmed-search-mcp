@@ -1,0 +1,142 @@
+"""``check-refs`` and ``check-quotes``: one line per reference or quote, with a verdict and why."""
+
+from __future__ import annotations
+
+from collections import Counter
+from typing import TYPE_CHECKING, Any
+
+from pubmed_search.application.evidence_check import MAX_CHECK_ITEMS, EvidenceCheckService, EvidenceItem
+from pubmed_search.application.integrity_report import integrity_text
+from pubmed_search.application.reference_verification import ReferenceVerificationService
+from pubmed_search.application.reference_verification.findings import reference_findings, reference_verdict
+from pubmed_search.infrastructure.sources.crossref import CrossrefTitles
+from pubmed_search.shared.exceptions import PublicRequestError
+
+from .inputs import read_text
+from .output import EXIT_FOUND, EXIT_INCOMPLETE, EXIT_OK, Output, table, tsv_line
+
+if TYPE_CHECKING:
+    import argparse
+
+    from pubmed_search.application.evidence_check import ItemResult
+    from pubmed_search.infrastructure.ncbi import LiteratureSearcher
+
+#: References verified together; each batch has a time limit of its own.
+_BATCH = 50
+_BATCH_SECONDS = 600.0
+_FOLLOW_UP_SECONDS = 300.0
+
+
+async def check_refs(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
+    service = ReferenceVerificationService(
+        searcher,
+        crossref=CrossrefTitles(),
+        total_timeout_seconds=_BATCH_SECONDS,
+        follow_up_timeout_seconds=_FOLLOW_UP_SECONDS,
+    )
+    entries = service.split_references(read_text(args.file))
+    if not entries:
+        raise PublicRequestError(f"{args.file}: no references found")
+    rows: list[dict[str, Any]] = []
+    failed_sources: set[str] = set()
+    for start in range(0, len(entries), _BATCH):
+        report = await service.verify_references(entries[start : start + _BATCH])
+        failed_sources.update(report["degraded_sources"])
+        rows += [
+            {
+                "n": start + row["index"],
+                "verdict": reference_verdict(row),
+                "pmid": (row["matched_article"] or {}).get("pmid") or None,
+                "detail": " | ".join(reference_findings(row)) or None,
+                "reference": row["input_reference"],
+                "corrections": row["corrections"],
+                # Of a match PubMed cannot confirm: another paper's values are no corrections.
+                "differences": row.get("differences") or [],
+                "notices": row["integrity"]["notices"],
+                "record": row["matched_article"],
+            }
+            for row in report["results"]
+        ]
+    verdicts = Counter(row["verdict"] for row in rows)
+    problems = []
+    if failed_sources:
+        problems.append(f"not every source answered: {', '.join(sorted(failed_sources))}")
+    if verdicts["NOT_CHECKED"] or failed_sources:
+        code = EXIT_INCOMPLETE
+    else:
+        code = EXIT_OK if verdicts.keys() <= {"OK", "CORRECTED"} else EXIT_FOUND
+    checked = len(rows) - verdicts["NOT_CHECKED"]
+    columns = ["n", "verdict", "pmid", "detail", "reference"]
+    if args.format == "jsonl":
+        # The parts of ``detail`` a program would otherwise have to read out of the text.
+        columns += ["corrections", "differences", "notices", "record"]
+    return Output(
+        table(columns, rows, args.format),
+        f"{checked} of {len(rows)} references checked | "
+        + ", ".join(f"{count} {verdict}" for verdict, count in verdicts.most_common()),
+        summary=[tsv_line(("verdict", verdict, count)) for verdict, count in verdicts.most_common()],
+        problems=problems,
+        code=code,
+    )
+
+
+def _quotes(text: str) -> list[EvidenceItem]:
+    items: list[EvidenceItem] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        pmid, _, quote = map(str.strip, line.partition("\t"))
+        if not line.strip() or (not items and pmid.lower() == "pmid"):
+            continue
+        if not quote:
+            raise PublicRequestError(f"line {number}: expected a PMID, a tab and the quote")
+        items.append(EvidenceItem(pmid, quote))
+    return items
+
+
+def _quote_detail(item: ItemResult) -> str | None:
+    """Why the item failed and its notices; a verdict about the record does not say that the quote is right."""
+    verbatim = "quote is verbatim" if item.quote == "ok" and _quote_verdict(item) != "OK" else ""
+    return " | ".join(filter(None, (verbatim, *item.problems, integrity_text(item.integrity)))) or None
+
+
+def _quote_verdict(item: ItemResult) -> str:
+    if item.integrity["caution"]:
+        return str(item.integrity["status"]).upper()
+    if not item.in_pubmed:
+        return "NOT_FOUND"
+    if item.integrity.get("is_notice"):
+        return "NOTICE"
+    return "FAIL" if item.problems else "OK"
+
+
+async def check_quotes(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
+    items = _quotes(read_text(args.file))
+    if not items:
+        raise PublicRequestError(f"{args.file}: no quotes found")
+    service = EvidenceCheckService(searcher)
+    rows: list[dict[str, Any]] = []
+    passed = True
+    for start in range(0, len(items), MAX_CHECK_ITEMS):
+        batch = items[start : start + MAX_CHECK_ITEMS]
+        report = await service.check(batch)
+        passed = passed and report.passed
+        rows += [
+            {
+                "n": start + result.index,
+                "verdict": _quote_verdict(result),
+                "pmid": result.pmid,
+                "detail": _quote_detail(result),
+                "quote": item.quote,
+            }
+            for item, result in zip(batch, report.items, strict=True)
+        ]
+    verdicts = Counter(row["verdict"] for row in rows)
+    return Output(
+        table(["n", "verdict", "pmid", "detail", "quote"], rows, args.format),
+        f"{len(rows)} quotes checked against PubMed titles and abstracts | "
+        + ", ".join(f"{count} {verdict}" for verdict, count in verdicts.most_common()),
+        summary=[tsv_line(("verdict", verdict, count)) for verdict, count in verdicts.most_common()],
+        code=EXIT_OK if passed else EXIT_FOUND,
+    )
+
+
+__all__ = ["check_quotes", "check_refs"]

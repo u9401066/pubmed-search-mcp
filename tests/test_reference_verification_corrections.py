@@ -191,6 +191,10 @@ _TITLE_CLAUSE_RE = re.compile(r"^\(?(?P<words>[a-z0-9]+\[ti\](?: OR [a-z0-9]+\[t
 _TITLE_WORD_RE = re.compile(r"([a-z0-9]+)\[ti\]")
 # Live ESearch returns no hits for a tagged PubMed stopword such as ``among[ti]``.
 _PUBMED_STOPWORD_SAMPLE = frozenset({"among", "the", "for", "and", "of", "on", "in", "with", "a"})
+_PLACE_QUERY_RE = re.compile(
+    r'^(?P<quote>"?)(?P<journal>[^"\[]+)"?\[ta\] AND "(?P<volume>[^"]+)"\[vi\](?: AND \((?P<pages>.+)\))?$'
+)
+_AUTHOR_JOURNAL_QUERY_RE = re.compile(r'^(?P<author>[^\[]+)\[1au\] AND "(?P<journal>[^"]+)"\[ta\]$')
 _METADATA_QUERY_RE = re.compile(r'^(?P<author>[^\[]+)\[1au\] AND "(?P<journal>[^"]+)"\[ta\] AND (?P<locators>.+)$')
 _LOCATOR_TERM_RE = re.compile(r'"(?P<value>[^"]+)"\[(?P<tag>vi|pg)\]')
 _AID_QUERY_RE = re.compile(r'^"(?P<doi>[^"]+)"\[AID\]$')
@@ -233,6 +237,8 @@ class FakePubMed:
         self.ecitmatch_calls: list[dict[str, str]] = []
         self.search_calls: list[tuple[str, dict[str, Any]]] = []
         self.fail_queries: tuple[str, ...] = ()
+        # Unquoted ``[ta]`` names PubMed maps to a journal abbreviation; others need a quoted, listed name.
+        self.journal_mapping: dict[str, str] = {}
 
     async def find_by_citation(
         self,
@@ -283,8 +289,7 @@ class FakePubMed:
         items = [dict(record) for record in hits[:limit]]
         return SourceSearchPage(source="pubmed", items=items, total=len(hits), query=query)
 
-    @staticmethod
-    def _matches(query: str, record: dict[str, Any]) -> bool:
+    def _matches(self, query: str, record: dict[str, Any]) -> bool:
         if '"' in query and "[Title]" in query:
             # E-utilities cannot phrase-search long titles (QuotedPhraseNotFound, zero hits).
             return False
@@ -293,6 +298,22 @@ class FakePubMed:
             return title_match
         if aid_match := _AID_QUERY_RE.match(query):
             return _fold(aid_match.group("doi")) == _fold(record["doi"])
+        journals = {_fold(record["journal_abbrev"]), _fold(record["journal"])}
+        if place_match := _PLACE_QUERY_RE.match(query):
+            pages = place_match.group("pages")
+            journal = place_match.group("journal")
+            if not place_match.group("quote"):
+                journal = self.journal_mapping.get(journal, "")
+            return (
+                _fold(journal) in journals
+                and place_match.group("volume") == record["volume"]
+                and (pages is None or _first_page(record["pages"]) in re.findall(r"(\w+)\[pg\]", pages))
+            )
+        if author_match := _AUTHOR_JOURNAL_QUERY_RE.match(query):
+            return (
+                _fold(author_match.group("author")) == _fold(record["authors_full"][0]["last_name"])
+                and _fold(author_match.group("journal")) in journals
+            )
         metadata_match = _METADATA_QUERY_RE.match(query)
         if metadata_match is None:
             raise AssertionError(f"Unexpected PubMed query shape: {query}")
@@ -388,10 +409,6 @@ async def test_wrong_year_and_volume_are_reported_as_field_corrections(pubmed: F
         {"field": "year", "cited": "2018", "pubmed": "2019"},
         {"field": "volume", "cited": "320", "pubmed": "321"},
     ]
-    queue_item = next(item for item in report["review_workflow"]["review_queue"] if item["index"] == 5)
-    assert queue_item["review_priority"] == "high"
-    assert "year (2018 -> 2019)" in queue_item["review_reason"]
-    assert "PMID 30721296" in queue_item["review_reason"]
 
 
 async def test_unfound_references_list_strategies_without_claiming_fabrication(pubmed: FakePubMed) -> None:
@@ -468,7 +485,7 @@ async def test_same_title_with_different_author_and_journal_is_not_accepted(pubm
 
     assert row["status"] == "unresolved"
     assert row["matched_article"] is None
-    assert any("both the first author and the journal differ" in note for note in row["notes"])
+    assert any("neither its first author nor its journal agrees" in note for note in row["notes"])
 
 
 async def test_conflicting_title_withholds_corrections_for_identifier_match(pubmed: FakePubMed) -> None:
@@ -587,9 +604,6 @@ async def test_identifier_contradicted_by_every_cited_field_without_alternative_
     assert "The cited PMID 90000099 resolves to PMID 90000099 (Circulation 2010)" in notes
     assert "the PMID is probably wrong" in notes
     assert "No PubMed record was found after" in notes
-    queue_item = report["review_workflow"]["review_queue"][0]
-    assert queue_item["review_priority"] == "high"
-    assert "PMID 90000099 is probably wrong" in queue_item["review_reason"]
 
 
 async def test_failed_search_after_contradicted_identifier_keeps_the_identifier_evidence() -> None:
@@ -742,9 +756,8 @@ async def test_title_hit_corroborated_by_one_field_is_returned_without_correctio
     assert row["corrections"] == []
     assert "only first_author agrees" in row["corrections_withheld_reason"]
     assert any(note.startswith("No field corrections proposed: only first_author agrees") for note in row["notes"])
-    queue_item = report["review_workflow"]["review_queue"][0]
-    assert "no corrections are proposed" in queue_item["review_reason"]
-    assert "->" not in queue_item["review_reason"]
+    # The differences stay visible, apart from the proposed corrections.
+    assert {"field": "year", "cited": "2019", "pubmed": "2021"} in row["differences"]
 
 
 async def test_failed_year_tolerant_search_is_source_unavailable_not_unresolved(pubmed: FakePubMed) -> None:

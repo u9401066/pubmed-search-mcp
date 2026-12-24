@@ -19,7 +19,6 @@ from pubmed_search.application.search.query_analyzer import AnalyzedQuery, Query
 from pubmed_search.application.search.result_aggregator import ResultAggregator
 from pubmed_search.application.search.semantic_enhancer import (
     EnhancedQuery,
-    ExpandedTerm,
     ResolvedEntity,
     SearchPlan,
     SemanticEnhancer,
@@ -64,9 +63,17 @@ class _ModerateAnalyzer:
         )
 
 
+class _WideFillEnhancer(SemanticEnhancer):
+    """Real strategy generation plus one low-precision fill tier for the broker to run or skip."""
+
+    def _generate_strategies(self, query: str, entities: list[ResolvedEntity]) -> list[SearchPlan]:
+        fill = SearchPlan(name="wide_fill", query=f'"PACU"{BROAD_MARKER}', source="pubmed", priority=9, tier="broad")
+        return [*super()._generate_strategies(query, entities), fill]
+
+
 def _real_enhancer() -> SemanticEnhancer:
-    """Real strategy generation; entity resolution resolves nothing offline."""
-    return SemanticEnhancer(entity_resolver=_NullResolver())
+    """Entity resolution resolves nothing offline."""
+    return _WideFillEnhancer(entity_resolver=_NullResolver())
 
 
 def _article(pmid: str, title: str, *, high_quality: bool = False) -> UnifiedArticle:
@@ -174,7 +181,7 @@ async def _search(
     query: str = EXPERT_QUERY,
     limit: int = 15,
     output_format: str = "json",
-    options: str = "no_oa",
+    options: str = "no_oa,relax",
     searcher: Any | None = None,
 ) -> str:
     with patch(
@@ -213,24 +220,23 @@ async def test_expert_query_with_enough_hits_runs_only_the_original_strategy() -
     assert broadening["applied"] is False
     assert broadening["mechanisms"] == []
     assert broadening["summary"] == (
-        "no broadening needed (original total 45 ≥ limit 15); skipped lower-precision strategies: broad_tiab"
+        "no broadening needed (original total 45 ≥ limit 15); skipped lower-precision strategies: wide_fill"
     )
     attempts = {row["strategy"]: row for row in broadening["attempts"]}
     assert attempts["original"]["executed"] is True
     assert attempts["original"]["total_available"] == 45
     assert attempts["original"]["contributed"] == 15
-    assert attempts["broad_tiab"]["executed"] is False
-    assert attempts["broad_tiab"]["skip_reason"] == "limit_filled"
+    assert attempts["wide_fill"]["executed"] is False
+    assert attempts["wide_fill"]["skip_reason"] == "limit_filled"
     assert len(payload["articles"]) == 15
     assert {article["retrieval"]["tier"] for article in payload["articles"]} == {"exact"}
     assert payload["source_counts"][0]["total_available"] == 45
 
 
-async def test_markdown_states_that_no_broadening_was_needed() -> None:
+async def test_markdown_is_silent_when_the_query_ran_as_written() -> None:
     markdown = await _search(_FakePubMed(exact_total=45), output_format="markdown")
 
-    assert "**Broadening**: ✅ no broadening needed" in markdown
-    assert "original total 45 ≥ limit 15" in markdown
+    assert "**Broadening**" not in markdown
     assert "🔻" not in markdown
 
 
@@ -263,10 +269,10 @@ async def test_sparse_query_broadens_only_the_gap_and_ranks_broadened_records_la
     assert broadening["broadened_records"] == 9
     assert broadening["filled"] is True
     assert broadening["summary"] == (
-        "original returned 6 of requested 15 (PubMed total 6) → broadened with broad_tiab, "
+        "original returned 6 of requested 15 (PubMed total 6) → broadened with wide_fill, "
         "adding 9 lower-precision record(s)"
     )
-    broad_row = next(row for row in broadening["attempts"] if row["strategy"] == "broad_tiab")
+    broad_row = next(row for row in broadening["attempts"] if row["strategy"] == "wide_fill")
     assert broad_row["phase"] == "broaden"
     assert broad_row["total_available"] == 12_598
     assert broad_row["returned"] == 15
@@ -282,7 +288,7 @@ async def test_markdown_marks_broadened_records_after_exact_records() -> None:
     markdown = await _search(_FakePubMed(exact_total=6), output_format="markdown")
 
     assert "**Broadening**: ⚠️ original returned 6 of requested 15" in markdown
-    assert "| broad | PubMed | broad\\_tiab | broaden | ok | 12598 | 15 | 9 |" in markdown
+    assert "| broad | PubMed | wide_fill | broaden | ok | 12598 | 15 | 9 |" in markdown
     divider = markdown.index("#### 🔻 Broadened results")
     assert markdown.index("### 6. Exact hit") < divider < markdown.index("### 7. Broad noise")
     assert markdown.count("**Retrieval**: 🔻 broadened") == 9
@@ -297,7 +303,7 @@ async def test_markdown_marks_broadened_records_after_exact_records() -> None:
     ("exact_total", "expected_calls"),
     [
         pytest.param(200, 1, id="original-alone-fills"),
-        pytest.param(1, 2, id="broadening-fills-remaining-14"),
+        pytest.param(1, 3, id="broadening-fills-remaining-14"),
     ],
 )
 async def test_natural_language_query_fills_the_requested_limit(exact_total: int, expected_calls: int) -> None:
@@ -320,9 +326,9 @@ async def test_natural_language_query_fills_the_requested_limit(exact_total: int
 async def test_no_relax_disables_deep_broadening_and_says_so() -> None:
     fake = _FakePubMed(exact_total=6)
 
-    payload = json.loads(await _search(fake, options="no_oa,no_relax"))
+    payload = json.loads(await _search(fake, options="no_oa,no_relax", query=NATURAL_QUERY))
 
-    assert fake.calls == [(EXPERT_QUERY, 15)]
+    assert fake.calls == [(NATURAL_QUERY, 15)]
     assert len(payload["articles"]) == 6
     broadening = payload["broadening"]
     assert broadening["needed"] is True
@@ -343,7 +349,7 @@ async def test_failed_exact_query_is_not_replaced_by_broadened_records() -> None
     assert fake.broad_calls == []
     assert payload["articles"] == []
     assert payload["search_status"]["state"] == "failed"
-    broad_row = next(row for row in payload["broadening"]["attempts"] if row["strategy"] == "broad_tiab")
+    broad_row = next(row for row in payload["broadening"]["attempts"] if row["strategy"] == "wide_fill")
     assert broad_row["skip_reason"] == "exact_tier_failed"
     assert "exact-tier query failed" in payload["broadening"]["summary"]
 
@@ -360,15 +366,15 @@ async def test_failed_broadening_attempt_is_disclosed_as_a_failure_not_an_empty_
     assert broadening["mechanisms"] == []
     assert broadening["failed_attempts"] == 1
     assert broadening["summary"] == (
-        "original returned 6 of requested 15 (PubMed total 6) → broadening with broad_tiab failed "
+        "original returned 6 of requested 15 (PubMed total 6) → broadening with wide_fill failed "
         "(PubMed request failed), so lower-precision coverage is incomplete; still under-filled (6 of 15)"
     )
-    broad_row = next(row for row in broadening["attempts"] if row["strategy"] == "broad_tiab")
+    broad_row = next(row for row in broadening["attempts"] if row["strategy"] == "wide_fill")
     assert (broad_row["status"], broad_row["executed"], broad_row["contributed"]) == ("error", True, 0)
 
     markdown = await _search(_FakePubMed(exact_total=6, broad_status="error"), output_format="markdown")
     assert "**Broadening**: ⚠️ original returned 6 of requested 15" in markdown
-    assert "| broad | PubMed | broad\\_tiab | broaden | error |" in markdown
+    assert "| broad | PubMed | wide_fill | broaden | error |" in markdown
 
     original = SearchPlan(name="original", query=EXPERT_QUERY, source="pubmed")
     request, plan, execution = _artifact_inputs([_tagged("1", original)], broadening)
@@ -383,7 +389,7 @@ async def test_failed_broadening_attempt_is_disclosed_as_a_failure_not_an_empty_
 async def test_timed_out_broadening_attempt_is_disclosed_as_timed_out() -> None:
     fake = _FakePubMed(exact_total=6, broad_status="hang")
     original = SearchPlan(name="original", query=EXPERT_QUERY, source="pubmed")
-    broad = SearchPlan(name="broad_tiab", query=f'"PACU"{BROAD_MARKER}', source="pubmed", priority=0, tier="broad")
+    broad = SearchPlan(name="wide_fill", query=f'"PACU"{BROAD_MARKER}', source="pubmed", priority=0, tier="broad")
 
     _results, metrics, _total, _counts, errors = await asyncio.wait_for(
         _execute_deep_search(
@@ -405,13 +411,13 @@ async def test_timed_out_broadening_attempt_is_disclosed_as_timed_out() -> None:
 
     assert disclosure is not None
     assert (disclosure["applied"], disclosure["mechanisms"], disclosure["failed_attempts"]) == (False, [], 1)
-    assert "→ broadening with broad_tiab timed out" in disclosure["summary"]
+    assert "→ broadening with wide_fill timed out" in disclosure["summary"]
     assert "no new eligible records" not in disclosure["summary"]
     assert [error.kind for error in errors] == ["timeout"]
 
 
 async def test_relaxation_whose_every_request_failed_is_not_reported_as_applied() -> None:
-    query = "diabetes AND therapy"
+    query = "diabetes[tiab] AND therapy[tiab]"
     calls = 0
 
     async def page(*_args: Any, **_kwargs: Any) -> SourceSearchPage[dict[str, Any]]:
@@ -433,7 +439,7 @@ async def test_relaxation_whose_every_request_failed_is_not_reported_as_applied(
             query=query,
             sources="pubmed",
             output_format="json",
-            options="shallow,no_scores",
+            options="shallow,no_scores,relax",
             analyzer_factory=_ModerateAnalyzer,
         )
 
@@ -449,7 +455,7 @@ async def test_exact_query_is_deepened_before_any_broadening() -> None:
     """Ineligible exact hits (e.g. exclude_seen) are replaced from the same query first."""
     fake = _FakePubMed(exact_total=45)
     original = SearchPlan(name="original", query=EXPERT_QUERY, source="pubmed")
-    broad = SearchPlan(name="broad_tiab", query=f'"PACU"{BROAD_MARKER}', source="pubmed", priority=0, tier="broad")
+    broad = SearchPlan(name="wide_fill", query=f'"PACU"{BROAD_MARKER}', source="pubmed", priority=0, tier="broad")
     seen = {str(1000 + index) for index in range(10)}
 
     _results, metrics, pubmed_total, counts, errors = await _execute_deep_search(
@@ -474,7 +480,7 @@ async def test_exact_query_is_deepened_before_any_broadening() -> None:
     assert [(row.strategy_name, row.phase) for row in metrics.strategy_results] == [
         ("original", "exact"),
         ("original", "deepen"),
-        ("broad_tiab", "skipped"),
+        ("wide_fill", "skipped"),
     ]
     assert pubmed_total == 45
     assert counts == {"pubmed": (25, 45)}
@@ -521,14 +527,14 @@ def _searcher_with_pages(*pages: SourceSearchPage[dict[str, Any]]) -> AsyncMock:
 
 
 async def test_shallow_auto_relax_uses_the_broadening_disclosure_contract() -> None:
-    query = "diabetes AND therapy"
+    query = "diabetes[tiab] AND therapy[tiab]"
     searcher = _searcher_with_pages(
         SourceSearchPage(source="pubmed", items=[], total=0, query=query),
         SourceSearchPage(
             source="pubmed",
             items=[{"pmid": "12345", "title": "Relaxed Article", "authors": ["A B"]}],
             total=1,
-            query="diabetes OR therapy",
+            query="diabetes AND therapy",
         ),
     )
     with patch(
@@ -541,7 +547,7 @@ async def test_shallow_auto_relax_uses_the_broadening_disclosure_contract() -> N
             query=query,
             sources="pubmed",
             output_format="json",
-            options="shallow,no_scores,full_records",
+            options="shallow,no_scores,full_records,relax",
             analyzer_factory=_ModerateAnalyzer,
         )
 
@@ -553,21 +559,23 @@ async def test_shallow_auto_relax_uses_the_broadening_disclosure_contract() -> N
     assert broadening["needed"] is True
     assert broadening["broadened_records"] == 1
     assert broadening["summary"].startswith(
-        "original returned 0 of requested 10 (PubMed total 0) → auto-relaxed the PubMed query (level 1: and_to_or)"
+        "original returned 0 of requested 10 (PubMed total 0) → auto-relaxed the PubMed query (level 1: remove_field_tags)"
     )
     assert [(row["strategy"], row["tier"]) for row in broadening["attempts"]] == [
         ("original", "exact"),
-        ("auto_relax:and_to_or", "relaxed"),
+        ("auto_relax:remove_field_tags", "relaxed"),
     ]
     # Complete per-record provenance via full_records; summary records keep tier/broadened/strategy.
     retrieval = payload["articles"][0]["retrieval"]
     assert retrieval == {
         "tier": "relaxed",
-        "tier_rank": 3,
+        "tier_rank": 4,
         "broadened": True,
         "source": "pubmed",
-        "strategy": "auto_relax:and_to_or",
-        "matched_by": [{"source": "pubmed", "strategy": "auto_relax:and_to_or", "tier": "relaxed", "tier_rank": 3}],
+        "strategy": "auto_relax:remove_field_tags",
+        "matched_by": [
+            {"source": "pubmed", "strategy": "auto_relax:remove_field_tags", "tier": "relaxed", "tier_rank": 4}
+        ],
     }
 
 
@@ -610,7 +618,7 @@ async def test_deep_tiers_and_auto_relax_compose_into_one_disclosure() -> None:
     broadening = payload["broadening"]
     assert broadening["mechanisms"] == ["deep_strategy_tiers", "auto_relax"]
     assert broadening["summary"].startswith(
-        "original returned 0 of requested 10 (PubMed total 0) → broadened with broad_tiab, "
+        "original returned 0 of requested 10 (PubMed total 0) → broadened with wide_fill, "
         "but no new eligible records were found → auto-relaxed the PubMed query"
     )
     assert payload["articles"][0]["retrieval"]["tier"] == "relaxed"
@@ -618,14 +626,14 @@ async def test_deep_tiers_and_auto_relax_compose_into_one_disclosure() -> None:
 
 
 async def test_markdown_shows_the_same_disclosure_for_auto_relax() -> None:
-    query = "diabetes AND therapy"
+    query = "diabetes[tiab] AND therapy[tiab]"
     searcher = _searcher_with_pages(
         SourceSearchPage(source="pubmed", items=[], total=0, query=query),
         SourceSearchPage(
             source="pubmed",
             items=[{"pmid": "12345", "title": "Relaxed Article", "authors": ["A B"]}],
             total=1,
-            query="diabetes OR therapy",
+            query="diabetes AND therapy",
         ),
     )
     with patch(
@@ -637,12 +645,12 @@ async def test_markdown_shows_the_same_disclosure_for_auto_relax() -> None:
             searcher=searcher,
             query=query,
             sources="pubmed",
-            options="shallow,no_scores",
+            options="shallow,no_scores,relax",
             analyzer_factory=_ModerateAnalyzer,
         )
 
     assert "**Broadening**: ⚠️ original returned 0 of requested 10" in markdown
-    assert "**Retrieval**: 🔻 broadened — found only by PubMed auto\\_relax:and\\_to\\_or (relaxed tier)" in markdown
+    assert "**Retrieval**: 🔻 broadened — found only by PubMed auto_relax:remove_field_tags (relaxed tier)" in markdown
 
 
 # ---------------------------------------------------------------------------
@@ -666,8 +674,8 @@ def test_size_capped_json_keeps_a_compact_broadening_summary() -> None:
         "mechanisms": ["deep_strategy_tiers"],
         "broadened_records": 3,
         "filled": True,
-        "summary": "original returned 2 of requested 5 (PubMed total 2) → broadened with broad_tiab, adding 3",
-        "attempts": [{"strategy": "original"}, {"strategy": "broad_tiab"}],
+        "summary": "original returned 2 of requested 5 (PubMed total 2) → broadened with wide_fill, adding 3",
+        "attempts": [{"strategy": "original"}, {"strategy": "wide_fill"}],
     }
     stats = SimpleNamespace(unique_articles=5, to_dict=dict, by_source={})
     analysis = _ModerateAnalyzer().analyze("q")
@@ -693,7 +701,7 @@ def _artifact_inputs(ranked: list[UnifiedArticle], broadening: dict[str, Any]) -
         include_clinical_trials=False,
     )
     original = SearchPlan(name="original", query=EXPERT_QUERY, source="pubmed")
-    broad = SearchPlan(name="broad_tiab", query="broad", source="pubmed", priority=0, tier="broad")
+    broad = SearchPlan(name="wide_fill", query="broad", source="pubmed", priority=0, tier="broad")
     plan = SimpleNamespace(
         request=request,
         query=EXPERT_QUERY,
@@ -724,7 +732,7 @@ def _tagged(pmid: str, strategy: SearchPlan) -> UnifiedArticle:
 
 async def test_artifact_persists_broadening_and_audits_tier_order() -> None:
     original = SearchPlan(name="original", query=EXPERT_QUERY, source="pubmed")
-    broad = SearchPlan(name="broad_tiab", query="broad", source="pubmed", tier="broad")
+    broad = SearchPlan(name="wide_fill", query="broad", source="pubmed", tier="broad")
     ranked = [_tagged("1", original), _tagged("2", original), _tagged("3", broad)]
     broadening = {
         "schema_version": "search-broadening/v1",
@@ -733,7 +741,7 @@ async def test_artifact_persists_broadening_and_audits_tier_order() -> None:
         "mechanisms": ["deep_strategy_tiers"],
         "broadened_records": 1,
         "filled": True,
-        "summary": "original returned 2 of requested 3 (PubMed total 2) → broadened with broad_tiab, adding 1",
+        "summary": "original returned 2 of requested 3 (PubMed total 2) → broadened with wide_fill, adding 1",
         "attempts": [],
     }
 
@@ -770,32 +778,52 @@ async def test_artifact_persists_broadening_and_audits_tier_order() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_strategy_generation_declares_tiers_without_changing_the_lead_strategy() -> None:
-    enhancer = _real_enhancer()
-    entity = ResolvedEntity(
-        original_text="propofol",
-        resolved_name="Propofol",
+def _entity(name: str, mesh_id: str) -> ResolvedEntity:
+    return ResolvedEntity(
+        original_text=name.lower(),
+        resolved_name=name,
         entity_type="chemical",
-        entity_id="@CHEMICAL_Propofol",
-        mesh_id="D015742",
+        entity_id=f"@CHEMICAL_{name}",
+        mesh_id=mesh_id,
     )
-    terms = [
-        ExpandedTerm(term="propofol", source="original"),
-        ExpandedTerm(term="sedation", source="original"),
-        ExpandedTerm(term="Propofol", source="pubtator", mesh_id="D015742"),
-    ]
 
-    strategies = enhancer._generate_strategies("propofol sedation", [entity], terms)
+
+def test_strategy_generation_declares_tiers_without_changing_the_lead_strategy() -> None:
+    enhancer = SemanticEnhancer(entity_resolver=_NullResolver())
+    propofol, delirium = _entity("Propofol", "D015742"), _entity("Delirium", "D003693")
+
+    strategies = enhancer._generate_strategies("propofol delirium", [propofol, delirium])
 
     assert {strategy.name: strategy.tier for strategy in strategies} == {
         "original": "exact",
         "mesh_expanded": "narrow",
         "entity_semantic": "semantic",
         "fulltext_epmc": "exact",
-        "broad_tiab": "broad",
     }
     # The pipeline ``expand`` action reads strategies[0]; keep it unchanged.
     assert strategies[0].name == "entity_semantic"
+
+
+def test_no_strategy_searches_one_concept_of_the_query_alone() -> None:
+    """One resolved concept matches a whole field: "propofol" is no version of "propofol sedation"."""
+    enhancer = SemanticEnhancer(entity_resolver=_NullResolver())
+
+    strategies = enhancer._generate_strategies("propofol sedation", [_entity("Propofol", "D015742")])
+
+    assert all("sedation" in strategy.query for strategy in strategies)
+
+
+async def test_a_query_with_operators_or_tags_is_broadened_only_when_asked() -> None:
+    fake = _FakePubMed(exact_total=6)
+
+    payload = json.loads(await _search(fake, options="no_oa"))
+
+    assert fake.calls == [(EXPERT_QUERY, 15)]
+    assert len(payload["articles"]) == 6
+    assert payload["broadening"]["summary"] == (
+        "original returned 6 of requested 15 (PubMed total 6); not broadened, because field tags and operators "
+        'are searched as written (options="relax" allows broadening); still under-filled (6 of 15)'
+    )
 
 
 def test_planner_drops_narrowing_and_duplicate_fill_strategies() -> None:
@@ -806,7 +834,7 @@ def test_planner_drops_narrowing_and_duplicate_fill_strategies() -> None:
             SearchPlan(name="original", query=query, source="pubmed"),
             SearchPlan(name="mesh_expanded", query=f"(MeSH) AND ({query})", source="pubmed", tier="narrow"),
             SearchPlan(name="entity_semantic", query=query, source="pubmed", tier="semantic"),
-            SearchPlan(name="broad_tiab", query='"propofol"[Title/Abstract]', source="pubmed", tier="broad"),
+            SearchPlan(name="wide_fill", query='"propofol"[Title/Abstract]', source="pubmed", tier="broad"),
         ],
     )
 
@@ -819,13 +847,13 @@ def test_planner_drops_narrowing_and_duplicate_fill_strategies() -> None:
 
     assert [(strategy.name, strategy.tier) for strategy in strategies] == [
         ("original", "exact"),
-        ("broad_tiab", "broad"),
+        ("wide_fill", "broad"),
     ]
 
 
 def test_fill_tracker_counts_eligible_unique_records_and_clips_surplus() -> None:
     exact = SearchPlan(name="original", query="q", source="pubmed")
-    broad = SearchPlan(name="broad_tiab", query="b", source="pubmed", tier="broad")
+    broad = SearchPlan(name="wide_fill", query="b", source="pubmed", tier="broad")
     tracker = DeepFillTracker(4, eligibility=lambda article: article.pmid != "2")
 
     exact_admission = tracker.admit_exact([_article("1", "A"), _article("2", "B")], provenance_for(exact))
@@ -894,7 +922,7 @@ def test_fill_tracker_counts_unique_records_exactly_as_the_aggregator_merges_the
         exact, provenance_for(SearchPlan(name="original", query="q", source="pubmed"))
     )
     fill_admission = tracker.admit_fill(
-        fill, provenance_for(SearchPlan(name="broad_tiab", query="b", source="pubmed", tier="broad"))
+        fill, provenance_for(SearchPlan(name="wide_fill", query="b", source="pubmed", tier="broad"))
     )
 
     aggregated, _stats = ResultAggregator().aggregate([exact_admission.accepted, fill_admission.accepted])
@@ -907,7 +935,7 @@ async def test_deep_fill_is_not_reported_filled_when_the_aggregator_merges_exact
     """PubMed and Europe PMC exact rows bridge into one record; the gap is filled by broadening."""
     original = SearchPlan(name="original", query="q", source="pubmed")
     epmc = SearchPlan(name="fulltext_epmc", query="q", source="europe_pmc")
-    broad = SearchPlan(name="broad_tiab", query=f"q{BROAD_MARKER}", source="pubmed", priority=0, tier="broad")
+    broad = SearchPlan(name="wide_fill", query=f"q{BROAD_MARKER}", source="pubmed", priority=0, tier="broad")
 
     def runner(source: str) -> Any:
         async def run(query: str, limit: int, *_args: Any) -> SourceAdapterResult[UnifiedArticle]:
@@ -950,7 +978,7 @@ async def test_deep_fill_is_not_reported_filled_when_the_aggregator_merges_exact
 
 def test_merged_records_keep_their_most_precise_tier_and_tier_order_is_stable() -> None:
     exact = RetrievalProvenance(source="europe_pmc", strategy="fulltext_epmc", tier="exact", tier_rank=0)
-    broad = RetrievalProvenance(source="pubmed", strategy="broad_tiab", tier="broad", tier_rank=2)
+    broad = RetrievalProvenance(source="pubmed", strategy="wide_fill", tier="broad", tier_rank=2)
     broad_only = _article("10", "Broad only")
     broad_only.retrieval.append(broad)
     merged = _article("11", "Found by both")

@@ -326,7 +326,7 @@ warnings. This bounded mode is not an exhaustive systematic-review claim.
 | `CLINICALKEY_AI_CLIENT_SECRET` | ClinicalKey adapter | OAuth client secret; never logged or persisted | — |
 | `CROSSREF_EMAIL` | No | Optional CrossRef polite-pool email override. Defaults to the runtime server contact email. | `NCBI_EMAIL`, CLI `--email`, or detected git email |
 | `UNPAYWALL_EMAIL` | No | Optional Unpaywall email override. Defaults to the runtime server contact email. Unpaywall needs a real contact from one of these: the `pubmed-search@example.com` default and other placeholders are never sent, and the lookup then reports `configuration_required` instead of a result. | `NCBI_EMAIL`, CLI `--email`, or detected git email |
-| `PUBMED_RESPONSE_BUDGET_CHARS` | No | Largest `unified_search` / `fetch_article_details` response, in characters, so hosts show it inline instead of saving it to a file. Above it the response drops JSON indentation, trims sections the search artifact keeps, steps record detail down (summary → compact → one-line list; an explicit `full_records` stays full) and only then omits the lowest-ranked records, all disclosed in `response_budget`. `0` disables | `45000` |
+| `PUBMED_RESPONSE_BUDGET_CHARS` | No | Largest `unified_search` / `fetch_article_details` response, in characters, so hosts show it inline instead of saving it to a file. Above it the response drops JSON indentation, trims sections the search artifact keeps, steps record detail down (summary → compact → one-line list; an explicit `full_records` stays full) and only then omits the lowest-ranked records, all disclosed in `response_budget`. `get_fulltext` leaves out whole sections instead and names the call that returns them. `0` disables | `45000` |
 | `PUBMED_RECORD_CACHE` | No | Shared cache of public PubMed records read by `fetch_details` (titles, abstracts, publication types) under `<PUBMED_DATA_DIR>/public/records.sqlite`, for every tenant and agent of the server, with `fetched_at` per record. Concurrent requests for one PMID share one upstream call. Only PMIDs and public record payloads are stored, never queries or tenants. `evidence_check` always reads fresh records. `off` reads PubMed every time | `on` |
 | `PUBMED_RECORD_CACHE_TTL_HOURS` | No | Age after which a cached record is read from PubMed again (`0` keeps only request coalescing) | `24` |
 | `PUBMED_DECISION_MODEL_URL` | No | Optional decision model: a [laya-serve](https://huggingface.co/convaiinnovations/laya) compatible endpoint (`/v1/systemone/batch`). Unset means off, and every tool behaves exactly as without it. It only orders `evidence_ledger` screening work (likely includes first, nothing excluded) and, when enabled, names designs PubMed has not indexed (`[model]`). Loopback only unless `PUBMED_DECISION_MODEL_ALLOW_REMOTE=true`, because record titles and abstracts are sent. Measured effect: [decision model report](reports/decision_model_difference_2026-12-09.md) | — |
@@ -338,7 +338,7 @@ warnings. This bounded mode is not an exhaustive systematic-review claim.
 | `PUBMED_DECISION_MODEL_API_KEY` | No | Bearer token for the endpoint; inject from a secret store | — |
 | `PUBMED_SCREENING_DECIDERS` | No | Local deciders that order `evidence_ledger` screening batches, no service needed: `lexical` (BM25 against the ledger question until one include and one exclude exist), `learned` (a classifier retrained on the ledger's decisions from then on); `off` keeps insertion order, or the decision model's order alone when one is configured | `lexical,learned` |
 | `PUBMED_DESIGN_CLASSIFIER` | No | Local study-design classifier for chronicle records that indexing and text patterns leave unclassified, trained on the population's indexed records and marked `[learned]` | `true` |
-| `PUBMED_TOOL_PROFILE` | No | `full` publishes all 46 tools; `core` publishes 11 research tools (`unified_search`, `generate_search_queries`, `analyze_search_query`, `fetch_article_details`, `find_related_articles`, `find_citing_articles`, `get_article_references`, `get_citation_metrics`, `get_fulltext`, `verify_reference_list`, `evidence_check`) with 1.7K-character instructions instead of 21K: 70 KB of tool definitions instead of 245 KB (measured on v0.13.0); next-tool suggestions never name an unpublished tool. Opt-in until the harness evaluation compares both | `full` |
+| `PUBMED_TOOL_PROFILE` | No | Which tools the server publishes. `core`: 14 research tools (`unified_search`, `generate_search_queries`, `analyze_search_query`, `fetch_article_details`, `find_related_articles`, `find_citing_articles`, `get_article_references`, `get_citation_metrics`, `get_fulltext`, `verify_reference_list`, `evidence_check`, `evidence_ledger`, `get_pipeline_history`, `pipeline_screening`) in about 68 KB of definitions, with short instructions. `full`: all 46 tools in about 190 KB. Next-tool suggestions never name an unpublished tool. Hosts that load tool definitions on demand lose little with `full`; hosts that put every definition in the context should keep `core` | `core` for the stdio command; `full` for the HTTP service, the Python SDK's `create_server()` and the Agent Plugin (its `mcp.json` sets it) |
 | `PUBMED_SEARCH_DISABLED_SOURCES` | No | Comma-separated source keys to globally disable in unified_search and cross-search | — |
 | `PUBMED_SERVER_MODE` | HTTP only | `local` for loopback development or `service` for fail-closed remote/team use | `local` |
 | `PUBMED_LOCAL_ALLOW_CONTAINER_BIND` | No | Explicit local-container exception permitting an internal `0.0.0.0` bind; the host port must still publish only to loopback | `false` |
@@ -354,9 +354,8 @@ warnings. This bounded mode is not an exhaustive systematic-review claim.
 | `PUBMED_WORKSPACE_DIR` | No | Workspace root used for pipeline persistence and note export fallback. Precedence: HTTP `--workspace-dir`, then this variable, then `CLAUDE_PROJECT_DIR`; blank values count as unset | `CLAUDE_PROJECT_DIR` when Claude Code launched the server, otherwise none |
 | `PUBMED_DATA_DIR` | No | User-level data root used for cache/persistence and note export fallback | `~/.pubmed-search-mcp` |
 | `PUBMED_ARTIFACT_INCLUDE_LOCAL_PATHS` | No | Include server-local artifact paths for trusted local clients | `false` |
-| `PUBMED_FULLTEXT_INLINE_MAX_CHARS` | No | Maximum inline full-text characters before artifact paging | `20000` |
 | `PUBMED_FULLTEXT_PREFETCH_LIMIT` | No | Top-result window (0–3) for explicit `fulltext="prefetch"`; 0 disables background XML | `3` |
-| `PUBMED_FULLTEXT_DEADLINE_SECONDS` | No | Overall `get_fulltext` budget (10–600 s); sources not started in time are reported in `sources_skipped` | `90` |
+| `PUBMED_FULLTEXT_DEADLINE_SECONDS` | No | Overall `get_fulltext` budget (10–600 s); sources not started in time are reported in `sources_skipped` | `60` |
 | `PUBMED_FULLTEXT_NCBI_PMC_FALLBACK` | No | Allow the NCBI E-utilities PMC fallback (`efetch db=pmc`, ESummary PMCID lookup) when Europe PMC cannot supply a body; uses the shared NCBI rate budget | `true` |
 | `PUBMED_FULLTEXT_PMC_HTML` | No | Read the public PMC article page (`pmc_html`) when an XML source fails, has no body or is front matter only. Only explicit single-article `get_fulltext` requests use it (never search prefetch or batch paths); needs `NCBI_EMAIL` (skipped as `not_configured` otherwise); one page per request, 1 request/s process-wide, hourly budgets, per-tenant cache, back-off on 429, 403 or a bot challenge | `true` |
 | `PUBMED_FULLTEXT_PMC_HTML_HOURLY_LIMIT` | No | Rolling hourly cap on PMC article-page fetches for the whole process (1–3600; cache hits do not count); exhausted reads report `rate_limited` | `60` |
@@ -639,8 +638,11 @@ Because downloads are intercepted inside the Playwright-controlled browser, publ
 **Quick setup** (one command):
 
 ```bash
-claude mcp add pubmed-search -- uvx pubmed-search-mcp
+claude mcp add pubmed-search -e PUBMED_TOOL_PROFILE=full -- uvx pubmed-search-mcp
 ```
+
+Claude Code loads tool definitions on demand, so publishing all 46 tools costs
+little context. Leave the variable out for the 14 core tools.
 
 **Or via `.mcp.json`** in your project root:
 
@@ -1015,7 +1017,7 @@ uv run python -m pubmed_search.presentation.mcp_server
 
 After configuring any client, verify the server is working:
 
-1. **Local stdio**: ask the AI to list PubMed tools; the v0.13.0 package and a server built from this checkout should enumerate 46 tools in the primary MCP surface.
+1. **Local stdio**: ask the AI to list PubMed tools; the stdio command publishes 14 core tools (v0.20.0 and later); with `PUBMED_TOOL_PROFILE=full` it should enumerate 46 tools in the primary MCP surface.
 2. **HTTP probes**: confirm `/health`, `/ready`, and `/info`; a service-mode health probe must use an allowed `Host`.
 3. **Modern MCP call**: send authenticated `tools/list` directly, without `initialize` or `Mcp-Session-Id`.
 4. **Simple search**: ask for "CRISPR gene therapy" and confirm `unified_search` reports source counts or explicit source warnings.

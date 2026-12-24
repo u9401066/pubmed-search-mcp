@@ -173,11 +173,22 @@ class ResponseFormatter:
         return "\n".join(parts)
 
 
-def format_search_results(results: list, include_doi: bool = True) -> str:
+_EXCERPT_CHARS = 200
+NO_ABSTRACT = "no abstract in PubMed"
+
+
+def format_search_results(
+    results: list, include_doi: bool = True, *, heading: str | None = None, full_abstracts: bool = False
+) -> str:
+    """Render records as a numbered list under ``heading`` (default: the count).
+
+    With ``full_abstracts`` every abstract is complete and a record without one
+    says so; otherwise an abstract is a short excerpt.
+    """
     if not results:
         return "No results found."
 
-    formatted_output = f"Found {len(results)} results:\n\n"
+    formatted_output = f"{heading or f'Found {len(results)} results:'}\n\n"
     for i, paper in enumerate(results, 1):
         formatted_output += f"{i}. **{safe_markdown.escape_markdown_text(paper.get('title', 'Untitled'))}**\n"
         authors = [str(author) for author in paper.get("authors", [])]
@@ -210,15 +221,18 @@ def format_search_results(results: list, include_doi: bool = True) -> str:
             marker = "⛔" if integrity.caution else "ℹ️"
             formatted_output += f"   Integrity: {marker} {safe_markdown.escape_markdown_text(integrity.badge)}\n"
 
-        abstract = paper.get("abstract", "")
-        if abstract:
-            formatted_output += f"   Abstract: {safe_markdown.escape_markdown_text(str(abstract)[:200])}...\n"
+        abstract = str(paper.get("abstract") or "")
+        if not full_abstracts and len(abstract) > _EXCERPT_CHARS:
+            abstract = f"{abstract[:_EXCERPT_CHARS]}..."
+        if abstract or full_abstracts:
+            formatted_output += f"   Abstract: {safe_markdown.escape_markdown_inline(abstract or NO_ABSTRACT)}\n"
         formatted_output += "\n"
 
     return formatted_output
 
 
 __all__ = [
+    "NO_ABSTRACT",
     "ResponseFormatter",
     "format_search_results",
     "public_source_failure",

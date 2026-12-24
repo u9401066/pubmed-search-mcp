@@ -351,7 +351,7 @@ def test_runtime_docs_explain_mcp_v2_and_service_filesystem_boundaries() -> None
 
     paper = (REPO_ROOT / "docs/publication/main.tex").read_text(encoding="utf-8")
     # The manuscript describes one fixed release, so this pair changes only when the manuscript does.
-    assert "Version 0.19.0 exposes 46 MCP tools organized into 16 registry categories" in paper
+    assert "Version 0.20.0 exposes 46 MCP tools organized into 16 registry categories" in paper
     assert "MCP SDK v2 \\texttt{MCPServer}" in paper
 
 

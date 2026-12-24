@@ -470,6 +470,18 @@ async def test_every_tool_rejects_unknown_fields_with_a_safe_hint():
 
 
 @pytest.mark.asyncio
+async def test_an_unknown_argument_is_named_with_an_example_that_validates():
+    async with Client(create_server()) as client:
+        result = await client.call_tool("get_article_references", {"pmid": "30883058"})
+        text = result.content[0].text
+        assert "unknown field pmid; did you mean pmids?" in text
+        example = result.structured_content["recovery"]["example_arguments"]
+        assert list(example) == ["pmids"] and f"Example: get_article_references {json.dumps(example)}" in text
+        pasted = await client.call_tool("get_article_references", {"ghp_16C7e42F292c6912E7710c838347Ae17": "x"})
+        assert "unknown field (name not shown)" in pasted.content[0].text and "16C7e42F" not in pasted.content[0].text
+
+
+@pytest.mark.asyncio
 async def test_container_normalization_preserves_json_looking_free_text():
     server = PubMedMCPServer("free-text-test")
 
@@ -644,7 +656,7 @@ async def test_transport_session_caller_is_refused_through_the_middleware():
     refusal = await middleware(ctx, call_next)
 
     assert refusal is not None
-    assert "PUBMED\\_AUTH\\_TOKENS" in refusal
+    assert "PUBMED_AUTH_TOKENS" in refusal
 
 
 @pytest.mark.parametrize("transport", ["streamable-http", "sse"])
@@ -693,3 +705,45 @@ async def test_prompt_query_example_preserves_quotes_and_newlines(tmp_path):
     command = re.search(r"Call `(.*?)`", text, re.DOTALL).group(1)
     call = ast.parse(command, mode="eval").body
     assert ast.literal_eval(call.keywords[0].value) == topic
+
+
+@pytest.mark.asyncio
+async def test_an_unpublished_tool_name_is_called_unknown_not_a_failure_to_retry():
+    async with Client(PubMedMCPServer("unknown-tool-test")) as client:
+        result = await client.call_tool("read_session", {"request": {"action": "list"}})
+
+    rendered = " ".join(block.text for block in result.content if hasattr(block, "text"))
+    assert result.is_error is True
+    assert "Unknown tool" in rendered and "Retry" not in rendered
+
+
+@pytest.mark.parametrize("options", [None, "all,pmids"])
+async def test_a_query_with_a_line_number_is_refused_not_answered_with_zero(monkeypatch, options):
+    """PubMed answers "Wrong subquery #1" with a count of zero, which would read as an empty result."""
+    from Bio import Entrez
+
+    monkeypatch.setattr(Entrez, "esearch", lambda **_: pytest.fail("PubMed was asked"))
+    arguments = {"query": "#1 OR remimazolam[tiab]", "sources": "pubmed"}
+    async with Client(create_server()) as client:
+        result = await client.call_tool(
+            "unified_search", arguments=arguments | ({"options": options} if options else {})
+        )
+    text = "\n".join(block.text for block in result.content)
+    assert "#1 is a line number of a search history" in text
+    assert "complete set" not in text and "(failed)" in text and "PubMed total" not in text
+
+
+@pytest.mark.parametrize(
+    ("query", "valid"),
+    [
+        ("#1 OR sepsis", False),
+        ('"#1"[tiab] AND sepsis', False),
+        ("sepsis NOT #12[tiab]", False),
+        ("#MeToo", True),
+        ("C#12 AND sepsis", True),
+    ],
+)
+def test_only_what_pubmed_reads_as_a_line_number_is_refused(query, valid):
+    from pubmed_search.application.search.query_validator import validate_query
+
+    assert validate_query(query).is_valid is valid

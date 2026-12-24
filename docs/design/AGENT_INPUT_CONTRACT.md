@@ -45,7 +45,9 @@ the public tool names and existing successful response bodies stay compatible.
 | Free text | Original string | No JSON decoding or generic cleanup |
 
 Use native JSON whenever possible. JSON Schema describes transport shape;
-`contentSchema` and named identifier formats describe semantic validation that
+A field that also accepts JSON text says so in one short string branch rather
+than repeating its whole schema there (0.20.0; the repeats were a third of all
+tool definitions). Named identifier formats describe semantic validation that
 many generic JSON Schema clients do not enforce. The server remains authoritative.
 
 ## Architecture and compatibility

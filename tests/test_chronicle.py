@@ -212,7 +212,7 @@ class TestChronicleEntities:
         assert "\n## injected" not in rendered
         assert "\n```mermaid" not in rendered
         assert "![image](" not in rendered
-        assert "\\[click\\]\\(https://attacker.invalid\\)" in rendered
+        assert "[click]\\(https://attacker.invalid)" in rendered
 
     def test_evidence_article_identifier_precedence(self):
         assert EvidenceArticle(title="t", pmid="1", doi="10.1/x").evidence_id == "pmid:1"
@@ -1234,11 +1234,11 @@ class TestChronicleTools:
         assert max_events_schema["minimum"] == 1
         assert max_events_schema["maximum"] == 200
         assert build_schema["properties"]["max_events"]["default"] is None
-        assert "mermaid" in build_schema["properties"]["output"]["anyOf"][0]["enum"]
+        assert "mermaid" in build_schema["properties"]["output"]["enum"]
         read_request = read_schema["properties"]["request"]["anyOf"][0]
         assert read_request["discriminator"]["propertyName"] == "action"
         assert set(read_request["discriminator"]["mapping"]) == set(chronicle_tools.READ_ACTIONS)
-        assert read_schema["$defs"]["ChronicleNarrateRequest"]["properties"]["mode"]["anyOf"][0]["enum"] == [
+        assert read_schema["$defs"]["ChronicleNarrateRequest"]["properties"]["mode"]["enum"] == [
             "brief",
             "full",
         ]
@@ -1285,7 +1285,7 @@ class TestChronicleTools:
         changes = second.split("## Changes since revision 1", 1)[1].split("## Chronological Spine", 1)[0]
         assert "Entries: 1 added, 0 not observed, 0 updated" in changes
         assert "Evidence: 1 added, 0 removed, 0 updated" in changes
-        assert "New \\[trial\\]" in changes
+        assert "New [trial]" in changes
         assert added.entry_id in changes
         assert second.index("Audit:") < second.index("## Changes") < second.index("## Chronological Spine")
 
@@ -1426,7 +1426,7 @@ class TestChronicleTools:
 
         with bind_tool_session_runtime(ToolSessionRuntime(session_manager=manager)):
             result = await tools["build_research_chronicle"](pmids="last")
-        assert NO_LAST_SEARCH_MESSAGE.replace("_", r"\_") in result
+        assert NO_LAST_SEARCH_MESSAGE in result
         assert manager.get_current_session() is None
 
     @pytest.mark.parametrize("pmids", ["PMID: 1, 2 PMID:3", "pubmed:1;2;3", '["1","2","3"]', ["1", "2", "3"]])
@@ -1516,7 +1516,7 @@ class TestChronicleTools:
 
         result = await tools["build_research_chronicle"](topic="drug X", min_year=2025, max_year=2020)
 
-        assert "min\\_year cannot be later" in result
+        assert "min_year cannot be later" in result
 
     async def test_build_year_bound_follows_the_clock_of_the_request(self, monkeypatch, tmp_path):
         """A server started last year still accepts next year's ahead-of-print bound."""
@@ -1788,7 +1788,7 @@ class TestChronicleTools:
 
         result = await _read_chronicle(tools, chronicle_id=chronicle_id, revision=42)
         assert "Chronicle revision not found" in result
-        assert "\\[1\\]" in result
+        assert "[1]" in result
 
     async def test_diff_requires_from_revision(self, monkeypatch, tmp_path):
         self._register(monkeypatch, tmp_path, BASE_EVENTS)

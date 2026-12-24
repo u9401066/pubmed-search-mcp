@@ -294,4 +294,4 @@ def test_section_filter_ignores_trailing_comma_and_untitled_sections():
     parsed = {"sections": [results, {"title": "Methods", "content": "Not requested"}, {"content": "Untitled content"}]}
     from pubmed_search.application.fulltext.sections import select_sections
 
-    assert list(select_sections(parsed, "results, ").sections) == [results]
+    assert [section.to_dict() for section in select_sections(parsed, "results, ").sections] == [results]

@@ -16,8 +16,10 @@ import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from pubmed_search.application.pipeline.record_lineage import final_record_set
 from pubmed_search.application.unified.decisions import decisions_payload
 
+from .agent_output import tools_published
 from .tool_session import get_session_manager
 
 if TYPE_CHECKING:
@@ -279,20 +281,27 @@ class SearchRunJournal:
         if not self.persistence_available:
             return self._history_unavailable(str(getattr(outcome, "status", "failed")))
         articles = list(getattr(outcome, "articles", []) or [])
+        record_pmids = list(getattr(outcome, "record_pmids", []) or [])
         status = str(getattr(outcome, "status", "failed"))
         warnings = list(self.warnings)
         failure = getattr(outcome, "error", None) or "Pipeline execution failed"
+        # A bounded pipeline knows only what it fetched, not what its queries match.
+        matched = len(final_record_set(outcome.step_results)[1]) if getattr(outcome, "exhaustive", False) else None
+        name, run_id = getattr(outcome, "pipeline_name", None), getattr(outcome, "run_id", None)
         try:
             return await asyncio.to_thread(
                 self.manager.complete_search_run,
                 self.run_id,
-                pmids=[str(article.pmid) for article in articles if getattr(article, "pmid", None)],
-                result_count=len(articles),
+                # An exhaustive run lists only a preview; pmids="last" means the whole set.
+                pmids=record_pmids or [str(article.pmid) for article in articles if getattr(article, "pmid", None)],
+                result_count=len(record_pmids) or len(articles),
                 result_refs=[_article_reference(article) for article in articles],
                 warnings=warnings,
                 status=status,
                 failure=failure if status == "failed" else None,
                 retryable=status != "completed",
+                matched_count=matched,
+                pipeline_run=f"{name}@{run_id}" if record_pmids and name and run_id else None,
             )
         except Exception as exc:
             logger.warning("Pipeline search-run completion failed (%s)", type(exc).__name__)
@@ -413,6 +422,7 @@ class SearchRunJournal:
                 status=status,
                 failure=failure,
                 retryable=retryable,
+                matched_count=getattr(execution, "pubmed_total_count", None),
             )
         except Exception as exc:
             logger.warning("Search-run completion persistence failed (%s)", type(exc).__name__)
@@ -481,9 +491,11 @@ def compact_search_run_handoff(run: dict[str, Any] | None) -> dict[str, Any] | N
             }
         )
         return handoff
+    handoff["history_available"] = True
+    if not tools_published("read_session"):
+        return handoff
     handoff.update(
         {
-            "history_available": True,
             "inspect": {
                 "tool": "read_session",
                 "arguments": {"request": {"action": "search_run", "run_id": run_id}},
@@ -513,13 +525,12 @@ def search_run_markdown_note(run: dict[str, Any] | None) -> str:
             f"Search run `{run_id}` reached `{intended}`, but its terminal history commit was unavailable; "
             "recovery is not guaranteed."
         )
+    if not tools_published("read_session"):
+        return ""
     return (
-        "\n\n---\n"
-        f"Search run: `{run_id}` ({status}). "
-        'Inspect with `read_session(request={"action":"search_run",'
-        f'"run_id":"{run_id}"}})`; recover replay arguments with '
-        '`read_session(request={"action":"replay_search",'
-        f'"run_id":"{run_id}"}})`.'
+        f"\n\nSearch run `{run_id}` ({status}): "
+        f'`read_session(request={{"action":"search_run","run_id":"{run_id}"}})`, '
+        'or `"action":"replay_search"` for its arguments.'
     )
 
 

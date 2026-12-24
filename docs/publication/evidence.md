@@ -1,6 +1,6 @@
 # Claim-to-evidence map
 
-Reviewed December 22, 2026. This map separates measured observations from
+Reviewed December 24, 2026. This map separates measured observations from
 implementation descriptions and proposed work. The [machine manifest](evidence.json)
 pins the evidence files; the [builder](../../scripts/build_publication.py) verifies
 those bytes, then generates the tables, the figure and the main numbers in the text.
@@ -9,6 +9,10 @@ those bytes, then generates the tables, the figure and the main numbers in the t
 | --- | --- | --- |
 | The gain and cost of the plugin depend on the model (R1) | [R1 report](../reports/claude_code_harness_r1_2026-12-01.md), result table, arms A and P; five tasks, three models, ten runs per cell | Published as rounded means and intervals; transcripts are not in the repository. Interval half-widths are combined in quadrature. No multiplicity correction. Five of ten native Haiku S2a runs reached the source review |
 | Opus gained on the 2,074-record screen when guided (R5) | [Report](../reports/beyond_context_r5_2026-12-18.md), [summary](../reports/r5-2026/data/harness/summary.json), [runs](../reports/r5-2026/data/harness/runs.jsonl) | One topic; three runs per arm (two unguided); 2.6 times the cost |
+| No measurable gain once every arm had a shell (R6) | [Report](../reports/recall_completion_2026-12-23.md), [runs](../reports/recall-completion-2026/data/r6_runs.json), [protocol](../reports/recall-completion-2026/r6-protocol.md) | Six reviews, one complete pass of two planned; only large effects would show. "Shown" means the PMID appeared in tool output, not that the agent read the record |
+| Agents with a shell chose the shell command first (blind ratings) | [Report](../reports/tool_preference_2026-12-24.md), [baseline](../reports/tool-preference-2026/data/baseline.json), [re-test](../reports/tool-preference-2026/data/retest.json) | Preference, not outcome. One evaluator per task, same model family as the developers' agents; servers called through a wrapper; some reported problems were fixed after the re-test and not measured again |
+| Recall completion recovers missed studies in a replay | [Results](../reports/recall-completion-2026/results.json) | Assumes the review's own decisions and one unrevised query; SYNERGY gains are concentrated in three reviews |
+| R1 to R5 had no shell in any arm, and skills could not be opened | [R6 report](../reports/recall_completion_2026-12-23.md), checked in 51 retained R3 and R5 transcripts | R1 transcripts were not retained; its arm definition lists the tools |
 | No detectable difference on S10 and S11 (R3) | [Report](../reports/local_deciders_and_r3_2026-12-09.md), [summary](../reports/local-deciders-2026/r3/summary.json) | Both tasks fit in Opus's context |
 | Checked histories had no wrong links | Same R3 records | The check and the grader both read iCite |
 | Task-led descriptions raised unguided chronicle use from 0/5 to 5/5 | R3 and R5 records | One task; other changes shipped in the same release |
@@ -27,8 +31,8 @@ need a manual check when those reports change.
 
 ## Revision identity
 
-R1 pins its server commits in the report. R3 ran on 0.17.0, R4 on 0.18.0 and R5 on
-0.19.0 before release. The lexical report's baseline commit starts `dbcf0c8`, and the
+R1 pins its server commits in the report. R3 ran on 0.17.0, R4 on 0.18.0, R5 on
+0.19.0, and R6 and the blind ratings on 0.20.0, each before release. The lexical report's baseline commit starts `dbcf0c8`, and the
 scheduling reports contain executor and script hashes. On December 22, 2026 the
 model label in the R3 files was shortened to the family name before they were
 pinned; no measurement changed.

@@ -353,8 +353,9 @@ def split_text_sections(text: str) -> dict[str, Any]:
         raise _invalid_input(f"text must be at most {MAX_PARSE_TEXT_CHARS} characters")
     title = ""
     abstract_parts: list[str] = []
-    sections: list[dict[str, str]] = []
+    sections: list[dict[str, Any]] = []
     current_title = "Body"
+    above: list[tuple[int, str]] = []
     buffer: list[str] = []
 
     def flush() -> None:
@@ -366,7 +367,8 @@ def split_text_sections(text: str) -> dict[str, Any]:
             else:
                 if len(sections) >= MAX_PARSED_SECTIONS:
                     raise _invalid_input(f"text has more than {MAX_PARSED_SECTIONS} sections")
-                sections.append({"title": current_title, "content": content})
+                path = [heading for _, heading in above[:-1]]
+                sections.append({"title": current_title, "content": content, **({"path": path} if path else {})})
         buffer.clear()
 
     for line in text.split("\n"):
@@ -379,11 +381,13 @@ def split_text_sections(text: str) -> dict[str, Any]:
                 continue
             flush()
             current_title = heading or "Body"
+            above = [*(row for row in above if row[0] < level), (level, current_title)]
             continue
         plain = _plain_heading(line)
         if plain is not None:
             flush()
             current_title = plain
+            above = [(0, plain)]
             continue
         buffer.append(line.rstrip())
     flush()
@@ -592,12 +596,12 @@ class FulltextIntakeService:
                 raise SuppliedFulltextError("invalid_content", "The HTML content could not be read.") from None
         return split_text_sections(text)
 
-    def _bound_sections(self, parsed: dict[str, Any]) -> tuple[tuple[dict[str, str], ...], str, bool]:
+    def _bound_sections(self, parsed: dict[str, Any]) -> tuple[tuple[dict[str, Any], ...], str, bool]:
         budget = self._limits.max_stored_chars
         abstract = _clean_text(str(parsed.get("abstract") or "")).strip()[:budget]
         budget -= len(abstract)
         truncated = False
-        sections: list[dict[str, str]] = []
+        sections: list[dict[str, Any]] = []
         for raw in parsed.get("sections") or []:
             if not isinstance(raw, dict):
                 continue
@@ -611,10 +615,12 @@ class FulltextIntakeService:
                 content = content[:budget]
                 truncated = True
             budget -= len(content)
+            path = [_clean_title(heading, _MAX_SECTION_TITLE_CHARS) for heading in raw.get("path") or ()]
             sections.append(
                 {
                     "title": _clean_title(raw.get("title") or "Body", _MAX_SECTION_TITLE_CHARS) or "Body",
                     "content": content,
+                    **({"path": path} if path else {}),
                 }
             )
         return tuple(sections), abstract, truncated

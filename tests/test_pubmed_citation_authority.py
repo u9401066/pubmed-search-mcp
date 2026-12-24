@@ -37,6 +37,7 @@ from pubmed_search.domain.services.article_mapper import (
     article_from_openalex,
     article_from_pubmed,
 )
+from pubmed_search.domain.services.mesh_phrase_matching import MeshRecord
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 from pubmed_search.infrastructure.ncbi.base import NCBIInfrastructureError
 from pubmed_search.infrastructure.ncbi.strategy import SearchStrategyGenerator
@@ -638,6 +639,40 @@ async def test_a_word_stays_as_typed_when_pubmed_cannot_count_it() -> None:
         ),
     ):
         assert await generator.spell_check("metformn") == ("metformn", False)
+
+
+async def test_refused_corrections_are_reported_with_their_counts() -> None:
+    # Live 2026-12-24: a real drug name, thirty times rarer than the word ESpell offers for it.
+    counts = {
+        '"trospium"[tiab]': 566,
+        '"tropism"[tiab]': 16863,
+        '"schizofrenia"[tiab]': 60,
+        '"schizophrenia"[tiab]': 150000,
+    }
+    generator = SearchStrategyGenerator(email="test@example.invalid")
+    with (
+        _espell_returning("xanomeline trospium schizofrenia", "anomeline tropism schizophrenia"),
+        patch.object(generator, "analyze_query", side_effect=lambda query: {"count": counts.get(query, 100)}),
+    ):
+        result = await generator.generate_strategies(
+            "xanomeline trospium schizofrenia", use_mesh=False, analyze_queries=False
+        )
+
+    assert result["corrected_topic"] == "xanomeline trospium schizophrenia"
+    assert result["spelling"]["refused"] == [
+        {"word": "xanomeline", "records": 100, "suggested": "anomeline", "suggested_records": 100},
+        {"word": "trospium", "records": 566, "suggested": "tropism", "suggested_records": 16863},
+    ]
+
+
+def test_a_synonym_told_apart_only_by_an_optical_sign_is_not_offered() -> None:
+    # PubMed drops the sign: "(-)-Ketamine"[tiab] is all of "ketamine" (27,265 records, 2,285 for esketamine).
+    record = MeshRecord(
+        uid="C000629870",
+        preferred="Esketamine",
+        entry_terms=("L-Ketamine", "(-)-Ketamine", "Ketamine, (+-)-", "(S)-ketamine", "NH4(+)-exchanger"),
+    )
+    assert record.text_synonyms(10) == ["L-Ketamine", "(S)-ketamine", "NH4(+)-exchanger"]
 
 
 @pytest.mark.parametrize(

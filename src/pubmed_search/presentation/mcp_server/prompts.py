@@ -205,7 +205,7 @@ find_related_articles(pmid={json.dumps(pmid, ensure_ascii=False)}, limit=10)
 
 ### Path 2: Follow-up Research (find_citing_articles)
 ```python
-find_citing_articles(pmid={json.dumps(pmid, ensure_ascii=False)}, limit=20)
+find_citing_articles(pmid={json.dumps(pmid, ensure_ascii=False)}, sort="most_cited")
 ```
 - Forward in time: Who cited this paper?
 - See how the field developed after this paper
@@ -213,7 +213,7 @@ find_citing_articles(pmid={json.dumps(pmid, ensure_ascii=False)}, limit=20)
 
 ### Path 3: Foundation Papers (get_article_references)
 ```python
-get_article_references(pmid={json.dumps(pmid, ensure_ascii=False)}, limit=30)
+get_article_references(pmids={json.dumps(pmid, ensure_ascii=False)})
 ```
 - Backward in time: What did this paper cite?
 - Find the foundational work
@@ -451,7 +451,7 @@ Screen against explicit eligibility criteria; ranking scores help prioritize rea
 ### 2.1 For each key paper, explore:
 ```python
 find_citing_articles(pmid="<key_paper>")  # Follow-up research
-get_article_references(pmid="<key_paper>")  # Foundation papers
+get_article_references(pmids="<key_paper>,<key_paper>")  # What they build on, most shared first
 ```
 
 ### 2.2 Build Citation Network (Optional)

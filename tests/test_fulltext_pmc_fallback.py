@@ -41,6 +41,12 @@ from pubmed_search.infrastructure.sources.jats import parse_jats_article
 from pubmed_search.infrastructure.sources.ncbi_pmc import NCBI_EUTILS_RATE_LIMIT, NCBIPMCClient
 from pubmed_search.presentation.mcp_server.tools.article_source import PMCIDSource
 from pubmed_search.presentation.mcp_server.tools.europe_pmc import register_europe_pmc_tools
+from pubmed_search.presentation.mcp_server.tools.fulltext_runtime import (
+    bind_cached_fulltext_fetcher,
+    bind_cached_ncbi_fetcher,
+    bind_cached_structured_sources,
+)
+from pubmed_search.presentation.mcp_server.tools.tool_session import ToolSessionRuntime, bind_tool_session_runtime
 from pubmed_search.shared.async_utils import OperationBudgetExceeded, RetryableOperationError
 from pubmed_search.shared.exceptions import ParseError, RateLimitError
 from tests.fixtures.pmc_jats import (
@@ -77,6 +83,8 @@ class _NCBIFixture:
             if self.efetch is None:
                 return httpx.Response(self.efetch_status, text="")
             return httpx.Response(self.efetch_status, text=self.efetch, headers={"Content-Type": "text/xml"})
+        if request.url.path.endswith("/esearch.fcgi"):
+            return httpx.Response(200, json={"esearchresult": {"count": "1", "idlist": ["12345678"]}})
         if request.url.path.endswith("/esummary.fcgi"):
             return httpx.Response(200, json=self.esummary)
         return httpx.Response(404, text="unexpected path")
@@ -106,6 +114,8 @@ def _service(
     europe_pmc: Any,
     ncbi: NCBIPMCClient | None,
     structured_xml_fetcher: Callable[[str], Any] | None = None,
+    ncbi_xml_fetcher: Callable[[str], Any] | None = None,
+    cached_structured_sources: Callable[[str], frozenset[str]] | None = None,
     downloader: Any = None,
     unpaywall: Any = None,
     figures: Any = None,
@@ -119,6 +129,8 @@ def _service(
         downloader_factory=lambda: downloader or _no_text_downloader(),
         figure_client_factory=(lambda: figures) if figures is not None else None,
         structured_xml_fetcher=structured_xml_fetcher,
+        ncbi_xml_fetcher=ncbi_xml_fetcher,
+        cached_structured_sources=cached_structured_sources,
         ncbi_pmc_client_factory=(lambda: ncbi) if ncbi is not None else None,
         deadline_seconds=deadline_seconds,
         structured_hedge_seconds=hedge_seconds,
@@ -156,9 +168,18 @@ async def test_europe_pmc_retry_exhaustion_falls_back_to_ncbi_pmc_body_with_sect
     assert result.coverage_status == "partial"
     titles = [section["title"] for section in result.content_sections]
     # A heading with only nested subsections has no text of its own and is not a section.
-    assert titles == ["Introduction", "Trial Design", "Outcomes", "Results", "Discussion"]
-    assert "11/100 patients versus 9/101" in (result.raw_fulltext_content or "")
-    assert "Abstract-only result sentence" not in (result.raw_fulltext_content or "")
+    assert titles == [
+        "Abstract",
+        "Introduction",
+        "Methods > Trial Design",
+        "Methods > Outcomes",
+        "Results",
+        "Results > Table 1",
+        "Discussion",
+    ]
+    assert "11/100 patients versus 9/101" in (result.fulltext_content or "")
+    body = [section for section in result.content_sections if section["title"] != "Abstract"]
+    assert "Abstract-only result sentence" not in json.dumps(body)
     assert result.fulltext_source_name == "NCBI PMC (E-utilities)"
     assert result.fulltext_canonical_host == "PubMed Central"
     assert result.fulltext_provenance == "direct"
@@ -192,8 +213,45 @@ async def test_europe_pmc_without_body_uses_ncbi_immediately_and_reports_no_body
     assert result.coverage_status == "complete"
     assert [notice.to_dict()["code"] for notice in result.source_notices] == ["no_body"]
     assert result.source_notices[0].source == "europe_pmc"
-    assert [section["title"] for section in result.content_sections] == ["Results"]
+    assert [section["title"] for section in result.content_sections] == ["Results", "Results > Table 1"]
     assert result.section_selection is not None and result.section_selection.status == "matched"
+
+
+async def test_a_follow_up_request_is_answered_from_the_copy_already_read() -> None:
+    # The two copies divide the article differently, so a title from one may not exist in the other.
+    europe = MagicMock(parse_fulltext_xml=lambda xml: parse_jats_article(xml, source="Europe PMC"))
+    slow = [True]
+
+    async def europe_xml(_: str) -> str:
+        if slow:
+            slow.pop()
+            await asyncio.Event().wait()
+        return "<article><body><sec><title>Whole</title><p>Undivided.</p></sec></body></article>"
+
+    fixture = _NCBIFixture()
+    ncbi = await _ncbi_client(fixture)
+    runtime = ToolSessionRuntime()
+    try:
+        with bind_tool_session_runtime(runtime):
+            service = _service(
+                europe_pmc=europe,
+                ncbi=ncbi,
+                structured_xml_fetcher=bind_cached_fulltext_fetcher(europe_xml),
+                ncbi_xml_fetcher=bind_cached_ncbi_fetcher(ncbi.get_article_xml),
+                cached_structured_sources=bind_cached_structured_sources(),
+                hedge_seconds=0.01,
+            )
+            whole = await service.retrieve(FulltextRequest(pmcid=PMCID, include_pdf_links=False))
+            [*_, title] = whole.section_selection.available if whole.section_selection else ()
+            rest = await service.retrieve(FulltextRequest(pmcid=PMCID, sections=title, include_pdf_links=False))
+    finally:
+        await runtime.fulltext_cache.aclose()
+        await runtime.ncbi_pmc_cache.aclose()
+        await ncbi.close()
+
+    assert whole.fulltext_source_name == rest.fulltext_source_name == "NCBI PMC (E-utilities)"
+    assert [section["title"] for section in rest.content_sections] == [title]
+    assert len(fixture.requests) == 1
 
 
 async def test_slow_europe_pmc_is_hedged_and_abandoned_when_ncbi_answers_first() -> None:
@@ -234,6 +292,45 @@ async def test_slow_europe_pmc_is_hedged_and_abandoned_when_ncbi_answers_first()
     assert [(notice.source, notice.code) for notice in result.source_notices] == [("europe_pmc", "superseded")]
     assert result.coverage_status == "complete"
     assert result.has_retrieved_text
+
+
+async def test_a_doi_is_read_from_pmc_like_its_pmid() -> None:
+    provider = MagicMock()
+    provider.search = AsyncMock(
+        return_value={
+            "results": [
+                {"doi": "10.1000/other", "pmc_id": "PMC1", "pmid": "1"},
+                {"doi": "10.1000/Smoke", "pmc_id": PMCID, "pmid": "12345678"},
+            ]
+        }
+    )
+    provider.get_fulltext_xml = AsyncMock(return_value=PMC_EFETCH_FULL_BODY)
+    provider.parse_fulltext_xml = lambda xml: parse_jats_article(xml, source="Europe PMC")
+    result = await _service(europe_pmc=provider, ncbi=None).retrieve(
+        FulltextRequest(doi="10.1000/smoke", include_pdf_links=False)
+    )
+
+    assert (result.pmcid, result.pmid, result.policy_key) == (PMCID, "12345678", "structured_first")
+    assert result.has_retrieved_text and result.sources_tried == ["europe_pmc_metadata", "europe_pmc"]
+
+
+async def test_a_doi_is_resolved_through_ncbi_when_europe_pmc_fails() -> None:
+    provider = MagicMock()
+    provider.search = AsyncMock(side_effect=APIRequestError("Europe PMC", reason="transport"))
+    provider.get_fulltext_xml = AsyncMock(side_effect=APIRequestError("Europe PMC", reason="transport"))
+    fixture = _NCBIFixture()
+    ncbi = await _ncbi_client(fixture)
+    try:
+        result = await _service(europe_pmc=provider, ncbi=ncbi).retrieve(
+            FulltextRequest(doi="10.1000/smoke", include_pdf_links=False)
+        )
+        assert await ncbi.find_article_ids("10.1000/another") is None
+    finally:
+        await ncbi.close()
+
+    assert (result.pmcid, result.pmid) == (PMCID, "12345678")
+    assert result.fulltext_source_name == "NCBI PMC (E-utilities)"
+    assert "europe_pmc_metadata" in {error.source for error in result.source_errors}
 
 
 async def test_europe_pmc_metadata_outage_resolves_pmcid_and_doi_through_ncbi() -> None:
@@ -355,7 +452,7 @@ async def test_pmc_publisher_restriction_does_not_cancel_a_mirror_that_still_ret
 
     assert result.has_retrieved_text
     assert result.fulltext_source_name == "Europe PMC"
-    assert "11/100 patients versus 9/101" in (result.raw_fulltext_content or "")
+    assert "11/100 patients versus 9/101" in (result.fulltext_content or "")
     assert result.sources_completed == ["europe_pmc", "ncbi_pmc"]
     assert result.source_errors == []
     assert [(notice.source, notice.code) for notice in result.source_notices] == [("ncbi_pmc", "front_matter_only")]
@@ -487,7 +584,7 @@ async def test_restricted_main_article_is_not_replaced_by_a_sub_article_body() -
     assert parsed["references"] == []
     assert parsed["figures"] == []
     assert not result.has_retrieved_text
-    assert "author response" not in (result.raw_fulltext_content or "").lower()
+    assert "author response" not in (result.fulltext_content or "").lower()
     assert [(notice.source, notice.code) for notice in result.source_notices] == [
         ("europe_pmc", "no_body"),
         ("ncbi_pmc", "front_matter_only"),
@@ -885,11 +982,9 @@ async def test_get_fulltext_reports_typed_statuses_and_ncbi_body(
         assert payload["source_notices"] == []
         assert payload["sources_skipped"] == []
         assert payload["fulltext_license"]["type"] == "open-access"
-        assert payload["deadline_seconds"] == 90.0
-        assert payload["content_sections"][0]["title"] == "Introduction"
+        assert payload["deadline_seconds"] == 60.0
+        assert [row["title"] for row in payload["content_sections"][:2]] == ["Abstract", "Introduction"]
     else:
-        assert "europe\\_pmc (`upstream\\_retries\\_exhausted`)" in response or (
-            "europe_pmc (`upstream_retries_exhausted`)" in response
-        )
-        assert "Declared article license: open-access" in response
+        assert "Not checked or failed: europe_pmc (upstream_retries_exhausted)" in response.replace("\\", "")
+        assert "Licence: open-access" in response
         assert "Synthetic introduction" in response

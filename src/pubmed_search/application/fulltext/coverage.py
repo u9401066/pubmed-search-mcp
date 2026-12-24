@@ -44,7 +44,13 @@ FulltextSourceErrorCode = Literal[
     "configuration_required",
 ]
 FulltextSourceNoticeCode = Literal[
-    "no_body", "front_matter_only", "superseded", "supplied_not_verified", "supplied_no_body", "pdf_only"
+    "no_body",
+    "front_matter_only",
+    "superseded",
+    "supplied_not_verified",
+    "supplied_no_body",
+    "pdf_only",
+    "other_version",
 ]
 FulltextSkipReason = Literal["deadline", "not_configured"]
 
@@ -127,6 +133,7 @@ NOTICE_MESSAGES: dict[FulltextSourceNoticeCode, str] = {
         "was not served; providers were queried as usual. See supplied_fulltext for its origin."
     ),
     "pdf_only": "The PMC article page shows no body text, only a PDF (for example a scanned article).",
+    "other_version": "This text is not the version the PubMed record describes.",
 }
 
 SKIP_MESSAGES: dict[FulltextSkipReason, str] = {
@@ -143,9 +150,9 @@ def make_skipped(source: str, reason: FulltextSkipReason) -> FulltextSkippedSour
     return FulltextSkippedSource(source=source, reason=reason, message=SKIP_MESSAGES[reason])
 
 
-def make_notice(source: str, code: FulltextSourceNoticeCode) -> FulltextSourceNotice:
-    """Build a notice with its canonical, fixed message."""
-    return FulltextSourceNotice(source=source, code=code, message=NOTICE_MESSAGES[code])
+def make_notice(source: str, code: FulltextSourceNoticeCode, message: str = "") -> FulltextSourceNotice:
+    """Build a notice with its canonical, fixed message, or a more specific one."""
+    return FulltextSourceNotice(source=source, code=code, message=message or NOTICE_MESSAGES[code])
 
 
 def deadline_exceeded(source: str, deadline_seconds: float | None) -> FulltextSourceError:

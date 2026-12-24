@@ -31,7 +31,9 @@ from pubmed_search.application.pipeline.budgets import (
     PIPELINE_EXHAUSTIVE_PAGE_SIZE,
     PipelineBudgetExceededError,
 )
+from pubmed_search.application.records import citation_count, read_metrics
 
+_CITATION_BUDGET_SECONDS = 20.0
 PUBMED_DATABASE = "PubMed"
 PUBMED_PLATFORM = "NCBI E-utilities (ESearch History Server + EFetch)"
 SEARCH_FILTER_KEYS = ("min_year", "max_year", "age_group", "sex", "species", "language", "clinical_query")
@@ -56,13 +58,14 @@ class ExhaustiveCapExceededError(ValueError):
 class ExhaustiveRetrievalIncompleteError(RuntimeError):
     """The complete PMID set could not be collected; nothing is claimed as exhaustive."""
 
-    def __init__(self, reason: str, *, total_count: int, retrieved: int, snapshot: dict[str, Any]) -> None:
+    def __init__(self, reason: str, *, total_count: int, pmids: list[str], snapshot: dict[str, Any]) -> None:
         self.reason = reason
         self.total_count = total_count
-        self.retrieved = retrieved
+        self.pmids = list(pmids)
+        self.retrieved = retrieved = len(pmids)
         self.snapshot = snapshot
         super().__init__(
-            f"Exhaustive PubMed retrieval stopped after {retrieved} of {total_count} PMIDs ({reason}); "
+            f"Exhaustive PubMed retrieval stopped while paging PMIDs, after {retrieved} of {total_count} PMIDs ({reason}); "
             "no partial set is reported as complete"
         )
 
@@ -200,6 +203,7 @@ async def retrieve_pubmed_exhaustive(
     metadata_batch_size: int = PIPELINE_EXHAUSTIVE_METADATA_BATCH,
     remaining_seconds: RemainingSeconds | None = None,
     finalize_seconds: float = PIPELINE_EXHAUSTIVE_FINALIZE_SECONDS,
+    sort: str | None = None,
 ) -> ExhaustiveRetrieval:
     """Collect every PMID for ``query`` from one History Server snapshot.
 
@@ -207,6 +211,8 @@ async def retrieve_pubmed_exhaustive(
     metadata only runs while more than ``finalize_seconds`` remain; a batch
     still in flight at that point is cancelled and disclosed as
     ``metadata_error={"kind": "deadline", ...}`` with the complete set kept.
+    ``sort`` is the order PubMed lists the set in (``relevance`` or ``pub_date``;
+    newest records first when unset).
 
     Raises:
         ExhaustiveCapExceededError: PubMed's count is above ``max_records``.
@@ -218,7 +224,13 @@ async def retrieve_pubmed_exhaustive(
 
     await reserve_call()
     snapshot = _require_snapshot(
-        await searcher.esearch_snapshot(query, retmax=min(page_size, max_records), use_history=True, **filters)
+        await searcher.esearch_snapshot(
+            query,
+            retmax=min(page_size, max_records),
+            use_history=True,
+            **({"sort": sort} if sort else {}),
+            **filters,
+        )
     )
     total_count = int(snapshot["count"])
     public_snapshot = {key: value for key, value in snapshot.items() if key not in {"pmids", "webenv", "query_key"}}
@@ -236,22 +248,30 @@ async def retrieve_pubmed_exhaustive(
     while offset < total_count:
         if not isinstance(webenv, str) or not isinstance(query_key, str):
             raise ExhaustiveRetrievalIncompleteError(
-                "missing_history_keys", total_count=total_count, retrieved=len(pmids), snapshot=public_snapshot
+                "missing_history_keys", total_count=total_count, pmids=pmids, snapshot=public_snapshot
             )
         try:
             await reserve_call()
         except PipelineBudgetExceededError as exc:
             raise ExhaustiveRetrievalIncompleteError(
-                exc.reason, total_count=total_count, retrieved=len(pmids), snapshot=public_snapshot
+                exc.reason, total_count=total_count, pmids=pmids, snapshot=public_snapshot
             ) from None
-        page = _require_pmid_page(
-            await searcher.fetch_history_pmids(
-                webenv,
-                query_key,
-                retstart=offset,
-                retmax=min(page_size, total_count - offset),
+        try:
+            page = _require_pmid_page(
+                await searcher.fetch_history_pmids(
+                    webenv,
+                    query_key,
+                    retstart=offset,
+                    retmax=min(page_size, total_count - offset),
+                )
             )
-        )
+        except Exception as exc:
+            raise ExhaustiveRetrievalIncompleteError(
+                f"provider_failed:{type(exc).__name__}",
+                total_count=total_count,
+                pmids=pmids,
+                snapshot=public_snapshot,
+            ) from None
         pages += 1
         if not page:
             break
@@ -263,7 +283,7 @@ async def retrieve_pubmed_exhaustive(
 
     if len(pmids) != total_count:
         raise ExhaustiveRetrievalIncompleteError(
-            "provider_count_mismatch", total_count=total_count, retrieved=len(pmids), snapshot=public_snapshot
+            "provider_count_mismatch", total_count=total_count, pmids=pmids, snapshot=public_snapshot
         )
 
     retrieval = ExhaustiveRetrieval(
@@ -315,7 +335,26 @@ async def retrieve_pubmed_exhaustive(
             break
         retrieval.metadata_batches += 1
         retrieval.records.update(rows)
+    window = _CITATION_BUDGET_SECONDS if remaining_seconds is None else remaining_seconds() - finalize_seconds
+    await _add_citation_counts(retrieval, searcher, reserve_call, min(window, _CITATION_BUDGET_SECONDS))
     return retrieval
+
+
+async def _add_citation_counts(
+    retrieval: ExhaustiveRetrieval, searcher: Any, reserve_call: ReserveCall, budget_seconds: float
+) -> None:
+    """Add iCite counts to the rows. They are optional: unanswered counts stay absent."""
+    if budget_seconds <= 0 or not callable(getattr(searcher, "get_citation_metrics", None)):
+        return
+    try:
+        # One unit for the whole lookup, which has its own time budget.
+        await reserve_call()
+    except PipelineBudgetExceededError:
+        return
+    counts = await read_metrics(searcher, retrieval.records, budget_seconds=budget_seconds)
+    for pmid, metrics in counts.rows.items():
+        if pmid in retrieval.records and citation_count(metrics) is not None:
+            retrieval.records[pmid] = {**retrieval.records[pmid], **metrics}
 
 
 __all__ = [

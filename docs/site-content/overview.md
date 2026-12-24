@@ -18,7 +18,7 @@ The PubMed search code can be traced to November 25, 2025 in `med-paper-assistan
 
 | Choose a version | Start here |
 | --- | --- |
-| Published v0.19.1 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.19.1` as its argument. Set `NCBI_EMAIL` to your research contact. The package exposes **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
+| Published v0.20.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.20.0` as its argument. Set `NCBI_EMAIL` to your research contact. The stdio command publishes 14 core research tools; set `PUBMED_TOOL_PROFILE=full` for all **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
 | Development checkout | Build the plugin from this checkout with the command below to test local changes. |
 
 ```sh
@@ -29,9 +29,20 @@ Select the generated directory in your agent's plugin installer. Keep the checko
 
 Four blinded review cases tested whether MeSH previews improve search decisions. [Methods, screening costs and results](#/mesh-preflight)
 
-## What's new in v0.19.1
+## What's new in v0.20.0
 
-v0.19.1 corrects what the server reads from its data providers. An audit compared every parser with live responses and confirmed 114 defects, many of them formats the providers had changed while the tests still used old samples. The ones most likely to have affected your results:
+v0.20.0 is built for agents that could also write their own scripts. Eight blind evaluators worked through real literature tasks with this server, the native PubMed connector and their own code, and reported 56 problems with this server; this release answers most of them.
+
+In a blind re-test with ten new tasks, all ten evaluators chose the new shell command first and rated it 90 of 100, against 63 for their own scripts, 75 for this server's MCP tools and 33 for the native connector. That is preference, not proof of better results. [Report (繁中)](reports/tool_preference_2026-12-24.md)
+
+- **A shell command, `pubmed-search`**: the same services as the MCP tools, one record per line with study type, retraction status and citations, never shortened, and a separate exit code when a result is incomplete. See [From a shell](#from-a-shell).
+- **Complete sets describe themselves**: `options="all"` opens with counts by publication type, retracted papers and the most cited records.
+- **Whole articles**: `get_fulltext` returns a normal article with its abstract and every table; what does not fit is named first, with the call that returns it.
+- **Citations at a glance**: citing articles, references and similar articles come one per line with the true total, and `get_article_references` shows what a whole set of papers builds on.
+- **Find what the search missed**: `evidence_ledger` `expand` ranks candidates from the studies you included. It beat a broader query on 40 replayed reviews, but gave Opus with a shell no measurable gain. [Report (繁中)](reports/recall_completion_2026-12-23.md)
+- **Breaking**: the stdio command publishes 14 core tools; set `PUBMED_TOOL_PROFILE=full` for all 46. Several replies changed shape; see the [changelog](https://github.com/u9401066/pubmed-search-mcp/blob/master/CHANGELOG.md).
+
+v0.19.1 corrected what the server reads from its data providers. An audit compared every parser with live responses and confirmed 114 defects, many of them formats the providers had changed while the tests still used old samples. The ones most likely to have affected your results:
 
 - **Local MeSH**: new installations could not download the vocabulary after NLM moved the 2026 files; they can again.
 - **Duplicates**: the same paper from several sources is merged again, and a merged record takes its citation from the PubMed copy.
@@ -91,6 +102,17 @@ For example, ask the agent to trace the early development of cochlear implants a
 | Share results | Export citations or notes, record source identifiers and leave an open action. The host can cross-check an authorized local Zotero library. [Capability inventory and evidence](#/documentation-map#capability-inventory) |
 
 For each of the 16 registry categories, see the implementation evidence and remaining limits in the [inventory](#/documentation-map#capability-inventory). The [tool-by-tool audit](#/tool-quality-audit) and [generated index](#/quick-reference) give individual contracts.
+
+## From a shell
+
+The package also installs `pubmed-search`, for agents and people who save, filter and join data themselves. It calls the same services as the MCP tools and writes one record per line, never truncated; an incomplete result exits with code 3.
+
+```bash
+uvx --from pubmed-search-mcp pubmed-search search 'remimazolam AND delirium' --all --type rct,meta -o hits.tsv
+cut -f1 hits.tsv | uvx --from pubmed-search-mcp pubmed-search fetch - --fields pmid,title,abstract --format jsonl
+```
+
+Other commands: `count`, `citing`, `refs`, `similar`, `shared`, `expand`, `fulltext`, `check-refs`, `check-quotes`. [Command guide](#/tools-usage-guide#the-pubmed-search-shell-command)
 
 ## Search limits and recovery
 

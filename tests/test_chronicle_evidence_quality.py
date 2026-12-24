@@ -217,7 +217,7 @@ async def test_explicit_pmids_apply_icite_once_with_coverage_envelope(tmp_path: 
     assert "13 of 14" in finding.message
 
     summary = _format_summary(snapshot)
-    assert "Citation metrics \\(NIH iCite\\): partial, 13 of 14" in summary
+    assert "Citation metrics (NIH iCite): partial, 13 of 14" in summary
     assert "chronological tie-break" not in summary
     assert "landmark importance" in summary
     assert "iCite citations" in summary
@@ -564,7 +564,7 @@ def test_pubmed_parser_reports_structured_abstract_section_offsets() -> None:
     }
     row = LiteratureSearcher._parse_pubmed_article(object.__new__(LiteratureSearcher), article)
 
-    assert row["abstract"] == "Background text. Main finding. Second sentence."
+    assert row["abstract"] == ("BACKGROUND: Background text. CONCLUSIONS AND RELEVANCE: Main finding. Second sentence.")
     assert [(item["label"], item["nlm_category"]) for item in row["abstract_sections"]] == [
         ("BACKGROUND", "BACKGROUND"),
         ("CONCLUSIONS AND RELEVANCE", None),
@@ -572,5 +572,8 @@ def test_pubmed_parser_reports_structured_abstract_section_offsets() -> None:
     assert [row["abstract"][item["start"] : item["end"]] for item in row["abstract_sections"]] == [
         str(part) for part in parts
     ]
-    unstructured = {**article["MedlineCitation"]["Article"], "Abstract": {"AbstractText": ["Plain abstract."]}}
-    assert LiteratureSearcher._extract_abstract_sections(object.__new__(LiteratureSearcher), unstructured) == []
+    unstructured = {"Abstract": {"AbstractText": ["Plain abstract."]}}
+    assert LiteratureSearcher._extract_abstract(object.__new__(LiteratureSearcher), unstructured) == (
+        "Plain abstract.",
+        [],
+    )

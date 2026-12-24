@@ -848,7 +848,7 @@ class TestDurableStorageGuard:
 
         assert message is not None
         assert "authenticated" in message.lower()
-        assert "PUBMED\\_AUTH\\_TOKENS" in message
+        assert "PUBMED_AUTH_TOKENS" in message
 
     def test_reported_in_diagnostics(self):
         payload = TenantIdentity.for_principal("sess-1", source="transport").to_dict()

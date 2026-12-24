@@ -194,7 +194,7 @@ class APSPipelineScheduler:
             )
             entry.last_run = datetime.now(timezone.utc)
             entry.last_status = "error"
-            entry.last_error = messages[normalized.kind]
+            entry.last_error = messages.get(normalized.kind, normalized.message)
         finally:
             job = self._scheduler.get_job(self._job_id(pipeline_name))
             self._store.record_schedule_run(

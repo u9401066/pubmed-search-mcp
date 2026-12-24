@@ -217,7 +217,7 @@ async def test_library_result_merges_with_the_pubmed_record_by_pmid(tmp_path: Pa
 async def test_markdown_names_the_registered_record_and_its_origin(tmp_path: Path) -> None:
     text = await _run(tmp_path, "pubmed,library", "markdown")
 
-    assert f"**Registered full text**: `{_rid('b')}` (user\\_supplied, not provider-verified)" in text
+    assert f"**Registered full text**: `{_rid('b')}` (user_supplied, not provider-verified)" in text
     assert f"`{_rid('a')}`" in text
 
 

@@ -12,6 +12,7 @@ import json
 import math
 import re
 import shutil
+import statistics
 import subprocess
 import zipfile
 from pathlib import Path
@@ -254,6 +255,51 @@ def screening_table(output: Path, replay: dict[str, Any]) -> None:
     )
 
 
+def recall_completion(runs: list[dict[str, Any]]) -> dict[str, Any]:
+    """The R6 comparison over its one complete pass: one run per review and arm."""
+    cells = {(run["task"], run["arm"]): run for run in runs if run["repeat"] == 0}
+    tasks = sorted({task for task, _ in cells})
+    result: dict[str, Any] = {"missed": sum(cells[task, "A-shell"]["missed"] for task in tasks)}
+    for arm in ("A-shell", "P-shell", "P-shell-guided"):
+        row = [cells[task, arm] for task in tasks]
+        recalls = [run["found"] / run["missed"] for run in row]
+        native = [cells[task, "A-shell"]["found"] / cells[task, "A-shell"]["missed"] for task in tasks]
+        gains = [a - b for a, b in zip(recalls, native, strict=True)]
+        result[arm] = {
+            "found": sum(run["found"] for run in row),
+            "shown": sum(run["found"] + run["shown_not_returned"] for run in row),
+            "cost": statistics.mean(run["cost_usd"] for run in row),
+            "diff": statistics.mean(gains),
+            # Student's t, 5 degrees of freedom: six reviews.
+            "ci95": 2.571 * statistics.stdev(gains) / len(tasks) ** 0.5,
+        }
+    return result
+
+
+def blind_macros(baseline: list[dict[str, Any]], retest: list[dict[str, Any]]) -> dict[str, str]:
+    """Mean ratings of the two blind rounds, and the command's lead over own scripts per task."""
+
+    def mean(rows: list[dict[str, Any]], option: str) -> str:
+        return f"{statistics.mean(row['ratings'][option]['score'] for row in rows):.1f}"
+
+    leads = [row["ratings"]["command"]["score"] - row["ratings"]["own_scripts"]["score"] for row in retest]
+    if any(row["first_choice"] != "command" for row in retest):
+        raise ValueError("The manuscript says that every evaluator used the command first")
+    return {
+        "BlindBaseTasks": str(len(baseline)),
+        "BlindBaseScripts": mean(baseline, "own_scripts"),
+        "BlindBaseServer": mean(baseline, "server"),
+        "BlindBaseNative": mean(baseline, "native"),
+        "BlindTasks": str(len(retest)),
+        "BlindCommand": mean(retest, "command"),
+        "BlindScripts": mean(retest, "own_scripts"),
+        "BlindServer": mean(retest, "server"),
+        "BlindNative": mean(retest, "native"),
+        "BlindMinDiff": str(min(leads)),
+        "BlindMaxDiff": str(max(leads)),
+    }
+
+
 def evidence_macros(records: dict[str, Any], baseline: list[dict[str, Any]]) -> dict[str, str]:
     """Every measured number that the manuscript's prose repeats outside a generated table."""
     comparison = records["retrieval"]["splits"]["test"]["comparison"]
@@ -269,9 +315,11 @@ def evidence_macros(records: dict[str, Any], baseline: list[dict[str, Any]]) -> 
     second = records["second_look"]["summary"]
     haiku = [row["cost_ratio"] for row in baseline if row["model"] == "Haiku"]
     larger = [row["cost_ratio"] for row in baseline if row["model"] != "Haiku"]
+    r6, replay = recall_completion(records["r6_runs"]), records["recall_replay"]["summary"]
+    native, plugin, guided6 = (r6[arm] for arm in ("A-shell", "P-shell", "P-shell-guided"))
     cost = {arm: cell["cost_usd_total"] / cell["runs"] for arm, cell in s12.items()}
     tokens = {arm: cell["input_tokens"] / cell["runs"] for arm, cell in s12.items()}
-    return {
+    return blind_macros(records["blind_baseline"], records["blind_retest"]) | {
         "RoneCells": str(len(baseline)),
         "RoneGains": str(sum(row["effect"] == "gain" for row in baseline)),
         "RoneLosses": str(sum(row["effect"] == "loss" for row in baseline)),
@@ -319,6 +367,23 @@ def evidence_macros(records: dict[str, Any], baseline: list[dict[str, Any]]) -> 
         "RecallLow": f"{recall['paired_bootstrap_95_interval'][0]:.4f}",
         "RecallHigh": f"{recall['paired_bootstrap_95_interval'][1]:.4f}",
         "StaggeredReduction": f"{execution:.1f}",
+        "RsixMissed": str(r6["missed"]),
+        "RsixNativeFound": str(native["found"]),
+        "RsixPluginFound": str(plugin["found"]),
+        "RsixGuidedFound": str(guided6["found"]),
+        "RsixNativeShown": str(native["shown"]),
+        "RsixGuidedShown": str(guided6["shown"]),
+        "RsixDiff": signed(plugin["diff"], 3),
+        "RsixDiffCI": f"{plugin['ci95']:.2f}",
+        "RsixGuidedDiff": signed(guided6["diff"], 3),
+        "RsixGuidedDiffCI": f"{guided6['ci95']:.2f}",
+        "RsixCostRatio": f"{plugin['cost'] / native['cost']:.1f}",
+        "RecallClefBefore": f"{replay['clef']['recall_query']:.2f}",
+        "RecallClefAfter": f"{replay['clef']['recall_completed']:.2f}",
+        "RecallClefBroad": f"{replay['clef']['recall_broader_query_same_reading']:.2f}",
+        "RecallSynergyBefore": f"{replay['synergy']['recall_query']:.2f}",
+        "RecallSynergyAfter": f"{replay['synergy']['recall_completed']:.2f}",
+        "RecallSynergyBroad": f"{replay['synergy']['recall_broader_query_same_reading']:.2f}",
     }
 
 
@@ -402,7 +467,7 @@ def source_bundle(output: Path) -> Path:
     bundle = output / "arxiv-source.zip"
     with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for path in paths:
-            info = zipfile.ZipInfo(path.name, date_time=(2026, 12, 22, 0, 0, 0))
+            info = zipfile.ZipInfo(path.name, date_time=(2026, 12, 24, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, path.read_bytes())
     return bundle

@@ -6,6 +6,10 @@ by construction. It extends the [R0 pilot](claude_code_harness_pilot_2026-11-25.
 whose tasks were lookups that native tools also handle. The plan is in
 [AGENT_HARNESS_EVAL.md](../design/AGENT_HARNESS_EVAL.md).
 
+> **Correction (2026-12-24).** The native arm had web and file tools but no
+> shell, which coding agents usually have. The gains below hold against that
+> weaker baseline only. See the [R6 report (繁中)](recall_completion_2026-12-23.md).
+
 **Result.** The plugin turns a weak model into a capable one and costs strong
 models more without making them better. Haiku with the plugin matched the large
 models on the grounded evidence table (S8 0.47 → 1.00) and on resuming a

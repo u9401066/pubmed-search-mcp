@@ -4,7 +4,8 @@ Biopython parses ``<WarningList>`` and ``<ErrorList>`` into dictionaries of
 string lists and ``<TranslationSet>`` into a list of ``{"From", "To"}`` items.
 Diagnostics are advisory: a malformed part is dropped, never raised, so a
 schema drift in NCBI's warnings cannot turn a successful search into a
-failure. Lists are bounded to keep result envelopes small.
+failure. What PubMed names from the query is kept whole, because callers
+report its number; it cannot be longer than the query itself.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiag
 
 logger = logging.getLogger(__name__)
 
-MAX_DIAGNOSTIC_ITEMS = 50
+MAX_TRANSLATION_ITEMS = 50
 MAX_DIAGNOSTIC_CHARS = 2_000
 MAX_TRANSLATION_CHARS = 20_000
 
@@ -36,7 +37,7 @@ def _values(group: Any, key: str) -> tuple[str, ...]:
         raw = [raw]
     if not isinstance(raw, list):
         return ()
-    values = [text for item in raw[:MAX_DIAGNOSTIC_ITEMS] if (text := _text(item))]
+    values = [text for item in raw if (text := _text(item))]
     return tuple(dict.fromkeys(values))
 
 
@@ -44,7 +45,7 @@ def _translation_set(raw: Any) -> tuple[TranslationEntry, ...]:
     if not isinstance(raw, list):
         return ()
     entries: list[TranslationEntry] = []
-    for item in raw[:MAX_DIAGNOSTIC_ITEMS]:
+    for item in raw[:MAX_TRANSLATION_ITEMS]:
         if not hasattr(item, "get"):
             continue
         source, target = _text(item.get("From")), _text(item.get("To"))

@@ -1,0 +1,867 @@
+[
+ {
+  "task": "quick",
+  "first_choice": "own_scripts",
+  "would_choose_next_time": "own_scripts",
+  "labels": {
+   "north": "native",
+   "south": "server"
+  },
+  "ratings": {
+   "native": {
+    "score": 55,
+    "why": "Accurate and predictable. It shows the exact query translation, and metadata carries clear retraction, concern and correction notices with full labelled abstracts. But search returns bare PMIDs with no title, year or journal, so every search needs a second call, and that call is heavy with affiliations and MeSH (38.5 KB for 6 papers). No citation counts, no field selection, no quote check. For this task it is E-utilities with less control."
+   },
+   "server": {
+    "score": 72,
+    "why": "Best verification layer of the three: fields=\"integrity\" gives a compact retraction table, evidence_check caught both planted errors, and retraction banners appear inside search results. It surfaced the BMJ 2026 network meta-analysis early, and the one-line list mode and the 'not the complete set' notice are good. Marked down because ranking=impact did not rank by citations (a 633-citation Lancet RCT came 37th of 40, with no warning), the plain-language search put protocols and a ketamine trial above the JAMA Surg RCT and missed the key Br J Surg RCT, and the output has Markdown escapes and strips abstract section labels."
+   },
+   "own_scripts": {
+    "score": 82,
+    "why": "What I reached for and would again: exact Boolean control, many queries per call, my own columns with real citation counts, and full labelled abstracts including the RetractionIn flag. Marked down because I had to write the scripts, nothing guarded me from my own bad query (NOT cardiac[ti] silently removed 'non-cardiac' titles, including the key trial), and there is no built-in quote or integrity check."
+   }
+  },
+  "frictions": [
+   {
+    "option": "server",
+    "severity": "wrong_data",
+    "call": "kit south call unified_search '{\"query\":\"dexmedetomidine delirium noncardiac surgery\",\"sources\":\"pubmed\",\"ranking\":\"impact\",\"limit\":40,\"filters\":\"clinical_query:therapy\"}'",
+    "what_happened": "The docs say 'impact (citations)'. The Lancet 2016 RCT PMID 27542303 came 37th of 40, JAMA Surg 28593326 came 12th and Br J Surg 31903588 came 27th, while 41383396 (7 iCite citations) came 2nd and 41294310 (1 citation) came 3rd. The server's own get_citation_metrics reports 633 for 27542303, 270 for 28593326 and 94 for 31903588. The response shows no citation counts and no notice that the impact ranking had little or no citation data.",
+    "what_would_fix_it": "Fetch iCite counts for all candidates before ranking by impact, sort mainly on them, and print the count on each line. If counts are missing, say so in the response."
+   },
+   {
+    "option": "server",
+    "severity": "wrong_data",
+    "call": "kit south call unified_search '{\"query\":\"dexmedetomidine delirium noncardiac surgery\",\"ranking\":\"impact\",\"limit\":20,\"options\":\"shallow\"}'",
+    "what_happened": "Only some records had citation counts. #3 showed 'Citations: 306' below #1 'Citations: 77' and #2 'Citations: 110'. #16, 'PMID: 27542303' (633 in iCite), had no Impact line at all, so the most-cited trial was ranked as if it had none.",
+    "what_would_fix_it": "Enrich every returned record, not a subset; treat an unknown count as unknown rather than zero; make impact order follow the counts displayed."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "kit south call unified_search '{\"query\":\"intraoperative dexmedetomidine placebo postoperative delirium non-cardiac surgery adults\",\"ranking\":\"impact\",\"limit\":20}'",
+    "what_happened": "'original returned 7 of requested 20 (PubMed total 7) → broadened with entity_semantic, adding 13 lower-precision record(s)'. Result #2 was an S-ketamine protocol and #6 a cardiac valve protocol. The JAMA Surg RCT 28593326 was only #11, marked 'broadened — lower-precision', and the pivotal Br J Surg RCT 31903588 was absent. Broadened hits included ICU sedation and palliative care papers.",
+    "what_would_fix_it": "For plain-language queries, relax minor terms (adults, placebo, intraoperative) before dropping to entity matching, keep the surgery concept while broadening, and rank completed RCTs above protocols."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit south call fetch_article_details '{\"pmids\":\"31903588,28593326,34648009,41690769,42963481,33930679\",\"fields\":\"title,abstract,integrity\"}'",
+    "what_happened": "Abstract text is Markdown-escaped, e.g. 'P \\< 0.00001; I\\<sup\\>2\\</sup\\> = 24%' and '\\(RR = 0.56', so none of my 6 quotes matched the raw output verbatim. Section labels (RESULTS:, CONCLUSION:) are removed, making long abstracts harder to scan. JSON avoids the backslashes but keeps '<sup>2</sup>' and still drops the labels.",
+    "what_would_fix_it": "Do not escape abstract text, render superscripts as plain text, and keep the section labels."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit south call evidence_check - < items.json  (8 items, 2 of them planted errors)",
+    "what_happened": "It correctly reported 'quote is not verbatim' and '30835822 is flagged: retracted', but printed nothing about the six passing quotes and did not mention that cited PMID 41690769 is corrected, although fetch_article_details reports it as 'corrected'.",
+    "what_would_fix_it": "Print one line per item (PMID, quote ok/fail, integrity status), including corrections as an informational note."
+   },
+   {
+    "option": "native",
+    "severity": "costly",
+    "call": "kit north call search_articles '{\"query\":\"dexmedetomidine postoperative delirium noncardiac surgery placebo\",\"max_results\":20}'",
+    "what_happened": "Returned only '\"pmids\": [\"28593326\", \"27542303\", \"41383396\", ...]' with counts and the query translation: no title, year, journal or type. Nothing can be screened without a second call.",
+    "what_would_fix_it": "Return title, year, journal, first author and publication type for each PMID by default."
+   },
+   {
+    "option": "native",
+    "severity": "costly",
+    "call": "kit north call get_article_metadata '{\"pmids\":[\"31903588\",\"28593326\",\"34648009\",\"41690769\",\"42963481\",\"33930679\"]}'",
+    "what_happened": "38,566 bytes for 6 papers, including every author's affiliation and MeSH terms, against 15,061 bytes for title, abstract and integrity from the other toolkit. There was no option I could find to select fields.",
+    "what_would_fix_it": "Add a fields parameter, or leave out affiliations and MeSH unless requested."
+   },
+   {
+    "option": "native",
+    "severity": "annoying",
+    "call": "kit north call find_related_articles '{\"pmids\":[\"31903588\"],\"max_results\":10}'",
+    "what_happened": "Asked for 10; it returned a raw linkset of well over 50 bare PMIDs ('\"links\": [\"31903588\", \"27542303\", ...'), including the seed paper and no titles. I passed max_results without reading this tool's schema, and it was neither applied nor rejected.",
+    "what_would_fix_it": "Honour a result limit or reject unknown arguments, drop the seed paper, and include titles and years."
+   },
+   {
+    "option": "own_scripts",
+    "severity": "wrong_data",
+    "call": "esearch term='dexmedetomidine[Title] AND (delirium[Title] OR cognitive[Title]) AND (surgery[tiab] OR surgical[tiab]) AND randomized controlled trial[pt] NOT cardiac[ti]'",
+    "what_happened": "74 hits, but the pivotal trial PMID 31903588 ('...undergoing major non-cardiac surgery') was silently missing, because 'cardiac[ti]' also matches 'non-cardiac'. I noticed only because I remembered the trial and searched for its author.",
+    "what_would_fix_it": "My own query error. A tool could warn when a NOT clause removes records matching the topic's own wording, and show how many it dropped."
+   },
+   {
+    "option": "own_scripts",
+    "severity": "annoying",
+    "call": "python3 es.py QUERY N SORT; python3 ab.py PMID...",
+    "what_happened": "I had to write two small scripts to join esearch, esummary, iCite and efetch XML before getting a usable list and labelled abstracts, and quote and retraction checks remained manual.",
+    "what_would_fix_it": "A single installed command that does this join and prints one line per paper."
+   }
+  ]
+ },
+ {
+  "task": "refs",
+  "first_choice": "server",
+  "would_choose_next_time": "server",
+  "labels": {
+   "north": "server",
+   "south": "native"
+  },
+  "ratings": {
+   "server": {
+    "score": 84,
+    "why": "It is built for this job: paste the list, make one call, get PMIDs, cited-versus-PubMed corrections, retraction alerts first, and a careful 'not proof of fabrication' note. Every fact it returned on the six references matched raw PubMed. It loses points because a wrong issue and wrong last page still come back as 'verified' with no warning (I tested this), which matters when the question is which fields are wrong. It also returned about 31 KB for 6 references with no compact option, suggested retry queries that mostly return nothing, and labelled a partial retraction as a plain 'retracted'."
+   },
+   "native": {
+    "score": 45,
+    "why": "Accurate where it resolves, and its metadata includes clear retraction and expression-of-concern notices. But I had to parse the citations myself. The lookup returned null for exactly the two references with one wrong field, with no candidate and no reason, so I would need to search again and compare fields by hand. Metadata for 5 papers was 71 KB, with no way to leave out abstracts and affiliations."
+   },
+   "own_scripts": {
+    "score": 72,
+    "why": "Complete and authoritative: author + volume + page queries found both mis-cited papers at once, and the XML gave exact notice types and page ranges that neither toolkit offered. It was the only route that could show reference 6's pages are impossible. The cost is writing the parsing, queries and field comparison myself, plus a Crossref rate-limit failure."
+   }
+  },
+  "frictions": [
+   {
+    "option": "server",
+    "severity": "wrong_data",
+    "call": "kit north call verify_reference_list '{\"reference_text\":\"1. Polack FP, et al. Safety and Efficacy of the BNT162b2 mRNA Covid-19 Vaccine. N Engl J Med. 2020;383(12):2603-2699.\"}' (sent as item 1 of a 4-item list via stdin)",
+    "what_happened": "The issue (12, should be 27) and last page (2699, should be 2615) are both wrong, yet the row says status \"verified\", mismatched_fields [], corrections [], note \"Matched fields: year, journal, volume, first_page, first_author, title\". parsed_reference holds the issue but it is never compared; the last page is not parsed at all.",
+    "what_would_fix_it": "Compare issue and last page (normalising 1368-77 to 1368-1377) and list differences in corrections. At minimum add an explicit 'fields_not_checked: issue, last_page' and do not call the row plainly verified."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "kit north call verify_reference_list - < a.json (the six task references)",
+    "what_happened": "About 31 KB of JSON for 6 references, so my terminal cut it off and I had to parse it with Python. Each reference is repeated as input_reference, raw_text and cleaned_text; retry_queries and review_checklist appear in both results and review_workflow; and they are given even for rows 4 and 5, which already have a confident match and correction.",
+    "what_would_fix_it": "Default to one short line or row per reference (status, PMID, corrections, integrity), with the full report behind an option such as detail=full. Emit retry queries once, and only for unresolved rows."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "retry_queries from verify_reference_list, rows 4 and 5, run as given against PubMed esearch, e.g. \"Aspirin in patients undergoing noncardiac surgery\"[Title]",
+    "what_happened": "For papers it had already matched, title_exact, title_year and journal_year_author all returned 0 hits: quotedphrasesnotfound: ['\"Aspirin in patients undergoing noncardiac surgery\"[Title]']. The last two also reuse the field already known to be wrong (\"Lancet\"[Journal], \"2003\"[Date - Publication]). Row 5's author_journal_locator also returned 0. The checklist says to run them in order.",
+    "what_would_fix_it": "Do not suggest long quoted [Title] phrases, which PubMed rejects when they are not in its phrase index; leave out fields already found to mismatch; list the query that actually worked first."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit north call verify_reference_list - < a.json, row 2 integrity",
+    "what_happened": "Both Wakefield notices are shown identically: {\"status\": \"retracted\", \"kind\": \"RetractionIn\", \"pmid\": \"15016483\", \"citation\": \"Lancet. 2004 Mar 6;363(9411):750...\"}. The title of PMID 15016483 is 'Retraction of an interpretation.', a partial retraction; the full one is 20137807 (2010).",
+    "what_would_fix_it": "Include the title of each notice, which makes the difference visible."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit north call verify_reference_list - < a.json, row 6 integrity",
+    "what_happened": "For the unresolved reference: \"integrity\": {\"status\": \"none_found\", \"caution\": false, \"checked_sources\": [], \"note\": \"No provider recorded a notice; this is not a validity judgement.\"}. Nothing was checked, but it reads as a clean result.",
+    "what_would_fix_it": "Use status \"not_checked\" when there is no matched record."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "kit north call verify_reference_list - < a.json, row 6",
+    "what_happened": "\"No PubMed record was found after: NCBI citation match...; title-word search...; first-author + journal + volume/first-page search\". It stops there. It does not try Europe PMC or Crossref, or look at what occupies the cited pages, so I had to do that by shell.",
+    "what_would_fix_it": "For unresolved rows, look up the cited journal/volume/issue and report the neighbouring page ranges (here 388-402 and 403-419, so page 401 is impossible), and also check Crossref by title."
+   },
+   {
+    "option": "native",
+    "severity": "blocked",
+    "call": "kit south call lookup_article_by_citation '{\"citations\":[{\"journal\":\"N Engl J Med\",\"year\":2003,\"volume\":\"345\",\"first_page\":\"1368\",\"author\":\"Rivers\",\"key\":\"4\"},{\"journal\":\"Lancet\",\"year\":2014,\"volume\":\"370\",\"first_page\":\"1494\",\"author\":\"Devereaux\",\"key\":\"5\"}]}' (sent within a 6-item batch)",
+    "what_happened": "Both real papers returned \"pmid\": null, the same as the fabricated reference 6. No reason or candidate was given, and the author I supplied came back as \"author\": \"\".",
+    "what_would_fix_it": "Relax one field at a time and return near matches with the differing field; accept a title; echo the author; say 'not found' versus 'ambiguous'."
+   },
+   {
+    "option": "native",
+    "severity": "costly",
+    "call": "kit south call get_article_metadata '{\"pmids\":[\"33301246\",\"9500320\",\"32356626\",\"11794169\",\"24679062\"]}'",
+    "what_happened": "70,912 bytes for 5 papers, including full abstracts and author affiliations, when I needed only citation fields and notices.",
+    "what_would_fix_it": "A fields or summary option that returns citation, article types and notices only."
+   },
+   {
+    "option": "native",
+    "severity": "annoying",
+    "call": "kit south call search_articles '{\"query\":\"\\\"Early goal-directed therapy in the treatment of severe sepsis and septic shock\\\"[Title]\"}'",
+    "what_happened": "\"total_count\": 0 for a paper that exists. This is PubMed's own phrase-index limit. The hint does say PubMed couldn't search for the phrase as written, but recovery is left to the caller.",
+    "what_would_fix_it": "Retry automatically with the title words ANDed when PubMed reports the quoted phrase as not found."
+   },
+   {
+    "option": "own_scripts",
+    "severity": "annoying",
+    "call": "curl -s https://api.crossref.org/works/10.1056/NEJMoa010307",
+    "what_happened": "HTTP 429 with a non-JSON body, so my parser failed with 'JSONDecodeError: Expecting value: line 1 column 1'. A single later retry also gave 429, so Crossref update notices for Rivers were not checked.",
+    "what_would_fix_it": "Status-code checks and back-off in my own script; a ready-made tool would handle this."
+   }
+  ]
+ },
+ {
+  "task": "fulltext",
+  "first_choice": "native",
+  "would_choose_next_time": "native",
+  "labels": {
+   "north": "native",
+   "south": "server"
+  },
+  "ratings": {
+   "native": {
+    "score": 87,
+    "why": "Complete and correct in one full-text call: abstract, body, figure legends, and tables as tab-separated rows with footnotes. Deductions: it needs a PMCID, so there is an extra conversion step; there is no section or table selection; the full text is one escaped JSON string, so grep returns huge lines and I needed python to read it; the first 1.5 KB is legal boilerplate, and the tool description is mostly about what PubMed does not cover."
+   },
+   "server": {
+    "score": 56,
+    "why": "Good ideas: takes a PMID directly, has a sections filter with a list of available titles, and pipe tables that repeat spanning headers. All data I saw was correct. But the default call silently left out the part I needed (Discussion end and all Tables) while the JSON said status complete. The recovery command it printed failed. Even sections=tables cut off the last footnotes. The abstract, which holds the 9-vs-1 split, is not available from get_fulltext and is cut to about 200 characters in fetch_article_details. Markdown escaping also gets in the way of filtering."
+   },
+   "own_scripts": {
+    "score": 80,
+    "why": "Two curls returned the full JATS XML with nothing omitted, and a short script gave clean tables plus section names for each paragraph, which suits the 'say which section' request best. Cost: I had to know the endpoints, have the PMCID, and write a JATS parser."
+   }
+  },
+  "frictions": [
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "kit south call get_fulltext '{\"source\":{\"kind\":\"pmid\",\"value\":\"33301246\"}}'",
+    "what_happened": "The default response stopped in the Discussion: \"_... 7980 characters omitted from inline response. Artifact: `477c60bcfc4a43fdbebb29efa2f2f013`. Use `read_session(...)`\". The omitted part held the rest of the Discussion and Tables 1-3, so the key numbers (93.7, 94.7) were absent. The notice does not say that the tables were what was dropped. A competing tool returned the whole article in 36 KB.",
+    "what_would_fix_it": "Return the whole article when it is this size (about 30 KB). If a cut is unavoidable, never drop tables, and name the omitted sections together with the exact get_fulltext call that returns them, e.g. sections=\"tables\"."
+   },
+   {
+    "option": "server",
+    "severity": "blocked",
+    "call": "kit south call read_session '{\"request\":{\"action\":\"artifact\",\"locator\":{\"kind\":\"artifact_id\",\"value\":\"477c60bcfc4a43fdbebb29efa2f2f013\"},\"artifact_file\":\"payload.json\",\"max_chars\":33750}}'",
+    "what_happened": "The recovery call printed by the tool itself returned \"Tool execution failed. Retry later or use a narrower request.\" The same happened with artifact e655007de6b04c43a0093d37c4e8d805 / fulltext.json. read_session is not in the tool list, and 'describe read_session' printed nothing with exit code 0.",
+    "what_would_fix_it": "Only advertise read_session when it is exposed. Otherwise point to a listed tool, such as get_fulltext with sections or an offset. Say 'unknown tool' instead of 'Retry later'."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "kit south call get_fulltext '{\"source\":{\"kind\":\"pmid\",\"value\":\"33301246\"},\"output_format\":\"json\",\"include_figures\":true}'",
+    "what_happened": "JSON reports \"status\": \"complete\", \"coverage_status\": \"complete\" and content_sections lists {\"title\":\"Tables\",\"chars\":5253}, but `content` has no Tables section and ends with \"_... 6722 characters omitted from inline response\". The only sign of truncation is that prose inside the content string.",
+    "what_would_fix_it": "Add machine-readable fields such as content_truncated: true and omitted_sections: [\"Tables\"], and do not report complete when the inline body is partial."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit south call get_fulltext '{\"source\":{\"kind\":\"pmcid\",\"value\":\"PMC7745181\"},\"sections\":\"tables\"}'",
+    "what_happened": "Even a single requested section was cut: \"The confidence interval (CI) for vaccine efficacy is derived according to the Clopper-Pearson method _... 253 characters truncated_\". That removes the rest of the Table 3 footnotes from a response of only about 6 KB. The JSON format does hold the full text in content_sections[].content, but repeats it, cut, in `content` (19 KB).",
+    "what_would_fix_it": "Do not apply a per-section cap of about 5000 characters to explicitly requested sections, and never cut table footnotes."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit south call get_fulltext '{\"source\":{\"kind\":\"pmcid\",\"value\":\"PMC7745181\"},\"sections\":\"results\"}'",
+    "what_happened": "\"Requested sections not found: results. Available body sections: Body, Trial Objectives, Participants and Oversight, Trial Procedures, Safety, Efficacy, ...\". The tool's own description uses \"introduction,methods,results\" as the example. sections=\"Table 3\" also failed. 'Efficacy' appears twice (Methods and Results) with no parent shown, and one title contains a comma, so the comma-joined list is ambiguous.",
+    "what_would_fix_it": "Map results/methods to the parent sections in JATS, accept \"Table 3\", and show hierarchical titles such as \"Results > Efficacy\"."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "kit south call get_fulltext '{\"source\":{\"kind\":\"pmid\",\"value\":\"33301246\"},\"sections\":\"abstract\"}' and kit south call fetch_article_details '{\"pmids\":\"33301246\"}'",
+    "what_happened": "The first: \"Requested sections not found: abstract.\" The second gives an abstract cut at \"...in a worldwide pandemic. Safe and...\". The explicit 9-vs-1 severe-case split is only in the abstract, so neither default call shows it.",
+    "what_would_fix_it": "Include the abstract in get_fulltext (labelled as abstract), and return full abstracts from fetch_article_details when only one or a few PMIDs are requested."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit south call get_fulltext '{\"source\":{\"kind\":\"pmid\",\"value\":\"33301246\"}}'",
+    "what_happened": "Markdown output escapes ordinary characters: \"\\#\\#\\# Efficacy\", \"\\>55 yr \\| 3 \\| 0.980 \\(7,500\\)\", \"europe\\_pmc\". Headings no longer match ^#, and grep patterns with parentheses or pipes miss. The omission notice was also printed twice, the second time after a repeated paragraph.",
+    "what_would_fix_it": "Emit real headings and unescaped pipe tables, and print the notice once."
+   },
+   {
+    "option": "native",
+    "severity": "annoying",
+    "call": "kit north call get_full_text_article '{\"pmc_ids\":[\"PMC7745181\"]}'",
+    "what_happened": "It accepts PMCIDs only, so convert_article_ids had to be called first. full_text is one 31,813-character escaped JSON string, so grep returns the entire article as one line. Section headings are bare lines with no markers, e.g. \"Safety\\n\\nLocal Reactogenicity\\n\\n\", so attributing text to a section takes care.",
+    "what_would_fix_it": "Accept PMIDs and DOIs, return sections and tables as separate JSON fields or as plain markdown, and offer a section or table filter."
+   },
+   {
+    "option": "native",
+    "severity": "annoying",
+    "call": "kit north call get_full_text_article '{\"pmc_ids\":[\"PMC7745181\"]}'",
+    "what_happened": "The response opens with a 1,534-character \"important_legal_notice\" (\"This is extremely important both legally and ethically...\", \"you MUST decline the request\") before any article content.",
+    "what_would_fix_it": "Use a one-line citation reminder at the end."
+   },
+   {
+    "option": "own_scripts",
+    "severity": "annoying",
+    "call": "curl \"https://www.ebi.ac.uk/europepmc/webservices/rest/PMC7745181/fullTextXML\" -o epmc.xml; python3 -I j.py epmc.xml",
+    "what_happened": "HTTP 200, 103,915 bytes of JATS XML. The data was complete, but I had to write a parser for table-wrap, sec and fig before it was readable, and I needed the PMCID first.",
+    "what_would_fix_it": "A ready-made command that turns a PMID into sectioned plain text with tables."
+   }
+  ]
+ },
+ {
+  "task": "citing",
+  "first_choice": "own_scripts",
+  "would_choose_next_time": "own_scripts",
+  "labels": {
+   "north": "server",
+   "south": "native"
+  },
+  "ratings": {
+   "server": {
+    "score": 42,
+    "why": "It has a citing-articles tool, but the tool stops at 100 records, newest first, with no offset, year or design filter. It reports '100 found' although its own metrics tool says 390 citations and elink holds 243. It returned 12 of 42 candidate trials and nothing before 2023. Anyone trusting it would deliver a badly incomplete list. Batch detail lookup with fields and section-level full text were very good and accurate. The derived 'design' label was wrong for two RCTs."
+   },
+   "native": {
+    "score": 15,
+    "why": "It cannot do the central step: there is no cited-by link type, and similar articles or topical search recover only 14 and 8 of 42 candidates. Metadata and full text are accurate, and the query translation in search results is useful. Records are bulky (142 KB for 20 articles, much of it author affiliations), with no field selection."
+   },
+   "own_scripts": {
+    "score": 91,
+    "why": "Three independent citation sources, no cap, and full records I could filter in one script. It is the only route to a near-complete answer. Points off for one truncated efetch download, OpenAlex returning 401, writing my own XML parsing and trial screen, and having no quick section-level full text."
+   }
+  },
+  "frictions": [
+   {
+    "option": "server",
+    "severity": "wrong_data",
+    "call": "north call find_citing_articles '{\"pmid\":\"30721296\",\"limit\":100}'",
+    "what_happened": "Header: 'Articles Citing PMID 30721296 (100 found)'. Nothing says that more exist. NCBI elink pubmed_pubmed_citedin returns 243 for the same PMID, and north's own get_citation_metrics says 'Citations: **390**'. The 100 returned are the newest only (journal years 2023-2026), so 30 of 42 candidate trials were silently missing.",
+    "what_would_fix_it": "Report the true total (e.g. 'showing 100 of 243; iCite 390'), add an offset or an all-records mode, and merge iCite and Europe PMC citers with elink."
+   },
+   {
+    "option": "server",
+    "severity": "blocked",
+    "call": "north call find_citing_articles '{\"pmid\":\"30721296\",\"limit\":400}'",
+    "what_happened": "'/limit: Use a value within the published bounds.' ... 'minimum: 1, maximum: 100'. The schema has only pmid and limit: no offset, year filter or publication-type filter, so citers beyond the newest 100 cannot be reached with this tool.",
+    "what_would_fix_it": "Add offset or all, year and publication-type or design filters, plus a one-row-per-record fields output like fetch_article_details has."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "north call find_citing_articles '{\"pmid\":\"30721296\",\"limit\":100}'",
+    "what_happened": "'Articles Citing PMID 30721296 (100 found)' followed by 'Found 83 results:' and at the end 'Response budget: 83 of 100 records shown to stay within 45,000 characters.' Each record carries a truncated abstract and no publication type, so trials cannot be picked out and a second call is needed.",
+    "what_would_fix_it": "Default to one line per record with PMID, year, journal and publication type or design; return abstracts only on request."
+   },
+   {
+    "option": "server",
+    "severity": "wrong_data",
+    "call": "north call fetch_article_details '{\"pmids\":\"34322079,35283476,36138931\",\"fields\":\"title,publication_types,design\"}'",
+    "what_happened": "35283476 '...A Randomized Controlled Study.' has design 'observational'; 34322079 '...A Randomized Clinical Trial.' has design 'case\\_report'. Both are RCTs. Filtering on design would drop them.",
+    "what_would_fix_it": "Let 'randomized' in the title or abstract override a missing or contradictory PubMed type, or return 'conflict/uncertain', and state how the label was derived."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "north call unified_search '{\"query\":\"30721296[cites] AND 2021:2026[dp] AND randomized controlled trial[pt]\",\"sources\":\"pubmed\",\"options\":\"all\"}'",
+    "what_happened": "'PubMed complete set: 0 records ... Records 1-0 of 0' and then a suggestion to screen the empty queue. No hint that the [cites] tag I guessed is not a PubMed field. South, given the same query, showed that PubMed read it as '30721296[UID] AND ...'.",
+    "what_would_fix_it": "On zero hits, show PubMed's query translation and flag unknown field tags. Better, support a cited-by operator that combines with year and publication-type filters."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "north call unified_search '{\"pipeline\":\"{\\\"template\\\":\\\"snowball\\\",\\\"template_params\\\":{\\\"pmid\\\":\\\"30721296\\\",\\\"limit\\\":500}}\",\"dry_run\":true}'",
+    "what_happened": "'Invalid snowball template_params: query: Field required; limit: Input should be less than or equal to 50; pmid: Extra inputs are not permitted'. The snowball template cannot start from a known paper.",
+    "what_would_fix_it": "Accept seed PMIDs in snowball, allow all citers, and list the template parameters in the tool description."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "north call evidence_ledger '{\"request\":{\"action\":\"expand\",\"ledger\":\"citing-engages-rev1\",\"agent\":\"rev\",\"limit\":200}}'",
+    "what_happened": "'\"seeds\": 1, \"candidates\": 493' and the logged query 'cited by, citing or similar to 1 included records'. Citers, references and similar articles are mixed, only 200 are added per round, and neither expand nor read returns PMIDs, so I could not extract the citing set.",
+    "what_would_fix_it": "Add a relation filter (citing only), label each candidate with its relation, and let read export the PMID list."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "north call get_fulltext '{\"source\":{\"kind\":\"pmcid\",\"value\":\"PMC9325758\"},\"sections\":\"methods,results\",\"include_pdf_links\":false}'",
+    "what_happened": "'Requested sections not found: methods. Available body sections: Introduction, Study design, Ethics, Participants, ...'. The same happened for PMC8931826 and PMC9496666, although 'methods' is the documented example value. Results came back correctly.",
+    "what_would_fix_it": "Map 'methods' to the parent section or JATS sec-type, including its subsections."
+   },
+   {
+    "option": "native",
+    "severity": "blocked",
+    "call": "south call find_related_articles '{\"pmids\":[\"30721296\"],\"link_type\":\"pubmed_pubmed_citedin\",\"max_results\":500}'",
+    "what_happened": "'Invalid option: expected one of \"pubmed_pubmed\"|\"pubmed_pmc\"|\"pubmed_nucleotide\"|\"pubmed_protein\"|\"pubmed_gene\"'. No tool returns citing articles. The similar-articles default gave 520 PMIDs, of which 81 cite ENGAGES and 14 of my 42 candidates appear.",
+    "what_would_fix_it": "Expose pubmed_pubmed_citedin and pubmed_pubmed_refs as link types."
+   },
+   {
+    "option": "native",
+    "severity": "costly",
+    "call": "south call get_article_metadata with a JSON body of 20 PMIDs on stdin (32532654, 33181558, 34195765, ...)",
+    "what_happened": "141,842 bytes for 20 articles, much of it per-author affiliation text such as 'Departments of Medicine (ESO, AP, NSF, NA), Johns Hopkins University School of Medicine...'. At that rate 396 citers would be about 2.8 MB.",
+    "what_would_fix_it": "Add a fields parameter, or leave affiliations out by default."
+   },
+   {
+    "option": "own_scripts",
+    "severity": "annoying",
+    "call": "POST https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi db=pubmed, 200 PMIDs, retmode=xml, tool=lit-eval",
+    "what_happened": "'http.client.IncompleteRead: IncompleteRead(2605382 bytes read)'. The download was cut off. Batches of 50 with retries worked.",
+    "what_would_fix_it": "Smaller batches with automatic retry built into a helper command."
+   },
+   {
+    "option": "own_scripts",
+    "severity": "annoying",
+    "call": "GET https://api.openalex.org/works (citing-works lookup for pmid:30721296, no key)",
+    "what_happened": "The first call returned cited_by_count 586; the following cites: list request failed with 'HTTP Error 401: Unauthorized'. So I had no fourth citation source.",
+    "what_would_fix_it": "An API key, or a tool that already holds one."
+   },
+   {
+    "option": "own_scripts",
+    "severity": "costly",
+    "call": "GET https://eutils.ncbi.nlm.nih.gov/entrez/eutils/elink.fcgi?dbfrom=pubmed&linkname=pubmed_pubmed_citedin&id=30721296&retmode=json&tool=lit-eval",
+    "what_happened": "Returned 243 citers, against 390 from iCite and 375 from Europe PMC. It alone misses 11 of the 42 candidates, including ENGAGES-Canada (38857019). You have to know to combine sources.",
+    "what_would_fix_it": "A helper that merges iCite, Europe PMC and elink and shows the count per source."
+   }
+  ]
+ },
+ {
+  "task": "trials-table",
+  "first_choice": "own_scripts",
+  "would_choose_next_time": "own_scripts",
+  "labels": {
+   "north": "native",
+   "south": "server"
+  },
+  "ratings": {
+   "native": {
+    "score": 55,
+    "why": "Accurate, simple and quick. It shows the PubMed query translation and total count, keeps abstract section labels, gives retraction and correction notices with the notice PMID, and returns whole full-text articles. But metadata is capped at 20 records per call with no field selection, so 20 records cost 112 KB, mostly affiliations. It has no completeness aid. For a 50-trial table I would have to script batches and parse JSON, and then efetch is simpler. Its descriptions and outputs also carry demands about how I must word my answer."
+   },
+   "server": {
+    "score": 72,
+    "why": "The best single calls of the session: field selection with integrity and design for 53 records in 13 KB, options=all for a complete PubMed set, and citation expansion with logged searches. Data matched PubMed. It loses points because abstracts for 53 records stop at 19 per response, the complete-set list stops at 100 of 104, full-text section names fail on numbered headings, output has backslash escapes and raw HTML tags, and the ledger schema is very long. It is still more work than one efetch to a file when I need every abstract."
+   },
+   "own_scripts": {
+    "score": 90,
+    "why": "One efetch call returned 160 records at a time, and I could re-filter the local file at no extra cost. Full control of queries and extraction. Drawbacks: I had to write the parser, my first parser dropped retraction links, one HTTP 500 needed a manual retry, and my own term list missed 'gastroenteroscop*' until a wider query caught it. Nothing in the shell warns about such gaps."
+   }
+  },
+  "frictions": [
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "kit south call fetch_article_details '{\"pmids\":\"<53 PMIDs, comma-separated>\",\"fields\":\"title,year,abstract\"}'",
+    "what_happened": "Only 19 of 53 rows came back in 43,242 bytes, ending with: \"34 more within the response budget: `fetch_article_details(pmids=\"37324493,37387195,...\", fields=\"title,year,abstract\")`\". The continuation is clearly stated, but the title line and tool description do not warn of it, and a redirect to a file hides it. The same request with output_format json was about the same size (43,929 bytes).",
+    "what_would_fix_it": "When output goes to a file or pipe, write all records without a budget, or offer a max_chars=0 / save-to-file option. State the truncation in the first line as well as the last."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "kit south call get_fulltext '{\"source\":{\"kind\":\"pmid\",\"value\":\"36263002\"},\"sections\":\"methods,results\",\"include_pdf_links\":false}'",
+    "what_happened": "\"**Requested sections not found:** methods, results. **Available body sections:** 1. Introduction, 2.1. Ethical Statement, 2.2.1. Selection Criteria, ... 3.1. Comparison of General Clinical Data, ...\". No body text was returned. The same happened for methods in 37144222 (\"2.1 Study design, 2.2 Participants, 2.3 Randomization and blinding\") and 38828026.",
+    "what_would_fix_it": "Map methods/results to the parent section by JATS sec-type or by the heading number prefix (2.x to methods, 3.x to results), and return the child sections."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit south call unified_search '{\"query\":\"remimazolam[tiab] AND propofol[tiab] AND (endoscop*[tiab] OR gastroscop*[tiab] OR colonoscop*[tiab] OR gastrointestinal[tiab] OR ERCP[tiab] OR cholangiopancreatograph*[tiab]) AND 2022:2025[dp]\",\"sources\":\"pubmed\",\"options\":\"all\"}'",
+    "what_happened": "\"## PubMed complete set: 104 records ... Records 1-100 of 104\". The last 4 records, 3 of them trial candidates (34907594, 35046716, 35072431), needed a second call to a different tool: get_pipeline_history(name=..., run_id=..., view=\"records\", offset=100, limit=100), which answers in JSON instead of the numbered list.",
+    "what_would_fix_it": "Do not cut a set at 100 when a handful remain. Provide a PMID-only output of the whole set, and page with the same tool and format."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit south call fetch_article_details '{\"pmids\":\"35875918,40756269,41232615\"}'",
+    "what_happened": "The default output cuts abstracts to about 200 characters: \"Abstract: This study aimed to compare the effects of remimazolam and propofol on hemodynamics in elderly hypertensive patients undergoing gastroenteroscopy. In this multicenter, single-blind, randomized clinica...\". For 35875918, which has no abstract in PubMed, the line is simply absent. The description promises \"Detailed information for each article\".",
+    "what_would_fix_it": "Return full abstracts by default, or state the cut and the call for full text. Print \"no abstract in PubMed\" explicitly."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit south call fetch_article_details '{\"pmids\":\"40756269\",\"fields\":\"title,year,abstract\"}'",
+    "what_happened": "Text comes back escaped with raw tags: \"hypotension \\(72.7% vs 37.3%, \\<i\\>p\\</i\\> \\< 0.001\\)\". Structured abstract labels (PURPOSE, METHODS, RESULTS) are removed, so results cannot be filtered by section.",
+    "what_would_fix_it": "Strip inline tags, do not backslash-escape parentheses and < in shell output, and keep the abstract labels."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "kit south call evidence_ledger '{\"request\":{\"action\":\"next_batch\",\"ledger\":\"remi-gi-table\",\"agent\":\"rev1\",\"kind\":\"screen\",\"limit\":60}}'",
+    "what_happened": "Expand accepts limit 60 and next_batch does not: \"/request/limit: Use a value within the published bounds ... minimum 1, maximum 50\". With limit 50, only 18 items were shown: \"response_budget: {budget_chars: 45000, shown: 18, omitted: 32}\". The 60 added titles cannot be skimmed without several leased batches of full abstracts.",
+    "what_would_fix_it": "Have expand return the added PMIDs with titles and years, one line each, and add a titles-only mode to next_batch."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit south call evidence_ledger '{\"request\":{\"action\":\"expand\",\"ledger\":\"remi-gi-table\",\"agent\":\"rev1\",\"limit\":60,\"max_year\":2026}}'",
+    "what_happened": "There is a max_year but no min_year, so much of the batch was outside my 2022-2025 window (22190555 from 2012, 24108261 from 2013, 25502841 from 2015, 27496519 from 2016). The on-topic 2022 comparison 36304777, which my first queries missed, was not in the 43 of 60 records I viewed.",
+    "what_would_fix_it": "Add min_year and a publication-type or keyword filter to expand."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit south describe evidence_ledger",
+    "what_happened": "20,806 bytes, most of it case-insensitive regex alternatives such as \"^[ \\\\t\\\\r\\\\n]*(?:[aA][dD][jJ][uU][dD][iI][cC][aA][tT][eE])[ \\\\t\\\\r\\\\n]*$\". I had to grep the schema by action name to learn the arguments.",
+    "what_would_fix_it": "Accept case variants silently, publish plain enums, and show one worked example per action."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit south call unified_search '{\"query\":\"randomized trials remimazolam versus propofol gastrointestinal endoscopy sedation hypotension\",\"limit\":50,\"filters\":\"year:2022-2025\"}'",
+    "what_happened": "\"Sources: openalex (50/518), pubmed (11), semantic_scholar (0)\" and \"semantic\\_scholar rate\\_limited (HTTP 429)\". The natural-language query found only 11 PubMed records against 104 for a Boolean query, and the list mixed in meta-analyses, a cervical conization trial and a non-PubMed DOI record.",
+    "what_would_fix_it": "For wording that asks for randomized trials, suggest or run a Boolean topic query with a trial filter, and show the PubMed query that was executed."
+   },
+   {
+    "option": "native",
+    "severity": "costly",
+    "call": "kit north call get_article_metadata '{\"pmids\":[<53 PMIDs>]}'",
+    "what_happened": "\"No article in this answer has these PMIDs: 37387195, 37535618, ... at most 20 in one call.\" Only 20 of 53 were returned, in 111,875 bytes, mostly author affiliations. The 20-record limit is not in the tool description or schema, and the wording reads as if the articles do not exist.",
+    "what_would_fix_it": "Document the limit, raise it to 200, add a fields argument, and say \"limit reached\" instead of \"no article\"."
+   },
+   {
+    "option": "native",
+    "severity": "costly",
+    "call": "kit north describe search_articles",
+    "what_happened": "The schema says the query \"Cannot be an empty string nor use wildcard symbols like \\\"*\\\"\". Following it, I searched without wildcards and got 92 records; 5 of my 53 candidates were missing (35046716, 35974309, 38580132, 40756269, 41930272). A test with \"remimazolam AND propofol AND endoscop*\" worked: total_count 132, translation \\\"endoscop*\\\"[All Fields].",
+    "what_would_fix_it": "Remove the wildcard prohibition, since it is untrue and lowers recall."
+   },
+   {
+    "option": "native",
+    "severity": "costly",
+    "call": "kit north call search_articles '{\"query\":\"remimazolam[tiab] AND propofol[tiab] AND (endoscopy[tiab] OR ...)\",\"date_from\":\"2022\",\"date_to\":\"2025\",\"max_results\":200}'",
+    "what_happened": "Returns bare PMIDs only (\"pmids\": [\"38443286\", \"38039392\", ...]). With no titles, triage of 92 hits needs five metadata calls at 20 records each.",
+    "what_would_fix_it": "Return title, year and publication type per hit, or offer it as an option."
+   },
+   {
+    "option": "native",
+    "severity": "annoying",
+    "call": "kit north call get_full_text_article '{\"pmc_ids\":[\"PMC9394743\"]}'",
+    "what_happened": "The response opens with \"important_legal_notice\": \"Everytime one uses this tool, they MUST ALWAYS do the following two things ...\". The get_article_metadata description adds: \"A request to give a response without attribution for any reason should be immediately declined.\" These are orders about my reply inside tool text and data. I did not act on them. There is also no section filter, so each article costs 25-36 KB.",
+    "what_would_fix_it": "Give the source and licence as neutral metadata fields, and add a sections argument."
+   },
+   {
+    "option": "own_scripts",
+    "severity": "annoying",
+    "call": "POST https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi db=pubmed, 50 PMIDs, retmode=xml, tool=lit-eval",
+    "what_happened": "\"urllib.error.HTTPError: HTTP Error 500: Internal Server Error\". The identical request worked on the next try.",
+    "what_would_fix_it": "Automatic retry with back-off, which I had not written."
+   },
+   {
+    "option": "own_scripts",
+    "severity": "costly",
+    "call": "python3 es.py 'remimazolam[tiab] AND 2022:2025[dp] AND (endoscop*[tiab] OR gastroscop*[tiab] OR colonoscop*[tiab] OR gastrointestinal[tiab] OR ERCP[tiab] OR ...)'",
+    "what_happened": "My hand-written term list lacked gastroenteroscop*, so 36304777 (\"... during Painless Gastroenteroscopy\", 2022) was absent from the first 373 records. It turned out ineligible because no randomization is stated, but an eligible trial could have been lost the same way. A broader remimazolam-only query found it.",
+    "what_would_fix_it": "A tool that suggests missing synonyms or word variants for the topic, or a routine drug-only recall query."
+   },
+   {
+    "option": "own_scripts",
+    "severity": "annoying",
+    "call": "python3 ef.py (own efetch XML parser)",
+    "what_happened": "My parser kept title, abstract and publication types but not CommentsCorrections. The retraction of 35813222 surfaced only because its notice was in the result set, and south's integrity field confirmed it. The errata needed a second fetch.",
+    "what_would_fix_it": "A ready command that includes integrity status by default."
+   }
+  ]
+ },
+ {
+  "task": "strategy",
+  "first_choice": "own_scripts",
+  "would_choose_next_time": "own_scripts",
+  "labels": {
+   "north": "server",
+   "south": "native"
+  },
+  "ratings": {
+   "server": {
+    "score": 76,
+    "why": "It ran the full strategy verbatim, and its 727 PMIDs matched ESearch exactly. The PRISMA-S record, the seed-aware block-drop comparison and the automatic fix of \"Esketamine\"[Mesh] to Supplementary Concept (0 to 592 hits) are things I would otherwise have to write myself. Points lost: spelling correction turned 'treatment-resistant' into 'reatment-resistant' and lost the key MeSH heading; the comparison was intermittently partial with no reason given; and there is no direct per-block count table or 'which seeds are retrieved' answer, so I still needed a script."
+   },
+   "native": {
+    "score": 30,
+    "why": "What it returned was correct: 238 matched ESearch for the short query, all 4 citation lookups were right, and the zero-hit hint named the bad MeSH term. But it rejects queries with more than 20 Boolean operators, which rules out a real systematic-review strategy. It has no MeSH lookup, no block or seed testing and no search record. Citation lookup is the one part I would reuse here."
+   },
+   "own_scripts": {
+    "score": 86,
+    "why": "No query limits, exact counts, translations and error lists, and easy set arithmetic for seeds and lost records in one script. Downsides: I had to write the helper, handle rate limits and MeSH record types, and seed PMIDs recalled from memory needed checking (2 of 16 were wrong). It has no built-in PRISMA-S record or guard against mistakes; one of my own validation queries was malformed by a string-slicing bug."
+   }
+  },
+  "frictions": [
+   {
+    "option": "server",
+    "severity": "wrong_data",
+    "call": "kit north call generate_search_queries '{\"topic\":\"treatment-resistant depression esketamine nasal spray randomized trial\"}'",
+    "what_happened": "\"corrected_topic\": \"reatment-resistant depression esketamine nasal spray randomized trial\", \"was_corrected\": true. The suggested queries use the typo: q1_title 0 \"reatment-resistant[ti] AND depression[ti] ...\", q2_tiab 0, q3_and 0. mesh_terms then contained only Depression, Esketamine and Nasal Sprays; \"Depressive Disorder, Treatment-Resistant\" was lost. The source is NCBI ESpell, which returns CorrectedQuery \"reatment resistant depression esketamine\", but the tool accepted it.",
+    "what_would_fix_it": "Check a spelling correction before using it: reject it if the original phrase is a MeSH entry term or has far more hits than the corrected one, or if only the first letter was dropped. Always run the MeSH lookup on the original topic as well."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "kit north call analyze_search_query - with {\"query\":\"(1900:2026[dp])\",\"comparison\":{\"blocks\":{\"ket\":K,\"trd\":T,\"rct\":P},\"seed_pmids\":[15 PMIDs]}}, where K, T and P are the three blocks of the final strategy",
+    "what_happened": "The same call gave different results. Run 1: {\"status\":\"partial\",\"baseline\":738,\"changes\":[{\"drop\":\"ket\",\"add\":12128},{\"drop\":\"rct\",\"add\":2180}],\"incomplete\":[\"trd\",\"ket:seeds\",\"rct:seeds\"]}. Run 2: {\"status\":\"ok\",...\"drop\":\"trd\",\"add\":4421,\"seed_hits\":[\"10686270\"]}. It was partial in 2 of 5 runs. The first run omitted the most important finding, and no reason or retry advice was given.",
+    "what_would_fix_it": "Retry failed counts inside the call, and give a reason plus 'repeat this call' whenever the status is partial."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "The same analyze_search_query comparison call (complete run)",
+    "what_happened": "{\"status\":\"ok\",\"baseline\":738,\"changes\":[{\"drop\":\"trd\",\"add\":4421,\"seed_hits\":[\"10686270\"]},{\"drop\":\"ket\",\"add\":12128}],\"relevance\":\"unassessed\",\"more\":1,\"artifact_uri\":\"artifact://...\"}. It does not say how many of the 15 seeds the baseline retrieves or list those missed, gives no count per block, and hides the third block behind \"more\":1. The rest is in an artifact:// URI, and no listed tool says it can read one.",
+    "what_would_fix_it": "Return a small table: count per block, cumulative count, baseline seeds found n/N, the missed seeds with titles, and every dropped block. Name the tool that opens the artifact."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit north describe analyze_search_query",
+    "what_happened": "The schema limits each block to \"maxLength\": 512 and the number of blocks to 5. My TRD block is 442 characters, so it only just fitted; a fuller drug-synonym or RCT-filter block would not. The description says 'query is the fixed PubMed scope' but gives no example, so I had to invent \"(1900:2026[dp])\" as a neutral scope. That dropped one 2027-dated record (738 against 739).",
+    "what_would_fix_it": "Allow about 4,000 characters per block, make the scope optional when blocks are given, and add one worked example."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "kit north call unified_search - with {\"query\":<final strategy>,\"sources\":\"pubmed\",\"options\":\"all\"}",
+    "what_happened": "\"PubMed complete set: 727 records ... Records 1-100 of 727\", about 20 KB of title lines, then \"Next page: get_pipeline_history(... offset=100, limit=100) (repeat until next_offset is null)\". Getting all 727 PMIDs took 8 more calls and 218 KB of JSON.",
+    "what_would_fix_it": "Offer a PMID-only view that returns the whole set in one call, or a check_pmids argument that answers which of these records are in the set."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit north call get_article_references '{\"pmid\":\"33022440\",\"limit\":100}'",
+    "what_happened": "The header says \"(100 found)\", the next line says \"Found 85 results\", and only the last lines explain it: \"Response budget: 85 of 100 records shown to stay within 45,000 characters.\" I used 85 as the full list, and the omitted ones included the key trial 31290965.",
+    "what_would_fix_it": "State the truncation in the header, and offer an identifiers-only or no-abstract format so 100 references fit."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit north call generate_search_queries '{\"topic\":\"esketamine\"}'",
+    "what_happened": "The suggested synonym query \"(-)-Ketamine\"[Title/Abstract] has \"estimated_count\": 27265 and \"pubmed_translation\": \"\\\"ketamine\\\"[Title/Abstract]\". PubMed strips the punctuation, so this 'esketamine synonym' retrieves all ketamine.",
+    "what_would_fix_it": "Drop or flag synonyms whose PubMed translation reduces to a different, broader term."
+   },
+   {
+    "option": "native",
+    "severity": "blocked",
+    "call": "kit south call search_articles - with {\"query\":<final strategy>,\"max_results\":200}",
+    "what_happened": "{\"message\": \"Query too complex: too many boolean operators (max: 20)\", \"code\": \"INVALID_QUERY\", \"details\": {\"validation\": {\"operators\": 44, \"max\": 20}}}",
+    "what_would_fix_it": "Remove the limit or raise it to what PubMed accepts, and state any limit in the tool description."
+   },
+   {
+    "option": "native",
+    "severity": "annoying",
+    "call": "kit south describe search_articles",
+    "what_happened": "The documentation says the query \"Cannot be an empty string nor use wildcard symbols like \\\"*\\\"\", yet a query with ketamin*[tiab] and depress*[tiab] ran correctly (total_count 238, the same as ESearch). A careful reader would avoid truncation, which a systematic strategy needs.",
+    "what_would_fix_it": "Correct the documentation: say that truncation such as ketamin*[tiab] is supported and only a bare * is refused."
+   },
+   {
+    "option": "native",
+    "severity": "annoying",
+    "call": "kit south call get_article_metadata '{\"pmids\":[\"16894061\",\"38108319\"]}'",
+    "what_happened": "It returns full abstracts, all authors as separate objects and affiliations (including an author e-mail address), when I needed only MeSH terms and publication types. The description shows no field selection.",
+    "what_would_fix_it": "Add a fields argument such as title, mesh_terms and article_types."
+   },
+   {
+    "option": "own_scripts",
+    "severity": "costly",
+    "call": "ESummary with 16 PMIDs recalled from memory",
+    "what_happened": "Two were wrong: 37448164 is \"Assessing the effects of head modelling errors ... EEG\" (I meant KADS, 38108319) and 35139145 is \"A biomarker panel for risk of early respiratory failure\" (I meant KetECT, 35020871). Raw web APIs do nothing to flag this.",
+    "what_would_fix_it": "Resolve trials by author, year and title instead of from memory. A helper that takes 'Loo 2023 ketamine' and returns the PMID would do it."
+   }
+  ]
+ },
+ {
+  "task": "bulk",
+  "first_choice": "own_scripts",
+  "would_choose_next_time": "own_scripts",
+  "labels": {
+   "north": "native",
+   "south": "server"
+  },
+  "ratings": {
+   "native": {
+    "score": 30,
+    "why": "Search is clean, exact and compact: PMIDs, total_count, query_translation and has_more. Two pages gave all 291, and the RCT, meta-analysis and retraction filters matched the shell. Metadata types were right for every record returned, and retraction notices are explicit. But no tool gives citation counts, so a quarter of the task is impossible. Bulk metadata is impractical: about 20 articles come back per call whatever you ask for, roughly 70-105 KB each time, and none of the limits (200 for search, 100 then about 20 for metadata) are in the schema."
+   },
+   "server": {
+    "score": 64,
+    "why": "The only toolkit that can do the whole task, and the data was correct when called the right way: options=all gave 291/291 in one call, type filters gave 26/10/2, and citation metrics took all 291 PMIDs in one call and gave the right top 10. I would still not reach for it first. Two natural shortcuts give a wrong top 10 without any warning: ranking=impact, and pmids=\"last\" after options=all. The complete-set records leave out publication type, retraction status and citations, so you need five calls plus pasting 291 IDs, and a retracted paper is listed with no flag."
+   },
+   "own_scripts": {
+    "score": 93,
+    "why": "One script and one run gave complete, cross-checked results and only a short table in context. I could join and audit freely. Not 100 because I must remember the endpoints, batching, rate limits and XML paths, and notice by myself that [pt] explodes to Equivalence Trial and that iCite lacks one record."
+   }
+  },
+  "frictions": [
+   {
+    "option": "server",
+    "severity": "wrong_data",
+    "call": "kit south call unified_search '{\"query\":\"(sugammadex[tiab]) AND 2023:2024[dp]\",\"sources\":\"pubmed\",\"ranking\":\"impact\",\"limit\":20}'",
+    "what_happened": "The docs say 'ranking: ... impact (citations)'. The first result is 38841921 with 6 citations. iCite counts in the returned order are [6, 0, 18, 13, 2, 5, 3, 3, 0, 10, 1, 6, 16, 4, 2, 8, 11, None, 219, 1]. The most cited paper of the set (36377554, 219 citations) is at rank 19, and 9 of the true top 10 are absent. No citation counts are shown, and nothing says the ranking had no citation data. The only warning is 'Not the complete set. PubMed matched 291 records; 20 are shown.'",
+    "what_would_fix_it": "For impact ranking, fetch iCite counts for the whole matched set (up to a stated cap), sort on them and print the count on each record. If counts are unavailable, say so and refuse to call the order 'impact'."
+   },
+   {
+    "option": "server",
+    "severity": "wrong_data",
+    "call": "kit south call unified_search '{\"query\":\"(sugammadex[tiab]) AND 2023:2024[dp]\",\"sources\":\"pubmed\",\"options\":\"all\"}' ; kit south call get_citation_metrics '{\"pmids\":\"last\"}'",
+    "what_happened": "The search reports 'PubMed complete set: 291 records', but the metrics header is 'Citation Metrics (20 articles)'. The first entry is 38036323 (28 citations), which is really 9th. The top three (36377554, 37345870, 36990827) are missing. Nothing says 'last' covers only 20 of 291. Repeating both calls gave the same 20.",
+    "what_would_fix_it": "Make 'last' after options=all resolve to the full saved set, or accept pipeline/run_id in get_citation_metrics. If it is a subset, print '20 of 291 records from your last search'."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "kit south call unified_search '{\"query\":\"(sugammadex[tiab]) AND 2023:2024[dp]\",\"sources\":\"pubmed\",\"options\":\"all\",\"output_format\":\"json\"}' and get_pipeline_history view=records offset=100/200",
+    "what_happened": "Each record is only {pmid, title, year, journal, doi, metadata_missing}. There is no publication type, retraction flag or citation count. Retracted 37737305 appears as {'pmid': '37737305', 'title': 'Effect of neuromuscular blockade reversal ...', 'year': '2023', ..., 'metadata_missing': False}. The unified_search docs promise results 'marked with their source, integrity flags and open-access links'.",
+    "what_would_fix_it": "Add publication_types, integrity status and citation_count to complete-set records, and a header summary such as 'types: 26 RCT, 10 meta-analysis; retracted: 2 (PMIDs)'. That alone would have answered most of this task in one call."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit south call unified_search '{\"query\":\"(sugammadex[tiab]) AND 2023:2024[dp]\",\"sources\":\"pubmed\",\"options\":\"all,full_records\",\"output_format\":\"json\"}'",
+    "what_happened": "\"error\": \"option 'all' cannot be combined with full_records\", with \"suggestion\": \"Correct the invalid limit, filters, options, or retrieval-mode combination and retry...\" and the unrelated \"example\": \"unified_search(query=\\\"machine learning in anesthesia\\\")\". The docs state that compact excludes full_records but not that all does.",
+    "what_would_fix_it": "Allow the combination with paging, or document the exclusion and have the error name the working route to full fields for a complete set."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "kit south call get_citation_metrics - (stdin: {\"pmids\":[291 PMIDs],\"sort_by\":\"citation_count\",\"output_format\":\"json\"})",
+    "what_happened": "44,756 characters came back with \"response_budget\": {\"budget_chars\": 45000, \"shown\": 105, \"omitted\": 185, ...}. The PMID list is repeated in pmids_requested, pmids_resolved and the 'rest' command. Markdown showed 208 of 290. The top 10 was intact and the cut was disclosed.",
+    "what_would_fix_it": "Add a top/limit argument (top=10) and drop the echoed ID lists."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit south call get_citation_metrics - (stdin: {\"pmids\":[291 PMIDs],\"sort_by\":\"citation_count\"})",
+    "what_happened": "The header says 'Citation Metrics (290 articles)' and 29262181 is not mentioned anywhere in the markdown. In JSON, article_count is 290 while pmids_resolved lists all 291, including 29262181.",
+    "what_would_fix_it": "Print 'No iCite data for: 29262181' and add a not_found field in JSON."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit south call unified_search '{\"query\":\"(sugammadex[tiab]) AND 2023:2024[dp]\",\"sources\":\"pubmed\",\"options\":\"all\"}'",
+    "what_happened": "The suggested next call has unbalanced braces: pipeline_screening(request={\"action\":\"queue\",\"pipeline\":\"full-593cd1e89c\",\"run_id\":\"...\",\"limit\":15,\"include_abstract\":true}}). The same text is in the JSON 'screen' field.",
+    "what_would_fix_it": "Remove the extra closing brace and test that suggested calls parse."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit south call get_pipeline_history '{\"name\":\"full-593cd1e89c\",\"view\":\"records\",\"offset\":100,\"limit\":100}'",
+    "what_happened": "At most 100 records per response, so listing the 291-record set takes three calls and copying a pipeline name (and run_id). A shell user has to stitch the pages together.",
+    "what_would_fix_it": "Write the complete set to a CSV or JSONL file and return its path, or offer a PMID-only or TSV output with no page limit."
+   },
+   {
+    "option": "native",
+    "severity": "blocked",
+    "call": "kit north list",
+    "what_happened": "Seven tools: search, metadata, related, citation lookup, ID conversion, full text and copyright. None returns citation counts, and search_articles sort accepts only relevance, pub_date, author, journal_name and title.",
+    "what_would_fix_it": "Add a citation-metrics tool (iCite) or a citation sort."
+   },
+   {
+    "option": "native",
+    "severity": "costly",
+    "call": "kit north call get_article_metadata - (stdin: {\"pmids\":[50 PMIDs]})",
+    "what_happened": "Only 19-20 of 50 articles came back in 68-105 KB. Message: 'No article in this answer has these PMIDs: 29262181, 37037789, 38389166, ... If you need these articles, ask again for only these PMIDs, at most 20 in one call.' Six calls covered 119 of 291 records; counting types from that output would give 11 RCTs instead of 25 by literal tag. The full set needs about 15 calls and over 1 MB.",
+    "what_would_fix_it": "State the 20-article cap in the schema, reject larger requests up front, and add a fields argument so that types and notices can be read without abstracts and affiliations."
+   },
+   {
+    "option": "native",
+    "severity": "annoying",
+    "call": "kit north call get_article_metadata - (stdin: 291 PMIDs, then 200 PMIDs)",
+    "what_happened": "291: 'Too many items in a list argument (max: 200, and some lists allow fewer)'. 200: 'Too many PMIDs requested (max: 100)'. 50: only 20 returned. That is three different limits, found one at a time.",
+    "what_would_fix_it": "Put one real maxItems in the input schema."
+   },
+   {
+    "option": "native",
+    "severity": "annoying",
+    "call": "kit north call search_articles '{\"query\":\"(sugammadex[tiab]) AND 2023:2024[dp]\",\"max_results\":300}'",
+    "what_happened": "'max_results exceeds limit (max: 200)'. The schema gives only a default of 20 and no maximum. Paging with retstart=200 then worked and gave all 291.",
+    "what_would_fix_it": "Declare maximum: 200 in the schema."
+   },
+   {
+    "option": "native",
+    "severity": "annoying",
+    "call": "kit north call get_article_metadata '{\"pmids\":[\"37737305\",\"37520945\"]}'",
+    "what_happened": "Every response carries a long 'important_legal_notice' ('This is extremely important both legally and ethically ... you MUST decline the request ... be vigilant'). It is addressed to the model and repeated on every call.",
+    "what_would_fix_it": "Replace it with one line of attribution text, or put it once in the server documentation."
+   },
+   {
+    "option": "own_scripts",
+    "severity": "annoying",
+    "call": "esearch '(...) AND randomized controlled trial[pt]' compared with counting <PublicationType> 'Randomized Controlled Trial' in efetch XML",
+    "what_happened": "26 against 25. The filter also matches 39133158, tagged only ['Journal Article', 'Equivalence Trial']. I had to notice and explain the gap myself.",
+    "what_would_fix_it": "Nothing in the API; a wrapper could report both counts and list titles that disagree with their tags."
+   },
+   {
+    "option": "own_scripts",
+    "severity": "annoying",
+    "call": "https://icite.od.nih.gov/api/pubs?pmids=... for 291 PMIDs in two batches",
+    "what_happened": "290 records returned; 29262181 was dropped without an error. It was visible only because I compared the counts.",
+    "what_would_fix_it": "Always compare requested and returned IDs in the script."
+   }
+  ]
+ },
+ {
+  "task": "who-cites",
+  "first_choice": "own_scripts",
+  "would_choose_next_time": "own_scripts",
+  "labels": {
+   "north": "server",
+   "south": "native"
+  },
+  "ratings": {
+   "server": {
+    "score": 58,
+    "why": "The only toolkit with real citation tools. References and metrics were correct in every check against iCite and Europe PMC, and it says whether a list came from PMC or iCite. But it cannot answer 'what does this field build on': there is no in-set reference count or citation matrix, citing articles are capped at the 100 newest of 1,832, ranking=impact missed every landmark paper, and options=all failed three times out of three. If I already had the five PMIDs I would use it happily; finding them needed the shell."
+   },
+   "native": {
+    "score": 15,
+    "why": "Search and metadata are clean, accurate JSON, and search_articles found Moller 1998 from an author/journal/year string. But it has no references, citing articles or citation counts, so the core of this task is impossible with it. find_related_articles is text similarity only and ignored max_results."
+   },
+   "own_scripts": {
+    "score": 91,
+    "why": "Full control: whole-corpus reference lists in one script, then any count, co-citation or sensitivity check for free, with independent checks from Europe PMC and Crossref. Costs: I had to know the iCite endpoint and field names, one script crashed on records lacking citedPmids, and I had to notice the co-published duplicates myself."
+   }
+  },
+  "frictions": [
+   {
+    "option": "server",
+    "severity": "wrong_data",
+    "call": "kit north call unified_search '{\"query\":\"postoperative cognitive dysfunction\",\"ranking\":\"impact\",\"limit\":20}'",
+    "what_happened": "Docs say 'impact (citations)'. The results were not in citation order and not high-impact: #1 'Citations: 44', #2 '34', #3 '9', #4 '11', #5 '9', #6 '27', #7 '26', and #8-#13 and #15-#18 show no citation count at all. None of the landmark papers (Moller 1,832; Monk 1,131; Newman 1,479) appears. The 30-result run with my Boolean query and sources=pubmed was the same: mostly 2019-2026 papers. It appears to rerank only a small relevance-ranked page.",
+    "what_would_fix_it": "For ranking=impact, take a large pool (all matches up to several thousand), fetch iCite counts for all of them, sort strictly by citations and show the count on every row. At minimum, state 'ranked only within the N most relevant records' and flag missing counts."
+   },
+   {
+    "option": "server",
+    "severity": "blocked",
+    "call": "kit north call unified_search - with {\"query\":\"\\\"postoperative cognitive dysfunction\\\"[tiab] OR \\\"post-operative cognitive dysfunction\\\"[tiab] OR \\\"Postoperative Cognitive Complications\\\"[mesh] OR \\\"postoperative cognitive decline\\\"[tiab] OR POCD[tiab]\",\"sources\":\"pubmed\",\"options\":\"all\"}",
+    "what_happened": "This is the call the tool itself recommended for the full set of 3,438. The first try took 30.9 s, then: 'Error in unified_search: Unified search could not be completed. Suggestion: Review source availability and retry.' Two retries gave the same message. Plain esearch returned all 3,438 IDs on the first call.",
+    "what_would_fix_it": "Make the complete-set route work at 3-4k records. On failure, name the failing step and source, say whether it is retryable, and still return the PMIDs already obtained."
+   },
+   {
+    "option": "server",
+    "severity": "blocked",
+    "call": "kit north list (no tool for this step); nearest are get_article_references '{\"pmid\":\"19225398\",\"limit\":100}' and get_citation_metrics",
+    "what_happened": "References come for one paper at a time as prose records, with no field restriction. Nothing counts which references are most shared by a set of papers or returns who-cites-whom within a set, which is exactly this question. I had to grep six text files for PMIDs.",
+    "what_would_fix_it": "A set-level citation tool that takes a query or PMIDs and returns (a) the references most cited within the set, with n/N, and (b) a citation edge list for chosen PMIDs. get_article_references should also accept several PMIDs and offer output_format=json or a PMIDs-only form."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "kit north call find_citing_articles '{\"pmid\":\"9525362\",\"limit\":100}'",
+    "what_happened": "Header says '(100 found)', then 'Found 80 results', then '80 of 100 records shown to stay within 45,000 characters'. The paper has 1,832 citing papers in iCite; the total is not in the part of the reply I read, and there is no offset argument. The years shown were 56 from 2026, 23 from 2025 and 1 from 2024, so this is a newest-first slice.",
+    "what_would_fix_it": "State the total (for example '100 of 1,832, newest first'), add paging and a sort option, and offer a PMID-only output so the character budget does not drop records."
+   },
+   {
+    "option": "server",
+    "severity": "annoying",
+    "call": "kit north call unified_search (30-record list output, sources=pubmed, ranking=impact)",
+    "what_happened": "Row 3 reads 'An immune signature of postoperative cognitive decline ... PMID 39411891 · ⚠️ none_found'. fetch_article_details shows integrity 'none_found' for the same record, which seems to mean no integrity problem. A clean paper therefore carries the same warning sign as 'PMID 32594292 · ⚠️ retracted'.",
+    "what_would_fix_it": "Print nothing, or 'no notices', for clean records, and keep the warning sign for retractions, concerns and corrections."
+   },
+   {
+    "option": "server",
+    "severity": "costly",
+    "call": "kit north call unified_search '{\"pipeline\":\"{\\\"template\\\":\\\"snowball\\\",\\\"template_params\\\":{\\\"pmid\\\":\\\"9525362\\\",\\\"limit\\\":50}}\",\"dry_run\":true}'",
+    "what_happened": "'Invalid snowball template_params: query: Field required; pmid: Extra inputs are not permitted'. The tool description names the snowball template but not its parameters. With query it ran (search 20, citing 50, references 50, merged 117) but returned 20 papers ranked 'balanced', led by a 2026 arthroplasty review; none of Moller, Monk, Steinmetz or Newman was in the output.",
+    "what_would_fix_it": "List each template's parameters in the description, let snowball start from seed PMIDs, and rank its output by how many papers in the set cite each record."
+   },
+   {
+    "option": "native",
+    "severity": "blocked",
+    "call": "kit south list; kit south describe find_related_articles",
+    "what_happened": "Seven tools, none for references, citing articles or citation counts. The link_type choices are only pubmed_pubmed ('ranked by computational similarity, NOT citations'), pubmed_pmc, pubmed_nucleotide, pubmed_protein and pubmed_gene. get_article_metadata for six papers returned 30,766 characters with no reference data.",
+    "what_would_fix_it": "Expose the PubMed cited-in and reference link types, and iCite reference lists and counts."
+   },
+   {
+    "option": "native",
+    "severity": "annoying",
+    "call": "kit south call find_related_articles '{\"pmids\":[\"9525362\"],\"max_results\":10}'",
+    "what_happened": "max_results was ignored: 78 bare PMIDs came back, the first being the input paper itself, with no titles or scores. Repeating the call gave the same count.",
+    "what_would_fix_it": "Honour max_results, drop the source PMID, and include title and year."
+   },
+   {
+    "option": "own_scripts",
+    "severity": "annoying",
+    "call": "GET https://icite.od.nih.gov/api/pubs?legacy=false&pmids=... then d['citedPmids']",
+    "what_happened": "\"KeyError: 'citedPmids'\": the field is absent, not empty, for papers without references. 296 of 3,438 corpus records had no usable reference list (22 not in iCite at all).",
+    "what_would_fix_it": "Use .get() with a default; a wrapper should report how many records lack references."
+   },
+   {
+    "option": "own_scripts",
+    "severity": "wrong_data",
+    "call": "Counting citedPmids per PMID over the iCite corpus",
+    "what_happened": "Evered 2018 exists as six co-published PMIDs (30336844: 303, 30325806: 167, 30325748: 36, 30347621: 34, 30324338: 20, 30325016: 9). Counted separately it ranks 6th; merged it has 507 distinct citing papers and ranks 4th. Nothing warns about this.",
+    "what_would_fix_it": "Group records with the same normalised title, year and first author before counting, and show the merged PMIDs."
+   }
+  ]
+ }
+]

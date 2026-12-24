@@ -14,11 +14,19 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from Bio import Entrez
 from typing_extensions import Self
 
+from pubmed_search.application.records import citation_count, most_cited_first, read_metrics
+from pubmed_search.application.search.pubmed_query import (
+    pubmed_query,
+    require_operators_read,
+    without_misread_names,
+)
 from pubmed_search.application.search.source_models import SourceSearchPage
+from pubmed_search.domain.services.article_mapper import plain_abstract_text
 from pubmed_search.domain.services.publication_integrity import PUBMED_INTEGRITY_REFTYPES
 from pubmed_search.domain.value_objects.pubmed_filters import PUBMED_SCOPE_FILTERS
 from pubmed_search.infrastructure.provider_payload import has_provider_error_envelope
 from pubmed_search.shared.article_identity import plain_title
+from pubmed_search.shared.exceptions import PublicRequestError
 
 from .base import (
     DEFAULT_ENTREZ_TOOL,
@@ -45,6 +53,12 @@ _HISTORY_BATCH_THRESHOLD = 200
 MAX_RETRIES = 3
 RETRY_DELAY = 2  # seconds
 MAX_SEARCH_LIMIT = 10_000
+#: Most relevant matches whose citation counts a citation-ranked search compares.
+#: PubMed cannot sort by citations and its relevance order favours recent papers:
+#: landmark studies of a large topic sit thousands of places down.
+CITATION_POOL_LIMIT = 5_000
+_CITATION_LOOKUP_BUDGET_SECONDS = 15.0
+_CITATION_STRATEGIES = frozenset({SearchStrategy.MOST_CITED.value, SearchStrategy.IMPACT.value})
 MIN_PUBLICATION_YEAR = 1000
 MAX_PUBLICATION_YEAR = 2100
 
@@ -178,6 +192,9 @@ class SearchMixin:
             max_year: Inclusive maximum publication year.
             article_type: Type of article (e.g., "Review", "Clinical Trial").
             strategy: Search strategy ("recent", "most_cited", "relevance", "impact", "agent_decided").
+                ``most_cited`` and ``impact`` return the most cited (iCite) of the
+                ``CITATION_POOL_LIMIT`` most relevant matches;
+                ``metadata["citation_pool"]`` states the pool.
             age_group: Age group filter. Options:
                        "newborn" (0-1mo), "infant" (1-23mo), "preschool" (2-5y),
                        "child" (6-12y), "adolescent" (13-18y), "young_adult" (19-24y),
@@ -223,9 +240,35 @@ class SearchMixin:
             # Step 1: Search for IDs with retry (usehistory=y for large requests)
             executed_query = full_query
             query_executed = True
-            search_ids = await self._search_ids(full_query, limit, sort_param)
-            id_list, total_count, webenv, query_key = search_ids
+            by_citations = strategy in _CITATION_STRATEGIES
+            pool_limit = max(limit, CITATION_POOL_LIMIT) if by_citations else limit
+            search_ids = await self._search_ids(full_query, pool_limit, sort_param)
             diagnostics: PubMedQueryDiagnostics | None = getattr(search_ids, "diagnostics", None)
+            while search_ids[1] == 0 and diagnostics is not None:
+                if (reread := without_misread_names(full_query, diagnostics.query_translation)) is None:
+                    break
+                executed_query = full_query = reread
+                search_ids = await self._search_ids(full_query, pool_limit, sort_param)
+                diagnostics = getattr(search_ids, "diagnostics", None)
+            id_list, total_count, webenv, query_key = search_ids
+            if diagnostics is not None:
+                require_operators_read(query, diagnostics.output_messages, diagnostics.query_translation or "")
+            citation_pool: dict[str, Any] = {}
+            if by_citations and id_list:
+                counts = await read_metrics(
+                    cast("Any", self), map(str, id_list), budget_seconds=_CITATION_LOOKUP_BUDGET_SECONDS
+                )
+                with_counts = sum(citation_count(row) is not None for row in counts.rows.values())
+                citation_pool = {
+                    "citation_pool": {
+                        "matches": total_count,
+                        "compared": len(id_list),
+                        "with_counts": with_counts,
+                        "lookup_failed": len(counts.failed),
+                    }
+                }
+                id_list = most_cited_first(map(str, id_list), counts.rows)[:limit]
+                webenv = query_key = ""  # The stored history is in relevance order.
 
             # Step 2: Fetch article records.
             # - "summary" mode: ESummary (fast, lightweight metadata only)
@@ -268,9 +311,12 @@ class SearchMixin:
                     "bounded": total_count > len(final_results),
                     "continuation_supported": False,
                     **diagnostics_metadata,
+                    **citation_pool,
                 },
             )
 
+        except PublicRequestError:
+            raise
         except Exception as exc:
             raise_ncbi_infrastructure_error(
                 "search",
@@ -300,6 +346,7 @@ class SearchMixin:
         """Validate one canonical request and compile its PubMed query."""
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be a non-empty string")
+        query = pubmed_query(query)
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_SEARCH_LIMIT:
             raise ValueError(f"limit must be an integer between 1 and {MAX_SEARCH_LIMIT}")
         for field_name, year in (("min_year", min_year), ("max_year", max_year)):
@@ -351,14 +398,6 @@ class SearchMixin:
             full_query += f' AND "{article_type}"[pt]'
         for clause in scope_filter_clauses(**scope_values):
             full_query += f" AND {clause}"
-
-        from pubmed_search.application.search.query_validator import validate_query
-
-        validation = validate_query(full_query)
-        if not validation.is_valid:
-            raise ValueError("query failed PubMed syntax validation")
-        if validation.has_warnings:
-            logger.debug("PubMed query syntax validation found %s warning(s)", len(validation.warnings))
         return full_query, sort_param
 
     @staticmethod
@@ -579,8 +618,7 @@ class SearchMixin:
         authors, authors_full = self._extract_authors(article_data)
 
         # Extract abstract
-        abstract_text = self._extract_abstract(article_data)
-        abstract_sections = self._extract_abstract_sections(article_data)
+        abstract_text, abstract_sections = self._extract_abstract(article_data)
 
         # Extract Journal info (includes ISSN)
         journal_info = self._extract_journal_info(article_data)
@@ -616,8 +654,11 @@ class SearchMixin:
             "doi": doi,
             "pmc_id": pmc_id,
             "language": language,
+            "languages": self._extract_languages(article_data),
             "publication_types": publication_types,
             "comments_corrections": comments_corrections,
+            "accession_numbers": self._extract_accession_numbers(article_data),
+            "epub_date": self._extract_epub_date(article_data),
             **journal_info,
         }
 
@@ -649,6 +690,7 @@ class SearchMixin:
         ]
         authors, authors_full = self._extract_authors({"AuthorList": record_authors})
         doi, pmc_id = self._extract_identifiers(document)
+        abstract_text, abstract_sections = self._extract_abstract(document)
         accession = next(
             (
                 str(item)
@@ -666,19 +708,34 @@ class SearchMixin:
             "title": plain_title(document.get("ArticleTitle")) or book_title,
             "authors": authors,
             "authors_full": authors_full,
-            "abstract": self._extract_abstract(document),
-            "abstract_sections": self._extract_abstract_sections(document),
+            "abstract": abstract_text,
+            "abstract_sections": abstract_sections,
             "keywords": self._extract_keywords(document),
             "mesh_terms": [],
             "doi": doi,
             "pmc_id": pmc_id,
             "language": self._extract_language(document),
+            "languages": self._extract_languages(document),
             "publication_types": [str(value) for value in document.get("PublicationType") or []],
             "comments_corrections": [],
+            "accession_numbers": [],
             "book_accession": accession,
             "publisher": str((book.get("Publisher") or {}).get("PublisherName", "")),
+            "epub_date": "",
             **journal_info,
         }
+
+    @staticmethod
+    def _extract_epub_date(article_data: dict) -> str:
+        """Electronic publication date (``2020-12-10``) from ``ArticleDate``, or ``""``.
+
+        The journal issue's date, which gives ``year``, can be a year later.
+        """
+        for date in article_data.get("ArticleDate") or []:
+            parts = [str(date.get(key) or "") for key in ("Year", "Month", "Day")]
+            if parts[0]:
+                return "-".join(part.zfill(2) for part in parts if part)
+        return ""
 
     def _extract_authors(self, article_data: dict) -> tuple:
         """Extract author information from article data."""
@@ -714,39 +771,36 @@ class SearchMixin:
 
         return authors, authors_full
 
-    def _extract_abstract(self, article_data: dict) -> str:
-        """Extract abstract text from article data."""
-        if "Abstract" in article_data and "AbstractText" in article_data["Abstract"]:
-            abstract_parts = article_data["Abstract"]["AbstractText"]
-            if isinstance(abstract_parts, list):
-                return " ".join([str(part) for part in abstract_parts])
-            return str(abstract_parts)
-        return ""
+    def _extract_abstract(self, article_data: dict) -> tuple[str, list[dict[str, Any]]]:
+        """Return the abstract as plain text and where its structured sections lie.
 
-    def _extract_abstract_sections(self, article_data: dict) -> list[dict[str, Any]]:
-        """Locate structured-abstract sections inside the joined abstract text.
-
-        Offsets index the exact string returned by :meth:`_extract_abstract`
-        (parts joined by one space), so consumers can quote a labelled section
-        such as CONCLUSIONS without re-reading provider XML. Unlabelled
-        abstracts yield no sections.
+        A labelled part reads ``RESULTS: ...``. Section offsets index the
+        returned text and start after the label, so consumers can quote a
+        section such as CONCLUSIONS without re-reading provider XML.
+        Unlabelled abstracts yield no sections.
         """
         abstract = article_data.get("Abstract")
         parts = abstract.get("AbstractText") if isinstance(abstract, dict) else None
-        if not isinstance(parts, list):
-            return []
+        text = ""
         sections: list[dict[str, Any]] = []
-        offset = 0
-        for part in parts:
-            text = str(part)
+        for part in parts if isinstance(parts, list) else [parts or ""]:
+            body = plain_abstract_text(str(part))
+            if not body:
+                continue
             raw_attributes = getattr(part, "attributes", None)
             attributes = raw_attributes if isinstance(raw_attributes, dict) else {}
             label = str(attributes.get("Label") or "").strip() or None
             category = str(attributes.get("NlmCategory") or "").strip() or None
+            text += " " if text else ""
+            # PubMed files text outside any section as UNLABELLED and does not show the label.
+            if label and label != "UNLABELLED" and not body.casefold().startswith(f"{label.rstrip(':')}:".casefold()):
+                text += f"{label} " if label.endswith((":", ".", "?")) else f"{label}: "
             if label or category:
-                sections.append({"label": label, "nlm_category": category, "start": offset, "end": offset + len(text)})
-            offset += len(text) + 1
-        return sections
+                sections.append(
+                    {"label": label, "nlm_category": category, "start": len(text), "end": len(text) + len(body)}
+                )
+            text += body
+        return text, sections
 
     def _extract_journal_info(self, article_data: dict) -> dict[str, str]:
         """Extract journal information from article data."""
@@ -795,6 +849,23 @@ class SearchMixin:
             "issue": journal_issue.get("Issue", ""),
             "pages": pagination.get("MedlinePgn", ""),
         }
+
+    @staticmethod
+    def _extract_accession_numbers(article_data: dict) -> list[str]:
+        """Trial registrations (``NCT01234567``) and other databank entries the article is indexed with."""
+        return list(
+            dict.fromkeys(
+                str(number)
+                for bank in article_data.get("DataBankList") or []
+                for number in bank.get("AccessionNumberList") or []
+            )
+        )
+
+    @staticmethod
+    def _extract_languages(article_data: dict) -> list[str]:
+        """Every language PubMed gives; empty when it gives none."""
+        languages = article_data.get("Language") or []
+        return [str(languages)] if isinstance(languages, str) else [str(item) for item in languages]
 
     def _extract_language(self, article_data: dict) -> str:
         """Extract article language from article data."""

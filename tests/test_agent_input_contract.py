@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import Annotated, Literal
 
 import pytest
@@ -13,7 +14,7 @@ from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError
 
 from pubmed_search.domain.value_objects import IdentifierValidationError, normalize_pmid, parse_article_identifier
 from pubmed_search.presentation.mcp_server import create_server
-from pubmed_search.presentation.mcp_server.input_contract import InvalidToolArgumentsError
+from pubmed_search.presentation.mcp_server.input_contract import InvalidToolArgumentsError, example_arguments
 from pubmed_search.presentation.mcp_server.session_tools import SessionReadRequest  # noqa: TC001 - runtime MCP schema
 from pubmed_search.presentation.mcp_server.tool_contracts import PubMedMCPServer
 from pubmed_search.presentation.mcp_server.tools.article_source import ArticleSource  # noqa: TC001 - runtime MCP schema
@@ -133,7 +134,10 @@ async def test_one_call_automatically_corrects_all_unambiguous_representations(e
     async with Client(server) as client:
         schema = (await client.list_tools()).tools[0].input_schema
         Draft202012Validator.check_schema(schema)
-        Draft202012Validator(schema).validate(arguments)
+        # Choices are published as plain enums; their case and spacing variants are accepted without saying so.
+        assert schema["properties"]["output_format"]["enum"] == ["json", "markdown"]
+        published = {**arguments, "enabled": "false", "output_format": "json"}
+        Draft202012Validator(schema).validate(published)
         result = await client.call_tool("fetch_article_details", arguments)
     assert not result.is_error
     assert len(executions) == 1
@@ -343,7 +347,6 @@ def test_every_actual_pmid_field_reuses_the_same_validator():
     cases = {
         "find_related_articles": {"pmid": "PMID:33053718"},
         "find_citing_articles": {"pmid": "PMID:33053718"},
-        "get_article_references": {"pmid": "PMID:33053718"},
         "build_citation_tree": {"pmid": "PMID:33053718"},
         "test_institutional_access": {"pmid": "PMID:33053718"},
         "read_session": {"request": {"action": "article", "pmid": "PMID:33053718"}},
@@ -434,3 +437,34 @@ async def test_third_party_validation_context_is_not_exposed():
         rejected = await client.call_tool("analyze_search_query", {"query": "secret-input"})
     assert rejected.is_error
     assert "secret-" not in rejected.content[0].text + json.dumps(rejected.structured_content)
+
+
+async def test_a_wrong_argument_shape_shows_a_call_the_tool_accepts(monkeypatch, tmp_path):
+    monkeypatch.setenv("PUBMED_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PUBMED_TOOL_PROFILE", "full")
+    server = create_server(email="benchmark@example.invalid")
+    async with Client(server) as client:
+        shown = await client.call_tool(
+            "evidence_ledger", {"request": {"action": "record", "ledger": "q", "decisions": [{"pmid": "1"}]}}
+        )
+        checked = await client.call_tool("evidence_check", {"pmid": "1", "quote": "x"})
+        tools = (await client.list_tools()).tools
+    assert re.search(r'Example: evidence_check .*"pmid": "[0-9]+"', checked.content[0].text)
+    text = shown.content[0].text
+    assert shown.is_error and "Example: evidence_ledger {" in text
+    example = json.loads(text.split("Example: evidence_ledger ", 1)[1].splitlines()[0])
+    assert example["request"]["action"] == "record" and example["request"]["dispositions"][0]["pmid"]
+
+    missing = [{"code": "missing_field"}]
+    for tool in tools:
+        if sample := example_arguments(missing, tool.input_schema, {}):
+            Draft202012Validator(tool.input_schema).validate(sample)
+
+
+async def test_too_many_items_names_the_number_the_maximum_and_the_alternative(monkeypatch, tmp_path):
+    monkeypatch.setenv("PUBMED_DATA_DIR", str(tmp_path))
+    async with Client(create_server(email="benchmark@example.invalid")) as client:
+        result = await client.call_tool("get_article_references", {"pmids": ",".join(str(n) for n in range(1, 5001))})
+    text = result.content[0].text
+    assert result.is_error and "5,000 items given, maximum " in text
+    assert "split them over several calls, or pass a PubMed query instead" in text

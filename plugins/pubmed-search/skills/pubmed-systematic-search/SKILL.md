@@ -43,12 +43,27 @@ generate_search_queries
 unified_search(query=query, sources="pubmed", filters="year:-2014", options="all")
 ```
 
-它會以 E-utilities History Server 取回全部 PMID（上限 10,000 筆，超過時拒絕而非截斷：先收窄查詢），存成 pipeline（同一查詢與年份範圍名稱固定，附 PRISMA-S 紀錄），回傳第一頁 100 筆一行紀錄（PMID、標題、年份、期刊），以及：
+它會以 E-utilities History Server 取回全部 PMID（上限 10,000 筆，超過時拒絕而非截斷：先收窄查詢），存成 pipeline（同一查詢與年份範圍名稱固定，附 PRISMA-S 紀錄），先回傳整個集合的摘要（各文獻類型筆數、已撤稿 PMID、引用最多的紀錄），再列第一頁 100 筆一行紀錄（附文獻類型、完整性、引用數），以及：
 
 - `next_page`：下一頁的 `get_pipeline_history(..., view="records", offset=100)`，重複到 `next_offset` 是 `null`。
+- 只要 PMID：`options="pmids"` 一次給完整個集合。
 - `screen`：`pipeline_screening` 的待篩佇列（附摘要，每頁 15 筆），用 `action: "record"` 寫回決定；每一筆都有決定，交付的清單才可能完整。
 
 一般排序搜尋若 `limit` ≥ 20 而 PubMed 命中數多於回傳數，JSON 的 `completeness.full_set.calls` 與 Markdown 第一行 **Not the complete set** 都會給出這個呼叫。
+
+## 有 shell 時：用指令取得、比對、存檔
+
+與 MCP 工具同一套服務，每筆一行、不截斷；結果不完整時結束碼是 3（已安裝套件時省略 `uvx --from pubmed-search-mcp`）：
+
+```bash
+# 每一行：筆數、PubMed 沒有採用的詞、漏掉的已知文獻（檔案每行 `名稱: 查詢`，可用 #名稱 引用）
+uvx --from pubmed-search-mcp pubmed-search count --file strategy.txt --seeds known.txt
+uvx --from pubmed-search-mcp pubmed-search search "$QUERY" --all -o hits.tsv
+# 納入與已讀清單進，查詢式漏掉的候選出
+uvx --from pubmed-search-mcp pubmed-search expand --included included.tsv --screened hits.tsv -o more.tsv
+```
+
+需要 PRISMA-S 紀錄、篩選紀錄或多人分工時，仍用 pipeline 與 `evidence_ledger`：指令不保存狀態。
 
 ## 交付前檢查
 
@@ -62,7 +77,7 @@ unified_search(query=query, sources="pubmed", filters="year:-2014", options="all
 
 同儕要離線審閱時，將同一次預查的 `plan.json` 與 `drop-*.json` 存在同一個目錄。在本技能目錄執行 `python scripts/render_comparison.py path/to/plan.json`。用 `--choice keep` 或指定要移除的 block ID，並以 `--reason` 留下理由，即可輸出含選定搜尋式的 Markdown 表。表中保留缺件、警告和差集樣本 PMID。
 
-若 agent 已指定 PubMed MeSH 組合，把固定條件放在 `analyze_search_query(query=...)`，另傳 `comparison={"blocks":{"B":"Speech Perception[mh]","C":"Speech Intelligibility[mh]"}}`。每個 block 都屬於原本的 AND 式。優先檢查找回指定 `seed_pmids` 的差集，再看新增筆數。摘要最多列兩項。需要證據時，對回傳的 `artifact_uri` 呼叫 `read_session` 的 artifact 動作，讀取 `drop-B.json` 中的樣本 PMID，或從 `plan.json` 取回基準式。將選定的式子保存於 pipeline。若連接舊版 server，先檢查工具 schema 是否提供 `comparison`。
+把策略的每個概念放進 `analyze_search_query(comparison={"blocks":{"B":"Speech Perception[mh]","C":"Speech Intelligibility[mh]"},"seed_pmids":["…"]})`。每個 block 以 AND 相連；固定條件可另放 `query`。回應列出每個 block 的筆數、累計筆數、移除後增加的筆數與樣本 PMID，以及漏掉哪些已知文獻、是哪個 block 漏掉的。先處理漏掉的已知文獻，再看新增筆數。`status` 為 `partial` 時重送同一個呼叫。完整工具組會附 `read_with`，可用 `read_session` 讀取 `plan.json` 與 `drop-B.json`。將選定的式子保存於 pipeline。若連接舊版 server，先檢查工具 schema 是否提供 `comparison`。
 
 ```python
 generate_search_queries(
@@ -231,6 +246,12 @@ unified_search(
 - 增加主題限定詞
 - 加上 `filters="year:...,clinical_query:..."`
 - systematic leg 只用 OpenAlex / Semantic Scholar；若使用 PubMed field tags，則另跑 `sources="pubmed"` 的 keyword leg
+
+---
+
+## 篩選完之後：找回查詢式漏掉的研究
+
+納入的研究會指向漏掉的研究。把納入清單匯入 `evidence_ledger`，再用 `expand` 沿引用與相似文章找候選；步驟見 `pubmed-evidence-ledger` 技能。以這種方式找到的研究，在 PRISMA 流程圖中列為「其他方法」。
 
 ---
 

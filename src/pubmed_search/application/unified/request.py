@@ -17,8 +17,12 @@ from dataclasses import dataclass
 from typing import Literal
 
 from pubmed_search.application.pipeline.config_parser import MAX_PIPELINE_CONFIG_CHARS
+from pubmed_search.application.search.pubmed_query import pubmed_query
+from pubmed_search.application.search.query_validator import pubmed_field_tags
+from pubmed_search.application.search.question_wording import has_search_operators
 from pubmed_search.domain.value_objects.pubmed_filters import PUBMED_SCOPE_FILTER_KEYS
 from pubmed_search.shared.credential_sanitizer import contains_credential_material
+from pubmed_search.shared.exceptions import PublicRequestError
 
 from .helpers import _parse_filters_detailed, _parse_options_detailed
 
@@ -165,8 +169,12 @@ class UnifiedSearchRequest:
     # options="all": PubMed's complete result set for the query, persisted as an
     # exhaustive pipeline run and returned as pages of one-line records.
     all_records: bool = False
+    # options="all,pmids": that set as PMIDs alone.
+    pmids_only: bool = False
     # options="purpose:<name>": run the purpose's searches into an evidence ledger.
     purpose: str | None = None
+    # What PubMed is given for ``query`` (see ``pubmed_query``); "" when it is given ``query`` itself.
+    rewritten_query: str = ""
     # Hybrid only, opt-in: keep a share of slots for records PubMed did not
     # return. Off by default: the live pilot benchmark lost recall with it on.
     breadth_quota: bool = False
@@ -180,6 +188,16 @@ class UnifiedSearchRequest:
         if self.systematic_search:
             return "systematic"
         return "auto"
+
+    @property
+    def pubmed_query(self) -> str:
+        """The caller's query in the form PubMed reads as it is meant."""
+        return self.rewritten_query or self.query
+
+    @property
+    def runs_as_written(self) -> bool:
+        """Whether the query itself (field tags, Boolean operators) is why nothing broadens it."""
+        return not self.auto_relax and has_search_operators(self.query)
 
     @property
     def advanced_filters(self) -> dict[str, str]:
@@ -268,7 +286,8 @@ def normalize_unified_search_request(
         if list_records or (not summary_records and isinstance(limit, int) and limit > SCAN_LIMIT)
         else "summary"
     )
-    all_records = parsed_options.get("all_records", False)
+    pmids_only = parsed_options.get("pmids_only", False)
+    all_records = parsed_options.get("all_records", False) or pmids_only
     if all_records:
         conflicting = [
             name
@@ -282,7 +301,11 @@ def normalize_unified_search_request(
             if present
         ]
         if conflicting:
-            msg = f"option 'all' cannot be combined with {', '.join(conflicting)}"
+            msg = (
+                f"option 'all' cannot be combined with {', '.join(conflicting)}. It lists every record with its types, "
+                "integrity and citations; for abstracts and all fields run options='all' alone, then "
+                "fetch_article_details(pmids=...) or prepare_export(pipeline_run=...)"
+            )
             raise ValueError(msg)
         if pipeline:
             msg = "option 'all' is not supported with pipeline"
@@ -337,9 +360,19 @@ def normalize_unified_search_request(
     include_preprints = parsed_options.get("include_preprints", False)
     source_tokens = () if sources is None else sources.split(",")
     explicit_sources = {token for token in source_tokens if token and not token.startswith("-")}
+    rewritten_query = ""
+    if not pipeline and "-pubmed" not in source_tokens and (explicit_sources or {"auto"}) & {"pubmed", "auto", "all"}:
+        try:
+            rewritten_query = pubmed_query(normalized_query)
+        except PublicRequestError as exc:
+            # Where another source or the trial registry can answer, PubMed's part reports this refusal itself.
+            only_pubmed = explicit_sources == {"pubmed"} or all_records or pubmed_field_tags(normalized_query)
+            if purpose or (only_pubmed and not parsed_options.get("include_clinical_trials")):
+                raise PublicRequestError(f"query: {exc}") from None
     explicitly_selected_preprints = bool(explicit_sources & {"arxiv", "medrxiv", "biorxiv"})
     return UnifiedSearchRequest(
         query=normalized_query,
+        rewritten_query=rewritten_query,
         limit=limit,
         sources=sources,
         ranking=ranking,
@@ -371,10 +404,15 @@ def normalize_unified_search_request(
         # A systematic plan is a reproducibility contract.  Replacing an empty
         # Boolean federation with a broader PubMed-only query would silently
         # change both recall semantics and source provenance.
-        auto_relax=False if systematic_search else parsed_options.get("auto_relax", True),
+        # Field tags and Boolean operators state exactly what to match, so such a
+        # query is broadened only with options="relax".
+        auto_relax=False
+        if systematic_search
+        else parsed_options.get("auto_relax", not has_search_operators(normalized_query)),
         deep_search=False if explicit_provider_mode else parsed_options.get("deep_search", True),
         hybrid=hybrid,
         all_records=all_records,
+        pmids_only=pmids_only,
         purpose=purpose,
         breadth_quota=parsed_options.get("breadth_quota", False),
         fulltext=fulltext,

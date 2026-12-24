@@ -221,6 +221,20 @@ async def test_discovery_snowball_provider_failures_match_single_pmid(
     assert errors[0] == errors[1]
 
 
+async def test_snowball_template_expands_known_papers_without_a_search(mock_searcher) -> None:
+    validated = parse_and_validate_config({"template": "snowball", "template_params": {"pmids": "101,202"}})
+    assert validated.config is not None, validated.errors
+    mock_searcher.fetch_details.side_effect = lambda pmids: [{"pmid": pmid} for pmid in pmids]
+    mock_searcher.get_citing_articles.side_effect = [[{"pmid": "303"}], [{"pmid": "404"}]]
+    mock_searcher.get_article_references.side_effect = [[{"pmid": "505"}], []]
+
+    articles, results = await pipeline_executor(mock_searcher).execute(materialize_pipeline_config(validated.config))
+
+    assert all(result.ok for result in results.values())
+    assert set(_pmids(articles)) == {"101", "202", "303", "404", "505"}
+    mock_searcher.search_page.assert_not_awaited()
+
+
 @pytest.mark.parametrize("saved", [False, True])
 @pytest.mark.parametrize("template_mode", [False, True])
 async def test_snowball_template_runs_inline_and_saved(
@@ -1432,7 +1446,7 @@ steps:
 
         assert outcome.status == "completed"
         assert "Dry-run mode" in outcome.response
-        assert "resolved\\_params" in outcome.response
+        assert "resolved_params" in outcome.response
 
     async def test_yaml_exploration_template(self, mock_searcher):
         """Exploration template in YAML."""

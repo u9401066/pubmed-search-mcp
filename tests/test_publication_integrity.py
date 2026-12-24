@@ -16,6 +16,7 @@ import pytest
 from Bio import Entrez
 
 from pubmed_search.application.reference_verification import ReferenceVerificationService
+from pubmed_search.application.unified.policies import mark_published_preprints
 from pubmed_search.domain.entities.article import SourceMetadata, UnifiedArticle
 from pubmed_search.domain.services.publication_integrity import (
     STATUS_CORRECTED,
@@ -156,7 +157,7 @@ def test_unified_article_surfaces_integrity_in_full_and_summary_records() -> Non
 def test_fetch_markdown_shows_integrity_line() -> None:
     text = format_search_results([_parsed_retracted_row()])
 
-    assert "Integrity: ⛔ \\[RETRACTED: notice PMID 20137807\\]" in text
+    assert "Integrity: ⛔ [RETRACTED: notice PMID 20137807]" in text
 
 
 async def test_reference_list_raises_integrity_alerts() -> None:
@@ -363,3 +364,22 @@ def test_crossref_live_update_type_spellings(kind: str, status: str) -> None:
 
     notice = _crossref("10.1016/j.jef.2016.04.001", "Erratum", to=[_link("10.1016/j.jef.2016.03.002", kind)])
     assert assess_integrity([("crossref", notice)]).is_notice is (status != STATUS_NONE_FOUND)
+
+
+def test_a_preprint_points_at_its_published_version_in_the_same_list() -> None:
+    link = {"ref_type": "UpdateOf", "pmid": "39802794", "ref_source": "medRxiv. 2025. doi: 10.1101/2024.12.31.1."}
+    final = UnifiedArticle(
+        title="Trial",
+        primary_source="pubmed",
+        pmid="40972137",
+        sources=[SourceMetadata(source="pubmed", raw_data={"comments_corrections": [link]})],
+    )
+    indexed = UnifiedArticle(title="Trial (preprint)", primary_source="pubmed", pmid="39802794")
+    server_copy = UnifiedArticle(title="Trial (preprint)", primary_source="europe_pmc", doi="10.1101/2024.12.31.1")
+    other = UnifiedArticle(title="Other", primary_source="pubmed", pmid="1")
+
+    mark_published_preprints([indexed, final, server_copy, other])
+
+    assert "40972137" in str(indexed.published_as) and indexed.published_as == server_copy.published_as
+    assert final.published_as is None and other.published_as is None
+    assert "published_as" in _summary_article_payload(indexed, rank=1, include_rank_scores=False)

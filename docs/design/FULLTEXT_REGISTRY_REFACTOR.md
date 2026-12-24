@@ -331,7 +331,9 @@ This lets the tool format once, regardless of how the content was found.
 - source key `ncbi_pmc` (`infrastructure/sources/ncbi_pmc.py`): NCBI E-utilities
   `efetch db=pmc` with the configured `tool`/`email`/`api_key`, drawing from the
   same `ncbi-entrez` rate budget as Bio.Entrez; `esummary db=pubmed` resolves a
-  PMID to PMCID/DOI when Europe PMC metadata fails (`ncbi_metadata`)
+  PMID to PMCID/DOI when Europe PMC metadata fails (`ncbi_metadata`). A DOI
+  request is completed the same way (Europe PMC search, then `esearch` on
+  `[AID]`), so an article in PMC is read as structured text from its DOI too
 - Europe PMC and NCBI share one JATS parser (`infrastructure/sources/jats.py`);
   it extracts only the main `<article>` -- a nested `<sub-article>` or
   `<response>` (decision letter, author reply) never supplies body sections,
@@ -351,7 +353,7 @@ This lets the tool format once, regardless of how the content was found.
   answers, fails or stops at the deadline (the XML cache bounds a foreground
   Europe PMC fetch at 45 s) and is reported accordingly. The restriction is
   detected in the main article's text and comments only
-- one request deadline (`PUBMED_FULLTEXT_DEADLINE_SECONDS`, default 90 s) bounds
+- one request deadline (`PUBMED_FULLTEXT_DEADLINE_SECONDS`, default 60 s) bounds
   every stage; a source cancelled by it is `deadline_exceeded`, a source never
   started is listed in `sources_skipped`. The PDF/extended downloader receives
   the remaining budget (minus at most 1 s) as its own end-to-end timeout, so it

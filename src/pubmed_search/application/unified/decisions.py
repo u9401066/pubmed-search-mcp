@@ -218,6 +218,14 @@ def _broadening_decision(request: UnifiedSearchRequest) -> PlanDecision:
             basis="broaden only when the exact query leaves the requested limit unfilled; disclosed per tier",
             override='options="no_relax"',
         )
+    if request.runs_as_written and request.retrieval_mode != "systematic":
+        return PlanDecision(
+            point="broadening",
+            value="off",
+            decided_by="default",
+            basis="field tags and Boolean operators are searched as written",
+            override='options="relax"',
+        )
     basis = "systematic retrieval never broadens" if request.retrieval_mode == "systematic" else "options no_relax"
     return PlanDecision(point="broadening", value="off", decided_by="agent", basis=basis)
 

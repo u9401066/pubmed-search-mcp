@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 import toons
 
+from pubmed_search.domain.value_objects.linked_pmids import LinkedPmids
 from pubmed_search.infrastructure.ncbi.base import NCBIInfrastructureError
-from pubmed_search.infrastructure.ncbi.citation import ArticleReferences
 from pubmed_search.infrastructure.ncbi.icite import ICiteMixin
 from pubmed_search.presentation.mcp_server.tools.discovery import (
     register_discovery_tools,
@@ -38,117 +38,43 @@ def setup():
     return tools, searcher
 
 
-class TestFindRelatedArticles:
-    async def test_invalid_pmid(self, setup):
-        tools, _ = setup
-        result = await tools["find_related_articles"](pmid="")
-        assert "error" in result.lower()
-
-    async def test_no_results(self, setup):
+@pytest.mark.parametrize(
+    ("tool", "argument", "failure"),
+    [
+        ("find_related_articles", "pmid", "PubMed related-article lookup failed"),
+        ("find_citing_articles", "pmid", "PubMed citing-article lookup failed"),
+        ("get_article_references", "pmids", "PubMed article-reference lookup failed"),
+    ],
+)
+class TestLinkedArticleTools:
+    async def test_invalid_pmid(self, setup, tool, argument, failure):
         tools, searcher = setup
-        searcher.get_related_articles.return_value = []
-        result = await tools["find_related_articles"](pmid="12345678")
-        assert "no" in result.lower()
+        assert "Error" in await tools[tool](**{argument: "invalid!"})
+        searcher.get_linked_pmids.assert_not_awaited()
 
-    async def test_source_exception_is_not_reported_as_empty(self, setup):
+    async def test_no_results(self, setup, tool, argument, failure):
         tools, searcher = setup
-        searcher.get_related_articles.side_effect = NCBIInfrastructureError(
-            "related_articles", upstream_type="RuntimeError", retryable=False
-        )
-        result = await tools["find_related_articles"](pmid="12345678")
-        assert "error" in result.lower()
-        assert "PubMed related-article lookup failed" in result
-        assert "No results" not in result
+        searcher.get_linked_pmids.return_value = LinkedPmids()
+        assert "No results found" in await tools[tool](**{argument: "12345678"})
 
-    async def test_success(self, setup):
+    async def test_icite_outage_is_not_reported_as_an_article_without_links(self, setup, tool, argument, failure):
         tools, searcher = setup
-        searcher.get_related_articles.return_value = [{"pmid": "999", "title": "Related Paper", "authors": ["A B"]}]
-        result = await tools["find_related_articles"](pmid="12345678")
-        assert "Related" in result
-
-    async def test_exception(self, setup):
-        tools, searcher = setup
-        searcher.get_related_articles.side_effect = RuntimeError("api_key=private-related")
-        result = await tools["find_related_articles"](pmid="12345678")
-        assert "PubMed related-article lookup failed" in result
-        assert "private-related" not in result
-
-
-class TestFindCitingArticles:
-    async def test_invalid_pmid(self, setup):
-        tools, _ = setup
-        result = await tools["find_citing_articles"](pmid="abc")
-        assert "error" in result.lower()
-
-    async def test_no_results(self, setup):
-        tools, searcher = setup
-        searcher.get_citing_articles.return_value = []
-        result = await tools["find_citing_articles"](pmid="12345678")
-        assert "no" in result.lower()
-
-    async def test_source_exception_is_not_reported_as_empty(self, setup):
-        tools, searcher = setup
-        searcher.get_citing_articles.side_effect = NCBIInfrastructureError(
-            "citing_articles", upstream_type="RuntimeError", retryable=False
-        )
-        result = await tools["find_citing_articles"](pmid="12345678")
-        assert "error" in result.lower()
-        assert "PubMed citing-article lookup failed" in result
-        assert "No results" not in result
-
-    async def test_success(self, setup):
-        tools, searcher = setup
-        searcher.get_citing_articles.return_value = [{"pmid": "888", "title": "Citing Paper"}]
-        result = await tools["find_citing_articles"](pmid="12345678")
-        assert "Citing" in result
-
-    async def test_exception(self, setup):
-        tools, searcher = setup
-        searcher.get_citing_articles.side_effect = RuntimeError("api_key=private-citing")
-        result = await tools["find_citing_articles"](pmid="12345678")
-        assert "PubMed citing-article lookup failed" in result
-        assert "private-citing" not in result
-
-
-class TestGetArticleReferences:
-    async def test_invalid_pmid(self, setup):
-        tools, _ = setup
-        result = await tools["get_article_references"](pmid="invalid!")
-        assert "error" in result.lower()
-
-    async def test_no_results(self, setup):
-        tools, searcher = setup
-        searcher.get_article_references_with_source.return_value = ArticleReferences()
-        result = await tools["get_article_references"](pmid="12345678")
-        assert "No results found" in result
-        assert "nor NIH iCite" in result
-
-    async def test_icite_outage_is_not_reported_as_an_article_without_references(self, setup):
-        tools, searcher = setup
-        searcher.get_article_references_with_source.return_value = ArticleReferences(icite_unavailable=True)
-        result = await tools["get_article_references"](pmid="12345678")
-        assert "could not be read; retry later" in result
+        searcher.get_linked_pmids.return_value = LinkedPmids(icite_unavailable=True)
+        assert "could not be read; retry later" in await tools[tool](**{argument: "12345678"})
 
     @pytest.mark.parametrize(
-        ("source", "expected"),
-        [("pubmed", "PubMed/PMC reference links"), ("icite", "Reference list: NIH iCite")],
+        "error",
+        [
+            NCBIInfrastructureError("links", upstream_type="RuntimeError", retryable=False),
+            RuntimeError("api_key=private-links"),
+        ],
     )
-    async def test_success_names_the_source_of_the_reference_list(self, setup, source, expected):
+    async def test_source_failure_is_sanitized_and_not_an_empty_result(self, setup, tool, argument, failure, error):
         tools, searcher = setup
-        searcher.get_article_references_with_source.return_value = ArticleReferences(
-            [{"pmid": "777", "title": "Reference Paper"}], source
-        )
-        result = await tools["get_article_references"](pmid="12345678")
-        assert "Reference Paper" in result
-        assert "cited BY" in result
-        assert expected in result
-
-    async def test_exception(self, setup):
-        tools, searcher = setup
-        searcher.get_article_references_with_source.side_effect = RuntimeError("api_key=private-references")
-        result = await tools["get_article_references"](pmid="12345678")
-        assert "PubMed article-reference lookup failed" in result
-        assert "private-references" not in result
+        searcher.get_linked_pmids.side_effect = error
+        result = await tools[tool](**{argument: "12345678"})
+        assert failure in result
+        assert "private-links" not in result and "No results" not in result
 
 
 class TestFetchArticleDetails:

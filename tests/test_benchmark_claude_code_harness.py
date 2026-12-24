@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import httpx
 from scripts.benchmark_claude_code_harness import (
@@ -15,9 +15,6 @@ from scripts.benchmark_claude_code_harness import (
     grade_t2,
     summarize_transcript,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def _stream(*events: dict) -> list[str]:
@@ -576,3 +573,46 @@ def test_analysis_summarizes_friction_and_adoption_per_cell(tmp_path: Path) -> N
     assert cell["per_run"]["empty"] == 0.5
     assert cell["runs_using_server_tool"] == {"build_research_chronicle": 1, "get_article_references": 1}
     assert cell["tools_by_kind"] == {"empty": {"get_article_references": 1}}
+
+
+def test_s13_scores_only_missed_studies_and_ignores_screened_ones() -> None:
+    from scripts.benchmark_claude_code_harness import grade_s13, s13_topic
+
+    topic = s13_topic("S13b")
+    missed, included = topic["missed"], topic["included"]
+    assert not set(missed) & set(topic["screened"].split())
+    grade = grade_s13("S13b", {"pmids": [missed[0], included[0], "1"]}, None)  # type: ignore[arg-type]
+    assert (grade["found"], grade["already_screened"]) == (1, 1)
+    assert grade["precision"] == 0.5
+    assert grade["recall"] == round(1 / len(missed), 3)
+
+
+def test_shell_arms_differ_only_in_the_plugin(tmp_path: Path) -> None:
+    def tools(arm: str) -> set[str]:
+        command = build_command(TASKS["S13b"], arm, "any-model", tmp_path, None)
+        return set(command[command.index("--tools") + 1].split(","))
+
+    assert "Bash" in tools("A-shell")
+    # A plugin skill is listed without the Skill tool but cannot be opened.
+    assert tools("P-shell") - tools("A-shell") == {"Skill"}
+    assert "Bash" not in tools("A")
+
+
+def test_hidden_paths_are_mounted_over_before_the_command_runs() -> None:
+    from scripts.benchmark_claude_code_harness import hidden
+
+    assert hidden(["claude", "-p"], []) == ["claude", "-p"]
+    command = hidden(["claude", "a b"], ["/tmp", "/repo dir"])
+    assert command[-2:] == ["claude", "a b"]
+    assert "mount -t tmpfs none /tmp && mount -t tmpfs none '/repo dir'" in command[4]
+
+
+def test_the_manuscript_compares_the_complete_r6_pass() -> None:
+    from scripts.build_publication import recall_completion
+
+    root = Path(__file__).parents[1]
+    runs = json.loads((root / "docs/reports/recall-completion-2026/data/r6_runs.json").read_text(encoding="utf-8"))
+    result = recall_completion(runs)
+    assert [result[arm]["found"] for arm in ("A-shell", "P-shell", "P-shell-guided")] == [20, 21, 22]
+    assert result["missed"] == 48
+    assert abs(result["P-shell"]["diff"]) < result["P-shell"]["ci95"]

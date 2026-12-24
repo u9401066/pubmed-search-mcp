@@ -127,6 +127,7 @@ VALID_TEMPLATE_PARAMS: tuple[tuple[str, dict[str, Any]], ...] = (
     ),
     ("exploration", {"pmid": "33475315", "limit": 20}),
     ("snowball", {"query": "CRISPR", "seed_limit": 10, "limit": 50}),
+    ("snowball", {"pmids": "9525362, PMID:18156878"}),
     ("gene_drug", {"term": "BRCA1", "sources": ["pubmed", "openalex"], "limit": 20, "max_year": 2026}),
 )
 
@@ -206,6 +207,10 @@ def test_every_template_rejects_unknown_param_keys(template: str, params: dict[s
         ("exploration", {"pmid": 33475315}),
         ("snowball", {}),
         ("snowball", {"query": " "}),
+        ("snowball", {"query": "CRISPR", "pmids": ["9525362"]}),
+        ("snowball", {"pmids": "9525362", "seed_limit": 1}),
+        ("snowball", {"pmids": "last"}),
+        ("snowball", {"pmids": [str(pmid) for pmid in range(1, 12)]}),
         ("snowball", {"query": "CRISPR", "seed_limit": 0}),
         ("snowball", {"query": "CRISPR", "seed_limit": 11}),
         ("snowball", {"query": "CRISPR", "limit": 51}),
@@ -220,6 +225,12 @@ def test_template_contracts_reject_wrong_types_aliases_and_enum_typos(
 
     assert result.valid is False
     assert any(f"Invalid {template} template_params" in error for error in result.errors)
+
+
+def test_a_rejected_template_parameter_is_answered_with_the_accepted_ones() -> None:
+    result = parse_and_validate_config({"template": "snowball", "template_params": {"pmid": "9525362"}})
+
+    assert any(error.endswith("Accepted parameters: query, pmids, seed_limit, limit") for error in result.errors)
 
 
 def test_typed_variables_are_deferred_then_checked_after_resolution() -> None:

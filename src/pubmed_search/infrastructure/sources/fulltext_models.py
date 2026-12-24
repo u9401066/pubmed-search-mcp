@@ -130,6 +130,8 @@ class PDFLinkDiscoveryResult:
     attempted_sources: tuple[str, ...] = ()
     completed_sources: tuple[str, ...] = ()
     source_errors: tuple[LinkDiscoverySourceError, ...] = ()
+    #: Completed sources that have no copy of the article.
+    empty_sources: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         tuple_fields = {
@@ -159,6 +161,9 @@ class PDFLinkDiscoveryResult:
                 msg = f"PDFLinkDiscoveryResult.{name} must not contain duplicate source keys"
                 raise ValueError(msg)
         attempted = set(self.attempted_sources)
+        if not set(self.empty_sources).issubset(self.completed_sources):
+            msg = "Empty link sources must be a subset of completed sources"
+            raise ValueError(msg)
         if not set(self.completed_sources).issubset(attempted):
             msg = "Completed link sources must be a subset of attempted sources"
             raise ValueError(msg)
@@ -224,6 +229,8 @@ class FulltextResult:
     word_count: int = 0
     file_size: int = 0
     error: str | None = None
+    failed_links: list[tuple[str, str]] = field(default_factory=list)
+    """Links tried without getting text, each with a short reason free of provider text."""
 
     def require_link_discovery(self) -> PDFLinkDiscoveryResult:
         """Return the discovery envelope or reject a malformed retrieval result."""

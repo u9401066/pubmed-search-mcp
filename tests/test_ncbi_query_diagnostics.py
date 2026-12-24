@@ -16,7 +16,8 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
-from pubmed_search.infrastructure.ncbi.diagnostics import MAX_DIAGNOSTIC_ITEMS, parse_esearch_diagnostics
+from pubmed_search.infrastructure.ncbi.batch import _parse_esearch_snapshot
+from pubmed_search.infrastructure.ncbi.diagnostics import parse_esearch_diagnostics
 from pubmed_search.infrastructure.ncbi.search import ESearchIdList, SearchMixin
 from pubmed_search.presentation.mcp_server.tools.unified_runner import run_unified_search
 
@@ -135,8 +136,15 @@ def test_diagnostics_round_trip_and_tolerate_malformed_payloads() -> None:
     assert parse_esearch_diagnostics(None) == PubMedQueryDiagnostics()
     assert PubMedQueryDiagnostics.from_dict({"warning_list": [], "translation_set": "x"}) == PubMedQueryDiagnostics()
 
-    flood = parse_esearch_diagnostics({"ErrorList": {"PhraseNotFound": [f"t{i}" for i in range(500)]}})
-    assert len(flood.phrases_not_found) == MAX_DIAGNOSTIC_ITEMS
+
+def test_missing_terms_are_counted_in_full_and_listed_in_part() -> None:
+    record = {"Count": "0", "IdList": [], "ErrorList": {"PhraseNotFound": [f"t{i}" for i in range(59)]}}
+    snapshot = _parse_esearch_snapshot(record, use_history=False)
+    for diagnostics in (parse_esearch_diagnostics(record), PubMedQueryDiagnostics.from_snapshot(snapshot)):
+        assert len(diagnostics.phrases_not_found) == 59
+        (message,) = diagnostics.issue_messages(examples=2)
+        assert message == "PubMed did not find 59 terms, whose clauses matched nothing: 't0', 't1', ..."
+        assert "'t49', ..." in diagnostics.issue_messages()[0]
 
 
 async def test_search_page_returns_diagnostics_and_warnings_while_ids_still_unpack() -> None:

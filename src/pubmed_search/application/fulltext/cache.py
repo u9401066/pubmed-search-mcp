@@ -239,6 +239,11 @@ class FulltextCache:
             if owns_slot:
                 self._background_slot.release()
 
+    def holds(self, pmcid: str, *, tenant: str) -> bool:
+        """Whether :meth:`get` would answer with stored text, without any source I/O."""
+        entry = self._entry((tenant, normalize_pmcid(pmcid)))
+        return entry is not None and bool(entry.xml)
+
     async def get(self, pmcid: str, *, tenant: str, fetch: XMLFetcher) -> str | None:
         """Reuse XML or join one operation; failed speculation never blocks a demand retry."""
         key = (tenant, normalize_pmcid(pmcid))

@@ -8,7 +8,6 @@ from pydantic import ValidationError
 from pubmed_search.shared.settings import (
     DEFAULT_DATA_DIR,
     DEFAULT_EMAIL,
-    DEFAULT_FULLTEXT_INLINE_MAX_CHARS,
     get_settings,
     load_settings,
     reset_settings_cache,
@@ -30,7 +29,6 @@ class TestAppSettings:
         assert settings.notes_dir is None
         assert settings.semantic_scholar_api_key is None
         assert settings.artifact_include_local_paths is False
-        assert settings.fulltext_inline_max_chars == DEFAULT_FULLTEXT_INLINE_MAX_CHARS
 
     def test_mesh_defaults_use_the_local_vocabulary_under_the_data_dir(self, monkeypatch, tmp_path):
         for name in ("PUBMED_MESH_RESOLVER", "PUBMED_MESH_DIR", "PUBMED_MESH_AUTO_UPDATE", "PUBMED_MESH_YEAR"):
@@ -57,19 +55,10 @@ class TestAppSettings:
 
     def test_artifact_runtime_settings_parse(self, monkeypatch):
         monkeypatch.setenv("PUBMED_ARTIFACT_INCLUDE_LOCAL_PATHS", "true")
-        monkeypatch.setenv("PUBMED_FULLTEXT_INLINE_MAX_CHARS", "1234")
 
         settings = load_settings()
 
         assert settings.artifact_include_local_paths is True
-        assert settings.fulltext_inline_max_chars == 1234
-
-    @pytest.mark.parametrize("value", ["0", "255", "200001"])
-    def test_fulltext_inline_limit_is_bounded(self, monkeypatch, value):
-        monkeypatch.setenv("PUBMED_FULLTEXT_INLINE_MAX_CHARS", value)
-
-        with pytest.raises(ValidationError):
-            load_settings()
 
     def test_disabled_sources_preserve_canonical_keys(self, monkeypatch):
         monkeypatch.setenv("PUBMED_SEARCH_DISABLED_SOURCES", "semantic_scholar, core")

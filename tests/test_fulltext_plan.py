@@ -357,3 +357,14 @@ def test_plan_only_offers_registration_routes_the_caller_can_use() -> None:
     assert any("content" in (step.get("register_with") or {}).get("arguments", {}) for step in remote)
     assert all("register_with" not in step for step in anonymous)
     assert all("register_fulltext" not in step.get("then", "") for step in anonymous)
+
+
+def test_extended_discovery_names_only_sources_that_were_not_asked() -> None:
+    asked = ["crossref", "doaj", "zenodo", "openalex"]
+    request, context = FulltextRequest(doi="10.1000/oa"), FulltextAccessContext()
+    plan, _ = build_fulltext_plan(_result(doi="10.1000/oa", attempted=asked), request, context)
+    step = next(step for step in plan if step["step"] == "expand_discovery")
+    assert "(Semantic Scholar)" in step["why"]
+
+    plan, _ = build_fulltext_plan(_result(doi="10.1000/oa", attempted=[*asked, "semantic_scholar"]), request, context)
+    assert "expand_discovery" not in _steps(plan)

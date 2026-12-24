@@ -372,7 +372,7 @@ async def test_clinical_trials_prefetch_requires_explicit_opt_in_for_every_outpu
 
 @pytest.mark.asyncio
 async def test_auto_relax_reuses_the_successful_pubmed_result() -> None:
-    query = "diabetes AND therapy"
+    query = "diabetes[tiab] AND therapy[tiab]"
     searcher = AsyncMock()
     searcher.search_page.side_effect = [
         SourceSearchPage(source="pubmed", items=[], total=0, query=query),
@@ -380,7 +380,7 @@ async def test_auto_relax_reuses_the_successful_pubmed_result() -> None:
             source="pubmed",
             items=[{"pmid": "12345", "title": "Relaxed Article", "authors": ["A B"]}],
             total=1,
-            query="diabetes therapy",
+            query="diabetes AND therapy",
         ),
     ]
 
@@ -393,7 +393,7 @@ async def test_auto_relax_reuses_the_successful_pubmed_result() -> None:
             searcher=searcher,
             query=query,
             sources="pubmed",
-            options="shallow,no_analysis,no_scores",
+            options="shallow,no_analysis,no_scores,relax",
             analyzer_factory=lambda: _StaticAnalyzer(_analysis(query)),
         )
 
@@ -403,12 +403,12 @@ async def test_auto_relax_reuses_the_successful_pubmed_result() -> None:
 
 @pytest.mark.asyncio
 async def test_failed_relaxation_is_reported_as_partial_unknown_coverage() -> None:
-    query = "diabetes AND therapy"
+    query = "diabetes[tiab] AND therapy[tiab]"
     failed_step = RelaxationStep(
         level=1,
         action="remove_year_filter",
         description="Remove year constraints",
-        query="diabetes therapy",
+        query="diabetes AND therapy",
         status="error",
         error=SourceAdapterError(
             source="pubmed",
@@ -443,7 +443,7 @@ async def test_failed_relaxation_is_reported_as_partial_unknown_coverage() -> No
             query=query,
             sources="pubmed",
             output_format="json",
-            options="shallow,no_analysis,no_scores",
+            options="shallow,no_analysis,no_scores,relax",
             analyzer_factory=lambda: _StaticAnalyzer(_analysis(query)),
             search_functions={"pubmed": _empty_search},
         )

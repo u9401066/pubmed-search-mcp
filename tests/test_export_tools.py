@@ -102,7 +102,7 @@ class TestLastSearchSelection:
 
         export_error, notes_markdown, metrics_error = replies
         assert export_error == metrics_error == NO_LAST_SEARCH_MESSAGE
-        assert NO_LAST_SEARCH_MESSAGE.replace("_", r"\_") in notes_markdown
+        assert NO_LAST_SEARCH_MESSAGE in notes_markdown
         assert manager.get_current_session() is None
 
     async def test_last_resolves_the_whole_latest_search(self):
@@ -226,7 +226,7 @@ class TestSaveLiteratureNotes:
         ):
             result = await tools["save_literature_notes"](pmids="12345678", **unsafe_argument)
 
-        assert expected.replace("_", "\\_") in result
+        assert expected in result
         searcher.fetch_details.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -445,7 +445,7 @@ class TestSaveLiteratureNotes:
         )
 
         assert "template rendering failed" in result.lower()
-        assert "template\\_file" in result
+        assert "template_file" in result
 
     def test_medpaper_profile_sanitizes_doi_directory_without_pmid(self, temp_dir, mock_article_data):
         article = dict(mock_article_data)

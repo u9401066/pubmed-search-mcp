@@ -10,6 +10,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from pubmed_search.application.search.query_analyzer import QueryAnalyzer
+from pubmed_search.application.search.source_models import SourceSearchPage
+from pubmed_search.application.unified.clinical_trials import clinical_trials_limit, clinical_trials_search_text
 from pubmed_search.presentation.mcp_server.tools.unified_runner import run_unified_search
 from pubmed_search.shared.source_contracts import SourceAdapterResult
 
@@ -30,6 +32,12 @@ async def _run(*, output_format: str, options: str, query: str = "remimazolam se
     )
 
 
+def _page(*trials: dict[str, Any], total: int | None = None) -> SourceSearchPage[dict[str, Any]]:
+    return SourceSearchPage(
+        source="clinical_trials", items=list(trials), total=len(trials) if total is None else total, query="q"
+    )
+
+
 def _trial() -> dict[str, Any]:
     return {
         "nct_id": "NCT00000001",
@@ -44,7 +52,7 @@ def _trial() -> dict[str, Any]:
 
 @pytest.mark.asyncio
 async def test_unrequested_and_confirmed_empty_adjunct_are_distinct_in_markdown() -> None:
-    trials = AsyncMock(return_value=[])
+    trials = AsyncMock(return_value=_page())
     with patch("pubmed_search.infrastructure.sources.clinical_trials.search_related_trials", trials):
         unrequested = await _run(
             output_format="markdown",
@@ -56,7 +64,7 @@ async def test_unrequested_and_confirmed_empty_adjunct_are_distinct_in_markdown(
         )
 
     assert "ClinicalTrials.gov adjunct" not in unrequested
-    assert "**ClinicalTrials.gov adjunct**: complete; 0 related trials" in requested_empty
+    assert "**ClinicalTrials.gov adjunct**: no registered trial matches the query" in requested_empty
     trials.assert_awaited_once()
 
 
@@ -76,12 +84,12 @@ async def test_unrequested_and_confirmed_empty_adjunct_are_distinct_in_markdown(
         # Whole, this plain query matches no trial.
         (
             "remimazolam sedation in elderly patients undergoing colonoscopy versus propofol",
-            "remimazolam sedation in elderly patients",
+            "remimazolam sedation elderly colonoscopy propofol",
         ),
         # Brackets or quotes without an operator do not make a query Boolean.
         (
             "high-flow nasal oxygen versus noninvasive ventilation for respiratory failure (AHRF) in adults",
-            "high-flow nasal oxygen versus noninvasive",
+            "high-flow nasal oxygen noninvasive ventilation",
         ),
         (
             "acute respiratory failure (ARF) oxygen therapy in adults with pneumonia",
@@ -89,11 +97,11 @@ async def test_unrequested_and_confirmed_empty_adjunct_are_distinct_in_markdown(
         ),
         (
             "time in operating room (OR) and postoperative infection risk",
-            "time in operating room and",
+            "time operating room postoperative infection",
         ),
         (
             "effect of semaglutide (GLP-1 agonist) on cardiovascular outcomes in obesity",
-            "effect of semaglutide GLP-1 agonist",
+            "semaglutide GLP-1 agonist cardiovascular outcomes",
         ),
         ("(heart failure) empagliflozin mortality", "heart failure empagliflozin mortality"),
         (
@@ -103,22 +111,22 @@ async def test_unrequested_and_confirmed_empty_adjunct_are_distinct_in_markdown(
         # The five-word cut falls inside this phrase; half of it is HTTP 400.
         (
             'aspirin for the "primary prevention of cardiovascular disease" in older adults',
-            'aspirin for the "primary prevention of cardiovascular disease"',
+            'aspirin "primary prevention of cardiovascular disease"',
         ),
         ('5" incision wound healing', "5 incision wound healing"),
         # Brackets inside a word are part of the term.
-        ("25(OH)D and falls", "25 OH D and falls"),
+        ("25(OH)D and falls", "25 OH D falls"),
         ("NAD(P)H oxidase inhibitor", "NAD P H oxidase inhibitor"),
         ("HER2((+)) AND trastuzumab", "HER2  AND trastuzumab"),
-        ("low 25(OH)D and preeclampsia risk", "low 25 OH D and preeclampsia risk"),
-        ("serum 25(OH)D level and mortality", "serum 25 OH D level and mortality"),
+        ("low 25(OH)D and preeclampsia risk", "low 25 OH D preeclampsia risk"),
+        ("serum 25(OH)D level and mortality", "serum 25 OH D level mortality"),
         ("1,25(OH)2D3 psoriasis", "1,25 OH 2D3 psoriasis"),
         ("Mg(OH)2 constipation", "Mg OH 2 constipation"),
-        ("PD-(L)1 inhibitors in lung cancer", "PD- L 1 inhibitors in lung cancer"),
+        ("PD-(L)1 inhibitors in lung cancer", "PD- L 1 inhibitors lung cancer"),
         ("(25(OH)D level) falls", "25 OH D level falls"),
-        ("vitamin D (25(OH)D) and falls", "vitamin D 25 OH D and falls"),
+        ("vitamin D (25(OH)D) and falls", "vitamin D 25 OH D falls"),
         ("breast cancer (HER2)-positive trastuzumab", "breast cancer HER2 -positive trastuzumab"),
-        ("acute respiratory failure (ARF), oxygen therapy", "acute respiratory failure, oxygen therapy"),
+        ("acute respiratory failure (ARF), oxygen therapy", "acute respiratory failure oxygen therapy"),
         # The registry matches no trial for a bracketed sign.
         ("HER2(+) breast cancer trastuzumab", "HER2 breast cancer trastuzumab"),
         ("HR(+)/HER2(-) breast cancer palbociclib", "HR /HER2 breast cancer palbociclib"),
@@ -135,7 +143,7 @@ async def test_unrequested_and_confirmed_empty_adjunct_are_distinct_in_markdown(
     ],
 )
 async def test_only_queries_without_an_operator_are_shortened(query: str, sent: str) -> None:
-    trials = AsyncMock(return_value=[])
+    trials = AsyncMock(return_value=_page())
     with patch("pubmed_search.infrastructure.sources.clinical_trials.search_related_trials", trials):
         await _run(
             output_format="json",
@@ -151,7 +159,7 @@ async def test_only_queries_without_an_operator_are_shortened(query: str, sent: 
 async def test_requested_structured_adjunct_returns_trials_and_complete_coverage() -> None:
     with patch(
         "pubmed_search.infrastructure.sources.clinical_trials.search_related_trials",
-        new=AsyncMock(return_value=[_trial()]),
+        new=AsyncMock(return_value=_page(_trial())),
     ):
         payload = json.loads(
             await _run(
@@ -214,7 +222,7 @@ async def test_adjunct_timeout_is_visible_in_markdown() -> None:
             options="clinical_trials,shallow,no_relax,no_analysis,no_scores",
         )
 
-    assert r"**Source warnings**: clinical\_trials timeout" in rendered
+    assert "**Source warnings**: clinical_trials timeout" in rendered
     assert "**ClinicalTrials.gov adjunct**: incomplete; request timed out" in rendered
 
 
@@ -222,7 +230,7 @@ async def test_adjunct_timeout_is_visible_in_markdown() -> None:
 async def test_invalid_adjunct_shape_is_validation_failure_not_empty() -> None:
     with patch(
         "pubmed_search.infrastructure.sources.clinical_trials.search_related_trials",
-        new=AsyncMock(return_value=[{"title": "missing NCT identity"}]),
+        new=AsyncMock(return_value=_page({"title": "missing NCT identity"})),
     ):
         payload = json.loads(
             await _run(
@@ -251,7 +259,7 @@ async def test_adjunct_format_failure_updates_markdown_and_artifact_handoff() ->
     with (
         patch(
             "pubmed_search.infrastructure.sources.clinical_trials.search_related_trials",
-            new=AsyncMock(return_value=[_trial()]),
+            new=AsyncMock(return_value=_page(_trial())),
         ),
         patch(
             "pubmed_search.infrastructure.sources.clinical_trials.format_trials_section",
@@ -267,10 +275,52 @@ async def test_adjunct_format_failure_updates_markdown_and_artifact_handoff() ->
             options="clinical_trials,shallow,no_relax,no_analysis,no_scores",
         )
 
-    assert r"**Source warnings**: clinical\_trials error" in rendered
+    assert "**Source warnings**: clinical_trials error" in rendered
     assert "retrieved but rendering failed" in rendered
     assert captured["coverage"]["status"] == "format_error"
     assert captured["coverage"]["format_status"] == "error"
     assert captured["source_errors"][0]["operation"] == "format_markdown"
     assert secret not in rendered
     assert secret not in json.dumps(captured)
+
+
+@pytest.mark.asyncio
+async def test_adjunct_reports_the_registry_total_and_honours_a_larger_limit() -> None:
+    rows = [{**_trial(), "nct_id": f"NCT{n:08d}"} for n in range(1, 16)]
+    page = _page(*rows, total=602)
+    trials = AsyncMock(return_value=page)
+    with patch("pubmed_search.infrastructure.sources.clinical_trials.search_related_trials", trials):
+        rendered = await run_unified_search(
+            searcher=AsyncMock(),
+            query="remimazolam sedation",
+            limit=15,
+            sources="pubmed",
+            options="clinical_trials,shallow,no_relax,no_analysis,no_scores",
+            analyzer_factory=QueryAnalyzer,
+            search_functions={"pubmed": _empty_pubmed},
+        )
+
+    assert trials.await_args is not None and trials.await_args.kwargs["limit"] == 15
+    assert "15 of 602 matches shown, most relevant first. Registry query: remimazolam sedation" in rendered
+    assert "NCT00000015" in rendered
+    assert (clinical_trials_limit(10), clinical_trials_limit(15), clinical_trials_limit(100)) == (3, 15, 50)
+
+
+def test_field_tags_and_trial_wording_do_not_reach_the_registry() -> None:
+    text = clinical_trials_search_text("psilocybin[tiab] AND depression[tiab] AND randomized controlled trial[pt]")
+    assert "[" not in text and "psilocybin" in text and "depression" in text and "randomized" not in text
+
+
+@pytest.mark.parametrize(
+    ("question", "sent"),
+    [
+        ("exercise for knee pain in older adults", "exercise knee pain older"),
+        ("effect of vitamin D on falls", "vitamin D falls"),
+        ("What is the effect of hepatitis A vaccine in patients with cirrhosis?", "hepatitis A vaccine cirrhosis"),
+        ('A trial of "care of the elderly" in the community', 'trial "care of the elderly"'),
+        ("exercise AND pain NOT cancer", "exercise AND pain NOT cancer"),
+        ("what to do", "what to do"),
+    ],
+)
+def test_the_registry_gets_the_topic_words_of_a_question(question: str, sent: str) -> None:
+    assert clinical_trials_search_text(question) == sent

@@ -44,7 +44,11 @@ from datetime import date
 from enum import Enum
 from typing import Any, Literal
 
-from pubmed_search.domain.services.publication_integrity import PublicationIntegrity, assess_integrity
+from pubmed_search.domain.services.publication_integrity import (
+    PublicationIntegrity,
+    assess_integrity,
+    preprint_versions,
+)
 from pubmed_search.shared.article_identity import doi_resolver_url
 
 MONTHS_PER_YEAR = 12
@@ -416,6 +420,8 @@ class CitationMetrics:
     """
 
     citation_count: int | None = None
+    # Provider of ``citation_count``; providers count different citing collections.
+    count_source: str | None = field(default=None, compare=False)
     # NIH iCite metrics
     relative_citation_ratio: float | None = None  # RCR (1.0 = field average)
     nih_percentile: float | None = None  # 0-100
@@ -609,6 +615,9 @@ class UnifiedArticle:
     # Tenant-registered full text that matched (the ``library`` source).
     registered_fulltext: RegisteredFulltext | None = None
 
+    # Identifier of the published version of this preprint that the same result set holds
+    published_as: str | None = None
+
     # === Internal (ranking scores, set by ResultAggregator) ===
     relevance_score: float | None = field(default=None, repr=False)
     quality_score: float | None = field(default=None, repr=False)
@@ -723,6 +732,13 @@ class UnifiedArticle:
         Crossref ``updated-by``); no extra request is made.
         """
         return assess_integrity(
+            (source.source, source.raw_data) for source in self.sources if isinstance(source.raw_data, dict)
+        )
+
+    @property
+    def earlier_versions(self) -> set[str]:
+        """PMIDs and DOIs of the preprints this record states it is the published version of."""
+        return preprint_versions(
             (source.source, source.raw_data) for source in self.sources if isinstance(source.raw_data, dict)
         )
 
@@ -1045,6 +1061,7 @@ class UnifiedArticle:
                 # Prefer higher citation count (more recent data)
                 if (other.citation_metrics.citation_count or 0) > (self.citation_metrics.citation_count or 0):
                     self.citation_metrics.citation_count = other.citation_metrics.citation_count
+                    self.citation_metrics.count_source = other.citation_metrics.count_source
                 # Fill missing metrics
                 if self.citation_metrics.relative_citation_ratio is None:
                     self.citation_metrics.relative_citation_ratio = other.citation_metrics.relative_citation_ratio
@@ -1151,6 +1168,8 @@ class UnifiedArticle:
             result["retrieval"] = retrieval
 
         result["integrity"] = self.integrity.to_dict()
+        if self.published_as:
+            result["published_as"] = self.published_as
         if self.channels:
             result["found_by"] = [hit.to_dict() for hit in self.channels]
         if self.registered_fulltext is not None:
@@ -1160,6 +1179,7 @@ class UnifiedArticle:
         if self.citation_metrics:
             result["citation_metrics"] = {
                 "citation_count": self.citation_metrics.citation_count,
+                "count_source": self.citation_metrics.count_source,
                 "rcr": self.citation_metrics.relative_citation_ratio,
                 "percentile": self.citation_metrics.nih_percentile,
                 "apt": self.citation_metrics.apt,

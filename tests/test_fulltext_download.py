@@ -428,6 +428,7 @@ class TestGetPdfLinks:
         assert target_source in discovery.attempted_sources
         assert target_source not in discovery.completed_sources
         assert discovery.coverage_status == "partial"
+        assert discovery.empty_sources and target_source not in discovery.empty_sources
         assert discovery.source_errors == (
             LinkDiscoverySourceError(
                 source=target_source,
@@ -1174,7 +1175,24 @@ class TestGetFulltext:
 
         assert result.text_content == "Recovered text from second PDF"
         assert result.source_used == PDFSource.UNPAYWALL_PUBLISHER
+        assert result.failed_links == [(second.url, "no text in the PDF")]
         assert mock_download.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_links_left_when_the_time_is_up_are_named(self):
+        d = FulltextDownloader()
+        links = [
+            PDFLink(url=f"https://publisher.example/{name}.pdf", source=PDFSource.CROSSREF) for name in ("one", "two")
+        ]
+        with (
+            patch.object(d, "get_pdf_links", new_callable=AsyncMock, return_value=_discovery(*links)),
+            patch.object(d, "_download_candidate", new_callable=AsyncMock) as mock_download,
+        ):
+            mock_download.side_effect = [DownloadResult(success=False, error="HTTP 403"), asyncio.TimeoutError()]
+            result = await d.get_fulltext(doi="10.1234/test", strategy="extract_text")
+
+        assert sorted(reason for _, reason in result.failed_links) == ["HTTP 403", "not reached in time"]
+        assert {url for url, _ in result.failed_links} == {link.url for link in links}
 
     @pytest.mark.asyncio
     async def test_download_failure_is_sanitized(self):

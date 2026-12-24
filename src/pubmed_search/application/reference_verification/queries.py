@@ -1,6 +1,6 @@
 """PubMed query construction for reference-verification fallbacks.
 
-Both queries deliberately omit the cited publication year, because a wrong
+The two resolution queries deliberately omit the cited publication year, because a wrong
 year is the most common citation error.
 
 Title search uses AND-ed title words rather than one quoted phrase: E-utilities
@@ -26,6 +26,20 @@ if TYPE_CHECKING:
 MAX_TITLE_QUERY_TERMS = 12
 MIN_TITLE_QUERY_TERMS = 2
 _MIN_TERM_LENGTH = 2
+# How far around a cited page to look for the articles that occupy it.
+PAGES_BEFORE = 40
+PAGES_AFTER = 15
+_BROAD_QUERY_TERMS = 3
+#: Title words that name a design, a comparison or an effect: half of all titles have some, so they
+#: say nothing about the topic of a paper that could not be found.
+_UNSPECIFIC_WORD = re.compile(
+    r"after|analys[ei]s|before|blind(?:ed)?|case|clinical|cohort|compar(?:ative|ed|ing|ison)|control(?:led)?|cross(?:over)?|data"
+    r"|design|double|effect(?:s|iveness)?|efficacy|evaluation|evidence|feasibility|following|groups?|impact|improves|increases"
+    r"|influence|label|masked|meta|multicent(?:er|re)|national|new|observational|open|outcomes?|parallel|patients?"
+    r"|phase|pilot|placebo|pragmatic|prevention|prospective|protocol|randomi[sz]ed|rct|reduces|report|results"
+    r"|retrospective|reviews?|role|safety|secondary|single|stud(?:y|ies)|systematic|therapy|treatment|trials?|update"
+    r"|versus|vs|without"
+)
 
 # PubMed's documented stopword list (https://pubmed.ncbi.nlm.nih.gov/help/#help-stopwords).
 PUBMED_STOPWORDS = frozenset(
@@ -238,14 +252,14 @@ def title_word_query(title: str) -> str | None:
     terms = title_search_terms(title)
     if len(terms) < MIN_TITLE_QUERY_TERMS:
         return None
-    clauses = []
-    for term in terms:
-        variants = spelling_variants(term)
-        if len(variants) == 1:
-            clauses.append(f"{term}[ti]")
-        else:
-            clauses.append("(" + " OR ".join(f"{variant}[ti]" for variant in variants) + ")")
-    return " AND ".join(clauses)
+    return " AND ".join(_title_clause([term]) for term in terms)
+
+
+def _title_clause(terms: list[str]) -> str:
+    """OR the terms and their spelling variants as title words."""
+    variants = [variant for term in terms for variant in spelling_variants(term)]
+    clause = " OR ".join(f"{variant}[ti]" for variant in variants)
+    return clause if len(variants) == 1 else f"({clause})"
 
 
 def safe_phrase(text: str) -> str:
@@ -253,14 +267,19 @@ def safe_phrase(text: str) -> str:
     return re.sub(r"\s+", " ", _QUERY_UNSAFE_RE.sub(" ", text)).strip()
 
 
+def _author_term(parsed: ParsedReference) -> str:
+    author = re.sub(r"\s+", " ", _QUERY_NAME_UNSAFE_RE.sub(" ", fold_ascii(parsed.first_author))).strip(" .'-")
+    # Unquoted, so PubMed matches any initials.
+    return f"{author}[1au]" if author else ""
+
+
 def metadata_query(parsed: ParsedReference) -> str | None:
     """Build ``Surname[1au] AND "Journal"[ta] AND ("vol"[vi] OR "page"[pg])``.
 
-    The author term stays unquoted so PubMed matches any initials; volume and
-    first page are alternatives so one mis-cited locator does not hide the
-    record.
+    Volume and first page are alternatives so one mis-cited locator does not
+    hide the record.
     """
-    author = re.sub(r"\s+", " ", _QUERY_NAME_UNSAFE_RE.sub(" ", fold_ascii(parsed.first_author))).strip(" .'-")
+    author = _author_term(parsed)
     journal = safe_phrase(parsed.journal)
     locators = [
         f'"{value}"[{tag}]'
@@ -270,4 +289,62 @@ def metadata_query(parsed: ParsedReference) -> str | None:
     if not author or not journal or not locators:
         return None
     locator_clause = locators[0] if len(locators) == 1 else f"({' OR '.join(locators)})"
-    return f'{author}[1au] AND "{journal}"[ta] AND {locator_clause}'
+    return f'{author} AND "{journal}"[ta] AND {locator_clause}'
+
+
+def cited_volume_queries(parsed: ParsedReference) -> list[str]:
+    """Build searches for the cited volume (or year) of the cited journal, strictest first.
+
+    A quoted ``[ta]`` phrase matches only a name PubMed lists, so ``NEJM``,
+    ``The Lancet`` and ``New England Journal of Medicine`` find nothing. The
+    unquoted name, without its article, goes through PubMed's own journal mapping.
+    """
+    container = f'"{safe_phrase(parsed.volume)}"[vi]' if parsed.volume else f"{parsed.year}[dp]" if parsed.year else ""
+    phrase = safe_phrase(parsed.journal)
+    words = " ".join(_QUERY_NAME_UNSAFE_RE.sub(" ", parsed.journal.replace("&", " and ")).lower().split())
+    words = words.removeprefix("the ")
+    if not phrase or not words or not container:
+        return []
+    return [f'"{phrase}"[ta] AND {container}', f"{words}[ta] AND {container}"]
+
+
+def first_page_clause(first_page: str) -> str:
+    """Match the articles that start around a cited page.
+
+    ``[pg]`` matches a first page only and takes no range, so the pages before
+    and after the cited one are OR-ed. An article number (``e310``) has no
+    neighbours and is searched alone.
+    """
+    page = safe_phrase(first_page)
+    pages = (
+        [str(number) for number in range(max(1, int(page) - PAGES_BEFORE), int(page) + PAGES_AFTER + 1)]
+        if page.isdecimal()
+        else [page]
+    )
+    return f"({' OR '.join(f'{number}[pg]' for number in pages)})"
+
+
+def broader_title_queries(title: str) -> list[str]:
+    """Title-word searches broader than the full one that found nothing, narrowest first.
+
+    Only words of the topic are used, never those of the design. All of them together come first;
+    then the longest, which are the most specific: three, two, and the longest with any of the next three.
+    """
+    full = title_search_terms(title)
+    terms = sorted((term for term in full if not _UNSPECIFIC_WORD.fullmatch(term)), key=len, reverse=True)
+    if len(terms) < MIN_TITLE_QUERY_TERMS:
+        return []
+    queries = [
+        " AND ".join(_title_clause([term]) for term in terms[:count])
+        for count in (len(terms), _BROAD_QUERY_TERMS, MIN_TITLE_QUERY_TERMS)
+        if count <= len(terms) and count < len(full)
+    ]
+    if len(terms) > MIN_TITLE_QUERY_TERMS:
+        queries.append(f"{_title_clause(terms[:1])} AND {_title_clause(terms[1 : _BROAD_QUERY_TERMS + 1])}")
+    return list(dict.fromkeys(queries))
+
+
+def author_journal_query(parsed: ParsedReference) -> str | None:
+    """Everything the cited first author published in the cited journal."""
+    author, journal = _author_term(parsed), safe_phrase(parsed.journal)
+    return f'{author} AND "{journal}"[ta]' if author and journal else None

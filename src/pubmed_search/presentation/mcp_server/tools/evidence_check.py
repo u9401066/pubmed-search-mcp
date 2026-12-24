@@ -15,13 +15,17 @@ from pubmed_search.application.evidence_check import (
     EvidenceCheckService,
     EvidenceItem,
 )
+from pubmed_search.application.integrity_report import integrity_text
+from pubmed_search.shared.markdown import escape_markdown_text
+from pubmed_search.shared.settings import load_settings
 
+from .agent_output import fit_markdown_records_to_budget, markdown_budget_note
 from .tool_response import ResponseFormatter
 
 if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer
 
-    from pubmed_search.application.evidence_check import EvidenceCheckReport
+    from pubmed_search.application.evidence_check import EvidenceCheckReport, ItemResult
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
 logger = logging.getLogger(__name__)
@@ -38,26 +42,43 @@ class EvidenceItemInput(BaseModel):
     label: Annotated[str | None, Field(default=None, max_length=200)] = None
 
 
+def _item_line(item: ItemResult) -> str:
+    label = f" ({escape_markdown_text(item.label)})" if item.label else ""
+    head = f"{item.index}. PMID {escape_markdown_text(item.pmid)}{label}: "
+    if not item.in_pubmed:
+        return f"{head}FAIL: {'; '.join(item.problems) or 'no such record in PubMed'}"
+    parts = [f"quote {item.quote.replace('_', ' ')}"]
+    if item.number != "not_given":
+        parts.append(f"number {item.number.replace('_', ' ')}")
+    if item.problems:
+        parts = [f"FAIL: {'; '.join(item.problems)}"]
+    integrity = integrity_text(item.integrity, escape_markdown_text) or item.integrity["status"].replace("_", " ")
+    return f"{head}{'; '.join(parts)}; integrity {integrity}"
+
+
 def _markdown(report: EvidenceCheckReport) -> str:
-    data = report.to_dict()
-    lines = [f"## Evidence check: {'passed' if data['passed'] else 'problems found'} ({data['checked']} records)", ""]
-    for problem in data["problems"]:
-        label = f" ({problem['label']})" if problem.get("label") else ""
-        lines.append(f"- #{problem['index']} PMID {problem['pmid']}{label}: {'; '.join(problem['problems'])}")
-    if data["unknown_pmids"]:
-        lines.append(f"- PubMed has no record for: {', '.join(data['unknown_pmids'])}")
-    for flag in data["integrity_flags"]:
-        lines.append(f"- PMID {flag['pmid']} is flagged: {flag['status'].replace('_', ' ')}")
-    coverage = data.get("coverage")
-    if coverage:
-        if coverage["missing"]:
-            lines.append(f"- Expected but not cited: {', '.join(coverage['missing'])}")
-        if coverage["outside"]:
-            lines.append(f"- Cited but outside the expected set: {', '.join(coverage['outside'])}")
-        if coverage["duplicates"]:
-            lines.append(f"- Cited more than once: {', '.join(coverage['duplicates'])}")
-    lines += ["", f"_Scope: {data['scope']}._"]
-    return "\n".join(lines)
+    lines = [f"## Evidence check: {'passed' if report.passed else 'problems found'} ({report.checked} records)", ""]
+    if failing := [str(item.index) for item in report.items if item.problems or not item.in_pubmed]:
+        noun = "item" if len(failing) == 1 else "items"
+        lines.append(f"- {len(failing)} of {len(report.items)} items failed: {noun} {', '.join(failing)}")
+    if report.flagged:
+        lines.append(f"- Flagged by an integrity notice: {', '.join(flag['pmid'] for flag in report.flagged)}")
+    for name, pmids in (
+        ("Expected but not cited", report.missing),
+        ("Cited but outside the expected set", report.outside),
+        ("Cited more than once", report.duplicates),
+    ):
+        if pmids:
+            lines.append(f"- {name}: {escape_markdown_text(', '.join(pmids))}")
+    lines.append("- Quotes are matched against PubMed titles and abstracts; corrections do not fail the check.")
+    rows = [_item_line(item) for item in report.items]
+    budget = load_settings().response_budget_chars or None
+
+    def render(shown: int) -> str:
+        rest = f"evidence_check on items {shown + 1}-{len(rows)}"
+        return "\n".join([*lines, "", *rows[:shown]]) + markdown_budget_note(shown, len(rows), budget, rest)
+
+    return fit_markdown_records_to_budget(len(rows), render, budget_chars=budget)
 
 
 def register_evidence_check_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> None:
@@ -73,19 +94,18 @@ def register_evidence_check_tools(mcp: MCPServer, searcher: LiteratureSearcher) 
     ) -> str:
         """Check an answer's cited records, quotes and numbers before delivering it.
 
-        Deterministic, no model judge. For each item: the PMID exists in
+        Deterministic, no model judge. One line per item: the PMID exists in
         PubMed; ``quote`` appears verbatim (after case, whitespace, dash and
         quote-mark normalization; "..." separates fragments) in the record's
-        title or abstract; ``number`` appears inside its quote. Cited records
-        that are retracted or carry an expression of concern are flagged, and
-        so are retraction or erratum notices cited as if they were studies.
+        title or abstract; ``number`` appears inside its quote; and the
+        record's integrity notices by title. Retractions, expressions of
+        concern and notices cited as studies fail; corrections are shown.
         With ``expected_pmids`` (e.g. the included set of a screening), it
         also reports expected records the answer misses, cited records outside
         the set, and records cited twice.
 
-        Run it on an evidence table or a cited list before handing it over;
-        fix what it reports, then deliver. Quotes from full text are not
-        checked yet: quote the abstract or say the value is from full text.
+        Quotes from full text are not checked: quote the abstract or say the
+        value is from full text.
 
         Args:
             items: Up to 200 cited records: ``pmid``, optional ``quote``,

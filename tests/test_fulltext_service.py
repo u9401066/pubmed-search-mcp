@@ -62,10 +62,10 @@ class TestFulltextService:
             institutional_client_factory=institutional,
         )
         result = await service.retrieve(FulltextRequest(pmid="123", sections=sections, include_pdf_links=False))
-        assert "abstract" not in (result.fulltext_content or "")
+        assert ("only an abstract" in (result.fulltext_content or "")) is (sections is None)
         assert result.has_retrieved_text
         assert result.coverage_status == "complete"
-        assert result.section_selection.available == ("Methods",)
+        assert result.section_selection.available == ("Abstract", "Methods")
         if sections == "discussion":
             assert not result.fulltext_content
             assert result.section_selection.status == "not_found"
@@ -90,8 +90,7 @@ class TestFulltextService:
             downloader_factory=lambda: downloader,
         )
         result = await service.retrieve(FulltextRequest(pmcid="PMC123", include_pdf_links=False))
-        assert result.fulltext_content == "Actual full body"
-        assert result.section_selection.status == "unavailable"
+        assert result.content_sections == [{"title": "Extracted PDF Text", "content": "Actual full body"}]
         assert result.sources_tried == ["europe_pmc", "pdf_retrieval_fallback"]
         assert downloader.get_fulltext.await_args.kwargs["strategy"] == "extract_text"
         downloader.close.assert_awaited_once()
@@ -124,8 +123,7 @@ class TestFulltextService:
             figure_client_factory=lambda: figures,
         )
         result = await service.retrieve(FulltextRequest(pmcid="PMC123", include_figures=True))
-        assert full_text in result.raw_fulltext_content
-        assert full_text not in result.fulltext_content
+        assert full_text.strip() in result.fulltext_content
         assert result.coverage_status == "partial"
         assert [error.source for error in result.source_errors] == ["pmc_figures"]
 
@@ -146,13 +144,13 @@ class TestFulltextService:
                     ),
                 )
             ),
-            europe_pmc_client_factory=MagicMock(),
+            europe_pmc_client_factory=lambda: AsyncMock(search=AsyncMock(return_value={"results": []})),
             unpaywall_client_factory=lambda: unpaywall,
             core_client_factory=lambda: core,
             downloader_factory=MagicMock(),
         )
         result = await service.retrieve(FulltextRequest(doi="10.1000/test"))
-        assert result.sources_tried == ["core", "unpaywall"]
+        assert result.sources_tried == ["europe_pmc_metadata", "core", "unpaywall"]
 
     async def test_custom_policy_can_disable_the_pdf_fallback(self):
         from pubmed_search.application.fulltext import FulltextPolicyDefinition, FulltextRegistry
@@ -347,10 +345,10 @@ class TestFulltextService:
             allow_browser_session=None,
             total_timeout=ANY,
         )
-        # The downloader works inside what is left of the 90 s request budget.
-        assert 0 < mock_downloader.get_fulltext.await_args.kwargs["total_timeout"] < 90
+        # The downloader works inside what is left of the 60 s request budget.
+        assert 0 < mock_downloader.get_fulltext.await_args.kwargs["total_timeout"] < 60
         mock_downloader.close.assert_awaited_once()
-        assert result.fulltext_content == "Institutional PDF text"
+        assert result.content_sections[0]["content"] == "Institutional PDF text"
         assert result.extended_sources_attempted is extended
         assert (result.fallback_notice is None) is extended
         assert result.fulltext_provenance == "derived"
@@ -387,7 +385,7 @@ class TestFulltextService:
         )
         mock_downloader.close = AsyncMock()
         service = FulltextService(
-            europe_pmc_client_factory=lambda: AsyncMock(),
+            europe_pmc_client_factory=lambda: AsyncMock(search=AsyncMock(return_value={"results": []})),
             unpaywall_client_factory=lambda: mock_unpaywall,
             core_client_factory=lambda: mock_core,
             downloader_factory=lambda: mock_downloader,
@@ -396,15 +394,16 @@ class TestFulltextService:
         result = await service.retrieve(FulltextRequest(doi="10.1234/test", extended_sources=True))
 
         assert result.coverage_status == "partial"
-        assert result.sources_tried == ["unpaywall", "core", "extended", "pmc", "semantic_scholar"]
-        assert result.sources_completed == ["unpaywall", "core", "pmc", "extended"]
+        assert result.sources_without_copy == ["unpaywall", "core"]
+        assert result.sources_tried[1:] == ["unpaywall", "core", "extended", "pmc", "semantic_scholar"]
+        assert result.sources_completed == ["europe_pmc_metadata", "unpaywall", "core", "pmc", "extended"]
         assert any(link["url"] == successful_link.url for link in result.pdf_links)
         assert "pmc" in result.sources_completed
         assert [issue.source for issue in result.source_errors] == ["semantic_scholar"]
 
     @pytest.mark.asyncio
-    async def test_preserves_raw_extended_text_for_artifacts(self):
-        raw_text = "A" * 12050
+    async def test_long_extracted_text_is_split_into_requestable_parts_not_cut(self):
+        raw_text = "word " * 2400 + "last words"
         mock_unpaywall = AsyncMock()
         mock_unpaywall.get_oa_status.return_value = {"is_oa": False}
         mock_core = AsyncMock()
@@ -429,11 +428,22 @@ class TestFulltextService:
             figure_client_factory=None,
         )
 
-        result = await service.retrieve(FulltextRequest(doi="10.1234/test", extended_sources=True))
+        async def read(sections: str | None):
+            return await service.retrieve(
+                FulltextRequest(doi="10.1234/test", extended_sources=True, sections=sections, max_section_chars=5_000)
+            )
 
-        assert result.raw_fulltext_content == raw_text
-        assert len(result.fulltext_content or "") < len(raw_text)
-        assert "characters truncated" in (result.fulltext_content or "")
+        whole = await read(None)
+        assert " ".join(row["content"] for row in whole.content_sections) == raw_text
+        assert [row["title"] for row in whole.content_sections] == [
+            f"Extracted PDF Text (part {index}/3)" for index in (1, 2, 3)
+        ]
+        last = await read("Extracted PDF Text (part 3/3)")
+        assert last.content_sections == whole.content_sections[2:]
+        # Text without headings cannot be filtered: it is returned whole, and says so.
+        methods = await read("methods")
+        assert methods.content_sections == whole.content_sections
+        assert methods.section_selection.unmatched == ("methods",)
 
     @pytest.mark.asyncio
     async def test_resolves_pmid_to_doi_before_unpaywall_lookup(self):

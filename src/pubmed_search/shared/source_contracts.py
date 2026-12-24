@@ -212,11 +212,15 @@ def normalize_source_adapter_error(
     Transient failures (timeouts, dropped/refused connections incl. Bio.Entrez
     ``URLError``, HTTP 408/425/429/5xx, upstream "temporarily unavailable")
     are ``retryable``; the message names the failure class and the upstream
-    exception *class* only. Anything else stays ``unexpected``.
+    exception *class* only. A refused request keeps its own message
+    (``validation``). Anything else stays ``unexpected``.
     """
     from pubmed_search.shared.async_utils import RetryableOperationError
-    from pubmed_search.shared.exceptions import PubMedSearchError
+    from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
     from pubmed_search.shared.transient_errors import RETRYABLE_HTTP_STATUS_CODES, classify_transient_error
+
+    if isinstance(error, PublicRequestError):
+        return SourceAdapterError(source=source, operation=operation, message=str(error), kind="validation")
 
     transient = classify_transient_error(error)
 

@@ -76,14 +76,21 @@ find_related_articles(pmid="30217674", limit=10)
 ### 3. 找這篇引用了誰
 
 ```python
-get_article_references(pmid="30217674", limit=30)
+get_article_references(pmids="30217674")
+
+# 一組論文共同建立在哪些文獻上（n/N），以及它們之間誰引用誰
+get_article_references(pmids="30217674,35678901,34567890")
+get_article_references(query="remimazolam[tiab]")
 ```
 
 ### 4. 找誰引用了這篇
 
 ```python
-find_citing_articles(pmid="30217674", limit=20)
+find_citing_articles(pmid="30217674", publication_type="rct", min_year=2021)
+find_citing_articles(pmid="30217674", sort="most_cited", limit=20)
 ```
+
+第一行是總數；未列完時最後一行就是下一頁的呼叫。`output_format="pmids"` 只回傳識別碼。
 
 ### 5. 看哪幾篇最有影響力
 
@@ -117,7 +124,7 @@ fetch_article_details(pmids="30217674")
 
 # Step 2: 三個方向同時展開
 find_related_articles(pmid="30217674", limit=10)
-get_article_references(pmid="30217674", limit=20)
+get_article_references(pmids="30217674")
 find_citing_articles(pmid="30217674", limit=20)
 
 # Step 3: 對重要 PMIDs 做引用影響力排序
@@ -151,7 +158,7 @@ template_params:
 """)
 ```
 
-`snowball` 執行 search → citing + references → union merge（含原始結果）；`seed_limit` 為 1–10、預設 5，`limit` 預設 20。
+`snowball` 執行 search → citing + references → union merge（含原始結果）；`seed_limit` 為 1–10、預設 5，`limit` 預設 20。已有種子論文時以 `pmids`（1–10 篇）取代 `query`。
 自訂 DAG 的 `related`／`citing`／`references` 可用 `inputs` + `seed_limit` 取前幾個不重複 PMID，不能同時指定 `pmid`。每個種子消耗一次外部呼叫預算；各 action 合併去重、排除 seeds 後以 `limit` 截斷。
 
 ## 如果想看時間演化
@@ -215,7 +222,7 @@ get_article_figures(source={"kind":"pmid","value":"30217674"})
 
 優先看：
 
-- `get_article_references` 回傳的早期高影響力論文
+- `get_article_references` 給一組 PMID 或 `query` 時排在最前面的文獻（組內最多篇引用）
 
 ---
 

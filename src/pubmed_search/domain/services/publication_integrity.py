@@ -48,7 +48,7 @@ CAUTION_STATUSES = frozenset({STATUS_RETRACTED, STATUS_PARTIALLY_RETRACTED, STAT
 
 # PubMed CommentsCorrections RefType -> status of the record carrying the link.
 # Only links that point *from* the original article *to* a notice change the
-# original's status. ``...Of``/``...For`` links mark the notice itself.
+# original's status. Notice links (below) mark the notice itself.
 _PUBMED_INBOUND_REFTYPES: Mapping[str, str] = {
     "retractionin": STATUS_RETRACTED,
     "partialretractionin": STATUS_PARTIALLY_RETRACTED,
@@ -58,13 +58,17 @@ _PUBMED_INBOUND_REFTYPES: Mapping[str, str] = {
     "retractedandrepublishedin": STATUS_RETRACTED,
     "updatein": STATUS_UPDATED,
     "republishedin": STATUS_UPDATED,
-    # The replacement article itself, not a notice about the retracted version.
+    # The replacement article itself, not a notice about the earlier version.
     "retractedandrepublishedfrom": STATUS_UPDATED,
+    "correctedandrepublishedfrom": STATUS_UPDATED,
+    "republishedfrom": STATUS_UPDATED,
 }
 # Links whose PMID is the other version of the article rather than a notice.
 _PUBMED_VERSION_LINK_LABELS: Mapping[str, str] = {
     "retractedandrepublishedin": "replaced by PMID",
     "retractedandrepublishedfrom": "replaces PMID",
+    "correctedandrepublishedfrom": "replaces PMID",
+    "republishedfrom": "republished from PMID",
 }
 _PUBMED_NOTICE_REFTYPES = frozenset(
     {
@@ -72,14 +76,13 @@ _PUBMED_NOTICE_REFTYPES = frozenset(
         "partialretractionof",
         "expressionofconcernfor",
         "erratumfor",
-        "correctedandrepublishedfrom",
-        "updateof",
-        "republishedfrom",
     }
 )
+# The article that supersedes a preprint or an earlier edition: an ordinary record.
+_PUBMED_UPDATE_REFTYPES = frozenset({"updateof"})
 
 #: Every RefType the parser keeps; comments and reviews are not integrity links.
-PUBMED_INTEGRITY_REFTYPES = frozenset(_PUBMED_INBOUND_REFTYPES) | _PUBMED_NOTICE_REFTYPES
+PUBMED_INTEGRITY_REFTYPES = frozenset(_PUBMED_INBOUND_REFTYPES) | _PUBMED_NOTICE_REFTYPES | _PUBMED_UPDATE_REFTYPES
 
 _PUBMED_STATUS_TYPES: Mapping[str, str] = {
     "retracted publication": STATUS_RETRACTED,
@@ -115,6 +118,7 @@ _CROSSREF_UPDATE_TYPES: Mapping[str, str] = {
 # A record that updates an earlier version is an article, not a notice.
 _CROSSREF_VERSION_TYPES = frozenset({"new_version", "new_edition"})
 
+_DOI_RE = re.compile(r"\b10\.\d{4,9}/[^\s;]+")
 _MARKUP_RE = re.compile(r"<[^>]*>")
 # Titles that only a notice carries: "Retraction: ...", "Retraction Notice",
 # "Expression of Concern: ...", "...: Retraction". An article about tissue
@@ -174,6 +178,11 @@ class PublicationIntegrity:
     def flagged(self) -> bool:
         """Whether anything worth showing was found."""
         return self.status != STATUS_NONE_FOUND or self.is_notice
+
+    @property
+    def label(self) -> str:
+        """One-word status that tells a notice record apart from a clean article."""
+        return "notice_record" if self.is_notice and self.status == STATUS_NONE_FOUND else self.status
 
     @property
     def badge(self) -> str | None:
@@ -251,6 +260,23 @@ def _pubmed_notices(raw: Mapping[str, Any]) -> tuple[list[IntegrityNotice], bool
         if not (notice.kind.startswith("publication_type:") and notice.status in linked_statuses)
     ]
     return notices, is_notice
+
+
+def preprint_versions(records: Iterable[tuple[str, Mapping[str, Any]]]) -> set[str]:
+    """PMIDs and DOIs (casefolded) of the earlier versions this record states it updates.
+
+    PubMed links a published article to its preprint with ``UpdateOf``; the
+    reference text carries the preprint's DOI, which is all a preprint server's
+    own record shares with it.
+    """
+    earlier: set[str] = set()
+    for _source, raw in records:
+        for link in raw.get("comments_corrections") or ():
+            if not isinstance(link, Mapping) or _text(link.get("ref_type")).casefold() not in _PUBMED_UPDATE_REFTYPES:
+                continue
+            earlier.add(_text(link.get("pmid")))
+            earlier.update(doi.casefold().rstrip(".") for doi in _DOI_RE.findall(_text(link.get("ref_source"))))
+    return earlier - {""}
 
 
 def _openalex_notices(raw: Mapping[str, Any]) -> list[IntegrityNotice]:

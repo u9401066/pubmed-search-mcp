@@ -99,6 +99,38 @@ Typical team: a planner (Sonnet or Opus) creates the ledger, states the claims,
 seeds it and adjudicates; several screeners (Haiku) loop `next_batch` and
 `record` in parallel; the server keeps the books.
 
+### Recall completion
+
+An agent can judge what it reads, but it cannot know what its query missed. The
+includes point at the missing studies, and the ledger already holds the
+includes. `expand` (`recall-expand/1`) adds one round of candidates:
+
+1. **Seeds** are the ledger's effective includes (at most 500).
+2. **Neighbours** are each seed's references and citing papers (iCite, plus
+   PubMed's links where iCite lists no references) and PubMed's 100 most similar articles with their scores.
+3. **Rank.** A candidate's citation score is the sum over the seeds it is linked
+   to of 1 / √(size of that seed's neighbourhood), so a link to a paper cited by
+   thousands counts less. Its similarity score is the sum of the seeds'
+   normalized similarity. Reciprocal rank fusion (k = 60) joins the two orders.
+4. **Round.** The best 50 records the ledger does not hold are added with
+   `found_by: expand:round-N` and logged as a search. `next_batch` hands them
+   out before anything else.
+5. **Stop.** After two fully screened rounds without an include the plan is
+   finished; `next_batch` and `close` report it. The server neither includes nor
+   closes on its own.
+
+Records of a round do not enter the stopping rules of the first-pass queue,
+which reason about one ranked list. `seed` with `decision` imports a screening
+done elsewhere, so a finished review can be completed without screening it
+again; imported decisions stay out of those rules for the same reason.
+
+The ranking was designed on 25 CLEF reviews and tested unchanged on 15 SYNERGY
+reviews ([report, 繁中](../reports/recall_completion_2026-12-23.md)). It cannot
+find a study with no citation or similarity link to any include. In R6, Opus
+with a shell recovered as many missed studies without the plugin as with it:
+it follows citations with its own scripts, and most studies that `expand`
+surfaced beyond that were read and excluded.
+
 ### Service desk: checks before delivery
 
 `evidence_check` (shipped) applies the R1 graders as a product check: cited
@@ -154,7 +186,8 @@ structure the agent's judgment fills and checks what the agent writes.
 | Action | Does |
 |---|---|
 | `create` | a ledger with a question, claims, reviews per record and lease seconds |
-| `seed` | add records from PMIDs, a saved pipeline's latest run, or a purpose recipe (`purpose`, `query`, optional `rows`/`columns` for `gap`, `pmids` for `related`) |
+| `seed` | add records from PMIDs, a saved pipeline's latest run, or a purpose recipe (`purpose`, `query`, optional `rows`/`columns` for `gap`, `pmids` for `related`); `decision` imports PMIDs or a pipeline as already screened |
+| `expand` | add one ranked round of records linked to the includes (`limit`, `max_year`) |
 | `next_batch` | lease the next items of a kind (`screen`, `extract`, `adjudicate` or `auto`) to an `agent` |
 | `record` | submit dispositions and findings for leased items |
 | `adjudicate` | resolve a conflict |

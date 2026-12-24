@@ -10,6 +10,124 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-24
+
+Makes the tools worth choosing for an agent that can also write its own
+scripts. Eight blind evaluators solved real literature tasks with this server,
+the native PubMed connector and their own scripts, and reported 56 problems
+with this server. Most changes below answer one of them.
+
+In a re-test with ten new tasks and the new `pubmed-search` command, all ten
+evaluators chose the command first and rated it 90 of 100 on average, against
+63 for their own scripts, 75 for this server and 33 for the native connector
+([report](docs/reports/tool_preference_2026-12-24.md)). This measures
+preference, not better research results, and the evaluators belong to the same
+model family that helped build the command. The misleading results that the
+re-test exposed are corrected below; the ratings were not repeated afterwards.
+
+### Added
+
+- **`pubmed-search`, a shell command.** `search`, `count`, `fetch`, `citing`,
+  `refs`, `similar`, `shared`, `expand`, `fulltext`, `check-refs` and
+  `check-quotes` use the same services as the MCP tools, print one record per line with study type,
+  retraction status and citations, and never shorten a result. One line on
+  stderr says how complete it is, and an incomplete result has its own exit
+  code. Run it with `uvx --from pubmed-search-mcp pubmed-search -h`
+  ([guide](docs/guides/TOOLS_USAGE_GUIDE.md)).
+- **Find studies a search missed.** `evidence_ledger` `expand` starts from the
+  included studies and adds ranked rounds of candidates by citation links and
+  PubMed similarity, with a stopping rule. `seed` with `decision` imports a
+  screening done elsewhere. Replayed on 40 reviews it found more missed studies
+  than reading the same number of records from a broader query. With Opus as the
+  agent and a shell available, it gave **no measurable gain** and cost 1.5 times
+  as much ([report](docs/reports/recall_completion_2026-12-23.md)).
+- **What a set of papers builds on.** `get_article_references` accepts several
+  PMIDs, `pmids="last"` or a PubMed query, and ranks the shared references with
+  the citation links among them.
+- **Untagged studies are counted.** Filtering by type says how many further
+  records state that design in their title or abstract without PubMed's tag.
+- **Earlier versions of a full text are named.** When the retrieved text is a
+  preliminary report or carries another title than the PubMed record, the reply
+  says so.
+- **Title-only screening.** `next_batch` can hand out up to 200 titles; a
+  decision made without seeing the abstract is recorded as such.
+
+### Changed
+
+- **Breaking: the stdio command publishes 14 core tools by default.** Set
+  `PUBMED_TOOL_PROFILE=full` for all 46. The agent plugin and the workspace
+  configuration already do.
+- **Breaking: citation lists changed shape.** `find_citing_articles`,
+  `get_article_references` and `find_related_articles` return one line per
+  article with type, year and citation count, the true total, filters and
+  paging. `get_article_references` takes `pmids` instead of `pmid`.
+- **Breaking: `verify_reference_list` returns one line per reference** by
+  default; `output_format="json"` gives the full report. In `evidence_check`
+  JSON, `items` replaces `problems`.
+- **Full text arrives whole.** A normal article is returned with its abstract
+  and every table. What does not fit is named first, with the call that returns
+  it. Sections can be requested by role, path or table number.
+  `PUBMED_FULLTEXT_INLINE_MAX_CHARS` is gone; the response budget applies.
+- **Complete sets describe themselves.** `options="all"` opens with counts by
+  publication type, retracted PMIDs and the most cited records, and every row
+  carries type, integrity and citations.
+- **Plain text stays plain.** Only text that could become active Markdown is
+  escaped, so quotes, statistics and suggested calls can be copied as printed.
+  `fetch_article_details` keeps abstract section labels and does not cut a few
+  abstracts.
+- **Query comparison is one table** with the count of each block, what dropping
+  it would add, and the known studies each block misses.
+
+- **Searches are broadened less.** Broadening no longer falls back to a single
+  concept, and a query with field tags or Boolean operators runs as written
+  unless `options="relax"` is given. A question that matches few records names a
+  shorter query and its count.
+- **The trial registry adjunct is ordered by relevance** and reports how many
+  trials match, with allocation, posted results and linked PMIDs.
+- Full-text retrieval gives up after 60 seconds instead of 90, and the command
+  separates "no copy", "refused", "rate limited" and "request failed".
+
+### Fixed
+
+- `ranking="impact"` sorted one small page and treated unknown counts as zero.
+  It now ranks up to 5,000 matches and says how many had a count.
+- `options="all"` failed on some large sets because of line separators inside
+  abstracts.
+- Reference checking compares issue and last page, and names what stands at the
+  cited place when a reference is not found. A record without notice data is
+  reported as not checked, and an updated Cochrane review is not a notice.
+- Randomized trials that PubMed has not indexed yet are recognised from their
+  own wording in more cases; secondary analyses, protocols and animal
+  experiments are no longer labelled as trials.
+- Plain-language questions also search their topic words among randomized trials.
+- **A NOT that opens a bracket or a query excludes as written.** PubMed drops
+  that NOT, so `ketamine[tiab] AND (NOT review[pt])` returned only the reviews.
+  Other operators PubMed would drop or read as text are refused with the correct
+  spelling, in searches, strategy files and comparisons.
+- **Plain questions are searched without their question wording.** "What is the
+  efficacy of acupuncture for chronic low back pain?" matched nothing, because
+  PubMed read "is the" as an author. The reply shows the query that ran.
+- **Comments and protocols are not typed as trials.** Untagged comments, replies
+  and protocols are recognised from more titles, and "systematic literature
+  review" counts as a systematic review. The wording rules are not perfect, so
+  every type they infer carries a `?`.
+- **Formulas in abstracts keep their meaning.** A fraction read as one number
+  (`1/2` became `12`), and some abstracts showed raw MathML and TeX. Fractions,
+  roots, powers and indices are now written on one line, as in full text.
+- The incomplete-set notice gives the number of records listed, not fetched.
+- In the core profile, a reply or prompt that names an unpublished tool says it
+  needs `PUBMED_TOOL_PROFILE=full`, and prompts about such tools are not offered.
+- `evidence_check` says "1 of 7 items failed: item 7" instead of
+  "Failing items: 7", and shared-reference replies no longer show an empty link
+  list when the links were not read.
+- Errors name the wrong or unknown argument; PubMed's own reading of a query is shown when
+  a field tag was ignored.
+
+### Documentation
+
+- The reports of R1, R3 and R5 and the manuscript now state that their
+  comparison agents had no shell. Their advantages apply only to such agents.
+
 ## [0.19.1] - 2026-12-24
 
 Corrects what the server reads from its data providers. An audit compared each

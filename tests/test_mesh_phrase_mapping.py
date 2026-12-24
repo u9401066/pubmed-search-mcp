@@ -746,3 +746,16 @@ async def test_translation_outage_keeps_exact_mappings_without_corroboration():
     assert result["mesh_candidates"] == []
     assert result["coverage"]["pubmed_atm"]["status"] == "failed"
     assert result["coverage"]["mesh"]["status"] == "completed"
+
+
+def test_distinct_entry_terms_fold_plurals_and_inversions():
+    record = _mesh_record_from_summary(LIVE_RECORDS[0])
+    assert record is not None
+    assert record.distinct_entry_terms == ("Hospital Recovery Room",)
+
+
+async def test_a_long_synonym_list_says_that_it_is_cut():
+    terms = [f"Name {chr(65 + n)}{chr(65 + n)}" for n in range(26)] + ["Name Extra"]
+    result = await _generate(FakeNCBI([_doc("68000001", "Alpha Syndrome", *terms)]), "alpha syndrome")
+    (mapped,) = result["mesh_terms"]
+    assert (len(mapped["synonyms"]), mapped["synonyms_total"]) == (25, 27)

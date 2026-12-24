@@ -77,8 +77,8 @@ async def test_default_plan_attributes_every_choice_to_the_server() -> None:
     assert decisions["semantic_enhancement"].value == "deferred"
     assert decisions["broadening"].value == "precision_first"
     assert decisions["broadening"].override == 'options="no_relax"'
-    # A comparison ranks by impact unless the caller chose otherwise.
-    assert decisions["ranking"].value == "impact"
+    # Strict citation order buries recent trials, so only the caller chooses it.
+    assert decisions["ranking"].value == "balanced"
     assert "year_range" not in decisions
 
 

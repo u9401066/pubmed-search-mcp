@@ -34,6 +34,8 @@ keys. This mechanical check does not validate a reference's scientific support.
 | `swanson1986fishoil` | [DOI](https://doi.org/10.1353/pbm.1986.0087) | Unconnected literatures; 30(1):7–18 |
 | `hutchins2019icite` | [DOI](https://doi.org/10.1371/journal.pbio.3000385) | Citation data behind the chronicle; 17(10):e3000385 |
 | `pirolli1999foraging` | [DOI](https://doi.org/10.1037/0033-295X.106.4.643) | Information foraging; 106(4):643–675. The extension to agents is ours |
+| `debruin2023synergy` | [DataCite record](https://api.datacite.org/dois/10.34894/HE6NAQ), checked December 24, 2026 | Source of the 15 held-out reviews in the recall replay and the six R6 topics |
+| `greenhalgh2005effectiveness` | [PubMed 16230312](https://pubmed.ncbi.nlm.nih.gov/16230312/), metadata checked December 24, 2026 | Following references and citations is an established complement to database queries |
 
 Crossref DOI metadata was used to cross-check the algorithm, PRISMA-S, ASReview
 and NFCorpus publication fields, and every DOI added in December. The December

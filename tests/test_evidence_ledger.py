@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from pubmed_search.application.evidence_ledger import EvidenceLedgerError, EvidenceLedgerService
+from pubmed_search.domain.value_objects.linked_pmids import LinkedPmids
 from pubmed_search.infrastructure.evidence_ledger import SQLiteEvidenceLedgerStore
 
 if TYPE_CHECKING:
@@ -343,14 +344,9 @@ class PubMed(Records):
         count = next((value for marker, value in self.counts.items() if marker in query), 3)
         return {"count": count, "pmids": [str(900 + n) for n in range(min(count, retmax))], "query_translation": None}
 
-    async def get_related_articles(self, pmid: str, limit: int = 5) -> list[dict[str, Any]]:
-        return [{"pmid": "501"}, {"pmid": "502"}]
-
-    async def get_citing_articles(self, pmid: str, limit: int = 10) -> list[dict[str, Any]]:
-        return [{"pmid": "502"}]
-
-    async def get_article_references(self, pmid: str, limit: int = 20) -> list[dict[str, Any]]:
-        return []
+    async def get_linked_pmids(self, pmid: str, relation: str) -> LinkedPmids:
+        citing = tuple(str(number) for number in range(502, 502 + 92))
+        return LinkedPmids({"related": ("501", "502"), "citing": citing}.get(relation, ()))
 
 
 async def test_counter_purpose_logs_every_arm_including_searches_that_found_nothing(tmp_path: Path) -> None:
@@ -391,7 +387,11 @@ async def test_gap_grid_counts_cells_and_related_records_their_relation(tmp_path
     assert all(retmax == 0 for _query, retmax in pubmed.queries)
 
     related = await run_purpose(service, pubmed, "grid", agent="lead", purpose="related", seed_pmids=["123"])
-    assert [row["added"] for row in related["searches"]] == [2, 0, 0]
+    assert [(row["total"], row["retrieved"], row["added"], row["complete"]) for row in related["searches"]] == [
+        (2, 2, 2, True),
+        (92, 50, 49, False),
+        (0, 0, 0, True),
+    ]
     with SQLiteEvidenceLedgerStore(tmp_path).unit("grid", write=False) as unit:
         found_by = {row["pmid"]: row["found_by"] for row in unit.records()}
     assert [entry["source"] for entry in found_by["502"]] == ["related:similar:123", "related:citing:123"]
@@ -577,3 +577,117 @@ async def test_record_can_return_the_next_batch_and_seed_takes_a_pmid_string(tmp
     bad = {**record, "dispositions": [{"pmid": "999", "decision": "include"}]}
     refused = json.loads(await tool._execute(service, None, adapter.validate_python(bad), None))  # type: ignore[arg-type]
     assert refused["rejected"] and "items" not in refused
+
+
+async def _ask(service: EvidenceLedgerService, budget: int | None = None, **request: Any) -> dict[str, Any]:
+    from pydantic import TypeAdapter
+
+    from pubmed_search.presentation.mcp_server.tools import evidence_ledger as tool
+
+    parsed = TypeAdapter(tool.LedgerRequest).validate_python({"ledger": "delirium", "agent": "a", **request})
+    return json.loads(await tool._execute(service, None, parsed, budget))  # type: ignore[arg-type]
+
+
+async def test_a_titles_only_skim_is_recorded_as_title_only_until_the_abstract_is_shown(
+    service: EvidenceLedgerService,
+) -> None:
+    _ledger(service, [str(n) for n in range(1, 151)])
+    skim = await _ask(service, action="next_batch", titles_only=True, limit=150)
+    assert len(skim["items"]) == 150 and skim["items"][0].endswith(" | 2020 | Trial " + skim["items"][0].split(" ")[0])
+    assert ABSTRACT not in json.dumps(skim)
+    pmids = [line.split(" | ")[0] for line in skim["items"]]
+
+    first = await _ask(
+        service, action="record", dispositions=[{"pmid": pmid, "decision": "exclude"} for pmid in pmids[:140]]
+    )
+    assert (first["accepted"], first["on_title_only"]) == (140, 140)
+
+    # The ten kept records come back with their abstracts, in the order they were listed.
+    batch = await _ask(service, action="next_batch", limit=10)
+    assert [item["pmid"] for item in batch["items"]] == pmids[140:]
+    # A later skim does not undo that the abstract was shown.
+    await _ask(service, action="next_batch", titles_only=True, limit=10)
+    second = await _ask(
+        service, action="record", dispositions=[{"pmid": pmid, "decision": "exclude"} for pmid in pmids[140:]]
+    )
+    assert "on_title_only" not in second
+    assert second["progress"]["decided_on_title_only"] == 140
+
+
+async def test_records_cut_from_a_reply_by_the_budget_do_not_count_as_read(service: EvidenceLedgerService) -> None:
+    _ledger(service, ["1", "2", "3", "4", "5", "6", "7", "8"])
+    trimmed = await _ask(service, budget=1_500, action="next_batch", limit=8)
+    shown = [item["pmid"] for item in trimmed["items"]]
+    assert 1 <= len(shown) < 8
+    decided = await _ask(
+        service, action="record", dispositions=[{"pmid": str(n), "decision": "exclude"} for n in range(1, 9)]
+    )
+    assert decided["on_title_only"] == 8 - len(shown)
+
+
+async def test_a_record_without_an_abstract_does_not_count_as_read(
+    service: EvidenceLedgerService, records: Records, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fetch = records.fetch_details
+
+    async def patchy(id_list: list[str], *, max_age_seconds: float | None = None) -> list[dict[str, Any]]:
+        rows = await fetch(id_list, max_age_seconds=max_age_seconds)
+        return [
+            {**row, "abstract": "" if row["pmid"] == "1" else ABSTRACT} for row in rows if row["pmid"] != "999999999"
+        ]
+
+    monkeypatch.setattr(records, "fetch_details", patchy)
+    _ledger(service, ["1", "2", "999999999"])
+    batch = await _ask(service, action="next_batch", limit=3)
+    assert {item["pmid"]: item["abstract"] for item in batch["items"]} == {"1": "", "2": ABSTRACT, "999999999": None}
+
+    decided = await _ask(
+        service,
+        action="record",
+        dispositions=[{"pmid": item["pmid"], "decision": "exclude"} for item in batch["items"]],
+    )
+    assert (decided["accepted"], decided["on_title_only"]) == (3, 2)
+    assert decided["progress"]["decided_on_title_only"] == 2
+
+
+async def test_a_ledger_file_from_the_first_schema_is_upgraded_in_place(tmp_path: Path, records: Records) -> None:
+    import sqlite3
+
+    store = SQLiteEvidenceLedgerStore(tmp_path)
+    service = EvidenceLedgerService(store, records)
+    _ledger(service, ["1", "2"])
+    await service.record("delirium", agent="a", dispositions=[{"pmid": "1", "decision": "include"}])
+    with sqlite3.connect(store.path) as db:
+        for table in ("dispositions", "leases"):
+            db.execute(f"ALTER TABLE {table} DROP COLUMN title_only")
+        db.execute("PRAGMA user_version=1")
+
+    assert service.read("delirium")["progress"]["included"] == 1  # read before any write upgrades it
+    await service.record("delirium", agent="a", dispositions=[{"pmid": "2", "decision": "exclude"}])
+    assert service.read("delirium")["progress"]["decided"] == 2
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+
+
+async def test_the_rest_of_a_batch_is_excluded_with_one_reason(service: EvidenceLedgerService) -> None:
+    _ledger(service, ["1", "2", "3", "4"])
+    await _ask(service, action="next_batch", limit=4)
+    reply = await _ask(
+        service,
+        action="record",
+        dispositions=[{"pmid": "1", "decision": "include"}],
+        exclude="2, 3",
+        reason="not a trial",
+    )
+    assert reply["accepted"] == 3
+    # PMID 4 was in neither list, so it stays undecided instead of being excluded by silence.
+    assert reply["progress"]["decided"] == 3
+
+
+async def test_a_named_decision_outranks_the_exclude_shorthand(service: EvidenceLedgerService) -> None:
+    _ledger(service, ["1", "2"])
+    reply = await _ask(
+        service, action="record", dispositions=[{"pmid": "1", "decision": "include"}], exclude="1,2", reason="off topic"
+    )
+    assert (reply["accepted"], reply["progress"]["included"], reply["progress"]["excluded"]) == (2, 1, 1)
+    assert reply["exclude_skipped"]["pmids"] == ["1"]

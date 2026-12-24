@@ -293,7 +293,7 @@ class AcceptanceDriver:
                     if isinstance(value, list):
                         return json.dumps([encode(item) for item in value])
                     if isinstance(value, bool):
-                        return " TRUE " if value else " false "
+                        return "true" if value else "false"
                     if isinstance(value, (int, float)):
                         return f" {value} "
                     return value
@@ -497,17 +497,17 @@ async def _exercise_all_tools(client: Client[Any], scratch: Path, *, stringify_c
     await driver.call(
         "find_related_articles",
         {"pmid": PRIMARY_PMID, "limit": 1},
-        _contains(f"Related Articles for PMID {PRIMARY_PMID}", "Related Paper", "23456789"),
+        _contains(f"similar to PMID {PRIMARY_PMID}", "Related Paper", "23456789"),
     )
     await driver.call(
         "find_citing_articles",
         {"pmid": PRIMARY_PMID, "limit": 1},
-        _contains(f"Articles Citing PMID {PRIMARY_PMID}", "Citing Paper 2", "34567890"),
+        _contains(f"1 articles cite PMID {PRIMARY_PMID}", "Citing Paper 2", "34567890"),
     )
     await driver.call(
         "get_article_references",
-        {"pmid": PRIMARY_PMID, "limit": 1},
-        _contains(f"References of PMID {PRIMARY_PMID}", "Reference Paper 2", "45678901"),
+        {"pmids": PRIMARY_PMID, "limit": 1},
+        _contains(f"references listed for PMID {PRIMARY_PMID}", "Reference Paper 2", "45678901"),
     )
     await driver.call(
         "get_citation_metrics",
@@ -528,6 +528,7 @@ async def _exercise_all_tools(client: Client[Any], scratch: Path, *, stringify_c
             "reference_text": "Smith J. Example title. N Engl J Med. 2024;390(1):12-18.",
             "source_name": "references.txt",
             "max_references": 1,
+            "output_format": "json",
         },
         _expect_json(
             {
@@ -588,7 +589,7 @@ async def _exercise_all_tools(client: Client[Any], scratch: Path, *, stringify_c
                 "title": "Offline Fulltext",
                 "fulltext_available": True,
                 "coverage_status": "complete",
-                "content_sections.0.content": "Deterministic content.",
+                "content_sections.1.content": "Deterministic content.",
                 "pdf_links.0.source": "PubMed Central",
                 "pdf_links.0.url": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC7096777/pdf/",
                 "pdf_links.0.type": "pdf",

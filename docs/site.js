@@ -454,10 +454,10 @@ const MCP_TOOLS_DATA = [
     catName: { zh: "文章探索", en: "Discovery" },
     icon: "📑",
     summary: {
-      zh: "向後取得此論文的參考文獻清單（Backward citation search），挖掘基礎地基研究。",
-      en: "Backward citation search: retrieve papers cited in this article's bibliography.",
+      zh: "取得一篇論文的參考文獻清單；給多篇或查詢式時，列出整組論文最常共同引用的文獻（n/N）。",
+      en: "List one article's references, or rank what a set of articles most often cites (n/N).",
     },
-    example: 'get_article_references(pmid="32417976", limit=20)',
+    example: 'get_article_references(pmids="32417976,34999964")',
     docLink: "tools-usage-guide",
   },
   {

@@ -31,7 +31,7 @@ from pubmed_search.application.pipeline.exhaustive import PUBMED_PLATFORM, SEARC
 from pubmed_search.application.pipeline.mesh_suggestions import diagnostics_from_provenance, suggestion_note
 from pubmed_search.application.pipeline.store import _config_to_dict
 from pubmed_search.application.pipeline.validator import compute_config_hash
-from pubmed_search.shared.markdown import escape_markdown_code, escape_markdown_text
+from pubmed_search.shared.markdown import escape_markdown_code, escape_markdown_table_cell, escape_markdown_text
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -335,7 +335,7 @@ def _code_cell(value: str) -> str:
 
 
 def _text_cell(value: str) -> str:
-    return escape_markdown_text(value) or "—"
+    return escape_markdown_table_cell(value) or "—"
 
 
 def render_prisma_s_markdown(runs: Iterable[PipelineRun], *, title: str) -> str:

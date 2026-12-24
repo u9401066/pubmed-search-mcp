@@ -7,10 +7,11 @@ Provides functionality for processing large result sets using NCBI History Serve
 from __future__ import annotations
 
 import asyncio
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from Bio import Entrez
 
+from pubmed_search.application.search.pubmed_query import require_operators_read, without_misread_names
 from pubmed_search.shared.article_identity import plain_title
 
 from .base import (
@@ -28,13 +29,13 @@ _HISTORY_RETRY_DELAY = 2.0
 
 
 def _string_values(value: Any) -> list[str]:
-    """Return a bounded list of provider strings from an Entrez list element."""
+    """The distinct strings of an Entrez list element, all of them: callers report their number."""
     if value is None:
         return []
     if isinstance(value, str):
         return [value] if value.strip() else []
     if isinstance(value, (list, tuple)):
-        return [str(item) for item in value if str(item).strip()][:50]
+        return list(dict.fromkeys(str(item) for item in value if str(item).strip()))
     return []
 
 
@@ -272,6 +273,7 @@ class BatchMixin:
         language: str | None = None,
         clinical_query: str | None = None,
         use_history: bool = True,
+        sort: Literal["relevance", "pub_date"] | None = None,
     ) -> dict[str, Any]:
         """Run one ESearch and return its count, first PMID page and PubMed translation.
 
@@ -279,7 +281,7 @@ class BatchMixin:
         result set is stored on the NCBI History Server so later pages can be
         read with :meth:`fetch_history_pmids` from the same snapshot. Filters
         are compiled exactly as for ``search_page`` so the physical query is
-        reproducible.
+        reproducible. Without ``sort`` PubMed lists the newest records first.
         """
         if isinstance(retmax, bool) or not isinstance(retmax, int) or not 0 <= retmax <= MAX_ESEARCH_RETRIEVAL:
             raise ValueError(f"retmax must be an integer between 0 and {MAX_ESEARCH_RETRIEVAL}")
@@ -311,6 +313,7 @@ class BatchMixin:
                 retstart=0,
                 retmax=retmax,
                 usehistory="y" if use_history else "n",
+                **({"sort": sort} if sort else {}),
                 email=email,
                 api_key=api_key,
                 tool=tool,
@@ -320,7 +323,7 @@ class BatchMixin:
             finally:
                 handle.close()
 
-        try:
+        async def read_snapshot() -> dict[str, Any]:
             record = await execute_entrez_operation(
                 do_search,
                 api_key=api_key,
@@ -329,13 +332,24 @@ class BatchMixin:
                 max_attempts=_HISTORY_MAX_ATTEMPTS,
                 base_delay=_HISTORY_RETRY_DELAY,
             )
-            snapshot = _parse_esearch_snapshot(record, use_history=use_history)
+            return _parse_esearch_snapshot(record, use_history=use_history)
+
+        try:
+            snapshot = await read_snapshot()
+            while snapshot["count"] == 0 and (
+                reread := without_misread_names(full_query, snapshot["query_translation"])
+            ):
+                full_query = reread
+                snapshot = await read_snapshot()
         except Exception as exc:
             raise_ncbi_infrastructure_error(
                 "history_search",
                 exc,
                 execution_metadata={"physical_query": full_query, "query_executed": True},
             )
+        require_operators_read(
+            query, snapshot["provider_warnings"]["output_messages"], snapshot["query_translation"] or ""
+        )
         return {
             **snapshot,
             "logical_query": query,

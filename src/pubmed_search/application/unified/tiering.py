@@ -408,7 +408,9 @@ def _not_needed_phrase(rows: Sequence[StrategyResult], outcome: DeepTierOutcome,
     return phrase + ")"
 
 
-def _deep_summary(metrics: SearchDepthMetrics, outcome: DeepTierOutcome, *, channel_depth: bool = False) -> str:
+def _deep_summary(
+    metrics: SearchDepthMetrics, outcome: DeepTierOutcome, *, channel_depth: bool = False, runs_as_written: bool = False
+) -> str:
     """Describe the deep tiers against the limit they filled.
 
     ``channel_depth`` marks a hybrid PubMed channel that was filled to its
@@ -447,7 +449,11 @@ def _deep_summary(metrics: SearchDepthMetrics, outcome: DeepTierOutcome, *, chan
         if outcome.broadening_blocked_reason == SKIP_DEADLINE_EXHAUSTED:
             summary += "; the remaining broadening was skipped because the deep-search deadline was exhausted"
     elif outcome.broadening_blocked_reason == SKIP_BROADENING_DISABLED:
-        summary += '; broadening disabled by options="no_relax"'
+        summary += (
+            '; not broadened, because field tags and operators are searched as written (options="relax" allows broadening)'
+            if runs_as_written
+            else '; broadening disabled by options="no_relax"'
+        )
     elif outcome.broadening_blocked_reason == SKIP_EXACT_TIER_FAILED:
         summary += "; broadening skipped because the exact-tier query failed (coverage is incomplete, not narrow)"
     elif outcome.broadening_blocked_reason == SKIP_DEADLINE_EXHAUSTED:
@@ -558,6 +564,7 @@ def build_broadening_disclosure(
     deep_metrics: SearchDepthMetrics | None,
     relaxation: RelaxationResult | None,
     broadening_enabled: bool,
+    runs_as_written: bool = False,
     exact_pubmed_total: int | None = None,
     mesh_correction: Mapping[str, Any] | None = None,
     pubmed_returned: int = 0,
@@ -612,7 +619,9 @@ def build_broadening_disclosure(
         filled = eligible >= requested_limit
         if outcome.requested_limit != requested_limit:
             channel_limit = outcome.requested_limit
-        summary = _deep_summary(deep_metrics, outcome, channel_depth=channel_limit is not None)
+        summary = _deep_summary(
+            deep_metrics, outcome, channel_depth=channel_limit is not None, runs_as_written=runs_as_written
+        )
 
     if corrected and outcome is None and mesh_correction is not None:
         corrected_eligible = pubmed_returned if pubmed_eligible is None else min(pubmed_eligible, pubmed_returned)

@@ -7,6 +7,7 @@ objects; application services never need to understand encoded MCP arguments.
 from __future__ import annotations
 
 import copy
+import difflib
 import json
 import math
 import re
@@ -19,9 +20,9 @@ if TYPE_CHECKING:
 MAX_ENCODED_CONTAINER_CHARS = 1_000_000
 MAX_INPUT_DEPTH = 32
 MAX_ERROR_DETAILS = 20
-INTEGER_TEXT_PATTERN = r"^[ \t\r\n]*-?(?:0|[1-9][0-9]*)[ \t\r\n]*$"
+INTEGER_TEXT_PATTERN = r"^\s*-?[0-9]+\s*$"
 MAX_INTEGER_TEXT_CHARS = 32
-NUMBER_TEXT_PATTERN = r"^[ \t\r\n]*-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?[ \t\r\n]*$"
+NUMBER_TEXT_PATTERN = r"^\s*-?[0-9]+(?:\.[0-9]+)?\s*$"
 MAX_NUMBER_TEXT_CHARS = 64
 _ASCII_WHITESPACE = " \t\r\n"
 normalization_events: ContextVar[list[dict[str, str]] | None] = ContextVar("input_normalizations", default=None)
@@ -51,9 +52,10 @@ class InputNormalizationError(ValueError):
 class InvalidToolArgumentsError(ValueError):
     """Raised exclusively by argument validation, before the tool can run."""
 
-    def __init__(self, errors: list[dict[str, Any]]) -> None:
+    def __init__(self, errors: list[dict[str, Any]], example: dict[str, Any] | None = None) -> None:
         super().__init__("Invalid tool arguments")
         self.errors = errors
+        self.example = example
 
 
 def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -89,22 +91,14 @@ def unwrap_json_fence(value: str) -> str:
     return match.group(1) if match else value
 
 
-def _choice_pattern(choices: list[str]) -> str:
-    def spelling(choice: str) -> str:
-        return "".join(
-            f"[{char.lower()}{char.upper()}]" if char.isascii() and char.isalpha() else re.escape(char)
-            for char in choice
-        )
-
-    return r"^[ \t\r\n]*(?:" + "|".join(spelling(choice) for choice in choices) + r")[ \t\r\n]*$"
+def _choice_key(text: str) -> str:
+    return "".join(char.lower() if char.isascii() else char for char in text.strip(_ASCII_WHITESPACE))
 
 
 def _normalize_choice(value: Any, choices: list[Any]) -> Any:
     if not isinstance(value, str):
         return value
-    matches = [
-        choice for choice in choices if isinstance(choice, str) and re.fullmatch(_choice_pattern([choice]), value)
-    ]
+    matches = [choice for choice in choices if isinstance(choice, str) and _choice_key(choice) == _choice_key(value)]
     return matches[0] if len(matches) == 1 else value
 
 
@@ -194,9 +188,9 @@ def _normalize_value(
         isinstance(value, str)
         and "boolean" in types
         and "string" not in types
-        and re.fullmatch(_choice_pattern(["true", "false"]), value)
+        and _choice_key(value) in {"true", "false"}
     ):
-        value = value.strip(_ASCII_WHITESPACE).lower() == "true"
+        value = _choice_key(value) == "true"
         record_normalization(path, "boolean_literal")
     if (
         isinstance(value, str)
@@ -233,9 +227,17 @@ def _normalize_value(
         if len(candidates) == 1:
             branch = candidates[0]
             if len(value) > branch.get("maxItems", 10_000):
-                raise InputNormalizationError("Array exceeds the field's item limit", code="too_many_items", path=path)
+                raise InputNormalizationError(
+                    too_many_message(len(value), branch.get("maxItems", 10_000), root), code="too_many_items", path=path
+                )
             return [child(item, branch.get("items", {}), index) for index, item in enumerate(value)]
     return value
+
+
+def too_many_message(given: int, maximum: int, root: dict[str, Any]) -> str:
+    """How many items came, how many fit, and what to do with the others."""
+    message = f"{given:,} items given, maximum {maximum:,}: split them over several calls"
+    return message + (", or pass a PubMed query instead" if "query" in root.get("properties", {}) else "")
 
 
 def normalize_tool_arguments(
@@ -269,13 +271,17 @@ def accepted_input_schema(canonical: dict[str, Any]) -> dict[str, Any]:
 
     Root arguments remain a JSON object. Definitions describe native objects;
     references at field positions also accept one encoded object layer.
+    Choices are published as written; case and surrounding whitespace are
+    normalized on arrival without a pattern that says so.
     """
     root = copy.deepcopy(canonical)
 
-    def visit(node: dict[str, Any], *, field: bool = True, allow_choices: bool = True) -> dict[str, Any]:
+    def visit(node: dict[str, Any], *, field: bool = True) -> dict[str, Any]:
         if node.get("x-pubmed-input"):
             return copy.deepcopy(node)
         result = copy.deepcopy(node)
+        # Pydantic titles only repeat the field or model name; every tools/list paid for them.
+        result.pop("title", None)
         for key in ("properties", "$defs"):
             if key in node:
                 result[key] = {name: visit(child, field=key != "$defs") for name, child in node[key].items()}
@@ -285,25 +291,7 @@ def accepted_input_schema(canonical: dict[str, Any]) -> dict[str, Any]:
             if key in node:
                 # Add transport alternatives once at this field, not again to
                 # each branch (which would break oneOf discriminator semantics).
-                branches = schema_branches(node, root)
-                free_text = any(
-                    branch.get("type") == "string" and not {"enum", "const"} & branch.keys() for branch in branches
-                )
-                result[key] = [
-                    visit(child, field=False, allow_choices=allow_choices and not free_text) for child in node[key]
-                ]
-        # Literal discriminators also expose the same spelling normalization.
-        choices = node.get("enum", [node["const"]] if "const" in node else [])
-        if (
-            allow_choices
-            and choices
-            and all(isinstance(choice, str) for choice in choices)
-            and len({choice.lower() for choice in choices}) == len(choices)
-        ):
-            annotations: dict[str, Any] = {
-                key: result[key] for key in ("title", "description", "default") if key in result
-            }
-            return {**annotations, "anyOf": [result, {"type": "string", "pattern": _choice_pattern(choices)}]}
+                result[key] = [visit(child, field=False) for child in node[key]]
         if not field:
             return result
         types = {branch.get("type") for branch in schema_branches(node, root)}
@@ -311,57 +299,22 @@ def accepted_input_schema(canonical: dict[str, Any]) -> dict[str, Any]:
             return result  # string/container unions are intentionally ambiguous
         alternatives: list[dict[str, Any]] = []
         if types & {"array", "object"}:
-            alternatives.append(
-                {
-                    "type": "string",
-                    "maxLength": MAX_ENCODED_CONTAINER_CHARS,
-                    "contentMediaType": "application/json",
-                    "contentSchema": copy.deepcopy(result),
-                    "description": "One JSON-encoded container; the decoded value must satisfy contentSchema.",
-                }
-            )
-            alternatives.append(
-                {
-                    "type": "string",
-                    "maxLength": MAX_ENCODED_CONTAINER_CHARS,
-                    "pattern": r"^\s*```(?:[jJ][sS][oO][nN])?[ \t]*\r?\n[\s\S]*\r?\n```\s*$",
-                    "x-pubmed-encoding": "fenced-json",
-                    "x-pubmed-decodedSchema": copy.deepcopy(result),
-                    "description": "One JSON code fence; after removing the fence, decode JSON and validate against x-pubmed-decodedSchema.",
-                }
-            )
+            # The native branch beside this one is the schema of the decoded value.
+            # Embedding it here again multiplied every nested level, to 60% of tools/list.
+            alternatives.append({"type": "string", "contentMediaType": "application/json"})
         if "integer" in types:
-            alternatives.append(
-                {
-                    "type": "string",
-                    "pattern": INTEGER_TEXT_PATTERN,
-                    "maxLength": MAX_INTEGER_TEXT_CHARS,
-                    "description": "ASCII decimal integer; the integer branch's bounds apply after conversion.",
-                }
-            )
+            alternatives.append({"type": "string", "pattern": INTEGER_TEXT_PATTERN})
         if "boolean" in types:
-            alternatives.append(
-                {
-                    "type": "string",
-                    "pattern": _choice_pattern(["true", "false"]),
-                    "description": "Explicit true/false text, ignoring ASCII case and surrounding whitespace.",
-                }
-            )
+            alternatives.append({"type": "string", "enum": ["true", "false"]})
         if "number" in types:
-            alternatives.append(
-                {
-                    "type": "string",
-                    "pattern": NUMBER_TEXT_PATTERN,
-                    "maxLength": MAX_NUMBER_TEXT_CHARS,
-                    "description": "Finite decimal number; the numeric branch's bounds apply after conversion.",
-                }
-            )
+            alternatives.append({"type": "string", "pattern": NUMBER_TEXT_PATTERN})
         if not alternatives:
             return result
-        annotations = {key: result[key] for key in ("title", "description", "default") if key in result}
+        annotations: dict[str, Any] = {key: result[key] for key in ("description", "default") if key in result}
         if "anyOf" in result:
             return {**result, "anyOf": [*result["anyOf"], *alternatives]}
-        return {**annotations, "anyOf": [result, *alternatives]}
+        native: dict[str, Any] = {key: value for key, value in result.items() if key not in annotations}
+        return {**annotations, "anyOf": [native, *alternatives]}
 
     return visit(root, field=False)
 
@@ -434,7 +387,7 @@ def _discriminator(schema: dict[str, Any]) -> dict[str, Any]:
 
 _ERROR_HINTS = {
     "missing": ("missing_field", "Add the required field."),
-    "extra_forbidden": ("unknown_field", "Remove unknown fields; use only allowed_fields."),
+    "extra_forbidden": ("unknown_field", "use only allowed_fields"),
     "string_type": ("invalid_type", "expected a string"),
     "int_type": ("invalid_type", "expected a JSON integer or ASCII decimal integer string"),
     "float_type": ("invalid_type", "expected a finite JSON number or decimal number string"),
@@ -449,6 +402,21 @@ _ERROR_HINTS = {
     "too_long": ("too_many_items", "Reduce the number of items to the published maximum."),
     "too_short": ("too_few_items", "Provide at least the published minimum number of items."),
 }
+
+
+#: An argument name a caller could have meant; anything else (a pasted key, a value) is not repeated.
+_FIELD_NAME = re.compile(r"[A-Za-z][A-Za-z_]{0,31}[0-9]?")
+
+
+def _meant_field(name: Any, allowed: list[str]) -> str | None:
+    return next(iter(difflib.get_close_matches(str(name).lower(), allowed, n=1, cutoff=0.75)), None)
+
+
+def unknown_field_message(name: Any, allowed: list[str]) -> str:
+    """Which argument is unknown and which one was probably meant."""
+    shown = f"unknown field {name}" if _FIELD_NAME.fullmatch(str(name)) else "unknown field (name not shown)"
+    meant = _meant_field(name, allowed)
+    return f"{shown}; {f'did you mean {meant}? ' if meant else ''}use only allowed_fields"
 
 
 def validation_issues(error: ValidationError | InputNormalizationError, schema: dict[str, Any]) -> list[dict[str, Any]]:
@@ -471,9 +439,11 @@ def validation_issues(error: ValidationError | InputNormalizationError, schema: 
         )
         expected = expected_constraints(node, schema)
         if issue["type"] == "extra_forbidden":
-            expected["allowed_fields"] = sorted(
+            allowed = sorted(
                 {name for branch in schema_branches(node, schema) for name in branch.get("properties", {})}
             )
+            expected["allowed_fields"] = allowed
+            message = unknown_field_message(issue["loc"][-1], allowed)
         discriminator = _discriminator(node)
         if issue["type"].startswith("union_tag_") and discriminator:
             path = (*path, discriminator["propertyName"])
@@ -482,10 +452,13 @@ def validation_issues(error: ValidationError | InputNormalizationError, schema: 
         if issue["type"] == "value_error" and kind:
             code = "invalid_identifier" if kind != "pmid_batch" else "invalid_identifier_batch"
             message = "Use a complete identifier in an accepted format; every batch item must be valid."
+        context = issue.get("ctx", {})
+        if issue["type"] == "too_long" and isinstance(context.get("actual_length"), int):
+            message = too_many_message(context["actual_length"], context["max_length"], schema)
         # Pydantic wraps ValueError raised by typed validators. Recover only
         # our own static transport diagnostic, never arbitrary context/message
         # values from provider, application or third-party validators.
-        transport_error = issue.get("ctx", {}).get("error")
+        transport_error = context.get("error")
         if isinstance(transport_error, InputNormalizationError):
             code, message = transport_error.code, str(transport_error)
         detail = {"code": code, "path": pointer(path), "message": message, "expected": expected}
@@ -494,7 +467,67 @@ def validation_issues(error: ValidationError | InputNormalizationError, schema: 
     return issues
 
 
-def invalid_arguments_result(errors: list[dict[str, Any]]) -> dict[str, Any]:
+_SHAPE_ERRORS = frozenset(
+    {"missing_field", "unknown_field", "invalid_type", "invalid_json", "missing_discriminator", "invalid_discriminator"}
+)
+#: Text for fields with a published pattern: a name or a number.
+_SAMPLE_TEXT = ("example", "33053718")
+
+
+def _lists_objects(node: dict[str, Any], root: dict[str, Any]) -> bool:
+    return any(
+        item.get("type") == "object"
+        for branch in schema_branches(node, root)
+        for item in schema_branches(branch.get("items", {}), root)
+    )
+
+
+def _sample(node: dict[str, Any], root: dict[str, Any], given: Any, field: str = "value") -> Any:
+    """The smallest value ``node`` accepts, in the branch the caller chose when that branch exists."""
+    branches = [branch for branch in schema_branches(node, root) if branch.get("contentMediaType") is None]
+    chosen = _object_branch(branches, given) if isinstance(given, dict) else {}
+    branch = chosen or branches[0]
+    if "const" in branch or "enum" in branch:
+        return branch.get("const", branch.get("enum", [None])[0])
+    if branch.get("examples"):
+        return branch["examples"][0]
+    kind = branch.get("type")
+    if kind == "object":
+        given = given if isinstance(given, dict) else {}
+        fields = branch.get("properties", {})
+        names = list(branch.get("required", []))
+        if "action" in names:
+            # An action's work is in its first list of objects ("dispositions"), which the schema calls optional.
+            names += [name for name in fields if name not in names and _lists_objects(fields[name], root)][:1]
+        return {name: _sample(fields[name], root, given.get(name), name) for name in names}
+    if kind == "array":
+        return [_sample(branch.get("items", {}), root, None, field)] * max(branch.get("minItems", 1), 1)
+    if kind == "string":
+        placeholder = f"<{field}>"
+        if "pattern" not in branch:
+            return _SAMPLE_TEXT[1] if "pmid" in field else placeholder
+        return next((text for text in _SAMPLE_TEXT if re.search(branch["pattern"], text)), placeholder)
+    if kind == "boolean":
+        return False
+    return branch.get("minimum", 1)
+
+
+def example_arguments(errors: list[dict[str, Any]], schema: dict[str, Any], arguments: Any) -> dict[str, Any] | None:
+    """One complete set of arguments, when what came had the wrong shape.
+
+    A tool without required arguments shows the field an unknown one was meant for, else its first.
+    """
+    if not any(error["code"] in _SHAPE_ERRORS for error in errors):
+        return None
+    if example := _sample(schema, schema, arguments):
+        return example
+    fields = schema.get("properties", {})
+    meant = [field for name in arguments if name not in fields and (field := _meant_field(name, list(fields)))]
+    names = meant or list(fields)
+    return {names[0]: _sample(fields[names[0]], schema, None, names[0])} if names else None
+
+
+def invalid_arguments_result(errors: list[dict[str, Any]], example: dict[str, Any] | None = None) -> dict[str, Any]:
     return {
         "status": "invalid_input",
         "executed": False,
@@ -505,5 +538,6 @@ def invalid_arguments_result(errors: list[dict[str, Any]]) -> dict[str, Any]:
             "action": "correct_arguments",
             "retry_unchanged": False,
             "instruction": "Correct the reported fields using expected constraints, then call the same tool.",
+            **({"example_arguments": example} if example else {}),
         },
     }

@@ -12,6 +12,7 @@ API Documentation: https://icite.od.nih.gov/api
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 from copy import deepcopy
@@ -20,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 from cachetools import TTLCache
 
 from pubmed_search.shared.exceptions import ErrorContext, ServiceUnavailableError
+from pubmed_search.shared.transient_errors import classify_transient_error
 
 if TYPE_CHECKING:
     import httpx
@@ -38,6 +40,8 @@ logger = logging.getLogger(__name__)
 ICITE_API_BASE = "https://icite.od.nih.gov/api/pubs"
 MAX_PMIDS_PER_REQUEST = 200  # iCite API limit
 ICITE_CACHE_TTL = 1800  # 30 minutes cache for citation metrics
+#: Pauses before a request that failed with a transient error is repeated.
+RETRY_DELAYS = (0.5, 2.0)
 
 
 def _parse_icite_payload(data: object) -> dict[str, dict[str, Any]]:
@@ -174,13 +178,23 @@ class ICiteMixin:
         A successful empty ``data`` list means that iCite has no rows for the
         requested PMIDs. Transport and response-shape failures raise a
         retryable ``ServiceUnavailableError`` so callers cannot confuse an
-        outage with legitimate absence from the index.
+        outage with legitimate absence from the index. Dropped connections and
+        HTTP 429/5xx are retried after :data:`RETRY_DELAYS` first; a timeout is
+        not, because the caller has already waited for the whole client timeout.
         """
         params = {"pmids": ",".join(str(p) for p in pmids), "fl": ",".join(fields)}
         try:
             client = await self._get_icite_client()
-            response = await client.get(ICITE_API_BASE, params=params)
-            response.raise_for_status()
+            for delay in (*RETRY_DELAYS, None):
+                try:
+                    response = await client.get(ICITE_API_BASE, params=params)
+                    response.raise_for_status()
+                    break
+                except Exception as exc:
+                    failure = classify_transient_error(exc)
+                    if delay is None or failure is None or failure.kind == "timeout":
+                        raise
+                await asyncio.sleep(delay)
         except Exception as exc:
             logger.warning("iCite API request failed (%s)", type(exc).__name__)
             raise ServiceUnavailableError(

@@ -26,17 +26,29 @@ Phase 3 Updates (v0.2.8):
 
 from __future__ import annotations
 
+import json
 import logging
+import math
+import textwrap
+from functools import partial
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context  # noqa: TC002 - MCPServer needs runtime access for tool context injection
 from pydantic import Field
 
-from pubmed_search.application.fulltext import FulltextRequest, FulltextService
+from pubmed_search.application.fulltext import FulltextRequest
+from pubmed_search.application.fulltext.explain import table_legend
+from pubmed_search.application.fulltext.sections import fit_sections, requests_for
 from pubmed_search.domain.value_objects.article_identifiers import IdentifierValidationError
 from pubmed_search.infrastructure.sources import get_core_client, get_europe_pmc_client, get_unpaywall_client
-from pubmed_search.infrastructure.sources.runtime import get_source_runtime
-from pubmed_search.shared.markdown import escape_markdown_block, escape_markdown_text, markdown_link
+from pubmed_search.infrastructure.sources.fulltext_builder import build_fulltext_service
+from pubmed_search.shared.markdown import (
+    escape_markdown_block,
+    escape_markdown_code,
+    escape_markdown_inline,
+    escape_markdown_text,
+    markdown_link,
+)
 from pubmed_search.shared.settings import load_settings
 
 from ._common import ResponseFormatter, public_source_failure
@@ -54,30 +66,42 @@ from .agent_output import (
 )
 from .article_source import ArticleSource, PubmedSource, normalize_article_source
 from .artifact_memory import (
+    artifact_inline_reference,
     artifact_markdown_note,
     artifact_persistence_enabled,
-    artifact_read_command,
+    artifact_reachable,
     persist_tool_artifact,
 )
 from .fulltext_runtime import (
     bind_cached_article_page_fetcher,
     bind_cached_fulltext_fetcher,
+    bind_cached_ncbi_fetcher,
+    bind_cached_structured_sources,
     bind_supplied_fulltext_lookup,
     build_fulltext_access_context,
 )
 from .tool_runtime import safe_log, safe_report_progress
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
     from mcp.server.mcpserver import MCPServer
 
-    from pubmed_search.application.fulltext.service import FulltextDownloadNotice
+    from pubmed_search.application.fulltext.sections import FulltextSection, SectionSelection
+    from pubmed_search.application.fulltext.service import FulltextDownloadNotice, FulltextServiceResult
 
 logger = logging.getLogger(__name__)
 
-SectionFilter = Annotated[str, Field(strict=True, min_length=1, max_length=500)]
+_MAX_SECTIONS_ARGUMENT_CHARS = 2000
+SectionFilter = Annotated[str, Field(strict=True, min_length=1, max_length=_MAX_SECTIONS_ARGUMENT_CHARS)]
 StrictBool = Annotated[bool, Field(strict=True)]
 SemanticType = Literal["GENE_PROTEIN", "DISEASE", "CHEMICAL", "ORGANISM", "GO_TERM"]
 _SEMANTIC_TYPES: frozenset[str] = frozenset({"GENE_PROTEIN", "DISEASE", "CHEMICAL", "ORGANISM", "GO_TERM"})
+
+
+def _max_section_chars(budget: int) -> int:
+    """The longest section text that leaves room for the rest of a reply (0: no budget)."""
+    return budget * 2 // 3
 
 
 def _validate_semantic_type(semantic_type: str | None) -> None:
@@ -173,8 +197,11 @@ def _format_get_fulltext_json(
     pmid: str | None,
     doi: str | None,
     title: str | None,
-    fulltext_content: str | None,
+    fulltext_available: bool,
     content_sections: list[dict[str, Any]],
+    omitted_sections: list[str] | None = None,
+    read_omitted: list[str] | None = None,
+    reference_count: int = 0,
     pdf_links: list[dict[str, Any]],
     sources_tried: list[str],
     sources_completed: list[str],
@@ -238,7 +265,6 @@ def _format_get_fulltext_json(
                 if fulltext_origin in {"agent_supplied", "user_supplied"}
                 else "Structured or extracted article text came from the reported surfacing source."
             ),
-            fields=[section.get("title", "") for section in content_sections] if content_sections else None,
         )
 
     if pdf_links:
@@ -260,7 +286,12 @@ def _format_get_fulltext_json(
 
     payload = {
         "tool": "get_fulltext",
-        "status": "failed" if coverage_status == "unavailable" else coverage_status,
+        "status": (
+            "failed" if coverage_status == "unavailable" else "partial" if omitted_sections else coverage_status
+        ),
+        "content_truncated": bool(omitted_sections),
+        "omitted_sections": omitted_sections or [],
+        **({"read_omitted": read_omitted} if read_omitted else {}),
         "identifiers": {
             "requested": requested_source,
             "pmcid": pmcid,
@@ -268,9 +299,9 @@ def _format_get_fulltext_json(
             "doi": doi,
         },
         "title": title,
-        "fulltext_available": bool(fulltext_content),
-        "content": fulltext_content,
+        "fulltext_available": fulltext_available,
         "content_sections": content_sections,
+        "reference_count": reference_count,
         "section_selection": section_selection,
         "pdf_links": pdf_links,
         "fulltext_license": fulltext_license,
@@ -298,22 +329,105 @@ def _format_get_fulltext_json(
     return serialize_structured_payload(payload, output_format)
 
 
-def _artifact_read_hint(artifact: dict[str, Any] | None) -> str:
-    if not artifact:
-        return artifact_read_command("artifact_id", "artifact-123")
-    return str(artifact.get("read_via") or artifact_read_command("artifact_id", str(artifact.get("artifact_id", ""))))
+def _title_markdown(title: str) -> str:
+    """A section title as inert text; the path separators are ours."""
+    return " > ".join(map(escape_markdown_text, title.split(" > ")))
 
 
-def _truncate_inline_fulltext(text: str, max_chars: int, artifact: dict[str, Any] | None) -> str:
-    if max_chars <= 0 or len(text) <= max_chars:
-        return text
-    omitted = len(text) - max_chars
-    artifact_id = str((artifact or {}).get("artifact_id") or "")
-    if artifact_id:
-        recovery = f"Artifact: `{artifact_id}`. Use `{_artifact_read_hint(artifact)}` for the saved full content."
-    else:
-        recovery = "The full response was not persisted; request narrower sections to retrieve omitted text."
-    return text[:max_chars] + f"\n\n_... {omitted} characters omitted from inline response. {recovery}_"
+def _titles_markdown(titles: Sequence[str]) -> str:
+    return "; ".join(map(_title_markdown, titles))
+
+
+def _section_markdown(section: FulltextSection) -> str:
+    """One section under a heading that shows its path; the text itself stays inert."""
+    body = "\n".join(
+        # Rows of a rendered table: the separators are ours, the cells are not.
+        " ".join(" | ".join(map(escape_markdown_text, line.split("|"))).split())
+        if " | " in line
+        else escape_markdown_block(line)
+        for line in section.content.split("\n")
+    )
+    return f"{'#' * min(len(section.path) + 1, 6)} {_title_markdown(section.title)}\n\n{body}"
+
+
+def _fit_reply(
+    sections: Sequence[FulltextSection],
+    budget: int,
+    size: Callable[[FulltextSection], int],
+    render: Callable[[Sequence[FulltextSection], Sequence[FulltextSection]], str],
+) -> str:
+    """Render the reply, leaving out whole sections only when it exceeds the budget."""
+    reply = render(sections, ())
+    if not budget or len(reply) <= budget:
+        return reply
+    limit = budget - (len(reply) - sum(map(size, sections)))
+    while True:
+        kept, omitted = fit_sections(sections, limit, size)
+        reply = render(kept, omitted)
+        excess = len(reply) - budget
+        if excess <= 0 or len(kept) <= 1:
+            return reply
+        limit -= excess
+
+
+def _format_omission_markdown(requests: Sequence[dict[str, int]], calls: Sequence[str]) -> str:
+    """Say what a reply leaves out and which call returns it."""
+    if not requests:
+        return ""
+    reads = "\n".join(
+        f"- `{escape_markdown_code(call)}` ({sum(batch.values()):,} characters)"
+        for batch, call in zip(requests, calls, strict=True)
+    )
+    return f"**Not in this reply (size limit); read the rest with:**\n{reads}\n\n"
+
+
+def _format_selection_markdown(selection: SectionSelection | None) -> str:
+    """Report titles that were not found and the parts of the article that were not asked for."""
+    if selection is None or not selection.requested or not selection.body_available:
+        return ""
+    if not selection.unmatched:
+        others = _titles_markdown(selection.not_selected)
+        return f"Not requested: {others}\n\n" if others else ""
+    missing = "; ".join(map(escape_markdown_text, selection.unmatched))
+    whole = " The text has no headings, so all of it follows." if selection.returned_whole else ""
+    return (
+        f"**Requested sections not found:** {missing}.{whole} "
+        f"**Available:** {_titles_markdown(selection.available)}\n\n"
+    )
+
+
+def _format_body_header_markdown(
+    retrieval: FulltextServiceResult, links: list[dict[str, Any]], source_problems: list[dict[str, Any]]
+) -> str:
+    """Identifiers, then one line of source, licence and links; problems only when there are any."""
+    identifiers = [
+        f"{label} {escape_markdown_inline(value)}"
+        for label, value in (("PMID", retrieval.pmid), ("PMCID", retrieval.pmcid), ("DOI", retrieval.doi))
+        if value
+    ]
+    if retrieval.reference_count:
+        identifiers.append(f"References: {retrieval.reference_count}")
+    facts = [f"Source: {escape_markdown_text(retrieval.fulltext_source_name or 'unknown')}"]
+    license_info = retrieval.fulltext_license or {}
+    declared = " ".join(filter(None, (license_info.get("type"), license_info.get("url"))))
+    if not declared and license_info.get("text"):
+        declared = textwrap.shorten(license_info["text"], 160, placeholder="...")
+    if declared:
+        facts.append(f"Licence: {escape_markdown_inline(declared)}")
+    if links:
+        facts.append(
+            "Links: " + ", ".join(markdown_link(link.get("source", "link"), link.get("url")) for link in links)
+        )
+    lines = [" | ".join(identifiers), " | ".join(facts)]
+    lines += [escape_markdown_text(item.message) for item in retrieval.source_notices if item.code == "other_version"]
+    lines.append(table_legend(retrieval.fulltext_content or ""))
+    if source_problems:
+        problems = ", ".join(
+            f"{escape_markdown_inline(row.get('source'))} ({escape_markdown_inline(row.get('code') or row.get('reason'))})"
+            for row in source_problems
+        )
+        lines.append(f"Not checked or failed: {problems}")
+    return "\n".join(line for line in lines if line) + "\n\n"
 
 
 def _format_source_coverage_markdown(
@@ -393,7 +507,7 @@ def _format_fulltext_plan_markdown(plan: list[dict[str, Any]], reason: str | Non
             if step.get(key):
                 lines.append(f"   - {label}: {escape_markdown_text(step[key])}")
         if step.get("retry_after_seconds") is not None:
-            lines.append(f"   - Retry after: {escape_markdown_text(step['retry_after_seconds'])} s")
+            lines.append(f"   - Retry after: {math.ceil(step['retry_after_seconds'])} s")
     return "\n".join(lines) + "\n\n"
 
 
@@ -431,62 +545,6 @@ def _format_retrieval_markdown(origin: str | None, retrieval: dict[str, Any] | N
         if retrieval.get("courtesy_note"):
             text += f" {escape_markdown_text(retrieval['courtesy_note'])}."
     return text + "\n\n"
-
-
-def _render_fulltext_content_for_artifact(
-    content_sections: list[dict[str, Any]],
-    fallback: str | None,
-) -> str | None:
-    """Render full section text for saved artifacts without inline preview truncation."""
-    rendered_sections: list[str] = []
-    for section in content_sections:
-        content = str(section.get("content") or "")
-        if not content:
-            continue
-        title = escape_markdown_text(section.get("title") or "Untitled Section")
-        rendered_sections.append(f"### {title}\n\n{escape_markdown_block(content)}")
-    if rendered_sections:
-        return "\n\n".join(rendered_sections)
-    return escape_markdown_block(fallback) if fallback else fallback
-
-
-def _limit_fulltext_payload_for_response(
-    payload_kwargs: dict[str, Any],
-    *,
-    artifact: dict[str, Any] | None,
-    max_chars: int,
-) -> dict[str, Any]:
-    if max_chars <= 0:
-        return payload_kwargs
-
-    content = str(payload_kwargs.get("fulltext_content") or "")
-    section_chars = sum(len(str(section.get("content", ""))) for section in payload_kwargs.get("content_sections", []))
-    if len(content) + section_chars <= max_chars:
-        return payload_kwargs
-
-    sections = payload_kwargs.get("content_sections", [])
-    preview_source = content or "\n\n".join(str(section.get("content", "")) for section in sections)
-    preview = _truncate_inline_fulltext(preview_source, max_chars, artifact)
-    limited = dict(payload_kwargs)
-    limited["fulltext_content"] = preview
-    # The preview is the text once; the sections only map it (title and size),
-    # so a limited reply does not carry the same text twice.
-    limited["content_sections"] = [
-        {"title": section.get("title") or "Untitled Section", "chars": len(str(section.get("content", "")))}
-        for section in sections
-    ]
-    return limited
-
-
-def _limit_fulltext_markdown_for_response(
-    output: str,
-    *,
-    artifact: dict[str, Any] | None,
-    max_chars: int,
-) -> str:
-    if max_chars <= 0 or len(output) <= max_chars:
-        return output
-    return _truncate_inline_fulltext(output, max_chars, artifact) + "\n"
 
 
 def _format_text_mined_terms_structured(
@@ -620,6 +678,53 @@ def _format_download_notice(notice: FulltextDownloadNotice | None) -> str:
     return "\n".join(parts)
 
 
+_ACCESS_LABELS = {
+    "gold": "Gold OA",
+    "green": "Green OA",
+    "hybrid": "Hybrid OA",
+    "bronze": "Bronze",
+    "open_access": "Open access",
+    "alternative": "Alternative",
+    "subscription": "Institutional",
+}
+
+
+def _format_access_markdown(links: list[dict[str, Any]]) -> str:
+    """The links of an article whose text was not obtained; they are the answer then."""
+    if not links:
+        return "_Structured fulltext not available. Set include_pdf_links=True to inspect discovered access links._\n"
+    lines = ["## PDF/Fulltext Links", ""]
+    for link in links:
+        facts = [
+            "PDF" if link.get("type") == "pdf" else "page",
+            _ACCESS_LABELS.get(link.get("access", ""), ""),
+            str(link.get("version") or ""),
+            str(link.get("license") or ""),
+        ]
+        described = ", ".join(escape_markdown_text(fact) for fact in facts if fact)
+        lines.append(f"- {markdown_link(link.get('source', 'Open fulltext'), link.get('url'))} ({described})")
+    lines += ["", "_Structured fulltext not available. Use the links above to access the article._"]
+    if any(link.get("access") == "subscription" for link in links):
+        lines.append("_Institutional links usually require campus IP recognition or library VPN/proxy access._")
+    return "\n".join(lines) + "\n"
+
+
+def _format_figures_markdown(figures: list[dict[str, Any]]) -> str:
+    if not figures:
+        return ""
+    output = f"\n\n## Figures ({len(figures)})\n\n"
+    for fig in figures:
+        output += f"### {escape_markdown_text(fig.get('label') or fig.get('figure_id', 'Figure'))}\n"
+        if fig.get("caption_title"):
+            output += f"**{escape_markdown_text(fig['caption_title'])}**\n\n"
+        if fig.get("caption_text"):
+            output += f"{escape_markdown_block(fig['caption_text'])}\n\n"
+        if fig.get("image_url"):
+            note = " (unverified, may not open)" if fig.get("image_url_unverified") else ""
+            output += f"**Image URL:** {markdown_link('Open image', fig['image_url'])}{note}\n\n"
+    return output
+
+
 def register_europe_pmc_tools(mcp: MCPServer):
     """
     Register Europe PMC tools for fulltext access and text mining.
@@ -643,66 +748,42 @@ def register_europe_pmc_tools(mcp: MCPServer):
         ctx: Context | None = None,
     ) -> str:
         """
-        🔥 Enhanced multi-source fulltext retrieval.
+        Read one article: abstract, body, tables and figure captions as text.
 
-        Automatically tries multiple sources to find the best fulltext:
-        0. Text registered earlier with register_fulltext for this article
-           (served as agent_supplied/user_supplied, never as provider text)
-        1. Europe PMC JATS (if a PMCID is known or resolved from the PMID)
-        2. NCBI PMC efetch JATS, started when Europe PMC fails, has no body,
-           or is slow; publisher-restricted PMC records are reported as
-           front matter only, never as fulltext
-        3. The public PMC article page (pmc_html), only for this explicit
-           single-article read and only after the XML sources failed, had
-           no body or were front matter only (never in search prefetch)
-        4. Unpaywall (finds OA versions via DOI)
-        5. Institutional direct/EZproxy fetch (when DOI-backed and enabled)
-        6. CORE (open-access repository metadata and available text)
+        Sources, in order: text registered with register_fulltext (full
+        profile), Europe PMC JATS, NCBI PMC JATS, the public PMC page (this explicit read only),
+        Unpaywall, institutional fetch when enabled, CORE. extended_sources=True
+        adds CrossRef, DOAJ, Zenodo, PubMed LinkOut, Semantic Scholar, OpenAlex,
+        arXiv, bioRxiv and medRxiv.
 
-        With extended_sources=True, also searches:
-        7. CrossRef (publisher links)
-        8. DOAJ (Gold OA journals)
-        9. Zenodo (research repository)
-        10. PubMed LinkOut (external providers)
-        11. Semantic Scholar, OpenAlex, arXiv, bioRxiv, medRxiv
+        A normal article comes back whole. If it does not fit one reply, the
+        first lines name the sections left out and the call that returns them
+        (JSON: content_truncated, omitted_sections, read_omitted).
 
-        One overall deadline bounds the request. Read source_errors[].code
-        (e.g. rate_limited, upstream_retries_exhausted, timeout, cache_error),
-        source_notices and sources_skipped before treating missing text as
-        evidence that no fulltext exists. When no usable body is returned,
-        fulltext_plan lists ordered next steps (host WebFetch of a public
-        page, OA PDF download and asset-aware ingest, institutional access,
-        Zotero Keeper attachment, asking the user) that end with
-        register_fulltext; follow only steps the user is entitled to.
-
-        ``source`` is a discriminated identifier object, so the schema itself
-        requires exactly one explicit PMID, PMCID, or DOI kind.
+        Read source_errors[].code (e.g. rate_limited, upstream_retries_exhausted,
+        timeout, cache_error), source_notices and sources_skipped before treating
+        missing text as evidence that no fulltext exists. Without a usable body,
+        fulltext_plan lists ordered next steps;
+        follow only steps the user is entitled to.
 
         Args:
             source: One object such as {"kind":"pmid","value":"12345678"},
                     {"kind":"pmcid","value":"PMC7096777"}, or
                     {"kind":"doi","value":"10.1001/jama.2024.1234"}.
-            sections: Filter body sections (e.g., "introduction,methods,results").
-                Missing titles are reported with available sections; abstracts are
-                never substituted for missing body evidence.
-            include_pdf_links: Include PDF download links (default: True). False
-                skips link enrichment when structured fulltext is already available.
-            include_figures: Include figure metadata with image URLs (default: False)
-            extended_sources: Search the extended downloader chain after the standard policy (default: False)
-            output_format: Response format - "markdown" (default), "json", or "toon"
-            allow_browser_session: Control browser-session fallback.
-                - True: force broker fallback when configured
-                - False: disable broker fallback
-                - None: use auto mode from broker configuration
-            use_registered_fulltext: Serve text registered with register_fulltext
-                (default True). False re-queries the provider sources.
-
-        Returns:
-            Fulltext content with PDF links from all available sources.
-
-        Example:
-            get_fulltext(source={"kind":"pmcid","value":"PMC7096777"})
-            get_fulltext(source={"kind":"doi","value":"10.1038/s41586-021-03819-2"})
+            sections: Comma-separated parts to read: "abstract", "introduction",
+                "methods", "results", "discussion" (with their subsections),
+                "tables", "Table 3", "figures", or a title or path such as
+                "Results > Efficacy". Missing ones are reported with the
+                available titles; nothing is substituted for them.
+            include_pdf_links: Include PDF links. False skips link lookups when
+                structured fulltext is already available.
+            include_figures: Include figure metadata with image URLs
+            extended_sources: Search the extended downloader chain too
+            output_format: "markdown", "json", or "toon"
+            allow_browser_session: True forces the broker fallback when
+                configured, False disables it, None follows its configuration
+            use_registered_fulltext: False re-queries the providers instead of
+                serving registered text
         """
 
         async def _progress(progress: float, total: float, message: str) -> None:
@@ -714,6 +795,7 @@ def register_europe_pmc_tools(mcp: MCPServer):
         await _progress(1, 6, "Resolving article identifiers...")
         normalized_output_format = normalize_output_format(output_format)
         settings = load_settings()
+        response_budget = settings.response_budget_chars
 
         normalized_source = normalize_article_source(source)
         requested_source = {"kind": normalized_source.kind, "value": normalized_source.value}
@@ -726,58 +808,27 @@ def register_europe_pmc_tools(mcp: MCPServer):
             include_figures=include_figures,
             extended_sources=extended_sources,
             allow_browser_session=allow_browser_session,
+            max_section_chars=_max_section_chars(response_budget),
             # One explicitly requested article: per-article sources such as the
             # public PMC page may run. Batch and prefetch paths never set this.
             explicit_article_read=True,
             use_registered_fulltext=use_registered_fulltext,
         )
 
-        from pubmed_search.infrastructure.sources.figure_client import get_figure_client
-        from pubmed_search.infrastructure.sources.fulltext_download import FulltextDownloader
-        from pubmed_search.infrastructure.sources.institutional_fulltext import (
-            InstitutionalFulltextClient,
-        )
-        from pubmed_search.infrastructure.sources.ncbi_pmc import get_ncbi_pmc_client
-        from pubmed_search.infrastructure.sources.pmc_html import (
-            configured_page_contact,
-            get_pmc_article_page_client,
-        )
-
-        _institutional_factory = InstitutionalFulltextClient if settings.institutional_direct_fetch else None
-        _ncbi_pmc_factory = get_ncbi_pmc_client if settings.fulltext_ncbi_pmc_fallback else None
-
-        # Structured sources run as concurrent child tasks that see a copy of
-        # this context: resolve context-local runtimes, the cache and the
-        # Europe PMC client here so every task shares them.
-        get_source_runtime()
-        europe_pmc_client = get_europe_pmc_client()
-        _structured_xml = bind_cached_fulltext_fetcher(europe_pmc_client.get_fulltext_xml)
-        # The PMC page is read only with an operator contact (NCBI_EMAIL); a
-        # placeholder address is never sent, the source is skipped instead.
-        _page_contact = configured_page_contact() if settings.fulltext_pmc_html else None
-        _article_page = (
-            bind_cached_article_page_fetcher(get_pmc_article_page_client(_page_contact).fetch_article_document)
-            if _page_contact
-            else None
-        )
-        _page_unavailable: Literal["disabled", "not_configured"] | None = (
-            None if _page_contact else "not_configured" if settings.fulltext_pmc_html else "disabled"
-        )
-
-        service = FulltextService(
-            europe_pmc_client_factory=lambda: europe_pmc_client,
+        service = build_fulltext_service(
+            settings,
+            europe_pmc_client=get_europe_pmc_client(),
             unpaywall_client_factory=get_unpaywall_client,
             core_client_factory=get_core_client,
-            downloader_factory=FulltextDownloader,
-            figure_client_factory=get_figure_client if include_figures else None,
-            institutional_client_factory=_institutional_factory,
-            structured_xml_fetcher=_structured_xml,
-            ncbi_pmc_client_factory=_ncbi_pmc_factory,
-            article_page_fetcher=_article_page,
-            article_page_unavailable=_page_unavailable,
+            include_figures=include_figures,
+            caches={
+                "europe_pmc": bind_cached_fulltext_fetcher,
+                "ncbi_pmc": bind_cached_ncbi_fetcher,
+                "pmc_html": bind_cached_article_page_fetcher,
+            },
+            cached_structured_sources=bind_cached_structured_sources(),
             supplied_fulltext_lookup=bind_supplied_fulltext_lookup(),
-            access_context=build_fulltext_access_context(settings, article_page_enabled=_page_contact is not None),
-            deadline_seconds=settings.fulltext_deadline_seconds,
+            access_context=lambda page: build_fulltext_access_context(settings, article_page_enabled=page),
         )
         try:
             retrieval = await service.retrieve(request, progress=_progress, log=_log)
@@ -828,7 +879,7 @@ def register_europe_pmc_tools(mcp: MCPServer):
                     make_next_tool(
                         "get_fulltext",
                         "Some requested sections were not found. Omit sections to read the available body from shared XML.",
-                        f'get_fulltext(source={{"kind":"pmcid","value":"{resolved_pmcid}"}}, '
+                        f'get_fulltext(source={{"kind":"{normalized_source.kind}","value":"{normalized_source.value}"}}, '
                         f'include_pdf_links=False, output_format="{preferred_structured_output_format(normalized_output_format)}")',
                     ),
                     *next_tools,
@@ -844,14 +895,14 @@ def register_europe_pmc_tools(mcp: MCPServer):
             pdf_links=exposed_pdf_links,
             figures_count=len(retrieval.figures),
         )
-        fulltext_payload_kwargs: dict[str, Any] = {
+        payload_kwargs: dict[str, Any] = {
             "requested_source": requested_source,
             "pmcid": resolved_pmcid,
             "pmid": resolved_pmid,
             "doi": resolved_doi,
             "title": retrieval.title,
-            "fulltext_content": retrieval.fulltext_content,
-            "content_sections": retrieval.content_sections,
+            "fulltext_available": bool(retrieval.fulltext_content),
+            "reference_count": retrieval.reference_count,
             "section_selection": selection.to_dict() if selection else None,
             "pdf_links": exposed_pdf_links,
             "sources_tried": retrieval.sources_tried,
@@ -876,25 +927,6 @@ def register_europe_pmc_tools(mcp: MCPServer):
             "include_figures": include_figures,
             "figures": retrieval.figures,
         }
-        raw_fulltext_content = getattr(retrieval, "raw_fulltext_content", None)
-        artifact_sections = retrieval.content_sections
-        if raw_fulltext_content and raw_fulltext_content != retrieval.fulltext_content:
-            artifact_sections = [{"title": "Full Text", "content": raw_fulltext_content}]
-        artifact_fulltext_content = _render_fulltext_content_for_artifact(
-            artifact_sections,
-            raw_fulltext_content or retrieval.fulltext_content,
-        )
-        artifact_payload_kwargs = {
-            **fulltext_payload_kwargs,
-            "fulltext_content": artifact_fulltext_content,
-            "content_sections": artifact_sections,
-        }
-        raw_content_files = (
-            {"raw_content.txt": raw_fulltext_content}
-            if raw_fulltext_content and raw_fulltext_content != retrieval.fulltext_content
-            else {}
-        )
-
         artifact_summary = {
             "title": retrieval.title,
             "pmcid": resolved_pmcid,
@@ -935,43 +967,82 @@ def register_europe_pmc_tools(mcp: MCPServer):
             "fulltext_plan": retrieval.fulltext_plan,
         }
 
+        sections_found: tuple[FulltextSection, ...] = selection.sections if selection else ()
+        if retrieval.figures:
+            # The figure list below carries the same captions with their image URLs.
+            sections_found = tuple(section for section in sections_found if section.path[0] != "Figures")
+        # A recovery call must reach the same copy of the article as this one.
+        same_copy = "".join(
+            f", {name}={value}"
+            for name, value, default in (
+                ("extended_sources", extended_sources, False),
+                ("allow_browser_session", allow_browser_session, None),
+                ("use_registered_fulltext", use_registered_fulltext, True),
+            )
+            if value is not default
+        )
+
+        def _omission(omitted: Sequence[FulltextSection]) -> tuple[list[dict[str, int]], list[str]]:
+            requests = requests_for(
+                omitted,
+                selection.outline if selection else (),
+                max_text_chars=_max_section_chars(response_budget),
+                max_request_chars=_MAX_SECTIONS_ARGUMENT_CHARS,
+            )
+            output_argument = "" if normalized_output_format == "markdown" else f', output_format="{output_format}"'
+            return requests, [
+                f'get_fulltext(source={{"kind":"{normalized_source.kind}","value":"{normalized_source.value}"}}, '
+                f"sections={json.dumps(', '.join(batch), ensure_ascii=False)}{same_copy}{output_argument})"
+                for batch in requests
+            ]
+
+        def _structured_reply(
+            kept: Sequence[FulltextSection],
+            omitted: Sequence[FulltextSection],
+            *,
+            artifact: dict[str, Any] | None = None,
+            reply_format: OutputFormat = normalized_output_format,
+        ) -> str:
+            requests, calls = _omission(omitted)
+            return _format_get_fulltext_json(
+                **payload_kwargs,
+                content_sections=[section.to_dict() for section in kept],
+                omitted_sections=[title for batch in requests for title in batch],
+                read_omitted=calls,
+                output_format=reply_format,
+                artifact_manifest=artifact_inline_reference(artifact)
+                if artifact and artifact_reachable(artifact)
+                else None,
+            )
+
+        async def _persist(primary_file: str, files: dict[str, Any]) -> dict[str, Any] | None:
+            return await persist_tool_artifact(
+                tool="get_fulltext",
+                kind="fulltext",
+                files={**files, "links.json": exposed_pdf_links, "provenance.json": artifact_provenance},
+                primary_file=primary_file,
+                summary=artifact_summary,
+                metadata=artifact_metadata,
+            )
+
         # === BUILD OUTPUT ===
+        artifact: dict[str, Any] | None = None
         if is_structured_output_format(normalized_output_format):
-            artifact = None
             if artifact_persistence_enabled():
                 try:
                     primary_file = f"fulltext.{normalized_output_format}"
-                    fulltext_payload = _format_get_fulltext_json(
-                        **artifact_payload_kwargs,
-                        output_format=normalized_output_format,
-                    )
-                    artifact = await persist_tool_artifact(
-                        tool="get_fulltext",
-                        kind="fulltext",
-                        files={
-                            primary_file: fulltext_payload,
-                            "links.json": exposed_pdf_links,
-                            "provenance.json": artifact_provenance,
-                            **raw_content_files,
-                        },
-                        primary_file=primary_file,
-                        summary=artifact_summary,
-                        metadata=artifact_metadata,
-                    )
+                    artifact = await _persist(primary_file, {primary_file: _structured_reply(sections_found, ())})
                 except Exception as exc:
                     logger.warning("Failed to prepare get_fulltext artifact payload (%s)", type(exc).__name__)
-            response_payload_kwargs = _limit_fulltext_payload_for_response(
-                fulltext_payload_kwargs,
-                artifact=artifact,
-                max_chars=settings.fulltext_inline_max_chars,
-            )
-            return _format_get_fulltext_json(
-                **response_payload_kwargs,
-                output_format=normalized_output_format,
-                artifact_manifest=artifact,
+            return _fit_reply(
+                sections_found,
+                response_budget,
+                lambda section: len(json.dumps(section.to_dict(), ensure_ascii=False)),
+                partial(_structured_reply, artifact=artifact),
             )
 
-        if not retrieval.fulltext_content and not retrieval.pdf_links:
+        body_available = bool(selection and selection.body_available)
+        if not body_available and not retrieval.pdf_links:
             if retrieval.source_errors or retrieval.sources_skipped:
                 marker = "❌" if retrieval.coverage_status == "unavailable" else "⚠️"
                 no_results_response = f"{marker} **Fulltext retrieval incomplete**\n\n"
@@ -999,162 +1070,66 @@ def register_europe_pmc_tools(mcp: MCPServer):
             no_results_response += _format_fulltext_plan_markdown(
                 retrieval.fulltext_plan, retrieval.fulltext_plan_reason
             )
-            artifact = None
             if artifact_persistence_enabled():
-                artifact = await persist_tool_artifact(
-                    tool="get_fulltext",
-                    kind="fulltext",
-                    files={
-                        "response.md": no_results_response,
-                        "provenance.json": {
-                            "identifiers": {
-                                "requested": requested_source,
-                                "pmcid": resolved_pmcid,
-                                "pmid": resolved_pmid,
-                                "doi": resolved_doi,
-                            },
-                            "sources_tried": retrieval.sources_tried,
-                            "sources_completed": retrieval.sources_completed,
-                            "source_errors": source_error_rows,
-                            "source_notices": source_notice_rows,
-                            "sources_skipped": skipped_rows,
-                            "coverage_status": retrieval.coverage_status,
-                            "source_counts": source_counts,
-                            "fulltext_plan": retrieval.fulltext_plan,
-                        },
-                    },
-                    primary_file="response.md",
-                    summary={
-                        "pmcid": resolved_pmcid,
-                        "pmid": resolved_pmid,
-                        "doi": resolved_doi,
-                        "fulltext_available": False,
-                        "pdf_links": 0,
-                    },
-                    metadata={"output_format": normalized_output_format},
-                )
+                artifact = await _persist("response.md", {"response.md": no_results_response})
             return no_results_response + artifact_markdown_note(artifact)
 
-        # Format output
         await _progress(6, 6, "Formatting fulltext response...")
-        output = f"📖 **{escape_markdown_text(retrieval.title or 'Fulltext Retrieved')}**\n"
-        checked_sources = ", ".join(escape_markdown_text(source) for source in retrieval.sources_tried)
-        output += f"🔍 Sources checked: {checked_sources}\n\n"
-        output += _format_source_coverage_markdown(
-            coverage_status=retrieval.coverage_status,
-            sources_completed=retrieval.sources_completed,
-            source_errors=source_error_rows,
-            source_notices=source_notice_rows,
-            sources_skipped=skipped_rows,
-        )
-        if retrieval.fulltext_license and retrieval.fulltext_content:
-            license_label = (
-                retrieval.fulltext_license.get("type")
-                or retrieval.fulltext_license.get("url")
-                or retrieval.fulltext_license.get("text")
+        header = (
+            _format_body_header_markdown(retrieval, exposed_pdf_links, [*source_error_rows, *skipped_rows])
+            if body_available
+            else f"Sources checked: {', '.join(map(escape_markdown_inline, retrieval.sources_tried))}\n\n"
+            + _format_source_coverage_markdown(
+                coverage_status=retrieval.coverage_status,
+                sources_completed=retrieval.sources_completed,
+                source_errors=source_error_rows,
+                source_notices=source_notice_rows,
+                sources_skipped=skipped_rows,
             )
-            if license_label:
-                output += f"📜 Declared article license: {escape_markdown_text(license_label)}\n\n"
-        output += _format_retrieval_markdown(retrieval.fulltext_origin, retrieval.fulltext_retrieval)
-        output += _format_supplied_note_markdown(retrieval.supplied_fulltext)
-        output += _format_fulltext_plan_markdown(retrieval.fulltext_plan, retrieval.fulltext_plan_reason)
-
+        )
+        header += _format_retrieval_markdown(retrieval.fulltext_origin, retrieval.fulltext_retrieval)
+        header += _format_supplied_note_markdown(retrieval.supplied_fulltext)
+        header += _format_fulltext_plan_markdown(retrieval.fulltext_plan, retrieval.fulltext_plan_reason)
         download_note = _format_download_notice(retrieval.fallback_notice)
         if download_note:
-            output += download_note + "\n\n"
+            header += download_note + "\n\n"
+        header += (
+            _format_selection_markdown(selection) if body_available else _format_access_markdown(exposed_pdf_links)
+        )
+        figures = _format_figures_markdown(retrieval.figures)
 
-        # PDF Links section
-        if retrieval.pdf_links and include_pdf_links:
-            output += "## 📥 PDF/Fulltext Links\n\n"
-            for link in retrieval.pdf_links:
-                icon = "📄" if link["type"] == "pdf" else "🔗"
-                access_badge = {
-                    "gold": "🥇 Gold OA",
-                    "green": "🟢 Green OA",
-                    "hybrid": "🔶 Hybrid",
-                    "bronze": "🟤 Bronze",
-                    "open_access": "🔓 Open Access",
-                    "alternative": "📋 Alternative",
-                    "subscription": "🏛️ Institutional",
-                }.get(link.get("access", ""), "")
-
-                output += f"- {icon} **{markdown_link(link.get('source', 'Open fulltext'), link.get('url'))}** "
-                output += f"{access_badge}\n"
-                if link.get("version"):
-                    output += f"  _Version: {escape_markdown_text(link['version'])}_\n"
-                if link.get("license"):
-                    output += f"  _License: {escape_markdown_text(link['license'])}_\n"
-            output += "\n"
-
-        if selection and selection.unmatched:
-            missing = ", ".join(escape_markdown_text(title) for title in selection.unmatched)
-            available = ", ".join(escape_markdown_text(title) for title in selection.available) or "none"
-            output += f"**Requested sections not found:** {missing}. **Available body sections:** {available}.\n\n"
-            if selection.body_available:
-                output += "Use one of the available titles or omit sections; the shared XML can be reused.\n\n"
-
-        # Fulltext content
-        if retrieval.fulltext_content:
-            output += "## 📝 Content\n\n"
-            output += (
-                _render_fulltext_content_for_artifact(
-                    [],
-                    retrieval.fulltext_content,
-                )
-                or ""
+        def _markdown_reply(
+            kept: Sequence[FulltextSection],
+            omitted: Sequence[FulltextSection],
+            *,
+            artifact: dict[str, Any] | None = None,
+        ) -> str:
+            return (
+                f"# {escape_markdown_text(retrieval.title or 'Fulltext')}\n\n"
+                + _format_omission_markdown(*_omission(omitted))
+                + header
+                + "\n\n".join(map(_section_markdown, kept))
+                + figures
+                + artifact_markdown_note(artifact)
             )
-        elif retrieval.pdf_links and not (selection and selection.body_available):
-            output += (
-                "_Structured fulltext not available. Use the PDF links above to access the article._\n"
-                if include_pdf_links
-                else "_Structured fulltext not available. Set include_pdf_links=True to inspect discovered access links._\n"
-            )
-            if any(link.get("access") == "subscription" for link in retrieval.pdf_links):
-                output += "_Institutional links usually require campus IP recognition or library VPN/proxy access._\n"
 
-        if retrieval.figures:
-            output += "\n---\n"
-            output += f"## 🖼️ Figures ({len(retrieval.figures)})\n\n"
-            for fig in retrieval.figures:
-                label = escape_markdown_text(fig.get("label") or fig.get("figure_id", "Figure"))
-                output += f"#### {label}\n"
-                if fig.get("caption_title"):
-                    output += f"**{escape_markdown_text(fig['caption_title'])}**\n\n"
-                if fig.get("caption_text"):
-                    output += f"{escape_markdown_block(fig['caption_text'])}\n\n"
-                if fig.get("image_url"):
-                    note = " (unverified, may not open)" if fig.get("image_url_unverified") else ""
-                    output += f"**Image URL:** {markdown_link('Open image', fig['image_url'])}{note}\n\n"
-
-        artifact = None
         if artifact_persistence_enabled():
             try:
-                structured_payload = _format_get_fulltext_json(
-                    **artifact_payload_kwargs,
-                    output_format="json",
-                )
-                artifact = await persist_tool_artifact(
-                    tool="get_fulltext",
-                    kind="fulltext",
-                    files={
-                        "fulltext.md": output,
-                        "payload.json": structured_payload,
-                        "links.json": exposed_pdf_links,
-                        "provenance.json": artifact_provenance,
-                        **raw_content_files,
+                artifact = await _persist(
+                    "payload.json",
+                    {
+                        "fulltext.md": _markdown_reply(sections_found, ()),
+                        "payload.json": _structured_reply(sections_found, (), reply_format="json"),
                     },
-                    primary_file="payload.json",
-                    summary=artifact_summary,
-                    metadata=artifact_metadata,
                 )
             except Exception as exc:
                 logger.warning("Failed to prepare get_fulltext artifact payload (%s)", type(exc).__name__)
-        response_output = _limit_fulltext_markdown_for_response(
-            output,
-            artifact=artifact,
-            max_chars=settings.fulltext_inline_max_chars,
+        return _fit_reply(
+            sections_found,
+            response_budget,
+            lambda section: len(_section_markdown(section)) + 2,
+            partial(_markdown_reply, artifact=artifact),
         )
-        return response_output + artifact_markdown_note(artifact)
 
     @mcp.tool()
     async def get_text_mined_terms(

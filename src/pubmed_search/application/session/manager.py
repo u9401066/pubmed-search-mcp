@@ -1547,11 +1547,16 @@ class SessionManager:
         failure: str | BaseException | dict[str, Any] | None = None,
         retryable: bool = True,
         plan_strategies: list[dict[str, Any]] | None = None,
+        matched_count: int | None = None,
+        pipeline_run: str | None = None,
     ) -> dict[str, Any]:
         """Commit terminal result metadata and update the history summary.
 
         ``plan_strategies`` replaces the planned strategy list when tiers were
         added during execution (entity resolution that finished late).
+        ``matched_count`` is how many records the search matched, of which
+        *pmids* may be only the returned part; ``None`` when unknown.
+        ``pipeline_run`` (``name@run_id``) is the saved run that holds a complete set.
         """
         normalized_status = status.strip().lower()
         if normalized_status not in {"completed", "partial", "failed", "cancelled"}:
@@ -1624,9 +1629,11 @@ class SessionManager:
                         "query": str(run.get("query") or ""),
                         "timestamp": run["updated_at"],
                         "result_count": run["result"]["count"],
+                        "matched_count": int(matched_count) if matched_count is not None else None,
                         "pmids": recorded_pmids,
                         "filters": copy.deepcopy(filters) if isinstance(filters, dict) else {},
                         "status": normalized_status,
+                        **({"pipeline_run": pipeline_run} if pipeline_run else {}),
                     }
                 )
             self._record_cached_pmids(session, recorded_pmids)

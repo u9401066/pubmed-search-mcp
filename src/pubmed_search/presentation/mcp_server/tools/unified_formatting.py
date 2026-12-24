@@ -14,7 +14,9 @@ import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from pubmed_search.application.search.citation_counts import ICITE_SOURCE
 from pubmed_search.application.unified.clinical_trials import (
+    MAX_TRIALS,
     ClinicalTrialsCoverage,
     ClinicalTrialsFormatError,
     clinical_trials_error_payload,
@@ -24,6 +26,7 @@ from pubmed_search.application.unified.mesh_correction import (
     correction_summary,
 )
 from pubmed_search.application.unified.tiering import compact_broadening, source_label
+from pubmed_search.domain.entities.article import CitationMetrics
 from pubmed_search.infrastructure.sources.openurl import (
     get_openurl_config,
     get_openurl_link,
@@ -42,6 +45,7 @@ from .agent_output import (
     preferred_structured_output_format,
     serialize_structured_payload,
     sort_source_count_rows,
+    tools_published,
 )
 
 if TYPE_CHECKING:
@@ -62,6 +66,32 @@ ABSTRACT_SNIPPET_CHARS = 400
 TINY_STRUCTURED_RESPONSE_CAP_CHARS = 100
 PRETRUNCATE_STRUCTURED_RESPONSE_CAP_CHARS = 1_000
 _TOOL_ARGUMENT_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _sources_line(
+    source_rows: Sequence[Mapping[str, Any]],
+    source_statuses: Mapping[str, str] | None,
+    source_errors: Sequence[Mapping[str, Any]],
+    metadata_only: Sequence[str],
+) -> str:
+    """Account for every source of the search: returned, no hits, failed or metadata only."""
+    statuses = source_statuses or {}
+    codes = {error.get("source"): error.get("status_code") for error in source_errors}
+    parts = []
+    for row in source_rows:
+        source, returned, total = str(row["source"]), int(row["returned"] or 0), row["total_available"]
+        count = f"{returned}/{total}" if total is not None and total > returned else str(returned)
+        if statuses.get(source) == "error":
+            code = codes.get(source)
+            parts.append(f"{source} (failed{f', HTTP {code}' if code else ''})")
+        elif statuses.get(source) == "partial":
+            parts.append(f"{source} ({count}, incomplete)")
+        elif statuses.get(source) == "empty":
+            parts.append(f"{source} (no hits)")
+        else:
+            parts.append(f"{source} ({count})")
+    parts += [f"{source} (not searched: only adds metadata)" for source in metadata_only]
+    return f"**Sources**: {', '.join(parts)}"
 
 
 def _serialize_source_counts(
@@ -95,6 +125,8 @@ def _format_source_warnings(source_errors: list[dict[str, Any]] | None) -> str |
         message = f"{source} {status}"
         if status_code:
             message += f" (HTTP {status_code})"
+        if error.get("kind") == "validation":
+            message += f": {_escape_markdown_text(error.get('message') or '')}"
         if suggestion:
             message += f": {_escape_markdown_text(suggestion)}"
         warning_parts.append(message)
@@ -107,9 +139,11 @@ def _format_clinical_trials_coverage(coverage: ClinicalTrialsCoverage | None) ->
         return None
     status = coverage.status
     if status == "complete":
-        outcome = f"complete; {coverage.returned} related trial(s)"
+        total = coverage.registry_total
+        outcome = f"{coverage.returned} of {total if total is not None else 'an unknown number of'} matches shown"
+        outcome += ", most relevant first"
     elif status == "empty":
-        outcome = "complete; 0 related trials"
+        outcome = "no registered trial matches the query"
     elif status == "timeout":
         outcome = "incomplete; request timed out"
     elif status == "format_error":
@@ -118,6 +152,8 @@ def _format_clinical_trials_coverage(coverage: ClinicalTrialsCoverage | None) ->
         outcome = "incomplete; request did not finish"
     else:
         outcome = "incomplete; request failed"
+    if coverage.registry_query:
+        outcome += f". Registry query: {_escape_markdown_text(coverage.registry_query)}"
     return f"**ClinicalTrials.gov adjunct**: {outcome}"
 
 
@@ -140,7 +176,7 @@ def _prepare_clinical_trials_section(
     try:
         from pubmed_search.infrastructure.sources.clinical_trials import format_trials_section
 
-        section = _validated_section(format_trials_section(list(prefetched_trials or []), max_display=3))
+        section = _validated_section(format_trials_section(list(prefetched_trials or []), max_display=MAX_TRIALS))
         coverage.record_format_success()
         return section
     except Exception as exc:
@@ -228,7 +264,8 @@ def _build_next_actions(
         seen_tools.add(tool)
 
     errors = [error for error in source_errors or () if isinstance(error, Mapping)]
-    transient_sources = _transient_failure_sources(errors)
+    main_errors = [error for error in errors if not error.get("retry_sources")]
+    transient_sources = _transient_failure_sources(main_errors)
     raw_limit = (retry_arguments or {}).get("limit", _UNIFIED_SEARCH_RETRY_ARGUMENT_DEFAULTS["limit"])
     requested_limit = raw_limit if isinstance(raw_limit, int) and not isinstance(raw_limit, bool) else None
     under_filled = requested_limit is None or len(articles) < requested_limit
@@ -246,6 +283,14 @@ def _build_next_actions(
                 "repeat this exact call unchanged before rewriting or broadening it."
             ),
             retry_command,
+        )
+    named_sources = str((retry_arguments or {}).get("sources") or "").split(",")
+    alone = [str(error["retry_sources"]) for error in errors if error.get("retry_sources") in named_sources]
+    if alone and (command := _unified_search_retry_command({**(retry_arguments or {}), "sources": ",".join(alone)})):
+        add_action(
+            "unified_search",
+            f"{', '.join(alone)} failed with a transient error and the other sources answered: repeat it alone.",
+            command,
         )
 
     handoff: Mapping[str, Any] = full_set or {}
@@ -554,8 +599,9 @@ def _format_hybrid_section(hybrid: Mapping[str, Any] | None) -> list[str]:
     raw_channels = hybrid.get("channels")
     channels: Mapping[str, Any] = raw_channels if isinstance(raw_channels, Mapping) else {}
     counts = ", ".join(f"{_channel_label(str(name))} {count}" for name, count in channels.items())
+    order = "citations" if hybrid.get("policy") == "citations" else "provider order"
     lines = [
-        "### 🔀 Hybrid search (ranked by provider order across channels)\n",
+        f"### 🔀 Hybrid search (ranked by {order} across channels)\n",
         f"- Channels: {_escape_markdown_text(counts)}",
         f"- Returned: {int(hybrid.get('multi_channel_records') or 0)} found by 2+ channels, "
         f"{int(hybrid.get('breadth_only_records') or 0)} not returned by PubMed "
@@ -586,17 +632,13 @@ def _found_by_text(article: UnifiedArticle) -> str | None:
 
 def _format_broadening_section(broadening: Mapping[str, Any] | None) -> list[str]:
     """Render the precision-first broadening disclosure for markdown readers."""
-    if not broadening:
-        return []
+    attention = ("needed", "applied", "failed_attempts", "broadened_records", "deepened_records")
+    if not broadening or not any(broadening.get(key) for key in attention):
+        return []  # The query ran as written: nothing to disclose.
     summary = _escape_markdown_text(str(broadening.get("summary") or ""))
     broadened_records = int(broadening.get("broadened_records") or 0)
     failed_attempts = int(broadening.get("failed_attempts") or 0)
-    if broadening.get("applied") or failed_attempts:
-        icon = "⚠️"
-    elif broadening.get("needed"):
-        icon = "ℹ️"
-    else:
-        icon = "✅"
+    icon = "⚠️" if broadening.get("applied") or failed_attempts else "ℹ️"
     line = f"**Broadening**: {icon} {summary}"
     if broadened_records:
         line += ". Broadened records are marked 🔻 and ranked after records that match the original query."
@@ -630,7 +672,8 @@ def _format_broadening_section(broadening: Mapping[str, Any] | None) -> list[str
         dict.fromkeys(
             f"{row.get('strategy')} ({row.get('skip_reason')})"
             for row in attempts
-            if not row.get("executed") and row.get("skip_reason") not in {None, "narrows_exact_query"}
+            if not row.get("executed")
+            and row.get("skip_reason") not in {None, "narrows_exact_query", "broadening_disabled"}
         )
     )
     if skipped and broadening.get("needed"):
@@ -680,16 +723,10 @@ async def _format_unified_results(
     pubmed_total_count: int | None = None,
     icd_matches: list | None = None,
     include_trials: bool = True,
-    include_rank_scores: bool = True,
-    original_query: str = "",
-    enhanced_entities: list[str] | None = None,
     relaxation_result: RelaxationResult | None = None,
-    deep_search_metrics: SearchDepthMetrics | None = None,
     prefetched_trials: list[dict[str, Any]] | None = None,
     clinical_trials_coverage: ClinicalTrialsCoverage | None = None,
     source_api_counts: dict[str, tuple[int, int | None]] | None = None,
-    source_disagreement: SourceDisagreement | None = None,
-    reproducibility_score: ReproducibilityScore | None = None,
     source_errors: list[dict[str, Any]] | None = None,
     source_metadata: dict[str, dict[str, Any]] | None = None,
     enrichment_metadata: dict[str, Any] | None = None,
@@ -702,6 +739,9 @@ async def _format_unified_results(
     full_set: Mapping[str, Any] | None = None,
     response_budget_chars: int | None = None,
     record_detail: str = "summary",
+    notes: Mapping[str, str] | None = None,
+    source_statuses: Mapping[str, str] | None = None,
+    metadata_only_sources: Sequence[str] = (),
 ) -> str:
     """Format unified search results for MCP response.
 
@@ -742,15 +782,6 @@ async def _format_unified_results(
     if include_analysis:
         output_parts.append("## 🔍 Unified Search Results\n")
         output_parts.append(f"**Query**: {_escape_markdown_text(analysis.original_query)}")
-        output_parts.append(f"**Analysis**: {analysis.complexity.value} complexity, {analysis.intent.value} intent")
-        if analysis.pico:
-            pico_str = ", ".join(
-                f"{_escape_markdown_text(k)}={_escape_markdown_text(v)}"
-                for k, v in analysis.pico.to_dict().items()
-                if v
-            )
-            output_parts.append(f"**PICO**: {pico_str}")
-
         # ICD code expansion info
         if icd_matches:
             icd_info = ", ".join(
@@ -758,55 +789,20 @@ async def _format_unified_results(
             )
             output_parts.append(f"**ICD Expansion**: {icd_info}")
 
-        # Phase 3: Show PubTator3 resolved entities
-        if enhanced_entities:
-            entity_str = ", ".join(_escape_markdown_text(entity) for entity in enhanced_entities[:5])  # Show max 5
-            if len(enhanced_entities) > 5:
-                entity_str += f" (+{len(enhanced_entities) - 5} more)"
-            output_parts.append(f"**🧬 Entities**: {entity_str}")
-
-        # Deep Search Metrics (if enabled)
-        if deep_search_metrics:
-            output_parts.append(
-                f"**🔬 深度搜索**: "
-                f"Depth Score {deep_search_metrics.depth_score:.0f}/100 | "
-                f"{deep_search_metrics.strategies_executed}/{deep_search_metrics.strategies_generated} 策略執行 | "
-                f"啟發式召回代理 {deep_search_metrics.heuristic_recall_proxy:.0%}（非已驗證 recall）"
-            )
-
         # Per-source result counts (critical for agent decision-making)
         if not counts_first and source_api_counts:
-            # Show detailed per-source API return counts
-            source_parts = []
-            for row in source_rows:
-                src = str(row["source"])
-                returned = int(row["returned"] or 0)
-                total = row["total_available"]
-                if total is not None and total > returned:
-                    source_parts.append(f"{src} ({returned}/{total})")
-                else:
-                    source_parts.append(f"{src} ({returned})")
-            output_parts.append(f"**Sources**: {', '.join(source_parts)}")
+            output_parts.append(
+                _sources_line(source_rows, source_statuses, mutable_source_errors, metadata_only_sources)
+            )
         elif not counts_first and stats.by_source:
             # Fallback: use aggregation stats (pre-dedup per-source counts)
             source_parts = [f"{row['source']} ({row['returned']})" for row in source_rows]
             output_parts.append(f"**Sources**: {', '.join(source_parts)}")
 
-        if source_metadata:
-            modes = [
-                f"{source}={metadata.get('provider_mode', 'default')}" for source, metadata in source_metadata.items()
-            ]
-            output_parts.append(f"**Retrieval modes**: {', '.join(modes)}")
-
+        enrichment_failed = int((enrichment_metadata or {}).get("failed", 0) or 0)
+        if enrichment_failed:
+            output_parts.append(f"**Enrichment**: incomplete, {enrichment_failed} lookups failed")
         if enrichment_metadata:
-            output_parts.append(
-                "**Enrichment**: "
-                f"{enrichment_metadata.get('status', 'not_requested')} | "
-                f"attempted {int(enrichment_metadata.get('attempted', 0) or 0)}, "
-                f"succeeded {int(enrichment_metadata.get('succeeded', 0) or 0)}, "
-                f"skipped {int(enrichment_metadata.get('skipped', 0) or 0)}, "
-                f"failed {int(enrichment_metadata.get('failed', 0) or 0)}"
-            )
             output_parts.extend(
                 f"**{provider.get('source')} needs configuration**: {provider['action_required']}"
                 for provider in enrichment_metadata.get("providers") or []
@@ -829,6 +825,15 @@ async def _format_unified_results(
                 "(remaining records are not thereby proven peer reviewed)"
             )
         output_parts.append(f"**Results**: {results_str}")
+        output_parts.append("")
+
+    if notes:
+        if query_note := notes.get("pubmed_query"):
+            output_parts.append(f"**PubMed query**: `{_escape_markdown_code(query_note)}`")
+        if narrow_note := notes.get("narrow_query"):
+            output_parts.append(f"**Few matches**: {_escape_markdown_text(narrow_note)}")
+        if ranking_note := notes.get("ranking"):
+            output_parts.append(f"**Ranking**: {ranking_note}")
         output_parts.append("")
 
     mesh_correction_lines = _format_mesh_correction_section(mesh_correction)
@@ -920,6 +925,7 @@ async def _format_unified_results(
     output_parts.append("---\n")
 
     article_start = len(output_parts)
+    any_counts = any(_citation_text(article) for article in articles)
     broadened_divider_shown = False
     for i, article in enumerate(articles, 1):
         retrieval_badge = _retrieval_badge(article)
@@ -928,11 +934,7 @@ async def _format_unified_results(
                 "#### 🔻 Broadened results — lower precision than the original query; verify relevance\n"
             )
             broadened_divider_shown = True
-        # Article header
-        score_str = (
-            f" (ranking score: {article.ranking_score:.2f})" if include_rank_scores and article.ranking_score else ""
-        )
-        output_parts.append(f"### {i}. {_escape_markdown_text(article.title)}{score_str}")
+        output_parts.append(f"### {i}. {_escape_markdown_text(article.title)}")
         if retrieval_badge:
             output_parts.append(retrieval_badge)
 
@@ -944,6 +946,9 @@ async def _format_unified_results(
             ids.append(f"DOI: {_escape_markdown_text(article.doi)}")
         if article.pmc:
             ids.append(f"PMC: {_escape_markdown_text(article.pmc)}")
+        # Several sources agreeing is information; a single one is in **Sources** above.
+        if len(article.sources) > 1:
+            ids.append(f"in {', '.join(_escape_markdown_text(s.source) for s in article.sources)}")
         if ids:
             output_parts.append(" | ".join(ids))
 
@@ -963,9 +968,15 @@ async def _format_unified_results(
             marker = "⛔" if article.integrity.caution else "ℹ️"
             output_parts.append(f"**Integrity**: {marker} {_escape_markdown_text(integrity_badge)}")
 
+        if article.published_as:
+            output_parts.append(
+                f"**Preprint** of {_escape_markdown_text(article.published_as)} in this list; count one study"
+            )
+
         # Study type badge (from PubMed publication_types, not hard-coded inference)
         from pubmed_search.domain.entities.article import ArticleType
 
+        facts: list[str] = []
         if article.article_type and article.article_type != ArticleType.UNKNOWN:
             # Publication type does not establish evidence quality or a clinical grade.
             type_badges = {
@@ -976,11 +987,8 @@ async def _format_unified_results(
                 ArticleType.REVIEW: "⚪ Review",
                 ArticleType.CASE_REPORT: "🟠 Case Report",
             }
-            badge = type_badges.get(article.article_type, f"📄 {article.article_type.value}")
-            output_parts.append(f"**Type**: {badge}")
-
-        # Authors and journal
-        output_parts.append(f"**Authors**: {_escape_markdown_text(article.author_string)}")
+            facts.append(type_badges.get(article.article_type, article.article_type.value))
+        facts.append(_escape_markdown_text(article.author_string))
         if article.journal:
             journal_str = article.journal
             if article.year:
@@ -991,13 +999,16 @@ async def _format_unified_results(
                     journal_str += f"({article.issue})"
             if article.pages:
                 journal_str += f": {article.pages}"
-            output_parts.append(f"**Journal**: {_escape_markdown_text(journal_str)}")
+            facts.append(_escape_markdown_text(journal_str))
+        output_parts.append(" | ".join(facts))
 
         # Open Access status
         if article.has_open_access:
             oa_link = article.best_oa_link
             safe_oa_url = _safe_markdown_url(oa_link.url) if oa_link else None
-            if safe_oa_url:
+            if article.pmc and (safe_oa_url is None or "/pmc" in safe_oa_url or "pmc.ncbi" in safe_oa_url):
+                pass  # The PMCID above is the open-access copy.
+            elif safe_oa_url:
                 output_parts.append(f"**OA**: ✅ [{_escape_markdown_text(article.oa_status.value)}]({safe_oa_url})")
             else:
                 output_parts.append(f"**OA**: ✅ {_escape_markdown_text(article.oa_status.value)}")
@@ -1022,11 +1033,10 @@ async def _format_unified_results(
                 output_parts.append(f"**Library**: 🏛️ [Find via Library]({safe_openurl})")
 
         # Citation metrics
-        if article.citation_metrics:
-            metrics = article.citation_metrics
-            metric_parts = []
-            if metrics.citation_count is not None:
-                metric_parts.append(f"Citations: {metrics.citation_count}")
+        citations = _citation_text(article, unknown=any_counts)
+        if citations:
+            metrics = article.citation_metrics or CitationMetrics()
+            metric_parts = [citations]
             if metrics.nih_percentile is not None:
                 metric_parts.append(f"Percentile: {metrics.nih_percentile:.0f}%")
             if metrics.relative_citation_ratio is not None:
@@ -1057,69 +1067,15 @@ async def _format_unified_results(
             if jm_parts:
                 output_parts.append(f"**Journal**: {', '.join(jm_parts)}")
 
-        if include_rank_scores and article.rank_percentile is not None:
-            percentile = f"**Rank percentile**: {article.rank_percentile:.0%}"
-            if article.rank_percentile_source:
-                percentile += f" ({_escape_markdown_text(article.rank_percentile_source)})"
-            output_parts.append(percentile)
-
         # Abstract (truncated)
         if article.abstract:
             abstract = article.abstract
             if len(abstract) > 300:
                 abstract = abstract[:300] + "..."
-            output_parts.append(f"\n&#8203;{_escape_markdown_text(abstract)}")
+            output_parts.append(f"\n{_escape_markdown_text(abstract)}")
 
-        # Sources
-        sources = [_escape_markdown_text(s.source) for s in article.sources]
-        output_parts.append(f"\n*Sources: {', '.join(sources)}*")
         output_parts.append("")
     article_end = len(output_parts)
-
-    # === Source Disagreement Analysis Section ===
-    if source_disagreement and len(source_disagreement.per_source_unique) > 1:
-        output_parts.append("\n---")
-        output_parts.append("\n## 📊 Source Agreement Analysis\n")
-        sas = source_disagreement.source_agreement_score
-        sas_label = "High" if sas >= 0.7 else ("Moderate" if sas >= 0.4 else "Low")
-        output_parts.append(f"**Source Agreement Score (SAS)**: {sas:.2f} ({sas_label})")
-        output_parts.append(
-            f"**Complementarity**: {source_disagreement.source_complementarity:.0%} "
-            f"({source_disagreement.single_source_articles} single-source / "
-            f"{source_disagreement.cross_source_articles} cross-source)"
-        )
-        if source_disagreement.per_source_unique:
-            unique_parts = [f"{src}: {cnt}" for src, cnt in source_disagreement.per_source_unique.items() if cnt > 0]
-            if unique_parts:
-                output_parts.append(f"**Exclusive findings**: {', '.join(unique_parts)}")
-        if source_disagreement.pairwise_overlap:
-            corr_parts = [f"{pair}: {val:.2f}" for pair, val in source_disagreement.pairwise_overlap.items()]
-            output_parts.append(f"**Pairwise overlap**: {', '.join(corr_parts)}")
-        output_parts.append("")
-
-    # === Reproducibility Score Section ===
-    if reproducibility_score:
-        output_parts.append("\n---")
-        output_parts.append("\n## 🔄 Reproducibility Score\n")
-        output_parts.append(
-            "Heuristic diagnostics; determinism applies to local algorithms. "
-            "Provider results may change. This is not measured replay accuracy.\n"
-        )
-        rs = reproducibility_score
-        output_parts.append(f"**Grade**: {rs.grade} ({rs.overall_score:.0%})")
-        det_icon = "✅" if rs.deterministic else "⚠️"
-        output_parts.append(
-            f"| Component | Score |\n"
-            f"|-----------|-------|\n"
-            f"| {det_icon} Deterministic | {'Yes' if rs.deterministic else 'No (LLM/sampling)'} |\n"
-            f"| Query Formality | {rs.query_formality:.0%} |\n"
-            f"| Source Coverage | {rs.source_coverage:.0%} |\n"
-            f"| Result Stability | {rs.result_stability:.0%} |\n"
-            f"| Audit Completeness | {rs.audit_completeness:.0%} |"
-        )
-        if rs.sources_failed:
-            output_parts.append(f"\n**⚠️ Failed sources**: {', '.join(rs.sources_failed)}")
-        output_parts.append("")
 
     # === Related Clinical Trials (use pre-fetched results) ===
     # Preprints are now first-class UnifiedArticle entries in the main results
@@ -1142,6 +1098,27 @@ async def _format_unified_results(
         articles=articles,
         budget_chars=response_budget_chars,
     )
+
+
+def _citation_text(article: UnifiedArticle, *, unknown: bool = False) -> str | None:
+    """The citation count with its provider, unless iCite; ``unknown`` names a missing count."""
+    fields = _citation_fields(article)
+    if not fields:
+        return "Citations: unknown" if unknown else None
+    source = fields.get("citation_source")
+    return f"Citations: {fields['citation_count']}" + (f" ({source})" if source else "")
+
+
+def _citation_fields(article: UnifiedArticle) -> dict[str, Any]:
+    """Citation count for a structured record; the provider is named when it is not iCite."""
+    metrics = article.citation_metrics
+    if metrics is None or metrics.citation_count is None:
+        return {}
+    source = metrics.count_source
+    return {
+        "citation_count": metrics.citation_count,
+        **({"citation_source": source} if source and source != ICITE_SOURCE else {}),
+    }
 
 
 def _compact_article_payload(article: UnifiedArticle, *, include_rank_scores: bool = True) -> dict[str, Any]:
@@ -1190,12 +1167,15 @@ def _list_article_payload(article: UnifiedArticle, *, rank: int) -> dict[str, An
         "first_author": first_author,
         "journal": article.journal,
         "article_type": None if article_type in {"journal-article", "unknown", "other"} else article_type,
+        **_citation_fields(article),
     }
     retrieval = article.retrieval_payload()
     if retrieval is not None and retrieval.get("broadened"):
         payload["broadened"] = True
+    if article.published_as:
+        payload["published_as"] = article.published_as
     if article.integrity.flagged:
-        payload["integrity"] = article.integrity.to_dict().get("status")
+        payload["integrity"] = article.integrity.label
     if article.registered_fulltext is not None:
         payload["registered_fulltext"] = article.registered_fulltext.record_id
     return {key: value for key, value in payload.items() if value not in (None, "")}
@@ -1238,6 +1218,12 @@ def _trim_overhead_for_budget(result: dict[str, Any]) -> list[str]:
     return trimmed
 
 
+def _name_full_sections(note: dict[str, Any], result: dict[str, Any]) -> None:
+    """Say where trimmed sections remain, when the reply carries an artifact the caller can open."""
+    if result.get("artifact"):
+        note["full_sections"] = "the search artifact keeps every trimmed section"
+
+
 def _budget_article_payloads(
     articles: list[UnifiedArticle], *, level: str, include_rank_scores: bool
 ) -> list[dict[str, Any]]:
@@ -1275,7 +1261,7 @@ def _lean_scan_response(result: dict[str, Any]) -> None:
         note["compact_json"] = True
         if trimmed:
             note["trimmed"] = trimmed
-            note["full_sections"] = "the search artifact keeps every trimmed section"
+            _name_full_sections(note, result)
 
 
 def _fit_structured_to_budget(
@@ -1319,7 +1305,7 @@ def _fit_structured_to_budget(
     trimmed = _trim_overhead_for_budget(result)
     if trimmed:
         budget["trimmed"] = trimmed
-        budget["full_sections"] = "the search artifact keeps every trimmed section"
+        _name_full_sections(budget, result)
         if size() <= budget_chars:
             return result
     # An explicit options="full_records" keeps full records: only the tail is omitted.
@@ -1349,6 +1335,7 @@ def _fit_structured_to_budget(
 def _markdown_list_lines(articles: list[UnifiedArticle]) -> list[str]:
     """One Markdown line per record, used when full blocks would exceed the response budget."""
     lines = []
+    any_counts = any(_citation_text(article) for article in articles)
     for index, article in enumerate(articles, start=1):
         row = _list_article_payload(article, rank=index)
         parts = [f"{index}. {_escape_markdown_text(str(row.get('title') or '(no title)'))}"]
@@ -1358,8 +1345,12 @@ def _markdown_list_lines(articles: list[UnifiedArticle]) -> list[str]:
         identifiers = [f"PMID {row['pmid']}" if row.get("pmid") else "", f"DOI {row['doi']}" if row.get("doi") else ""]
         if any(identifiers):
             parts.append("· " + " · ".join(item for item in identifiers if item))
+        if citations := _citation_text(article, unknown=any_counts):
+            parts.append(f"· {citations.lower()}")
         if row.get("registered_fulltext"):
             parts.append(f"· registered full text {_escape_markdown_text(str(row['registered_fulltext']))}")
+        if row.get("published_as"):
+            parts.append(f"· preprint of {row['published_as']}")
         if row.get("integrity"):
             parts.append(f"· ⚠️ {row['integrity']}")
         if row.get("broadened"):
@@ -1402,7 +1393,10 @@ def _fit_markdown_to_budget(
 
 
 def _add_integrity_flag(payload: dict[str, Any], article: UnifiedArticle) -> None:
-    """Attach integrity notices, hybrid channels and registered full text only when present."""
+    """Attach citations, integrity notices, hybrid channels and registered full text only when present."""
+    payload.update(_citation_fields(article))
+    if article.published_as:
+        payload["published_as"] = article.published_as
     if article.channels:
         payload["found_by"] = [hit.to_dict() for hit in article.channels]
     if article.registered_fulltext is not None:
@@ -1547,6 +1541,8 @@ def _serialize_truncated_response_payload(
         truncated_payload["next"] = (
             'Use read_session(request={"action":"pmids","search_index":-1}) or '
             'read_session(request={"action":"article","pmid":"..."}) to retrieve cached details.'
+            if tools_published("read_session")
+            else "Repeat the search with a smaller limit."
         )
     if payload.get("artifact"):
         truncated_payload["artifact"] = payload["artifact"]
@@ -1709,10 +1705,16 @@ def _artifact_response_summary(artifact_manifest: dict[str, Any] | None) -> dict
         "audit_status": artifact_manifest.get("audit_status"),
         "available_files": files,
         "recommended_read_order": read_order,
-        "start_with": start_with,
-        "start_with_uri": start_with_uri,
-        "read_files_by_uri": read_files_by_uri,
-        "supports_paging": bool(remote_retrieval.get("supports_paging", True)),
+        **(
+            {
+                "start_with": start_with,
+                "start_with_uri": start_with_uri,
+                "read_files_by_uri": read_files_by_uri,
+                "supports_paging": bool(remote_retrieval.get("supports_paging", True)),
+            }
+            if start_with
+            else {}
+        ),
     }
 
 
@@ -1800,6 +1802,7 @@ def _format_as_json(
     source_metadata: dict[str, dict[str, Any]] | None = None,
     enrichment_metadata: dict[str, Any] | None = None,
     source_statuses: Mapping[str, str] | None = None,
+    metadata_only_sources: Sequence[str] = (),
     counts_first: bool = False,
     compact_output: bool = False,
     include_analysis: bool = True,
@@ -1821,6 +1824,7 @@ def _format_as_json(
     retry_arguments: Mapping[str, Any] | None = None,
     full_set: Mapping[str, Any] | None = None,
     response_budget_chars: int | None = None,
+    notes: Mapping[str, str] | None = None,
 ) -> str:
     """Format results as JSON or TOON for programmatic access.
 
@@ -1841,6 +1845,8 @@ def _format_as_json(
         source_metadata=source_metadata,
         source_statuses=source_statuses,
     )
+    if metadata_only_sources:
+        search_status["metadata_only_sources"] = list(metadata_only_sources)
     clinical_trials_payload = (
         {
             "coverage": clinical_trials_coverage.to_dict(),
@@ -1857,6 +1863,7 @@ def _format_as_json(
         cap_context: dict[str, Any] = {
             "tool": "unified_search",
             **({"completeness": dict(full_set)} if full_set else {}),
+            **(notes or {}),
             "source_counts": source_rows,
             "search_status": search_status,
             "result_filter_counts": dict(result_filter_counts or {}),
@@ -1906,6 +1913,7 @@ def _format_as_json(
     result = {
         "tool": "unified_search",
         **({"completeness": dict(full_set)} if full_set else {}),
+        **(notes or {}),
         "statistics": stats.to_dict(),
         "articles": [
             _article_payload(
@@ -1932,8 +1940,9 @@ def _format_as_json(
             "level": "summary",
             "abstract_snippet_chars": ABSTRACT_SNIPPET_CHARS,
             "full_records": (
-                'Repeat this call with options="full_records", or read the artifact results.json, for '
-                "complete records (all authors, full abstract, MeSH terms, keywords, links)."
+                'Repeat this call with options="full_records"'
+                + (", or read the artifact results.json, for " if artifact_manifest else " for ")
+                + "complete records (all authors, full abstract, MeSH terms, keywords, links)."
             ),
         }
     if exclude_seen_message is not None:

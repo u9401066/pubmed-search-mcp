@@ -12,7 +12,7 @@ class TestResponseFormatterError:
     async def test_error_markdown(self):
         result = ResponseFormatter.error("Something went wrong", suggestion="Try again", tool_name="test_tool")
         assert "❌" in result
-        assert "test\\_tool" in result
+        assert "test_tool" in result
         assert "Something went wrong" in result
         assert "Try again" in result
 

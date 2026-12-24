@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Mapping, Sequence
 
 
 _VOCABULARY_TARGET = re.compile(r'"([^"]+)"\[(?:MeSH Terms|Supplementary Concept)(?::noexp)?\]', re.IGNORECASE)
@@ -74,23 +74,31 @@ class PubMedQueryDiagnostics:
             or self.provider_error
         )
 
-    def issue_messages(self, query: str = "") -> list[str]:
-        """Short human-readable warnings, one per reported issue.
+    def issue_messages(self, query: str = "", *, examples: int = 50) -> list[str]:
+        """Short human-readable warnings, one per kind of issue; *examples* limits the terms each names.
 
         A missing heading that ``query`` also searches in All Fields is not
         reported: its concept was searched, and PubMed lists the All Fields
         phrase separately when that is missing too.
         """
-        messages = [
-            f"PubMed did not find quoted phrase {phrase}; that clause matched nothing."
+        phrases = [
+            phrase
             for phrase in self.quoted_phrases_not_found
             if f"({phrase} OR {phrase.rpartition('[')[0]}[All Fields])" not in query
         ]
-        messages.extend(
-            f"PubMed did not find term {phrase!r}; that clause matched nothing." for phrase in self.phrases_not_found
-        )
+
+        def missing(kind: str, named: Sequence[str]) -> str:
+            if len(named) == 1:
+                return f"PubMed did not find {kind} {named[0]}; that clause matched nothing."
+            shown = ", ".join(named[:examples]) + (", ..." if len(named[:examples]) < len(named) else "")
+            return f"PubMed did not find {len(named)} {kind}s, whose clauses matched nothing: {shown}"
+
+        messages = [missing("quoted phrase", phrases)] if phrases else []
+        if self.phrases_not_found:
+            messages.append(missing("term", [repr(phrase) for phrase in self.phrases_not_found]))
         messages.extend(f"PubMed does not recognize field tag [{field}]." for field in self.fields_not_found)
-        messages.extend(f"PubMed ignored {phrase!r} (stopword)." for phrase in self.phrases_ignored)
+        if self.phrases_ignored:
+            messages.append(f"PubMed ignored {', '.join(map(repr, self.phrases_ignored[:examples]))} (stopword).")
         if self.provider_error:
             messages.append(f"PubMed reported an error: {self.provider_error}")
         return messages
@@ -112,6 +120,17 @@ class PubMedQueryDiagnostics:
             "provider_error": self.provider_error,
             "has_issues": self.has_issues,
         }
+
+    @classmethod
+    def from_snapshot(cls, snapshot: Mapping[str, Any]) -> PubMedQueryDiagnostics:
+        """Read the diagnostics of an ESearch snapshot, which names NCBI's groups ``provider_*``."""
+        return cls.from_dict(
+            {
+                **snapshot,
+                "warning_list": snapshot.get("provider_warnings"),
+                "error_list": snapshot.get("provider_errors"),
+            }
+        )
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> PubMedQueryDiagnostics:

@@ -1,5 +1,15 @@
 # Active Context
 
+## Release record — v0.20.0 shell command (2026-12-24)
+
+`presentation/cli/` is a thin argparse layer over the application services the
+MCP tools use; it never imports the MCP server and writes no tenant state.
+Shared pieces moved to `application/records.py` (record rows, iCite counts,
+citation order) and `application/search/complete_set.py` (sets above 9,999).
+Design: `docs/design/SHELL_COMMAND.md`. Evidence:
+`docs/reports/tool_preference_2026-12-24.md` (preference) and
+`docs/reports/recall_completion_2026-12-23.md` (R6, no measurable gain).
+
 ## Release record — v0.19.1 provider format corrections (2026-12-24)
 
 Audit of nine provider groups against live responses: 116 findings, 114

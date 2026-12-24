@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from pubmed_search.application.records import found_among
 from pubmed_search.domain.value_objects.publication_types import (
     SECONDARY_PUBLICATION_TYPES,
     filter_not_run,
@@ -23,7 +24,7 @@ from pubmed_search.shared.exceptions import DataError
 from .knowledge_flow import CitationRecord, PublicationFlags
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
 #: ESearch returns at most this many PMIDs for one query.
 MAX_POPULATION = 10_000
@@ -57,23 +58,20 @@ class PublicationTypeLookupError(DataError):
     """PubMed did not run a publication-type filter as written."""
 
 
-def _check_type_diagnostics(name: str, snapshot: dict[str, Any]) -> None:
+def _check_type_diagnostics(name: str, snapshot: dict[str, Any], terms: Collection[str]) -> None:
     """Reject a type-filter response when PubMed dropped or ignored part of the filter.
 
     Diagnostics about the topic's own words are not checked here: the
     population query carries the same ones, so they cannot skew the sets.
     """
-    affected = filter_not_run(snapshot, _TYPE_TERMS[name])
+    affected = filter_not_run(snapshot, terms)
     if affected:
         msg = f"PubMed did not run the {name} publication-type filter as written: {', '.join(affected)}"
         raise PublicationTypeLookupError(msg)
 
 
-#: PMIDs per ESearch when checking an explicit PMID set for retractions.
-_UID_CHUNK = 200
-
 #: iCite fields of a citation neighbourhood (seed expansion, co-citation checks).
-ICITE_LINK_FIELDS = ["pmid", "year", "references", "citation_count"]
+ICITE_LINK_FIELDS = ["pmid", "year", "title", "references", "citation_count"]
 
 
 @dataclass(frozen=True)
@@ -86,6 +84,7 @@ class CitationLinks:
         references: PMIDs it cites.
         cited_by: PMIDs citing it; empty unless requested.
         citation_count: iCite's count of citing PMIDs (known without the list).
+        title: Article title as iCite has it.
     """
 
     pmid: str
@@ -93,6 +92,7 @@ class CitationLinks:
     references: tuple[str, ...]
     cited_by: tuple[str, ...]
     citation_count: int
+    title: str = ""
 
 
 @dataclass(frozen=True)
@@ -259,6 +259,7 @@ class SearcherCitationSource:
                 references=record.references,
                 cited_by=_pmid_list(row.get("cited_by"), exclude=record.pmid) if with_cited_by else (),
                 citation_count=count if isinstance(count, int) and not isinstance(count, bool) and count >= 0 else 0,
+                title=record.title,
             )
         return links
 
@@ -314,7 +315,7 @@ class SearcherCitationSource:
                 max_year=max_year,
                 use_history=False,
             )
-            _check_type_diagnostics(name, snapshot)
+            _check_type_diagnostics(name, snapshot, _TYPE_TERMS[name])
             found[name] = {pmid for item in snapshot.get("pmids") or [] if (pmid := _pmid(item))}
         return PublicationFlags(
             retracted=frozenset(found["retracted"]),
@@ -322,24 +323,28 @@ class SearcherCitationSource:
             notices=frozenset(found["notices"]),
         )
 
+    async def matching_among(
+        self,
+        pmids: Sequence[str],
+        *,
+        types: Collection[str] = (),
+        min_year: int | None = None,
+        max_year: int | None = None,
+        name: str = "requested",
+    ) -> set[str]:
+        """Return the *pmids* PubMed indexes with any of the publication *types* and dates to the years."""
+        return await found_among(
+            self._searcher,
+            [pmid for item in pmids if (pmid := _pmid(item))],
+            publication_type_filter(types),
+            min_year=min_year,
+            max_year=max_year,
+            check=lambda snapshot: _check_type_diagnostics(name, snapshot, types),
+        )
+
     async def publication_flags_among(self, pmids: Sequence[str]) -> PublicationFlags:
         """Return the same sets for an explicit PMID list, in chunks of UID queries."""
-        ordered = sorted({pmid for item in pmids if (pmid := _pmid(item))}, key=int)
-        found: dict[str, set[str]] = {name: set() for name in _TYPE_FILTERS}
-        for start in range(0, len(ordered), _UID_CHUNK):
-            chunk = ordered[start : start + _UID_CHUNK]
-            members = set(chunk)
-            uids = " OR ".join(f"{pmid}[pmid]" for pmid in chunk)
-            for name, type_filter in _TYPE_FILTERS.items():
-                snapshot = await self._searcher.esearch_snapshot(
-                    f"({uids}) AND ({type_filter})",
-                    retmax=len(chunk),
-                    use_history=False,
-                )
-                _check_type_diagnostics(name, snapshot)
-                found[name].update(
-                    pmid for item in snapshot.get("pmids") or [] if (pmid := _pmid(item)) and pmid in members
-                )
+        found = {name: await self.matching_among(pmids, name=name, types=terms) for name, terms in _TYPE_TERMS.items()}
         return PublicationFlags(
             retracted=frozenset(found["retracted"]),
             secondary=frozenset(found["secondary"]),

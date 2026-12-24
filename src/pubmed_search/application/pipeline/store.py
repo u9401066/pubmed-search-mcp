@@ -1034,7 +1034,8 @@ class PipelineStore:
         if not path.is_file():
             return []
         rows: list[dict[str, Any]] = []
-        for line in path.read_text(encoding="utf-8").splitlines():
+        # Not splitlines(): abstracts may hold U+2028 or U+0085, which JSON leaves unescaped.
+        for line in path.read_text(encoding="utf-8").split("\n"):
             if not line.strip():
                 continue
             row = json.loads(line)

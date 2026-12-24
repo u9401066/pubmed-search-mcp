@@ -222,7 +222,7 @@ class TestGetFulltextEuropePMC:
         assert "PMC Article" in result
         assert "Introduction" in result
         assert "Methods" in result
-        assert "📚" in result  # References icon
+        assert "References: 2" in result
 
     async def test_pmcid_no_xml(self, tools):
         mock_client = AsyncMock()
@@ -633,7 +633,7 @@ class TestGetFulltextSections:
         # Discussion should be filtered out
         assert "Discussion text" not in result
 
-    async def test_long_section_truncation(self, tools):
+    async def test_a_long_section_is_returned_whole(self, tools):
         mock_client = AsyncMock()
         mock_client.get_fulltext_xml.return_value = "<xml/>"
         mock_client.parse_fulltext_xml = MagicMock(
@@ -649,7 +649,8 @@ class TestGetFulltextSections:
             return_value=mock_client,
         ):
             result = await tools["get_fulltext"](source=PMCIDSource(kind="pmcid", value="PMC123"))
-        assert "truncated" in result.lower()
+        assert "X" * 7000 in result
+        assert "Not in this reply" not in result
 
     async def test_no_matching_sections_reports_available_body_without_abstract(self, tools):
         mock_client = AsyncMock()
@@ -672,7 +673,7 @@ class TestGetFulltextSections:
             )
         assert "Abstract text fallback" not in result
         assert "Requested sections not found" in result
-        assert "Available body sections:** Introduction" in result
+        assert "**Available:** Abstract; Introduction" in result
 
 
 # ============================================================

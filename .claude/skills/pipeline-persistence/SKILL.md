@@ -144,6 +144,7 @@ get_pipeline_history(name="weekly_remimazolam", limit=5)
 get_pipeline_history(name="weekly_remimazolam", view="run")        # 單一 run 來源資訊（JSON）
 get_pipeline_history(name="weekly_remimazolam", view="prisma_s")   # PRISMA-S 表（Markdown + CSV）
 get_pipeline_history(name="weekly_remimazolam", view="records", offset=0, limit=100)  # 完整紀錄集分頁（可超過 10,000 筆）
+get_pipeline_history(name="weekly_remimazolam", view="pmids")      # 一次取得整個集合的 PMID 與摘要
 ```
 
 ### schedule_pipeline — 建立或更新排程
@@ -267,7 +268,7 @@ template_params:
   limit: 20      # 可選，預設 20
 ```
 
-流程：search → citing + references → union merge（含原始搜尋結果）。
+流程：search → citing + references → union merge（含原始搜尋結果）。已有種子論文時改給 `pmids`（1–10 個），不給 `query` 與 `seed_limit`。
 `related`／`citing`／`references` 也可透過 `inputs` 搭配 `seed_limit`，但不可同時給 `pmid`。
 依輸入順序取前幾個不重複 PMID，每個 seed 消耗一次外部呼叫預算；合併去重後排除 seeds，並以 `limit` 截斷該 action 的結果。
 

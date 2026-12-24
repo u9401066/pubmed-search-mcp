@@ -25,7 +25,7 @@ from pubmed_search.application.pipeline.record_lineage import final_record_set, 
 from pubmed_search.shared.markdown import (
     escape_markdown_block,
     escape_markdown_code,
-    escape_markdown_identifier,
+    escape_markdown_table_cell,
     escape_markdown_text,
     markdown_link,
 )
@@ -139,7 +139,7 @@ def _section_executive_summary(
 
     parts.append("| Metric | Value |")
     parts.append("|--------|-------|")
-    parts.append(f"| Pipeline | {escape_markdown_text(config.name or '(unnamed)')} |")
+    parts.append(f"| Pipeline | {escape_markdown_table_cell(config.name or '(unnamed)')} |")
     parts.append(
         f"| Steps executed | {ok_steps}/{total_steps}{' (' + str(error_steps) + ' errors)' if error_steps else ''} |"
     )
@@ -147,7 +147,7 @@ def _section_executive_summary(
     parts.append(f"| Returned articles | {len(articles)} |")
     parts.append(f"| Output limit | {config.output.limit} |")
     if config.output.ranking:
-        parts.append(f"| Ranking | {escape_markdown_text(config.output.ranking)} |")
+        parts.append(f"| Ranking | {escape_markdown_table_cell(config.output.ranking)} |")
 
     # Year range from articles
     years = [a.year for a in articles if a.year]
@@ -170,14 +170,14 @@ def _section_step_details(
 
     for idx, step in enumerate(config.steps, 1):
         sr = step_results.get(step.id)
-        inputs_str = ", ".join(escape_markdown_identifier(item) for item in step.inputs) if step.inputs else "—"
+        inputs_str = ", ".join(escape_markdown_table_cell(item) for item in step.inputs) if step.inputs else "—"
         step_id = escape_markdown_code(step.id)
-        action = escape_markdown_text(step.action)
+        action = escape_markdown_table_cell(step.action)
 
         if sr is None:
             parts.append(f"| {idx} | `{step_id}` | {action} | {inputs_str} | ⏭ skipped | — |")
         elif not sr.ok:
-            err_msg = escape_markdown_text((sr.error or "unknown")[:80])
+            err_msg = escape_markdown_table_cell((sr.error or "unknown")[:80])
             parts.append(f"| {idx} | `{step_id}` | {action} | {inputs_str} | ❌ error | {err_msg} |")
         else:
             output = _step_output_summary(sr)
@@ -190,7 +190,7 @@ def _section_step_details(
     if errors:
         parts.append("### ⚠️ Step Errors\n")
         for step_id, sr in errors:
-            parts.append(f"- **{escape_markdown_identifier(step_id)}**: {escape_markdown_text(sr.error)}")
+            parts.append(f"- **{escape_markdown_text(step_id)}**: {escape_markdown_text(sr.error)}")
         parts.append("")
 
     return "\n".join(parts)
@@ -280,12 +280,12 @@ def render_block_analysis_markdown(analysis: dict[str, Any], *, heading: str = "
     for index, block in enumerate(analysis.get("blocks") or []):
         cumulative_count = cumulative[index]["count"] if index < len(cumulative) else None
         parts.append(
-            f"| {escape_markdown_text(block.get('label'))} | {block.get('term_count')} "
+            f"| {escape_markdown_table_cell(block.get('label'))} | {block.get('term_count')} "
             f"| {_count_cell(block.get('count'))} | {_count_cell(cumulative_count)} |"
         )
     for not_block in analysis.get("not_blocks") or []:
         parts.append(
-            f"| {escape_markdown_text(not_block.get('label'))} (NOT) | — | — "
+            f"| {escape_markdown_table_cell(not_block.get('label'))} (NOT) | — | — "
             f"| removes {_count_cell(not_block.get('records_removed'))} |"
         )
     parts.append("")
@@ -293,8 +293,8 @@ def render_block_analysis_markdown(analysis: dict[str, Any], *, heading: str = "
     parts.append("|-------|------|----------------------------------|--------|")
     for term in analysis.get("terms") or []:
         parts.append(
-            f"| {escape_markdown_text(term.get('block'))} | `{escape_markdown_code(term.get('term'))}` "
-            f"| {_count_cell(term.get('unique_contribution'))} | {escape_markdown_text(term.get('status'))} |"
+            f"| {escape_markdown_table_cell(term.get('block'))} | `{escape_markdown_code(term.get('term'))}` "
+            f"| {_count_cell(term.get('unique_contribution'))} | {escape_markdown_table_cell(term.get('status'))} |"
         )
     unresolved = analysis.get("unresolved_terms") or []
     if unresolved:
@@ -355,14 +355,14 @@ def _step_output_summary(sr: StepResult) -> str:
         reasons = sr.metadata.get("removal_reasons") or {}
         if reasons:
             top_reason, top_count = max(reasons.items(), key=lambda item: item[1])
-            label = escape_markdown_identifier(_FILTER_REASON_LABELS.get(str(top_reason), str(top_reason)))
+            label = escape_markdown_table_cell(_FILTER_REASON_LABELS.get(str(top_reason), str(top_reason)))
             details.append(f"top reason: {label} ({escape_markdown_text(top_count)})")
 
     elif sr.articles:
         src_counts = sr.metadata.get("source_api_counts")
         if src_counts:
             breakdown = ", ".join(
-                f"{escape_markdown_identifier(source)}: {escape_markdown_text(count)}"
+                f"{escape_markdown_table_cell(source)}: {escape_markdown_text(count)}"
                 for source, count in src_counts.items()
             )
             details.append(f"{len(sr.articles)} articles ({breakdown})")
@@ -411,7 +411,7 @@ def _section_source_statistics(step_results: dict[str, StepResult]) -> str:
     parts.append("|--------|----------|-------|")
     for src, count in sorted(aggregated.items(), key=lambda x: -x[1]):
         pct = count / total * 100 if total else 0
-        parts.append(f"| {escape_markdown_identifier(src)} | {count} | {pct:.0f}% |")
+        parts.append(f"| {escape_markdown_table_cell(src)} | {count} | {pct:.0f}% |")
     parts.append(f"| **Total** | **{total}** | **100%** |")
     parts.append("")
 
@@ -436,12 +436,12 @@ def _section_filter_diagnostics(step_results: dict[str, StepResult]) -> str:
         reason_text = "—"
         if reasons:
             reason_text = ", ".join(
-                f"{escape_markdown_identifier(_FILTER_REASON_LABELS.get(str(reason), str(reason)))}: "
+                f"{escape_markdown_table_cell(_FILTER_REASON_LABELS.get(str(reason), str(reason)))}: "
                 f"{escape_markdown_text(count)}"
                 for reason, count in sorted(reasons.items(), key=lambda item: -item[1])
             )
         parts.append(
-            f"| `{escape_markdown_code(sr.step_id)}` | {escape_markdown_text(sr.metadata.get('before_count', 0))} | "
+            f"| `{escape_markdown_code(sr.step_id)}` | {escape_markdown_table_cell(sr.metadata.get('before_count', 0))} | "
             f"{escape_markdown_text(sr.metadata.get('after_count', 0))} | "
             f"{escape_markdown_text(sr.metadata.get('removed_count', 0))} | {reason_text} |"
         )
@@ -539,7 +539,7 @@ def _section_evidence_distribution(articles: list[UnifiedArticle]) -> str:
         if article_type == "unknown":
             continue
         level = level_labels.get(article_type, "—")
-        parts.append(f"| {escape_markdown_text(article_type)} | {count} | {level} |")
+        parts.append(f"| {escape_markdown_table_cell(article_type)} | {count} | {level} |")
 
     if type_counter.get("unknown", 0):
         parts.append(f"| *(unclassified)* | {type_counter['unknown']} | — |")
@@ -722,7 +722,7 @@ def _section_methodology_notes(
     # Check for error steps
     error_steps = [s.id for s in config.steps if s.id in step_results and not step_results[s.id].ok]
     if error_steps:
-        safe_error_steps = ", ".join(escape_markdown_identifier(step_id) for step_id in error_steps)
+        safe_error_steps = ", ".join(escape_markdown_text(step_id) for step_id in error_steps)
         suggestions.append(f"Steps with errors: {safe_error_steps}. Review step parameters or retry.")
 
     # Check output truncation
@@ -740,7 +740,7 @@ def _section_methodology_notes(
     for step_id, result in step_results.items():
         if result.metadata.get("source_errors"):
             suggestions.append(
-                f"Source failures in {escape_markdown_identifier(step_id)} reduced retrieval coverage; inspect the saved step diagnostics."
+                f"Source failures in {escape_markdown_text(step_id)} reduced retrieval coverage; inspect the saved step diagnostics."
             )
         if result.metadata.get("warning"):
             suggestions.append(escape_markdown_text(result.metadata["warning"]))

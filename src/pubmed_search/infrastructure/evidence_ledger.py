@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _SCHEMA = (
     """CREATE TABLE ledgers (
         ledger_id TEXT PRIMARY KEY, question TEXT NOT NULL, reviews_per_record INTEGER NOT NULL,
@@ -44,7 +44,7 @@ _SCHEMA = (
     """CREATE TABLE dispositions (
         sequence INTEGER PRIMARY KEY AUTOINCREMENT, ledger_id TEXT NOT NULL, submission_id TEXT NOT NULL,
         pmid TEXT NOT NULL, decision TEXT NOT NULL, reason TEXT, agent TEXT NOT NULL, at TEXT NOT NULL,
-        UNIQUE (ledger_id, submission_id)
+        title_only INTEGER NOT NULL DEFAULT 0, UNIQUE (ledger_id, submission_id)
     )""",
     """CREATE TABLE findings (
         sequence INTEGER PRIMARY KEY AUTOINCREMENT, ledger_id TEXT NOT NULL, submission_id TEXT NOT NULL,
@@ -62,10 +62,16 @@ _SCHEMA = (
     )""",
     """CREATE TABLE leases (
         ledger_id TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL, agent TEXT NOT NULL,
-        leased_at TEXT NOT NULL, expires_ts REAL NOT NULL, PRIMARY KEY (ledger_id, kind, item, agent)
+        leased_at TEXT NOT NULL, expires_ts REAL NOT NULL, title_only INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (ledger_id, kind, item, agent)
     )""",
     "CREATE INDEX dispositions_by_ledger ON dispositions(ledger_id, pmid, sequence)",
     "CREATE INDEX findings_by_ledger ON findings(ledger_id, pmid, claim_id, sequence)",
+)
+
+#: Version 1 did not say whether a record was shown and judged by its title alone.
+_MIGRATE_FROM_1 = tuple(
+    f"ALTER TABLE {table} ADD COLUMN title_only INTEGER NOT NULL DEFAULT 0" for table in ("dispositions", "leases")
 )
 
 
@@ -134,7 +140,7 @@ class LedgerUnit:
     def active_leases(self, now_ts: float) -> list[dict[str, Any]]:
         return _rows(
             self._db.execute(
-                "SELECT * FROM leases WHERE ledger_id=? AND expires_ts > ? ORDER BY leased_at",
+                "SELECT * FROM leases WHERE ledger_id=? AND expires_ts > ? ORDER BY leased_at, rowid",
                 (self.ledger_id, now_ts),
             )
         )
@@ -203,9 +209,9 @@ class LedgerUnit:
 
     def insert_disposition(self, row: dict[str, Any]) -> None:
         self._db.execute(
-            "INSERT INTO dispositions (ledger_id, submission_id, pmid, decision, reason, agent, at) "
-            "VALUES (:ledger_id, :submission_id, :pmid, :decision, :reason, :agent, :at)",
-            row,
+            "INSERT INTO dispositions (ledger_id, submission_id, pmid, decision, reason, agent, at, title_only) "
+            "VALUES (:ledger_id, :submission_id, :pmid, :decision, :reason, :agent, :at, :title_only)",
+            {**row, "title_only": int(bool(row.get("title_only")))},
         )
 
     def insert_finding(self, row: dict[str, Any]) -> None:
@@ -231,12 +237,27 @@ class LedgerUnit:
         )
 
     def lease(self, kind: str, item: str, agent: str, leased_at: str, expires_ts: float) -> None:
+        """Lease an item, or renew the lease; a new lease has shown the agent no abstract yet."""
         self._db.execute(
-            "INSERT INTO leases (ledger_id, kind, item, agent, leased_at, expires_ts) VALUES (?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(ledger_id, kind, item, agent) DO UPDATE SET leased_at=excluded.leased_at, "
-            "expires_ts=excluded.expires_ts",
+            "INSERT INTO leases (ledger_id, kind, item, agent, leased_at, expires_ts, title_only) "
+            "VALUES (?, ?, ?, ?, ?, ?, 1) ON CONFLICT(ledger_id, kind, item, agent) DO UPDATE SET "
+            "leased_at=excluded.leased_at, expires_ts=excluded.expires_ts",
             (self.ledger_id, kind, item, agent, leased_at, expires_ts),
         )
+
+    def mark_abstract_shown(self, item: str, agent: str) -> None:
+        self._db.execute(
+            "UPDATE leases SET title_only=0 WHERE ledger_id=? AND kind='screen' AND item=? AND agent=?",
+            (self.ledger_id, item, agent),
+        )
+
+    def leased_title_only(self, item: str, agent: str) -> bool | None:
+        """Whether this agent's screening lease, expired or not, showed only the title; ``None`` without a lease."""
+        row = self._db.execute(
+            "SELECT title_only FROM leases WHERE ledger_id=? AND kind='screen' AND item=? AND agent=?",
+            (self.ledger_id, item, agent),
+        ).fetchone()
+        return bool(row[0]) if row else None
 
     def release(self, kind: str, item: str, agent: str) -> None:
         self._db.execute(
@@ -299,14 +320,15 @@ class SQLiteEvidenceLedgerStore:
 
     @staticmethod
     def _ensure_schema(db: sqlite3.Connection) -> None:
-        """Install the schema in its own committed transaction when the file has none."""
+        """Install the schema, or upgrade an older one, in its own committed transaction."""
         if db.execute("PRAGMA user_version").fetchone()[0] == _SCHEMA_VERSION:
             return
         with db:  # commits the schema, or rolls it back on any failure
             db.execute("BEGIN IMMEDIATE")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version == 0:
-                for statement in _SCHEMA:
+            statements = {0: _SCHEMA, 1: _MIGRATE_FROM_1}.get(version)
+            if statements:
+                for statement in statements:
                     db.execute(statement)
                 db.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
                 version = _SCHEMA_VERSION

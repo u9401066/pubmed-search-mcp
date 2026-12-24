@@ -176,10 +176,11 @@ def test_fetch_article_details_markdown_names_the_remaining_pmids(monkeypatch: p
     monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", "5000")
     rows = _detail_rows(20)
 
-    text = _format_fetch_article_details_markdown(rows)
+    text = _format_fetch_article_details_markdown([row["pmid"] for row in rows], rows)
 
     assert len(text) <= 5_000
-    assert "**Response budget:**" in text
+    assert text.startswith("**Showing ")
+    assert "fetch_article_details(" in text.splitlines()[0]
     rest = text.rsplit('fetch_article_details(pmids="', 1)[1].split('")', 1)[0].split(",")
     assert rest[-1] == rows[-1]["pmid"] and rows[0]["pmid"] not in rest
 
@@ -263,42 +264,37 @@ async def test_citation_metrics_of_1000_pmids_stay_within_the_budget(output_form
         payload = json.loads(raw)
         shown = len(payload["articles"])
         assert 1 < shown < 999
-        rest = payload["response_budget"]["rest"]
-        assert rest.startswith('get_citation_metrics(pmids="') and 'sort_by="citation_count"' in rest
-        assert "min_citations=1" in rest and payload["articles"][-1]["pmid"] not in rest
+        rest = payload["next"]
+        assert rest == payload["response_budget"]["rest"]
+        assert "min_citations=1" in rest and f"offset={shown}" in rest and pmids[200] not in raw.split('"articles"')[0]
         assert all(pmids[200] not in command for command in payload["next_commands"])
     else:
-        assert "**Response budget:**" in raw
-        rest = raw.rsplit('get_citation_metrics(pmids="', 1)[1].split('"', 1)[0].split(",")
-        assert pmids[1] in rest  # the lowest-cited rows are the tail
-        assert raw.count("📈 Citations") > 1
+        shown = raw.count(" | Anesthesiology | ")
+        assert shown > 100
+        assert f"Showing 1-{shown} of 999" in raw and f"offset={shown})" in raw
 
 
-@pytest.mark.parametrize(
-    ("tool", "method"),
-    [
-        ("find_citing_articles", "get_citing_articles"),
-        ("get_article_references", "get_article_references_with_source"),
-        ("find_related_articles", "get_related_articles"),
-    ],
-)
-async def test_citation_link_tools_name_the_records_left_out(
-    monkeypatch: pytest.MonkeyPatch, tool: str, method: str
+@pytest.mark.parametrize("tool", ["find_citing_articles", "get_article_references", "find_related_articles"])
+async def test_citation_lists_cut_by_the_budget_continue_at_the_first_record_left_out(
+    monkeypatch: pytest.MonkeyPatch, tool: str
 ) -> None:
-    monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", "8000")
-    rows = _detail_rows(50)
+    from pubmed_search.domain.value_objects.linked_pmids import LinkedPmids
+
+    monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", "2000")
+    rows = {row["pmid"]: row for row in _detail_rows(50)}
     searcher = AsyncMock()
-    lookup = getattr(searcher, method)
-    if method == "get_article_references_with_source":
-        from pubmed_search.infrastructure.ncbi.citation import ArticleReferences
+    searcher.get_linked_pmids.return_value = LinkedPmids(tuple(rows), pubmed=50, icite=40)
+    searcher.get_citation_metrics.return_value = {}
+    searcher.fetch_details.side_effect = lambda pmids: [rows[pmid] for pmid in pmids]
+    call = _discovery_tools(searcher)[tool]
+    argument = {"pmids" if tool == "get_article_references" else "pmid": "12345678"}
 
-        lookup.return_value = ArticleReferences(articles=rows, source="pubmed")
-    else:
-        lookup.return_value = rows
+    text = await call(**argument, limit=50)
 
-    text = await _discovery_tools(searcher)[tool](pmid="12345678", limit=50)
-
-    assert len(text) <= 8_000
-    assert "**Response budget:**" in text
-    rest = text.rsplit('fetch_article_details(pmids="', 1)[1].split('")', 1)[0].split(",")
-    assert rest[-1] == rows[-1]["pmid"] and rows[0]["pmid"] not in rest
+    assert len(text) <= 2_000
+    shown = [pmid for pmid in rows if f"\n{pmid} | " in text]
+    assert 1 < len(shown) < 50
+    assert f"Showing 1-{len(shown)} of 50" in text.splitlines()[0]
+    assert text.endswith(f"offset={len(shown)})`")
+    rest = await call(**argument, limit=50, offset=len(shown))
+    assert rest.split("title\n", 1)[1].startswith(f"{list(rows)[len(shown)]} | ")

@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from pubmed_search.application.search.mesh_correction import MeshCorrectionService
     from pubmed_search.application.search.query_analyzer import QueryAnalyzer
     from pubmed_search.application.search.semantic_enhancer import EnhancedQuery, SearchPlan
+    from pubmed_search.application.search.source_models import SourceSearchPage
     from pubmed_search.domain.entities.article import UnifiedArticle
     from pubmed_search.shared.source_contracts import SourceAdapterError, SourceAdapterResult
 
@@ -89,7 +90,7 @@ class SourceBrokerPort(Protocol):
     ) -> RelaxationResult | None:
         """Execute bounded PubMed query relaxation through the broker's PubMed runner."""
 
-    async def search_related_trials(self, query: str, *, limit: int) -> list[dict[str, Any]]:
+    async def search_related_trials(self, query: str, *, limit: int) -> SourceSearchPage[dict[str, Any]]:
         """Execute the optional ClinicalTrials.gov adjunct."""
 
 

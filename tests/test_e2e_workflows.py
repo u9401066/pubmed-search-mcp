@@ -158,9 +158,9 @@ async def test_search_prefetch_read_export_and_session_over_real_provider_http(
         document = _json_document(_result_text(fulltext))
         assert document["fulltext_available"] is True
         assert document["title"] == ARTICLE["title"]
-        assert document["content_sections"][0]["title"] == "Methods"
-        assert "Synthetic body with inline markup." in document["content_sections"][0]["content"]
-        assert "Synthetic abstract" not in document["content_sections"][0]["content"]
+        assert [row["title"] for row in document["content_sections"][:2]] == ["Abstract", "Methods"]
+        assert "Synthetic body with inline markup." in document["content_sections"][1]["content"]
+        assert "Synthetic abstract" not in document["content_sections"][1]["content"]
         repeated = await client.call_tool(read["tool"], {**read["arguments"], "sections": "Results"})
         assert "A separate result section." in _result_text(repeated)
         exported = await client.call_tool(
@@ -234,8 +234,12 @@ async def test_europe_pmc_outage_falls_back_to_ncbi_pmc_jats_over_real_provider_
         document = _json_document(_result_text(result))
 
     assert document["fulltext_available"] is True
-    assert [section["title"] for section in document["content_sections"]][:2] == ["Introduction", "Trial Design"]
-    assert "Abstract-only result sentence" not in json.dumps(document["content_sections"])
+    assert [section["title"] for section in document["content_sections"]][:3] == [
+        "Abstract",
+        "Introduction",
+        "Methods > Trial Design",
+    ]
+    assert "Abstract-only result sentence" not in json.dumps(document["content_sections"][1:])
     assert document["source_errors"] == [
         {
             "source": "europe_pmc",

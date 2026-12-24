@@ -12,7 +12,12 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, PlainValidator, TypeAdapter
 
 from pubmed_search.application.deciders.screening import ScreeningDeciders
-from pubmed_search.application.evidence_ledger import EvidenceLedgerError, EvidenceLedgerService
+from pubmed_search.application.evidence_ledger import (
+    MAX_BATCH,
+    EvidenceLedgerError,
+    EvidenceLedgerService,
+    expand_ledger,
+)
 from pubmed_search.application.evidence_ledger.purposes import run_purpose
 from pubmed_search.infrastructure.decision_model import decision_model_from_settings
 from pubmed_search.infrastructure.event_log import SQLiteEventLog
@@ -36,14 +41,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-LedgerId = Annotated[
-    str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$", description="Ledger name, e.g. 'iqcode-dementia'.")
-]
+LedgerId = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")]
 Agent = Annotated[
     str,
     Field(
         pattern=r"^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$",
-        description="Your stable label in this team, e.g. 'screener-2'. Use the same label for every call.",
     ),
 ]
 Pmid = Annotated[str, Field(pattern=r"^[1-9][0-9]{0,9}$")]
@@ -75,8 +77,16 @@ FewPmids = Annotated[
     PlainValidator(_pmid_list(10), json_schema_input_type=_PMID_TEXT | Annotated[list[Pmid], Field(max_length=10)]),
     _PMID_BATCH,
 ]
+BatchPmids = Annotated[
+    list[str],
+    PlainValidator(_pmid_list(200), json_schema_input_type=_PMID_TEXT),
+    _PMID_BATCH,
+]
 SubmissionId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$")]
 Text = Annotated[str, Field(min_length=1, max_length=1000)]
+
+Year = Annotated[int, Field(ge=1800, le=2100)]
+BatchLimit = Annotated[int, Field(ge=1, le=MAX_BATCH)]
 
 
 class _Request(BaseModel):
@@ -109,12 +119,17 @@ class _Seed(_Request):
     pipeline: Annotated[str, Field(min_length=1, max_length=128)] | None = Field(
         default=None, description="A saved pipeline whose latest run's records seed the ledger."
     )
+    decision: Literal["include", "exclude"] | None = Field(
+        default=None,
+        description="Import pmids or pipeline records as already screened. Existing decisions stay: import the "
+        "includes first, then the whole search as exclude.",
+    )
     purpose: Literal["counter", "conflict", "consensus", "evolution", "related", "gap"] | None = Field(
         default=None, description="Run the purpose's PubMed searches and log each one."
     )
     query: Annotated[str, Field(min_length=1, max_length=4000)] | None = None
-    min_year: Annotated[int, Field(ge=1800, le=2100)] | None = None
-    max_year: Annotated[int, Field(ge=1800, le=2100)] | None = None
+    min_year: Year | None = None
+    max_year: Year | None = None
     seed_pmids: FewPmids | None = None
     rows: Annotated[dict[str, Text], Field(max_length=12)] | None = None
     columns: Annotated[dict[str, Text], Field(max_length=12)] | None = None
@@ -125,7 +140,17 @@ class _NextBatch(_Request):
     ledger: LedgerId
     agent: Agent
     kind: Literal["screen", "extract", "adjudicate", "auto"] = "auto"
-    limit: Annotated[int, Field(ge=1, le=50)] = 15
+    limit: BatchLimit = 15
+    titles_only: bool = Field(default=False, description="One title line per record to screen, no abstracts.")
+
+
+class _Expand(_Request):
+    action: Literal["expand"]
+    ledger: LedgerId
+    agent: Agent
+    limit: BatchLimit = Field(default=50, description="Records to add this round.")
+    min_year: Year | None = None
+    max_year: Year | None = None
 
 
 class _Disposition(_Request):
@@ -152,11 +177,13 @@ class _Record(_Request):
     ledger: LedgerId
     agent: Agent
     dispositions: Annotated[list[_Disposition], Field(max_length=200)] = []
+    exclude: BatchPmids = Field(default=[], description="PMIDs to exclude with one reason.")
+    reason: Annotated[str, Field(max_length=500)] = ""
     findings: Annotated[list[_Finding], Field(max_length=200)] = []
-    next_limit: Annotated[int, Field(ge=1, le=50)] | None = Field(
-        default=None,
-        description="Also return your next batch (as next_batch with this limit) when nothing was rejected.",
+    next_limit: BatchLimit | None = Field(
+        default=None, description="Also return your next batch of this size when nothing was rejected."
     )
+    titles_only: bool = Field(default=False, description="For that next batch.")
 
 
 class _Resolution(_Request):
@@ -211,7 +238,7 @@ class _Read(_Request):
 
 
 LedgerRequest = Annotated[
-    _Create | _Seed | _NextBatch | _Record | _Adjudicate | _Link | _Summary | _Check | _Close | _List | _Read,
+    _Create | _Seed | _NextBatch | _Expand | _Record | _Adjudicate | _Link | _Summary | _Check | _Close | _List | _Read,
     Field(discriminator="action"),
 ]
 
@@ -220,16 +247,25 @@ def _dump(payload: dict[str, Any]) -> str:
     return json.dumps({"tool": "evidence_ledger", **payload}, ensure_ascii=False)
 
 
-def _fit_batch(batch: dict[str, Any], budget: int | None) -> str:
+def _fit_records(payload: dict[str, Any], key: str, budget: int | None, rest: str) -> str:
     return fit_record_list_to_budget(
-        {"tool": "evidence_ledger", **batch},
-        key="items",
+        {"tool": "evidence_ledger", **payload},
+        key=key,
         output_format="json",
         budget_chars=budget,
-        remainder_call=lambda rest: (
-            f"{len(rest)} more leased items: call next_batch again with the same agent; items you hold come first"
-        ),
+        remainder_call=lambda omitted: f"{len(omitted)} more {rest}",
     )
+
+
+async def _deliver_batch(service: EvidenceLedgerService, batch: dict[str, Any], budget: int | None) -> str:
+    """Fit a batch to the budget and note which abstracts the reply really holds."""
+    text = _fit_records(
+        batch, "items", budget, "leased items: call next_batch again with the same agent; items you hold come first"
+    )
+    if batch["kind"] == "screen" and not batch.get("titles_only"):
+        shown = [item["pmid"] for item in json.loads(text)["items"] if item.get("abstract")]
+        await asyncio.to_thread(service.mark_shown, batch["ledger"], agent=batch["agent"], pmids=shown)
+    return text
 
 
 def _pipeline_pmids(runtime: PipelineToolRuntime | None) -> Any:
@@ -264,14 +300,19 @@ async def _execute(
         sources = sum(value is not None for value in (request.pmids, request.pipeline, request.purpose))
         if sources != 1:
             raise EvidenceLedgerError("Seed from exactly one of pmids, pipeline or purpose")
-        if request.pmids is not None:
-            return _dump(
-                await asyncio.to_thread(service.seed_pmids, request.ledger, request.pmids, agent=request.agent)
-            )
-        if request.pipeline is not None:
-            return _dump(
-                await asyncio.to_thread(service.seed_pipeline, request.ledger, request.pipeline, agent=request.agent)
-            )
+        if request.purpose is not None and request.decision is not None:
+            raise EvidenceLedgerError("decision applies to pmids or pipeline; a purpose's records are leads to screen")
+        for seed, records in ((service.seed_pmids, request.pmids), (service.seed_pipeline, request.pipeline)):
+            if records is not None:
+                return _dump(
+                    await asyncio.to_thread(
+                        seed,  # type: ignore[arg-type]
+                        request.ledger,
+                        records,
+                        agent=request.agent,
+                        decision=request.decision,
+                    )
+                )
         return _dump(
             await run_purpose(
                 service,
@@ -288,21 +329,54 @@ async def _execute(
             )
         )
     if isinstance(request, _NextBatch):
-        batch = await service.next_batch(request.ledger, agent=request.agent, kind=request.kind, limit=request.limit)
-        return _fit_batch(batch, budget)
+        batch = await service.next_batch(
+            request.ledger,
+            agent=request.agent,
+            kind=request.kind,
+            limit=request.limit,
+            titles_only=request.titles_only,
+        )
+        return await _deliver_batch(service, batch, budget)
+    if isinstance(request, _Expand):
+        expanded = await expand_ledger(
+            service,
+            searcher,
+            request.ledger,
+            agent=request.agent,
+            limit=request.limit,
+            min_year=request.min_year,
+            max_year=request.max_year,
+        )
+        if "records" not in expanded:
+            return _dump(expanded)
+        return _fit_records(expanded, "records", budget, "added: list them with next_batch and titles_only")
     if isinstance(request, _Record):
+        # A decision given by name outranks the shorthand for the rest of the batch.
+        decided = {item.pmid for item in request.dispositions}
+        kept = [pmid for pmid in request.exclude if pmid in decided]
         recorded = await service.record(
             request.ledger,
             agent=request.agent,
-            dispositions=[item.model_dump() for item in request.dispositions],
+            dispositions=[
+                *(item.model_dump() for item in request.dispositions),
+                *(
+                    {"pmid": pmid, "decision": "exclude", "reason": request.reason or None}
+                    for pmid in request.exclude
+                    if pmid not in decided
+                ),
+            ],
             findings=[item.model_dump() for item in request.findings],
         )
+        if kept:
+            recorded["exclude_skipped"] = {"pmids": kept, "reason": "dispositions decides these PMIDs"}
         if request.next_limit is None or recorded["rejected"]:
             return _dump(recorded)
         # One call instead of two: the agent's next batch, with what was just recorded.
-        batch = await service.next_batch(request.ledger, agent=request.agent, limit=request.next_limit)
+        batch = await service.next_batch(
+            request.ledger, agent=request.agent, limit=request.next_limit, titles_only=request.titles_only
+        )
         recorded = {key: value for key, value in recorded.items() if key not in {"progress", "next"}}
-        return _fit_batch({**batch, "recorded": recorded}, budget)
+        return await _deliver_batch(service, {**batch, "recorded": recorded}, budget)
     if isinstance(request, _Adjudicate):
         resolutions = [item.model_dump() for item in request.resolutions]
         return _dump(
@@ -336,45 +410,40 @@ def register_evidence_ledger_tools(
 
     @mcp.tool()
     async def evidence_ledger(request: LedgerRequest) -> str:
-        """Screen a candidate set of any size, or build an evidence table covering every study, for one question.
+        """Find studies a search missed, screen any number of records, or build a complete evidence table.
 
-        Use it when the records will not fit in one reading: thousands of search
-        results to screen, an evidence table that must account for every study,
-        or work split across agents or sessions. The agents judge; the server
-        keeps the books and checks. A ledger holds
-        claims, candidate records, include/exclude dispositions, findings (a
-        direction per study and claim with a verbatim quote) and every search
-        that seeded it.
+        Use it when the included studies must be complete, when the records do not fit in one
+        reading, for an evidence table that must account for every study, or for work split
+        across agents or sessions. You judge; the server keeps the books.
+        agent is your label: keep the same one in every call.
 
-        Team workflow (one agent can play every role):
-        1. create: ledger name, question, claims ("Drug X reduces outcome Y").
-        2. seed: from pmids, a saved pipeline (unified_search options="all"
-           saves one), or a purpose: counter (contradicting results, comments,
-           retractions, stopped trials), conflict (primary studies), consensus
-           (reviews, guidelines, trials), evolution, related (seed_pmids) or
-           gap (count grid over rows x columns). Each search is logged.
-        3. Each agent loops next_batch (with its own agent label) and record
-           until next_batch returns no items. Batches are leased: agents
-           working at the same time never get the same record. Screen
-           batches come likely includes first (priority_rank, prioritized_by):
-           ordered by the question until one include and one exclude exist,
-           then by a classifier retrained on the recorded decisions. Order
-           only; every record needs a decision unless you stop early. record
-           with next_limit returns your next batch in the same call. Prioritized
-           screen batches carry stopping: the rules met (budget, 100
-           consecutive excludes) and the records left. Stopping early is your
-           call: close with force and a note, and report what was left
-           unscreened. Screen items
-           need dispositions; extract items need a finding per listed claim.
-           A quote must be verbatim from the title or abstract (checked), or
-           quote_field "full_text" (kept as unverified).
-        4. Disagreements become conflicts: next_batch kind "adjudicate" and
-           adjudicate. link joins several reports of one study.
-        5. summary (directions by claim and design; integrity_events lists
-           retractions other tools, such as a Research Chronicle build,
-           recorded for included reports), check (re-verifies every quote and
-           reads retraction status fresh), close (refused while records,
-           findings or conflicts are open, unless force with a note).
+        {"action":"create","ledger":"iqcode","question":"...","claims":["IQCODE detects dementia"]}
+        {"action":"seed","ledger":"iqcode","agent":"a1","pmids":"123,456"}
+          or "pipeline" (unified_search options="all" saves one), each with "decision" to
+          import finished screening; or "purpose" with "query": counter, conflict,
+          consensus, evolution, related (seed_pmids), gap (rows x columns)
+        {"action":"next_batch","ledger":"iqcode","agent":"a1","titles_only":true,"limit":200}
+          leases records nobody else gets, likely includes first, with abstracts unless
+          titles_only. Repeat until no items come back. stopping reports the rules met; to
+          stop early, close with force, a note and the number unscreened.
+        {"action":"record","ledger":"iqcode","agent":"a1","next_limit":25,
+         "dispositions":[{"pmid":"123","decision":"include","reason":"..."}]}
+          and "exclude":"456,789","reason":"..." for the rest of a batch
+          or "findings":[{"pmid":"123","claim_id":"c1","direction":"supports","quote":"..."}]
+          with a quote verbatim from the title or abstract (checked), or quote_field full_text
+        {"action":"expand","ledger":"iqcode","agent":"a1","min_year":2015}
+          adds the records most closely tied to your includes by citation and similarity and
+          lists them. Screen them, expand again, stop after two rounds without an include.
+          Do this before closing a review that must be complete.
+        {"action":"adjudicate","ledger":"iqcode","agent":"a1",
+         "resolutions":[{"conflict":"screen:123","resolution":"include"}]}
+          conflicts come from next_batch kind adjudicate
+        {"action":"link","ledger":"iqcode","agent":"a1","study":"123","reports":["456"]}
+        {"action":"summary","ledger":"iqcode"}  directions by claim and design, retractions
+        {"action":"check","ledger":"iqcode"}  re-verifies quotes and retraction status
+        {"action":"close","ledger":"iqcode","agent":"a1"}  refused while anything is open
+        {"action":"read","ledger":"iqcode"}  claims, search log, progress
+        {"action":"list"}
         """
         denied = durable_storage_denied("evidence_ledger", output_format="json")
         if denied:

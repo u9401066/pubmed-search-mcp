@@ -28,6 +28,17 @@ unified_search(
 )
 ```
 
+### 有 shell 而且要處理整批結果時
+
+要存檔、過濾、只讀需要的欄位時，用指令比逐頁讀回應快，而且不截斷（已安裝套件時直接用 `pubmed-search`）：
+
+```bash
+uvx --from pubmed-search-mcp pubmed-search search 'remimazolam[tiab] AND delirium[tiab]' --all --type rct,meta -o hits.tsv
+cut -f1 hits.tsv | uvx --from pubmed-search-mcp pubmed-search fetch - --fields pmid,title,abstract --format jsonl
+```
+
+`search` 只查 PubMed，照原樣執行查詢。要跨來源、或只想看前幾篇時，用 `unified_search`。
+
 ### 參數重點
 
 - `query`: 自然語言、Boolean 查詢、或包含 ICD 代碼的查詢都可以
@@ -132,7 +143,7 @@ options="preprints,shallow"
 - `no_oa`: 不做 OA 連結補強
 - `no_analysis`: 不顯示查詢分析
 - `no_scores`: 不顯示分數
-- `no_relax`: 關閉所有自動放寬（deep 補足與零結果放寬）
+- `no_relax`: 關閉所有自動放寬（deep 補足與零結果放寬）；含欄位標籤或 AND/OR/NOT 的查詢本來就照原文執行，要放寬才加 `relax`
 - `shallow`: 關閉深搜，速度較快
 - `exclude_seen`: 排除本 session 先前 completed／partial 搜尋已回傳的 PMID 或正規化 DOI；在 `limit` 截斷前過濾，回報排除數量或無歷史／歷史不可用提示。不可搭配 `pipeline=`。
 
@@ -145,7 +156,7 @@ unified_search(query="remimazolam ICU sedation", options="exclude_seen", limit=1
 Deep search 採精準優先：原始查詢先以完整 `limit` 執行，只有不足時才用較低精準度策略補足剩餘名額。
 回報前先看 `broadening.summary`（Markdown 的 **Broadening** 行）：例如
 `no broadening needed (original total 45 ≥ limit 15)`，或
-`original returned 6 of requested 15 (PubMed total 6) → broadened with broad_tiab, adding 9 lower-precision record(s)`。
+`original returned 6 of requested 15 (PubMed total 6) → broadened with question_topic, adding 9 lower-precision record(s)`。
 `retrieval.broadened=true`（Markdown 🔻）的紀錄只由放寬查詢找到，排在原始查詢結果之後，需另行確認相關性。
 
 ---

@@ -81,17 +81,12 @@ class TestGenerateRelaxationSteps:
         assert "[Title]" not in field_steps[0].query
         assert "[MeSH Terms]" not in field_steps[0].query
 
-    def test_and_to_or_relaxation(self):
-        """AND should be relaxed to OR."""
-        steps = _generate_relaxation_steps("cancer AND treatment AND therapy", None, None, {})
+    def test_joined_concepts_are_never_relaxed_apart(self):
+        """AND turned into OR would match everything about any one concept."""
+        assert _generate_relaxation_steps("cancer AND treatment AND therapy", None, None, {}) == []
 
-        or_steps = [s for s in steps if s.action == "and_to_or"]
-        assert len(or_steps) == 1
-        assert "OR" in or_steps[0].query
-        assert "AND" not in or_steps[0].query
-
-    def test_core_keywords_relaxation(self):
-        """Long queries should be reduced to core keywords."""
+    def test_a_question_drops_only_its_question_wording(self):
+        """A question is relaxed to its topic, which keeps every concept."""
         steps = _generate_relaxation_steps(
             "randomized controlled trial of remimazolam versus propofol for sedation",
             None,
@@ -99,11 +94,9 @@ class TestGenerateRelaxationSteps:
             {},
         )
 
-        core_steps = [s for s in steps if s.action == "core_keywords_only"]
-        assert len(core_steps) == 1
-        # Should have at most 3 words
-        words = core_steps[0].query.split()
-        assert len(words) <= 3
+        (step,) = steps
+        assert step.action == "question_wording"
+        assert "remimazolam" in step.query and "sedation" in step.query
 
     def test_all_levels_ordered(self):
         """All relaxation levels should be in ascending order."""
@@ -269,7 +262,7 @@ class TestAutoRelaxSearch:
         searcher.search_page.side_effect = TimeoutError
 
         result = await _auto_relax_search(
-            partial(_search_pubmed_adapter, searcher), "alpha AND beta", 10, None, None, {}
+            partial(_search_pubmed_adapter, searcher), "alpha[tiab] AND beta[tiab]", 10, 2020, None, {}
         )
 
         assert result is not None

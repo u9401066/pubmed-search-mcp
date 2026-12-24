@@ -235,9 +235,23 @@ def test_table_and_panel_text_from_a_live_page_shape() -> None:
             "content": "Table 1 summarises the studies.\n\n"
             "Table 1.\nBaseline characteristics\n"
             "Ref. | Age (years) Remi vs. Pro | Flumazenil | ASA status\n"
-            "Zhang et al.24 | 74.3 ± 10.6 vs. 75.0 ± 9.9 a | | II - III\n"
+            "Zhang et al.[24] | 74.3 ± 10.6 vs. 75.0 ± 9.9 a | | II - III\n"
             "a Mean ± standard deviation.\n\n"
             "The risk of bias is shown in SDC 2.",
+            "tables": [
+                {
+                    "text": "Table 1.\nBaseline characteristics\n"
+                    "Ref. | Age (years) Remi vs. Pro | Flumazenil | ASA status\n"
+                    "Zhang et al.[24] | 74.3 ± 10.6 vs. 75.0 ± 9.9 a | | II - III\n"
+                    "a Mean ± standard deviation.",
+                    "header": "Table 1.\nBaseline characteristics\n"
+                    "Ref. | Age (years) Remi vs. Pro | Flumazenil | ASA status",
+                    "rows": [
+                        ["Ref.", "Age (years) Remi vs. Pro", "Flumazenil", "ASA status"],
+                        ["Zhang et al.[24]", "74.3 ± 10.6 vs. 75.0 ± 9.9 a", "", "II - III"],
+                    ],
+                }
+            ],
         }
     ]
     assert parsed["figures"][0]["caption_text"] == (
@@ -255,7 +269,7 @@ def test_merged_table_headers_on_a_live_page_stay_over_their_values() -> None:
     assert parsed["sections"][0]["content"].split("\n") == [
         "Table 3:",
         "Secondary Functional Endpoints",
-        f"Panel A. Continuous Outcomes | {visits} | {visits} | {difference}",
+        f"Panel A. Continuous Outcomes | {visits} | \u2190 | {difference}",
         f"Panel A. Continuous Outcomes | Mean (95% CI) RBCX | Mean (95% CI) SOC | {difference}",
         "CARDIOVASCULAR FUNCTION",
         "TRV (m/s) | 2.63 (2.56, 2.70) | 2.75 (2.68, 2.82) | −0.12 (−0.22, −0.02)",
@@ -451,7 +465,7 @@ async def test_front_matter_only_record_is_read_from_the_public_pmc_page() -> No
     assert result.sources_tried[:3] == ["europe_pmc", "ncbi_pmc", "pmc_html"]
     assert {"ncbi_pmc", "pmc_html"} <= set(result.sources_completed)
     assert [(notice.source, notice.code) for notice in result.source_notices] == [("ncbi_pmc", "front_matter_only")]
-    assert [section["title"] for section in result.content_sections] == ["Primary Outcome"]
+    assert [section["title"] for section in result.content_sections] == ["Results > Primary Outcome"]
     assert "11 of 100 patients" in (result.fulltext_content or "")
     assert result.fulltext_source_name == "PMC article page (HTML)"
     assert result.fulltext_provenance == "direct"

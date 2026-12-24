@@ -9,6 +9,10 @@ Design:
     "the model said so" into a statement the reader can verify, and that weaker
     models catch their own slips before delivery.
 
+    The report has a verdict for every item, not only for the failing ones: a
+    reader who sees six passes and two failures knows what was checked. An
+    erratum or a newer version is reported but does not fail the check.
+
 Maintenance:
     Matching rules live in ``domain.services.quote_grounding`` (shared with the
     harness graders). Quotes are matched against PubMed titles and abstracts;
@@ -18,14 +22,16 @@ Maintenance:
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from dataclasses import asdict, dataclass, field
+from typing import TYPE_CHECKING, Any, Literal
 
-from pubmed_search.domain.services.publication_integrity import assess_integrity
+from pubmed_search.application.integrity_report import add_notice_titles, integrity_not_checked, pubmed_integrity
 from pubmed_search.domain.services.quote_grounding import number_in_text, quote_in_source
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+Verdict = Literal["ok", "fail", "not_given", "not_checked"]
 
 MAX_CHECK_ITEMS = 200
 MAX_QUOTE_CHARS = 2_000
@@ -47,23 +53,33 @@ class EvidenceItem:
 
 
 @dataclass(frozen=True)
-class ItemProblem:
+class ItemResult:
+    """The verdicts on one item; ``problems`` is empty when it passed."""
+
     index: int
     pmid: str
     label: str | None
-    problems: tuple[str, ...]
+    in_pubmed: bool
+    quote: Verdict
+    number: Verdict
+    integrity: dict[str, Any]
+    problems: tuple[str, ...] = ()
 
 
 @dataclass
 class EvidenceCheckReport:
     checked: int
-    item_problems: list[ItemProblem] = field(default_factory=list)
+    items: list[ItemResult] = field(default_factory=list)
     unknown_pmids: list[str] = field(default_factory=list)
     flagged: list[dict[str, str]] = field(default_factory=list)
     expected: int | None = None
     missing: list[str] = field(default_factory=list)
     outside: list[str] = field(default_factory=list)
     duplicates: list[str] = field(default_factory=list)
+
+    @property
+    def item_problems(self) -> list[ItemResult]:
+        return [item for item in self.items if item.problems]
 
     @property
     def passed(self) -> bool:
@@ -75,10 +91,7 @@ class EvidenceCheckReport:
         payload: dict[str, Any] = {
             "passed": self.passed,
             "checked": self.checked,
-            "problems": [
-                {"index": item.index, "pmid": item.pmid, "label": item.label, "problems": list(item.problems)}
-                for item in self.item_problems
-            ],
+            "items": [asdict(item) for item in self.items],
             "unknown_pmids": self.unknown_pmids,
             "integrity_flags": self.flagged,
             "scope": "quotes are matched against PubMed titles and abstracts",
@@ -95,6 +108,28 @@ class EvidenceCheckReport:
 
 def _source_text(row: dict[str, Any]) -> str:
     return " ".join(str(row.get(key) or "") for key in ("title", "abstract"))
+
+
+def _check_item(
+    index: int, pmid: str, item: EvidenceItem, record: dict[str, Any] | None, integrity: dict[str, Any]
+) -> ItemResult:
+    problems: list[str] = []
+    quote: Verdict = "not_given" if item.quote is None else "not_checked"
+    number: Verdict = "not_given" if item.number is None else "not_checked"
+    if not pmid.isdigit():
+        problems.append("not a PubMed ID")
+    elif record is not None:
+        if item.quote is not None:
+            quote = "ok" if quote_in_source(item.quote, _source_text(record)) else "fail"
+            if quote == "fail":
+                problems.append("quote is not verbatim in the PubMed title or abstract")
+            if item.number is not None:
+                number = "ok" if number_in_text(item.number, item.quote) else "fail"
+                if number == "fail":
+                    problems.append(f"number {item.number} does not appear in its quote")
+        elif item.number is not None:
+            problems.append("number has no quote to check it against")
+    return ItemResult(index, pmid, item.label, record is not None, quote, number, integrity, tuple(problems))
 
 
 class EvidenceCheckService:
@@ -127,32 +162,18 @@ class EvidenceCheckService:
         records = await self._records(numeric)
         report = EvidenceCheckReport(checked=len(items))
         report.unknown_pmids = [pmid for pmid in numeric if pmid not in records]
-        for pmid in numeric:
-            row = records.get(pmid)
-            if row is None:
-                continue
-            integrity = assess_integrity([("pubmed", row)])
-            if integrity.caution:
-                report.flagged.append({"pmid": pmid, "status": integrity.status})
-            elif integrity.is_notice:
+        integrity = {pmid: pubmed_integrity(row) for pmid, row in records.items()}
+        await add_notice_titles(integrity.values(), self._searcher.fetch_details)
+        for pmid, found in integrity.items():
+            if found["caution"]:
+                report.flagged.append({"pmid": pmid, "status": found["status"]})
+            elif found.get("is_notice"):
                 # A retraction or erratum notice cited as if it were a study.
                 report.flagged.append({"pmid": pmid, "status": "notice_record"})
-        for index, item in enumerate(items, start=1):
-            pmid = item.pmid.strip()
-            problems: list[str] = []
-            if not pmid.isdigit():
-                problems.append("not a PubMed ID")
-            elif pmid in records:
-                source = _source_text(records[pmid])
-                if item.quote is not None and not quote_in_source(item.quote, source):
-                    problems.append("quote is not verbatim in the PubMed title or abstract")
-                if item.number is not None:
-                    if item.quote is None:
-                        problems.append("number has no quote to check it against")
-                    elif not number_in_text(item.number, item.quote):
-                        problems.append(f"number {item.number} does not appear in its quote")
-            if problems:
-                report.item_problems.append(ItemProblem(index, pmid, item.label, tuple(problems)))
+        for index, (pmid, item) in enumerate(zip(cited, items, strict=True), start=1):
+            report.items.append(
+                _check_item(index, pmid, item, records.get(pmid), integrity.get(pmid) or integrity_not_checked())
+            )
         if expected_pmids is not None:
             expected = list(dict.fromkeys(pmid.strip() for pmid in expected_pmids if pmid.strip()))
             cited_set = set(cited)
@@ -170,5 +191,5 @@ __all__ = [
     "EvidenceCheckReport",
     "EvidenceCheckService",
     "EvidenceItem",
-    "ItemProblem",
+    "ItemResult",
 ]
