@@ -163,6 +163,110 @@ class ExtractedIdentifier:
     confidence: float = 1.0
 
 
+# "X versus Y" reader for the PICO heuristic. A term is a run of content words
+# between two boundaries that can only start or end a noun phrase; when either
+# edge is unclear the reader returns nothing instead of a fragment.
+_EFFECT_VERB = r"(?:reduc|improv|increas|decreas|prevent|lower|affect|caus|enhanc)(?:e|es|s)?"
+_FUNCTION_WORDS = (
+    "a|an|the|of|in|on|for|to|with|without|by|at|from|among|during|after|before|between|and|or|plus|but|than|as|when|"
+    "vs|versus|compare|compared|comparing|do|does|did|is|are|was|were|be|can|could|will|would|should|"
+    f"what|which|who|how|whether|that|{_EFFECT_VERB}"
+)
+_WORD_CHARS = r"[\w/+'’-]"
+_CONTENT_WORD = rf"(?<!{_WORD_CHARS})(?!(?:{_FUNCTION_WORDS})(?!{_WORD_CHARS}))(?!(?:19|20)\d\d\b)\w{_WORD_CHARS}*"
+_TERM = rf"{_CONTENT_WORD}(?:\s+{_CONTENT_WORD}){{0,3}}"
+_VERSUS = r",?\s+(?:(?:as|when)\s+)?(?:vs\.?|versus|compared?\s+(?:to|with))\s+(?:(?:the|an?)\s+)?"
+_COMPARATOR = (
+    rf"(?P<comparison>{_TERM}(?:\s+of\s+care)?)"
+    rf"(?P<rest>\s*$|\s*[?.,;:)].*|\s+(?:in|on|for|to|among|during|after|before|{_EFFECT_VERB})\s.*)"
+)
+_EFFECT_QUESTION_RE = re.compile(
+    rf"\b(?:does|do|did|can|could|will|would)\s+(?:the\s+)?(?P<intervention>{_TERM})\s+{_EFFECT_VERB}\s+"
+    rf"(?P<effect>[^?,;]+?){_VERSUS}{_COMPARATOR}",
+    re.IGNORECASE | re.DOTALL,
+)
+# "safety of X versus Y" compares X; in "quality of life versus survival" the phrase starts earlier.
+_MEASURE = (
+    r"(?:effects?|efficacy|effectiveness|safety|accuracy|sensitivity|specificity|performance|superiority|"
+    r"comparisons?|use|impact|role|benefits?|outcomes?)"
+)
+_COMPARISON_RE = re.compile(
+    rf"(?:^\s*|[,;:(]\s*|\b(?:{_MEASURE}\s+of|the|an?|do|does|did|is|are|can|could|will|would|should|whether|how|comparing)\s+)"
+    rf"(?P<intervention>{_TERM}){_VERSUS}{_COMPARATOR}",
+    re.IGNORECASE | re.DOTALL,
+)
+_PHRASE_END = r"(?=\s+(?:{stops})\s|\s*[?.,;:)]|\s*$)"
+_POPULATION_RE = re.compile(
+    r"\b(?:in|among)\s+(?!\w+ing\s)(.+?)" + _PHRASE_END.format(stops="on|for|during"), re.IGNORECASE
+)
+_PURPOSE_RE = re.compile(
+    r"\bfor\s+(?:(?:the|an?)\s+)?(.+?)" + _PHRASE_END.format(stops="on|in|among|during"), re.IGNORECASE
+)
+_OUTCOME_RE = re.compile(r"\bon\s+(.+?)" + _PHRASE_END.format(stops="for|in|among|during"), re.IGNORECASE)
+# "for sedation" and "for preventing X" state what is to be achieved.
+_OUTCOME_PURPOSE_RE = re.compile(
+    r"(?!.*\b(?:patients?|adults?|children|infants|neonates|women|men|people)\b)"
+    r"(?:(?:prevent|reduc|improv|lower|increas|decreas|control|maintain|achiev|revers|avoid|reliev|minimi[sz])ing\s.+|"
+    r"(?:[\w-]+\s+){0,2}"
+    r"(?:prevention|prophylaxis|sedation|analgesia|relief|reversal|reduction|control)(?:\s+of\s.+)?)$",
+    re.IGNORECASE,
+)
+# "for treating X" and "for detection of X" name an activity, neither who was treated nor what was measured.
+_ACTIVITY_RE = re.compile(r"(?:\w+ing|treatment|management|diagnosis|detection)(?![\w-])", re.IGNORECASE)
+# "early" in "early versus late tracheostomy" lacks the noun it describes.
+_BARE_MODIFIER_RE = re.compile(
+    r"early|late|immediate|delayed|single|dual|double|triple|multiple|high|low|short|long|standard|routine|"
+    r"intensive|conservative|liberal|restrictive|oral|intravenous|topical|[\w-]+-(?:dose|course|term|flow|intensity)",
+    re.IGNORECASE,
+)
+# "patients on dialysis" names who was treated, not what was measured.
+_ONGOING_TREATMENT_RE = re.compile(r"dialysis|ventilat|therapy|treatment|anticoag|oxygen|ecmo|insulin", re.IGNORECASE)
+_MIN_PICO_SPAN_CHARS = 3
+
+
+def _comparison_pico(query: str) -> PICOElements | None:
+    """Read I and C, and P and O when stated, from one unambiguous comparison."""
+    match = _EFFECT_QUESTION_RE.search(query) or _COMPARISON_RE.search(query)
+    if match is None:
+        return None
+    spans = match.groupdict()
+    intervention, comparison, rest = spans["intervention"], spans["comparison"], spans["rest"]
+    words = comparison.split()
+    if min(len(intervention), len(comparison)) < _MIN_PICO_SPAN_CHARS:
+        return None
+    if _BARE_MODIFIER_RE.fullmatch(intervention) or _BARE_MODIFIER_RE.fullmatch(comparison):
+        return None
+    # Keyword queries ("X vs Y delirium elderly") do not show where Y ends.
+    open_ended = len(words) > 2 and not rest.strip() and " of " not in comparison
+    if open_ended or (len(words) > 1 and words[0].casefold() == "placebo"):
+        return None
+
+    effect = spans.get("effect") or ""
+    context = f"{effect} {rest}"
+    population = _POPULATION_RE.search(context)
+    purpose = _PURPOSE_RE.search(rest)
+    outcome = _OUTCOME_RE.search(rest)
+    pico = PICOElements(intervention=intervention, comparison=comparison)
+    if effect:
+        pico.outcome = re.split(r"\s+(?:in|among|for|during)\s", effect, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+    elif outcome:
+        if _ONGOING_TREATMENT_RE.search(outcome.group(1)):
+            population = purpose = None
+        else:
+            pico.outcome = outcome.group(1)
+    if population:
+        pico.population = population.group(1)
+    if purpose:
+        before_population = population is not None and rest.find(population.group()) > purpose.start()
+        if _OUTCOME_PURPOSE_RE.match(purpose.group(1)):
+            pico.outcome = pico.outcome or purpose.group(1)
+        elif not before_population and not _ACTIVITY_RE.match(purpose.group(1)):
+            # "for sepsis in neonates" keeps the population and names no outcome.
+            # After "in Z", the "for" phrase may still describe Z (surgery for cancer).
+            pico.population = purpose.group(1) if population is None else None
+    return pico
+
+
 @dataclass
 class AnalyzedQuery:
     """
@@ -682,30 +786,7 @@ class QueryAnalyzer:
         if not (has_comparison or has_clinical):
             return None
 
-        # Try to extract basic PICO structure
-        pico = PICOElements()
-
-        # Pattern: "X vs Y in/for Z"
-        vs_pattern = re.compile(
-            r"(\w+(?:\s+\w+)?)\s+(?:vs\.?|versus|compared?\s+(?:to|with))\s+(\w+(?:\s+\w+)?)"
-            r"(?:\s+(?:in|for|among)\s+(.+?))?(?:\s+(?:on|for)\s+(.+))?",
-            re.IGNORECASE,
-        )
-
-        match = vs_pattern.search(query)
-        if match:
-            pico.intervention = match.group(1)
-            pico.comparison = match.group(2)
-            if match.group(3):
-                pico.population = match.group(3)
-            if match.group(4):
-                pico.outcome = match.group(4)
-
-        # Only return if we found something
-        if pico.intervention or pico.comparison:
-            return pico
-
-        return None
+        return _comparison_pico(query)
 
     def _detect_clinical_category(
         self, query: str

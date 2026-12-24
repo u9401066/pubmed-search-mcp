@@ -1,0 +1,541 @@
+"""PubMed as the citation authority: merged records, author names, books, queries and PICO.
+
+Provider fixtures are trimmed live responses of 2026-12-23. PubMed XML goes
+through ``Bio.Entrez`` and the real parser.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+from datetime import date
+from itertools import permutations
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+import pytest
+from Bio import Entrez
+
+from pubmed_search.application.export.formats import export_bibtex, export_medline, export_ris
+from pubmed_search.application.export.notes import export_csl_json
+from pubmed_search.application.pipeline.run_recorder import _article_record
+from pubmed_search.application.search.query_analyzer import QueryAnalyzer
+from pubmed_search.application.search.query_materials import build_fallback_query_materials, topic_terms
+from pubmed_search.application.search.result_aggregator import ResultAggregator
+from pubmed_search.domain.entities.article import ArticleType, Author, OpenAccessStatus, UnifiedArticle
+from pubmed_search.domain.services.article_mapper import (
+    article_from_crossref,
+    article_from_europe_pmc,
+    article_from_openalex,
+    article_from_pubmed,
+)
+from pubmed_search.infrastructure.ncbi import LiteratureSearcher
+from pubmed_search.infrastructure.ncbi.strategy import SearchStrategyGenerator
+
+_HEADER = (
+    '<?xml version="1.0" ?>\n<!DOCTYPE PubmedArticleSet PUBLIC "-//NLM//DTD PubMedArticle, 1st January 2025//EN" '
+    '"https://dtd.nlm.nih.gov/ncbi/pubmed/out/pubmed_250101.dtd">\n'
+)
+
+COCHRANE_2025 = """<PubmedArticle><MedlineCitation Status="MEDLINE" Owner="NLM"><PMID Version="1">39812173</PMID>
+<Article PubModel="Electronic"><Journal><ISSN IssnType="Electronic">1469-493X</ISSN>
+<JournalIssue CitedMedium="Internet"><Volume>1</Volume><Issue>1</Issue>
+<PubDate><Year>2025</Year><Month>Jan</Month><Day>15</Day></PubDate></JournalIssue>
+<Title>The Cochrane database of systematic reviews</Title>
+<ISOAbbreviation>Cochrane Database Syst Rev</ISOAbbreviation></Journal>
+<ArticleTitle>Tranexamic acid for preventing postpartum haemorrhage after vaginal birth.</ArticleTitle>
+<Pagination><StartPage>CD007872</StartPage><MedlinePgn>CD007872</MedlinePgn></Pagination>
+<Abstract><AbstractText>Current evidence does not show a benefit of TXA for blood loss outcomes.</AbstractText></Abstract>
+<AuthorList CompleteYN="Y">
+<Author ValidYN="Y"><LastName>Rohwer</LastName><ForeName>Christa</ForeName><Initials>C</Initials></Author>
+<Author ValidYN="Y"><LastName>Hofmeyr</LastName><ForeName>G Justus</ForeName><Initials>GJ</Initials></Author>
+</AuthorList><Language>eng</Language><PublicationTypeList>
+<PublicationType UI="D016428">Journal Article</PublicationType>
+<PublicationType UI="D017418">Meta-Analysis</PublicationType>
+<PublicationType UI="D000078182">Systematic Review</PublicationType></PublicationTypeList></Article></MedlineCitation>
+<PubmedData><ArticleIdList><ArticleId IdType="pubmed">39812173</ArticleId>
+<ArticleId IdType="doi">10.1002/14651858.CD007872.pub4</ArticleId></ArticleIdList></PubmedData></PubmedArticle>"""
+
+# OpenAlex W1823910575 carries the 2025 DOI and PMID on the 2015 version.
+OPENALEX_2015: dict[str, Any] = {
+    "id": "https://openalex.org/W1823910575",
+    "doi": "https://doi.org/10.1002/14651858.cd007872.pub4",
+    "ids": {
+        "openalex": "https://openalex.org/W1823910575",
+        "doi": "https://doi.org/10.1002/14651858.cd007872.pub4",
+        "pmid": "https://pubmed.ncbi.nlm.nih.gov/39812173",
+        "pmcid": "https://www.ncbi.nlm.nih.gov/pmc/articles/12043208",
+    },
+    "title": "Tranexamic acid for preventing postpartum haemorrhage",
+    "type": "review",
+    "publication_year": 2015,
+    "publication_date": "2015-06-16",
+    "primary_location": {
+        "source": {
+            "id": "https://openalex.org/S4210172715",
+            "display_name": "Cochrane Database of Systematic Reviews",
+            "type": "journal",
+        },
+        "raw_type": "journal-article",
+    },
+    "biblio": {"volume": "2025", "issue": "1", "first_page": "CD007872", "last_page": "CD007872"},
+    "open_access": {"is_oa": True, "oa_status": "bronze", "oa_url": "https://example.org/cd007872.pdf"},
+    "authorships": [
+        {"author": {"display_name": "Christa Rohwer", "orcid": "https://orcid.org/0000-0002-6365-3493"}},
+        {"author": {"display_name": "G. Justus Hofmeyr", "orcid": "https://orcid.org/0000-0002-3080-1007"}},
+    ],
+    "abstract_inverted_index": {"TA": [0], "decreases": [1], "postpartum": [2], "blood": [3], "loss.": [4]},
+    "cited_by_count": 175,
+}
+
+CROSSREF_2025: dict[str, Any] = {
+    "DOI": "10.1002/14651858.cd007872.pub4",
+    "type": "journal-article",
+    "title": ["Tranexamic acid for preventing postpartum haemorrhage after vaginal birth"],
+    "container-title": ["Cochrane Database of Systematic Reviews"],
+    "short-container-title": ["Cochrane Database of Systematic Reviews"],
+    "author": [{"given": "Christa", "family": "Rohwer"}, {"given": "G Justus", "family": "Hofmeyr"}],
+    "published": {"date-parts": [[2025, 1, 16]]},
+    "volume": "2025",
+}
+
+CHAPTER = """<PubmedBookArticle><BookDocument><PMID Version="1">25577942</PMID>
+<ArticleIdList><ArticleId IdType="bookaccession">NBK268647</ArticleId></ArticleIdList>
+<Book><Publisher><PublisherName>University of Washington, Seattle</PublisherName>
+<PublisherLocation>Seattle (WA)</PublisherLocation></Publisher>
+<BookTitle book="gene">GeneReviews<sup>&#xae;</sup></BookTitle><PubDate><Year>1993</Year></PubDate>
+<AuthorList Type="editors" CompleteYN="Y"><Author ValidYN="Y"><LastName>Adam</LastName>
+<ForeName>Margaret P</ForeName><Initials>MP</Initials></Author></AuthorList><Medium>Internet</Medium></Book>
+<ArticleTitle book="gene" part="als-ftd"><i>C9orf72</i> Frontotemporal Dementia and/or Amyotrophic Lateral Sclerosis\
+</ArticleTitle><Language>eng</Language>
+<AuthorList Type="authors" CompleteYN="Y">
+<Author ValidYN="Y"><LastName>Gossye</LastName><ForeName>Helena</ForeName><Initials>H</Initials></Author>
+<Author ValidYN="Y"><LastName>van der Zee</LastName><ForeName>Julie</ForeName><Initials>J</Initials></Author>
+</AuthorList><PublicationType UI="D016454">Review</PublicationType>
+<ContributionDate><Year>2015</Year><Month>1</Month><Day>8</Day></ContributionDate></BookDocument></PubmedBookArticle>"""
+
+BOOK_WITH_AUTHORS = """<PubmedBookArticle><BookDocument><PMID Version="1">33074631</PMID>
+<ArticleIdList><ArticleId IdType="bookaccession">NBK563020</ArticleId></ArticleIdList>
+<Book><Publisher><PublisherName>Johns Hopkins University</PublisherName>
+<PublisherLocation>Baltimore (MD)</PublisherLocation></Publisher>
+<BookTitle book="nycgacute">Diagnosis and Management of Acute HIV Infection</BookTitle>
+<PubDate><Year>2026</Year><Month>12</Month></PubDate>
+<AuthorList Type="authors" CompleteYN="Y">
+<Author ValidYN="Y"><LastName>Shah</LastName><ForeName>Sanjiv S.</ForeName><Initials>SS</Initials></Author>
+<Author ValidYN="Y"><LastName>Vail</LastName><ForeName>Rona M.</ForeName><Initials>RM</Initials></Author></AuthorList>
+<Medium>Internet</Medium></Book><Language>eng</Language>
+<PublicationType UI="D016454">Review</PublicationType></BookDocument></PubmedBookArticle>"""
+
+BOOK_WITH_EDITORS_ONLY = (
+    BOOK_WITH_AUTHORS.replace("33074631", "20301295").replace("NBK563020", "NBK1116").replace('"authors"', '"editors"')
+)
+
+GROUP_AUTHORED_BOOK = """<PubmedBookArticle><BookDocument><PMID Version="1">40393408</PMID>
+<ArticleIdList><ArticleId IdType="bookaccession">NBK614692</ArticleId>
+<ArticleId IdType="doi">10.17226/28582</ArticleId></ArticleIdList>
+<Book><Publisher><PublisherName>National Academies Press (US)</PublisherName></Publisher>
+<BookTitle book="nap28582">Review of Evidence on Alcohol and Health</BookTitle>
+<PubDate><Year>2025</Year><Month>04</Month></PubDate><AuthorList Type="authors" CompleteYN="Y"><Author ValidYN="Y">
+<CollectiveName>Committee on Review of Evidence on Alcohol and Health</CollectiveName></Author></AuthorList></Book>
+<Language>eng</Language><PublicationType UI="D016454">Review</PublicationType></BookDocument></PubmedBookArticle>"""
+
+
+def _rows(*records: str, pmids: list[str]) -> list[dict[str, Any]]:
+    parsed: Any = Entrez.read(io.BytesIO(f"{_HEADER}<PubmedArticleSet>{''.join(records)}</PubmedArticleSet>".encode()))
+    return LiteratureSearcher(email="test@example.invalid")._parse_fetch_results(parsed, expected_pmids=pmids)
+
+
+def _cochrane() -> UnifiedArticle:
+    return article_from_pubmed(_rows(COCHRANE_2025, pmids=["39812173"])[0])
+
+
+# --- merged records -------------------------------------------------------------
+
+
+def test_merged_record_cites_pubmed_whatever_the_source_order() -> None:
+    expected = _cochrane()
+    records = (_cochrane, lambda: article_from_openalex(OPENALEX_2015), lambda: article_from_crossref(CROSSREF_2025))
+    for order in permutations(records):
+        [merged], _stats = ResultAggregator().aggregate([[build()] for build in order])
+
+        assert merged.article_type == ArticleType.META_ANALYSIS
+        assert merged.title == "Tranexamic acid for preventing postpartum haemorrhage after vaginal birth."
+        assert (merged.year, merged.publication_date) == (2025, date(2025, 1, 15))
+        assert merged.abstract == "Current evidence does not show a benefit of TXA for blood loss outcomes."
+        assert merged.journal == "The Cochrane database of systematic reviews"
+        assert merged.cite_vancouver().casefold() == expected.cite_vancouver().casefold()
+        assert [author.display_name for author in merged.authors] == ["Rohwer Christa", "Hofmeyr G Justus"]
+        assert {source.source for source in merged.sources} == {"pubmed", "openalex", "crossref"}
+
+
+def test_pubmed_citation_does_not_change_provenance_open_access_or_metrics() -> None:
+    openalex, pubmed = article_from_openalex(OPENALEX_2015), _cochrane()
+    links = [link.url for link in openalex.oa_links]
+
+    openalex.merge_from(pubmed)
+
+    assert openalex.primary_source == "openalex"
+    assert openalex.oa_status == OpenAccessStatus.BRONZE
+    assert [link.url for link in openalex.oa_links] == links
+    assert openalex.citation_metrics is not None
+    assert openalex.citation_metrics.citation_count == 175
+    assert [author.orcid for author in openalex.authors] == [
+        "https://orcid.org/0000-0002-6365-3493",
+        "https://orcid.org/0000-0002-3080-1007",
+    ]
+    assert all(author.orcid is None for author in pubmed.authors)  # the merged-in record is not modified
+
+
+def test_fields_pubmed_does_not_have_are_still_filled() -> None:
+    row = {**_rows(COCHRANE_2025, pmids=["39812173"])[0], "publication_types": [], "volume": "", "authors": []}
+    row = {**row, "title": "[Not Available].", "abstract": "", "pub_date": "2025/Jan", "authors_full": []}
+    pubmed = article_from_pubmed(row)
+
+    from_openalex = article_from_openalex(OPENALEX_2015)
+    from_openalex.merge_from(pubmed)
+
+    assert from_openalex.title == "Tranexamic acid for preventing postpartum haemorrhage"
+    assert from_openalex.abstract == "TA decreases postpartum blood loss."
+    assert from_openalex.article_type == ArticleType.REVIEW
+    assert from_openalex.volume == "2025"
+    assert from_openalex.author_string == "Christa Rohwer, G. Justus Hofmeyr"
+    # 2015-06-16 is the date of the earlier version, so no exact date is known.
+    assert (from_openalex.year, from_openalex.publication_date) == (2025, None)
+    pubmed.merge_from(article_from_openalex(OPENALEX_2015))
+    assert (pubmed.year, pubmed.publication_date) == (2025, None)
+
+
+def test_merging_without_a_pubmed_record_keeps_the_first_citation() -> None:
+    openalex = article_from_openalex(OPENALEX_2015)
+    openalex.merge_from(article_from_crossref(CROSSREF_2025))
+
+    assert (openalex.year, openalex.article_type) == (2015, ArticleType.REVIEW)
+    assert openalex.title == "Tranexamic acid for preventing postpartum haemorrhage"
+
+
+# --- author names ---------------------------------------------------------------
+
+
+def test_citations_use_one_author_form_across_sources() -> None:
+    pubmed = _cochrane()
+    crossref = article_from_crossref(CROSSREF_2025)
+    europe_pmc = article_from_europe_pmc({"pmid": "1", "title": "T", "authors": ["Rohwer C", "Hofmeyr GJ"]})
+
+    assert pubmed.author_string == crossref.author_string == europe_pmc.author_string == "Rohwer C, Hofmeyr GJ"
+    assert pubmed.cite_apa().startswith("Rohwer, C., & Hofmeyr, G. J. (2025).")
+    # Fields other code reads keep the PubMed string.
+    assert pubmed.authors[0].display_name == "Rohwer Christa"
+    assert pubmed.to_dict()["authors"][0]["name"] == "Rohwer Christa"
+
+
+def test_pubmed_group_initials_only_and_unaligned_authors() -> None:
+    data = {
+        "pmid": "1",
+        "title": "T",
+        "authors": ["RECOVERY Collaborative Group", "Page", "Dupont Jean-Pierre"],
+        "authors_full": [
+            {"collective_name": "RECOVERY Collaborative Group"},
+            {"last_name": "Page", "fore_name": "", "initials": "MJ"},
+            {"last_name": "Dupont", "fore_name": "Jean-Pierre", "initials": "JP"},
+        ],
+    }
+
+    assert article_from_pubmed(data).author_string == "RECOVERY Collaborative Group, Page MJ, Dupont JP"
+    unaligned = article_from_pubmed({**data, "authors_full": data["authors_full"][:1]})
+    assert unaligned.author_string == "RECOVERY Collaborative Group, Page, Dupont Jean-Pierre"
+
+
+def test_run_records_name_the_surname_of_non_pubmed_authors() -> None:
+    article = article_from_crossref({**CROSSREF_2025, "author": [{"given": "Julie", "family": "van der Zee"}]})
+    article.authors.append(Author(full_name="Chunyan Zhou"))
+
+    row = _article_record(article)
+
+    assert row["authors"] == ["van der Zee Julie", "Chunyan Zhou"]
+    assert "AU  - van der Zee, Julie\n" in export_ris([row])
+
+
+# --- books ----------------------------------------------------------------------
+
+
+def test_whole_books_take_their_authors_from_the_book() -> None:
+    book, edited = _rows(BOOK_WITH_AUTHORS, BOOK_WITH_EDITORS_ONLY, pmids=["33074631", "20301295"])
+
+    assert book["authors"] == ["Shah Sanjiv S.", "Vail Rona M."]
+    assert book["publisher"] == "Johns Hopkins University"
+    assert edited["authors"] == []  # editors are never authors
+    # The title is not repeated as the journal of the book.
+    assert article_from_pubmed(book).cite_vancouver() == (
+        "Shah SS, Vail RM. Diagnosis and Management of Acute HIV Infection. 2026."
+    )
+
+
+def test_local_exports_write_chapters_and_books_as_such() -> None:
+    chapter, book, article = _rows(
+        CHAPTER, BOOK_WITH_AUTHORS, COCHRANE_2025, pmids=["25577942", "33074631", "39812173"]
+    )
+
+    chapter_ris, book_ris, article_ris = (export_ris([row]).splitlines() for row in (chapter, book, article))
+    assert chapter_ris[0] == "TY  - CHAP"
+    assert {"T2  - GeneReviews", "BT  - GeneReviews", "PB  - University of Washington, Seattle"} <= set(chapter_ris)
+    assert "AU  - van der Zee, Julie" in chapter_ris
+    assert book_ris[0] == "TY  - BOOK"
+    assert article_ris[0] == "TY  - JOUR"
+    assert "JA  - Cochrane Database Syst Rev" in article_ris
+    assert not any(line.startswith(("JO", "JF", "JA", "J2")) for line in chapter_ris + book_ris)
+    assert not any(line.startswith(("T2", "BT")) for line in book_ris)
+
+    chapter_bib, book_bib, article_bib = (export_bibtex([row]) for row in (chapter, book, article))
+    assert chapter_bib.startswith("@incollection{Gossye2015_25577942,")
+    assert "booktitle = {GeneReviews}" in chapter_bib
+    assert "author = {Gossye, Helena and van der Zee, Julie}" in chapter_bib
+    assert book_bib.startswith("@book{Shah2026_33074631,")
+    assert "publisher = {Johns Hopkins University}" in book_bib
+    assert "journal" not in chapter_bib + book_bib
+    assert "booktitle" not in book_bib
+    assert article_bib.startswith("@article{Rohwer2025_39812173,")
+
+    chapter_csl, book_csl, article_csl = json.loads(export_csl_json([chapter, book, article]))
+    assert (chapter_csl["type"], chapter_csl["container-title"]) == ("chapter", "GeneReviews")
+    assert (book_csl["type"], book_csl.get("container-title")) == ("book", None)
+    assert article_csl["type"] == "article-journal"
+
+    medline = export_medline([chapter, book])
+    assert medline.count("BTI - ") == 2
+    assert "JT  - " not in medline
+    assert medline.count("TI  - ") == 1  # a whole book has only a book title
+
+
+def test_group_authors_are_not_exported_as_persons() -> None:
+    row = _rows(GROUP_AUTHORED_BOOK, pmids=["40393408"])[0]
+    group = "Committee on Review of Evidence on Alcohol and Health"
+
+    assert f"AU  - {group}\n" in export_ris([row])
+    assert f"author = {{{{{group}}}}}" in export_bibtex([row])
+    assert json.loads(export_csl_json([row]))[0]["author"] == [{"literal": group}]
+
+
+GROUP_AMONG_AUTHORS = """<PubmedArticle><MedlineCitation Status="MEDLINE" Owner="NLM"><PMID Version="1">39461793</PMID>
+<Article PubModel="Print-Electronic"><Journal><JournalIssue CitedMedium="Internet"><Volume>404</Volume>
+<Issue>10463</Issue><PubDate><Year>2024</Year><Month>Oct</Month><Day>26</Day></PubDate></JournalIssue>
+<Title>Lancet (London, England)</Title><ISOAbbreviation>Lancet</ISOAbbreviation></Journal>
+<ArticleTitle>Tranexamic acid for postpartum bleeding.</ArticleTitle><AuthorList CompleteYN="Y">
+<Author ValidYN="Y"><LastName>Ker</LastName><ForeName>Katharine</ForeName><Initials>K</Initials></Author>
+<Author ValidYN="Y"><CollectiveName>Anti-fibrinolytics Trialists Collaborators Obstetric Group</CollectiveName></Author>
+</AuthorList><Language>eng</Language><PublicationTypeList>
+<PublicationType UI="D016428">Journal Article</PublicationType></PublicationTypeList></Article></MedlineCitation>
+<PubmedData><ArticleIdList><ArticleId IdType="pubmed">39461793</ArticleId></ArticleIdList></PubmedData></PubmedArticle>"""
+
+
+def test_run_records_export_group_authors_as_groups() -> None:
+    [row] = _rows(GROUP_AMONG_AUTHORS, pmids=["39461793"])
+    group = "Anti-fibrinolytics Trialists Collaborators Obstetric Group"
+
+    record = _article_record(article_from_pubmed(row))
+
+    assert json.loads(export_csl_json([record]))[0]["author"] == [
+        {"family": "Ker", "given": "Katharine"},
+        {"literal": group},
+    ]
+    assert f"AU  - {group}\n" in export_ris([record])
+    assert f"author = {{Ker, Katharine and {{{group}}}}}" in export_bibtex([record])
+
+
+def test_run_records_keep_authors_whose_surname_is_unknown() -> None:
+    article = article_from_crossref(CROSSREF_2025)
+    article.authors.append(Author(full_name="WOMAN Trial Collaborators"))
+
+    [item] = json.loads(export_csl_json([_article_record(article)]))
+
+    assert [author.get("family") for author in item["author"]] == ["Rohwer", "Hofmeyr", None]
+    assert item["author"][-1] == {"literal": "WOMAN Trial Collaborators"}
+
+
+def test_run_records_export_books_like_the_provider_row() -> None:
+    rows = _rows(CHAPTER, BOOK_WITH_AUTHORS, pmids=["25577942", "33074631"])
+    records = [_article_record(article_from_pubmed(row)) for row in rows]
+
+    for export in (export_ris, export_bibtex, export_medline, export_csl_json):
+        assert export(records) == export(rows)
+
+
+def test_run_records_prefer_the_merged_article_to_the_pubmed_row() -> None:
+    row = {**_rows(COCHRANE_2025, pmids=["39812173"])[0], "title": "[Not Available].", "doi": ""}
+    article = article_from_openalex(OPENALEX_2015)
+    article.merge_from(article_from_pubmed(row))
+
+    record = _article_record(article)
+
+    assert record["title"] == "Tranexamic acid for preventing postpartum haemorrhage"
+    assert record["doi"].casefold() == "10.1002/14651858.cd007872.pub4"
+    assert (record["metadata_source"], record["year"]) == ("openalex", "2025")
+    # The row of another record is not mixed in.
+    article.pmid = "1"
+    assert "journal_abbrev" not in _article_record(article)
+
+
+# --- query suggestions ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("topic", "terms"),
+    [
+        ("hepatitis A vaccine", ['"hepatitis A"', "vaccine"]),
+        ("hepatitis a vaccine", ['"hepatitis a"', "vaccine"]),  # ESpell lower-cases topics
+        ("influenza A virus pneumonia", ['"influenza A"', "virus", "pneumonia"]),
+        ("type A aortic dissection", ['"type A"', "aortic", "dissection"]),
+        ("vitamin A", ['"vitamin A"']),
+        ("type I interferon", ['"type I"', "interferon"]),
+        ("ALL relapse blinatumomab", ['"ALL relapse"', "blinatumomab"]),
+        ("childhood ALL relapse", ['"childhood ALL"', "relapse"]),
+        ("relapse of ALL", None),  # PubMed cannot search the bare acronym
+        ("TREATMENT OF SEPSIS", ["TREATMENT", "SEPSIS"]),
+        ("treatment with a statin", ["treatment", "statin"]),
+        # An article after a content word is not part of the topic.
+        ("is obesity a risk factor for asthma", ["obesity", "risk", "factor", "asthma"]),
+        ("IS OBESITY A RISK FACTOR", ["OBESITY", "RISK", "FACTOR"]),
+        ("outcomes following a stroke", ["outcomes", "following", "stroke"]),
+        ("Outcomes Following A Stroke", ["Outcomes", "Following", "Stroke"]),
+        ("is hepatitis a risk factor for liver cancer", ["hepatitis", "risk", "factor", "liver", "cancer"]),
+        ("cyclosporin A nephrotoxicity", ['"cyclosporin A"', "nephrotoxicity"]),
+        ("coenzyme a", ['"coenzyme a"']),
+        ("botulinum toxin a, dysport", ["botulinum", '"toxin a"', "dysport"]),
+        ("troponin i elevation", ['"troponin i"', "elevation"]),
+        ("VITAMIN A DEFICIENCY", ['"VITAMIN A"', "DEFICIENCY"]),
+        ("vancomycin + piperacillin", ["vancomycin", "piperacillin"]),
+        ("remimazolam delirium & elderly", ["remimazolam", "delirium", "elderly"]),
+        ("+", None),
+    ],
+)
+def test_topic_terms_keep_stopwords_that_name_the_topic(topic: str, terms: list[str] | None) -> None:
+    assert topic_terms(topic) == terms
+
+
+def test_fallback_queries_keep_the_hepatitis_type() -> None:
+    materials = build_fallback_query_materials(
+        "hepatitis A vaccine", strategy="focused", include_suggestions=True, fallback_reason="test"
+    )
+
+    assert [item["query"] for item in materials["suggested_queries"]][:3] == [
+        '"hepatitis A"[ti] AND vaccine[ti]',
+        '"hepatitis A"[tiab] AND vaccine[tiab]',
+        '("hepatitis a" AND vaccine)',
+    ]
+
+
+@pytest.mark.parametrize(
+    ("topic", "returned", "expected"),
+    [
+        # ESpell returns every query in lower case, corrected or not.
+        ("Childhood ALL relapse", "childhood all relapse", ("Childhood ALL relapse", False)),
+        ("heart AND lung transplant", "heart and lung transplant", ("heart AND lung transplant", False)),
+        ("hepatitis A vacine", "hepatitis a vaccine", ("hepatitis A vaccine", True)),
+    ],
+)
+async def test_spelling_keeps_the_case_of_unchanged_words(
+    topic: str, returned: str, expected: tuple[str, bool]
+) -> None:
+    body = (
+        '<?xml version="1.0"?><!DOCTYPE eSpellResult PUBLIC "-//NLM//DTD eSpellResult, 23 November 2004//EN" '
+        '"https://www.ncbi.nlm.nih.gov/entrez/query/DTD/eSpell.dtd"><eSpellResult><Database>pubmed</Database>'
+        f"<Query>{topic}</Query><CorrectedQuery>{returned}</CorrectedQuery><SpelledQuery/><ERROR/></eSpellResult>"
+    )
+    parsed = Entrez.read(io.BytesIO(body.encode()))
+    generator = SearchStrategyGenerator(email="test@example.invalid")
+    with (
+        patch("pubmed_search.infrastructure.ncbi.strategy.Entrez.espell", return_value=MagicMock()),
+        patch("pubmed_search.infrastructure.ncbi.strategy.Entrez.read", return_value=parsed),
+    ):
+        assert await generator.spell_check(topic) == expected
+
+
+# --- PICO heuristic -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        (
+            "rTMS versus electroconvulsive therapy for treatment-resistant depression",
+            ("treatment-resistant depression", "rTMS", "electroconvulsive therapy", None),
+        ),
+        (
+            "What is the diagnostic accuracy of troponin compared to CK-MB for myocardial infarction?",
+            ("myocardial infarction", "troponin", "CK-MB", None),
+        ),
+        (
+            "Does remimazolam reduce hypotension compared with propofol in elderly patients?",
+            ("elderly patients", "remimazolam", "propofol", "hypotension"),
+        ),
+        (
+            "sodium bicarbonate versus normal saline for preventing contrast nephropathy in CKD",
+            ("CKD", "sodium bicarbonate", "normal saline", "preventing contrast nephropathy"),
+        ),
+        (
+            "early goal-directed therapy versus usual care in septic shock on mortality",
+            ("septic shock", "early goal-directed therapy", "usual care", "mortality"),
+        ),
+        (
+            "In adults with type 2 diabetes, does semaglutide versus sitagliptin reduce HbA1c?",
+            (None, "semaglutide", "sitagliptin", None),
+        ),
+        (
+            "metformin vs glipizide for diabetes patients on glucose control",
+            ("diabetes patients", "metformin", "glipizide", "glucose control"),
+        ),
+        ("dexmedetomidine vs midazolam for sedation", (None, "dexmedetomidine", "midazolam", "sedation")),
+        # Before "in", a "for" phrase may be the treated disease, so it is not taken as the outcome.
+        (
+            "apixaban versus warfarin for atrial fibrillation in elderly patients",
+            ("elderly patients", "apixaban", "warfarin", None),
+        ),
+        (
+            "insulin glargine versus insulin detemir for type 1 diabetes in children",
+            ("children", "insulin glargine", "insulin detemir", None),
+        ),
+        ("warfarin versus aspirin for treating stroke in adults", ("adults", "warfarin", "aspirin", None)),
+        (
+            "amlodipine versus losartan for primary hypertension",
+            ("primary hypertension", "amlodipine", "losartan", None),
+        ),
+        ("MRI versus ultrasound for the detection of liver metastases", (None, "MRI", "ultrasound", None)),
+        (
+            "apixaban versus rivaroxaban for stroke prevention in atrial fibrillation",
+            ("atrial fibrillation", "apixaban", "rivaroxaban", "stroke prevention"),
+        ),
+        ("remdesivir vs. placebo in COVID-19", ("COVID-19", "remdesivir", "placebo", None)),
+        ("IL-6 vs 5-FU", (None, "IL-6", "5-FU", None)),
+        # "patients" or "patients undergoing surgery" would drop the condition that defines them.
+        ("apixaban versus warfarin in patients on dialysis", (None, "apixaban", "warfarin", None)),
+        (
+            "laparoscopic versus open resection in patients undergoing surgery for cancer",
+            (None, "laparoscopic", "open resection", None),
+        ),
+    ],
+)
+def test_pico_reads_whole_phrases(query: str, expected: tuple[str | None, ...]) -> None:
+    pico = QueryAnalyzer().analyze(query).pico
+
+    assert pico is not None
+    assert (pico.population, pico.intervention, pico.comparison, pico.outcome) == expected
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "effect of music on anxiety compared with midazolam",  # anxiety is the outcome
+        "rTMS for depression versus ECT",
+        "ketamine and propofol versus etomidate",
+        "aspirin vs clopidogrel vs ticagrelor",
+        "propofol vs sevoflurane postoperative delirium elderly",
+        "melatonin vs placebo delirium",
+        "IV vs oral iron",
+        "patients with diabetes vs without",
+        "quality of life versus survival in cancer patients",
+        "early versus late tracheostomy in ICU patients",
+        "single versus dual antiplatelet therapy after TAVI",
+        "short-course versus long-course antibiotics for pneumonia in children",
+    ],
+)
+def test_pico_returns_nothing_when_a_phrase_edge_is_unclear(query: str) -> None:
+    assert QueryAnalyzer().analyze(query).pico is None

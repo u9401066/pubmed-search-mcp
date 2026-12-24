@@ -63,6 +63,23 @@ _PUBMED_DESIGN_ARTICLE_TYPES: dict[str, ArticleType] = {
 }
 
 
+def _pubmed_authors(data: dict[str, Any]) -> list[Author]:
+    """Add family and given names from ``authors_full`` to PubMed author names.
+
+    ``authors`` holds "Last Fore" strings that do not show where the surname
+    ends. ``full_name`` keeps that string, so ``display_name`` is unchanged.
+    """
+    authors = _authors(data.get("authors"))
+    details = data.get("authors_full")
+    if not isinstance(details, list) or len(details) != len(authors):
+        return authors
+    for author, detail in zip(authors, details, strict=True):
+        if isinstance(detail, dict) and detail.get("last_name") and not author.family_name:
+            author.family_name = str(detail["last_name"])
+            author.given_name = str(detail.get("fore_name") or " ".join(str(detail.get("initials") or ""))) or None
+    return authors
+
+
 def _pubmed_publication_types(data: dict[str, Any]) -> list[str]:
     """Return the record's PubMed ``PublicationType`` values in order."""
     raw = data.get("publication_types") or data.get("article_type")
@@ -84,7 +101,7 @@ def _pubmed_article_type(publication_types: list[str]) -> ArticleType:
 
 def article_from_pubmed(data: dict[str, Any]) -> UnifiedArticle:
     """Create UnifiedArticle from PubMed search/detail data."""
-    authors = _authors(data.get("authors"))
+    authors = _pubmed_authors(data)
 
     pub_date = None
     year = None
@@ -97,8 +114,12 @@ def article_from_pubmed(data: dict[str, Any]) -> UnifiedArticle:
     # The NCBI parser emits ``publication_types`` and ``pmc_id``; ``article_type``
     # and ``pmc`` are older/normalized spellings (Europe PMC sets ``pmc``).
     article_type = _pubmed_article_type(_pubmed_publication_types(data))
+    title = plain_title(data.get("title", "Unknown Title"))
+    journal = data.get("journal") or data.get("fulljournalname")
+    # A book row repeats the book title as its journal; a whole book has no container.
+    whole_book = bool(data.get("book_accession")) and title == journal
     if article_type == ArticleType.UNKNOWN and data.get("book_accession"):
-        article_type = ArticleType.BOOK_CHAPTER
+        article_type = ArticleType.OTHER if whole_book else ArticleType.BOOK_CHAPTER
     pmc = _normalize_pmc_identifier(data.get("pmc") or data.get("pmc_id"))
 
     oa_status = OpenAccessStatus.UNKNOWN
@@ -118,20 +139,21 @@ def article_from_pubmed(data: dict[str, Any]) -> UnifiedArticle:
         )
 
     return UnifiedArticle(
-        title=plain_title(data.get("title", "Unknown Title")),
+        title=title,
         primary_source="pubmed",
         pmid=data.get("pmid") or data.get("uid"),
         doi=data.get("doi"),
         pmc=pmc,
         authors=authors,
         abstract=data.get("abstract"),
-        journal=data.get("journal") or data.get("fulljournalname"),
+        journal=None if whole_book else journal,
         journal_abbrev=data.get("journal_abbrev") or data.get("source"),
         volume=data.get("volume"),
         issue=data.get("issue"),
         pages=data.get("pages"),
         year=year,
         publication_date=pub_date,
+        publisher=data.get("publisher") or None,
         article_type=article_type,
         language=data.get("language"),
         keywords=data.get("keywords", []),

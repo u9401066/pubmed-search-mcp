@@ -1173,7 +1173,7 @@ def _list_article_payload(article: UnifiedArticle, *, rank: int) -> dict[str, An
     """One-line record for screening: identity, year, title, type and integrity only."""
     authors = list(getattr(article, "authors", None) or [])
     first = authors[0] if authors else None
-    first_author = (getattr(first, "display_name", None) or None) if first is not None else None
+    first_author = (getattr(first, "citation_name", None) or None) if first is not None else None
     article_type = article.article_type.value
     payload: dict[str, Any] = {
         "rank": rank,
@@ -1448,7 +1448,7 @@ def _summary_article_payload(article: UnifiedArticle, *, rank: int, include_rank
             "title": article.title,
             "year": article.year,
             "journal": article.journal,
-            "first_author": article.authors[0].display_name if article.authors else None,
+            "first_author": article.authors[0].citation_name if article.authors else None,
             "author_count": len(article.authors),
             "publication_types": article.publication_types,
             "article_type": article.article_type.value,

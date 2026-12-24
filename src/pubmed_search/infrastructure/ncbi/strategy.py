@@ -242,7 +242,11 @@ class SearchStrategyGenerator:
             corrected = result.get("CorrectedQuery", "")
         except (AttributeError, TypeError, ValueError) as exc:
             raise_ncbi_infrastructure_error("strategy spelling response", exc)
-        if corrected and corrected != query:
+        # ESpell lower-cases the whole query. Unchanged words keep their case, which
+        # tells "childhood ALL" from "all" and "heart AND lung" from "and".
+        written = {word.casefold(): word for word in query.split()}
+        corrected = " ".join(written.get(word.casefold(), word) for word in str(corrected or "").split())
+        if corrected and corrected != " ".join(query.split()):
             logger.info(
                 "NCBI spelling correction applied (input_length=%s, output_length=%s)",
                 len(query),

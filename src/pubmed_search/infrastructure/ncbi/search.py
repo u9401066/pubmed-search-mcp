@@ -635,13 +635,19 @@ class SearchMixin:
         # The registered mark is not part of the title: GeneReviews<sup>®</sup>.
         book_title = plain_title(str(book["BookTitle"]).replace("<sup>®</sup>", ""))
         # Books carry one author list per role; editors belong to the book, not the chapter.
-        chapter_authors = [
+        # A whole book lists its authors inside ``Book``, always with a role.
+        record_authors = [
             author
             for author_list in document.get("AuthorList") or []
             if getattr(author_list, "attributes", {}).get("Type", "authors") == "authors"
             for author in author_list
+        ] or [
+            author
+            for author_list in book.get("AuthorList") or []
+            if getattr(author_list, "attributes", {}).get("Type") == "authors"
+            for author in author_list
         ]
-        authors, authors_full = self._extract_authors({"AuthorList": chapter_authors})
+        authors, authors_full = self._extract_authors({"AuthorList": record_authors})
         doi, pmc_id = self._extract_identifiers(document)
         accession = next(
             (
@@ -670,6 +676,7 @@ class SearchMixin:
             "publication_types": [str(value) for value in document.get("PublicationType") or []],
             "comments_corrections": [],
             "book_accession": accession,
+            "publisher": str((book.get("Publisher") or {}).get("PublisherName", "")),
             **journal_info,
         }
 

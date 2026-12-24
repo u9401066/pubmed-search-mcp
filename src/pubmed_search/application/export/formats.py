@@ -197,6 +197,40 @@ def _format_author_family_first(author_name: str) -> str:
     return f"{parts[0]}, {' '.join(parts[1:])}"
 
 
+def _book_kind(article: dict[str, Any]) -> str | None:
+    """Return ``chapter`` or ``book`` for a book record, ``None`` for an article.
+
+    PubMed book rows carry ``book_accession`` and the book title as ``journal``;
+    a whole book repeats that title as its own.
+    """
+    if article.get("book_accession"):
+        return "book" if article.get("title") == article.get("journal") else "chapter"
+    return "chapter" if "book-chapter" in _normalize_string_list(article.get("publication_types")) else None
+
+
+def _authors_family_first(article: dict[str, Any]) -> list[tuple[str, bool]]:
+    """Return ("Family, Given", is_group) per author, using ``authors_full`` where it matches.
+
+    Only the split names show that "van der Zee Julie" has a three-word surname
+    and that a study group has none.
+    """
+    names: list[str] = article["authors"]
+    details = article.get("authors_full")
+    if not isinstance(details, list) or len(details) != len(names):
+        details = [None] * len(names)
+    formatted: list[tuple[str, bool]] = []
+    for name, detail in zip(names, details, strict=True):
+        parts = detail if isinstance(detail, dict) else {}
+        if parts.get("last_name"):
+            given = parts.get("fore_name") or parts.get("initials")
+            formatted.append((f"{parts['last_name']}, {given}" if given else str(parts["last_name"]), False))
+        elif parts.get("collective_name"):
+            formatted.append((name, True))
+        else:
+            formatted.append((_format_author_family_first(name), False))
+    return formatted
+
+
 def export_ris(articles: list[dict[str, Any]], include_abstract: bool = True) -> str:
     """
     Export articles to RIS format.
@@ -208,7 +242,7 @@ def export_ris(articles: list[dict[str, Any]], include_abstract: bool = True) ->
     - Papers
 
     RIS Format Specification:
-    - TY: Type of reference (JOUR = Journal Article)
+    - TY: Type of reference (JOUR = Journal Article, CHAP = Book Chapter, BOOK = Whole Book)
     - TI/T1: Title
     - AU/A1: Authors (Last, First Middle format)
     - JO/JF: Journal name (full)
@@ -238,8 +272,8 @@ def export_ris(articles: list[dict[str, Any]], include_abstract: bool = True) ->
 
     for raw_article in articles:
         article = _normalize_article_for_export(raw_article)
-        # Type of reference (JOUR = Journal Article)
-        lines.append("TY  - JOUR")
+        book_kind = _book_kind(article)
+        lines.append({"chapter": "TY  - CHAP", "book": "TY  - BOOK"}.get(book_kind or "", "TY  - JOUR"))
 
         # Title (T1 is more universally supported than TI)
         if article.get("title"):
@@ -247,18 +281,22 @@ def export_ris(articles: list[dict[str, Any]], include_abstract: bool = True) ->
             lines.append(f"TI  - {article['title']}")
 
         # Authors (one per line, Last, First format)
-        authors = article.get("authors", [])
-        for author in authors:
-            formatted_author = _format_author_family_first(author)
+        for formatted_author, _is_group in _authors_family_first(article):
             lines.append(f"AU  - {formatted_author}")
             lines.append(f"A1  - {formatted_author}")
 
-        # Journal (both full and abbreviated)
-        if article.get("journal"):
+        # Book title and publisher, or journal (both full and abbreviated)
+        if book_kind:
+            if book_kind == "chapter" and article.get("journal"):
+                lines.append(f"T2  - {article['journal']}")
+                lines.append(f"BT  - {article['journal']}")
+            if article.get("publisher"):
+                lines.append(f"PB  - {article['publisher']}")
+        elif article.get("journal"):
             lines.append(f"JO  - {article['journal']}")
             lines.append(f"JF  - {article['journal']}")
             lines.append(f"T2  - {article['journal']}")
-        if article.get("journal_abbrev"):
+        if article.get("journal_abbrev") and not book_kind:
             lines.append(f"JA  - {article['journal_abbrev']}")
             lines.append(f"J2  - {article['journal_abbrev']}")
 
@@ -374,6 +412,7 @@ def export_bibtex(articles: list[dict[str, Any]], include_abstract: bool = True)
             suffix += 1
         used_keys.add(cite_key)
         fields: dict[str, str] = {}
+        book_kind = _book_kind(article)
         for target, source in (
             ("title", "title"),
             ("journal", "journal"),
@@ -390,9 +429,14 @@ def export_bibtex(articles: list[dict[str, Any]], include_abstract: bool = True)
         ):
             if article.get(source):
                 fields[target] = _stringify(article[source])
-        if authors:
-            fields["author"] = " and ".join(_format_author_family_first(author) for author in authors)
-        if article.get("journal_abbrev") and article.get("journal"):
+        if book_kind:
+            container = fields.pop("journal", "")
+            fields.pop("shortjournal", None)
+            if book_kind == "chapter" and container:
+                fields["booktitle"] = container
+            if article.get("publisher"):
+                fields["publisher"] = _stringify(article["publisher"])
+        elif article.get("journal_abbrev") and article.get("journal"):
             fields["journaltitle"] = _stringify(article["journal"])
         if article.get("pages"):
             fields["pages"] = re.sub(r"[-–—]+", "--", _stringify(article["pages"]))
@@ -409,7 +453,15 @@ def export_bibtex(articles: list[dict[str, Any]], include_abstract: bool = True)
             fields["url"] = f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
         # All fields receive one escaping pass, including journal/DOI/author metadata.
         rows = [f"  {name} = {{{_convert_to_latex(value)}}}" for name, value in fields.items()]
-        entries.append(f"@article{{{cite_key},\n" + ",\n".join(rows) + "\n}")
+        if authors:
+            # Braces keep a group name whole; BibTeX would read it as a person.
+            names = [
+                f"{{{_convert_to_latex(name)}}}" if is_group else _convert_to_latex(name)
+                for name, is_group in _authors_family_first(article)
+            ]
+            rows.append(f"  author = {{{' and '.join(names)}}}")
+        entry_type = {"chapter": "incollection", "book": "book"}.get(book_kind or "", "article")
+        entries.append(f"@{entry_type}{{{cite_key},\n" + ",\n".join(rows) + "\n}")
     return "\n\n".join(entries)
 
 
@@ -542,8 +594,13 @@ def export_medline(articles: list[dict[str, Any]], include_abstract: bool = True
             lines.append(f"PMID- {article['pmid']}")
 
         # Title
-        if article.get("title"):
+        book_kind = _book_kind(article)
+        if article.get("title") and book_kind != "book":
             lines.append(f"TI  - {article['title']}")
+        if book_kind and article.get("journal"):
+            lines.append(f"BTI - {article['journal']}")
+        if book_kind and article.get("publisher"):
+            lines.append(f"PB  - {article['publisher']}")
 
         # Authors
         for author in article.get("authors", []):
@@ -557,9 +614,9 @@ def export_medline(articles: list[dict[str, Any]], include_abstract: bool = True
                     lines.append(f"FAU - {full_name}")
 
         # Journal
-        if article.get("journal"):
+        if article.get("journal") and not book_kind:
             lines.append(f"JT  - {article['journal']}")
-        if article.get("journal_abbrev"):
+        if article.get("journal_abbrev") and not book_kind:
             lines.append(f"TA  - {article['journal_abbrev']}")
 
         # Publication date

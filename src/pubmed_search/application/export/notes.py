@@ -22,7 +22,7 @@ from pubmed_search.shared.markdown import (
     markdown_relative_link,
 )
 
-from .formats import _normalize_article_for_export
+from .formats import _book_kind, _normalize_article_for_export
 
 SUPPORTED_NOTE_FORMATS = ("wiki", "foam", "markdown", "medpaper")
 WIKILINK_NOTE_FORMATS = {"wiki", "foam", "medpaper"}
@@ -365,9 +365,10 @@ def _next_available_path(path: Path) -> Path:
 
 
 def _to_csl_json(article: dict[str, Any], *, citation_key: str) -> dict[str, Any]:
+    book_kind = _book_kind(article)
     item: dict[str, Any] = {
         "id": citation_key,
-        "type": "article-journal",
+        "type": book_kind or "article-journal",
     }
     for target, source in (
         ("title", "title"),
@@ -381,6 +382,10 @@ def _to_csl_json(article: dict[str, Any], *, citation_key: str) -> dict[str, Any
         value = _clean_text(article.get(source, ""))
         if value:
             item[target] = value
+    if book_kind == "book":
+        item.pop("container-title", None)
+    if book_kind and (publisher := _clean_text(article.get("publisher"))):
+        item["publisher"] = publisher
 
     authors = _csl_authors(article)
     if authors:
@@ -412,7 +417,9 @@ def _csl_authors(article: dict[str, Any]) -> list[dict[str, str]]:
     authors: list[dict[str, str]] = []
     authors_full = article.get("authors_full") or []
     if isinstance(authors_full, list):
-        for author in authors_full:
+        names = _string_list(article.get("authors"))
+        aligned = len(names) == len(authors_full)
+        for index, author in enumerate(authors_full):
             if not isinstance(author, dict):
                 continue
             family = str(author.get("lastname") or author.get("last_name") or author.get("family") or "").strip()
@@ -430,6 +437,11 @@ def _csl_authors(article: dict[str, Any]) -> list[dict[str, str]]:
                 if given:
                     csl_author["given"] = given
                 authors.append(csl_author)
+            elif group := str(author.get("collective_name") or "").strip():
+                authors.append({"literal": group})
+            elif aligned:
+                # The surname is unknown: a person or a group, written as the source has it.
+                authors.append({"literal": names[index]})
     if authors:
         return authors
 

@@ -37,7 +37,7 @@ from __future__ import annotations
 import contextlib
 import re
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from enum import Enum
 from typing import Any, Literal
@@ -166,6 +166,10 @@ def _parse_pubmed_date(value: Any) -> tuple[int | None, date | None]:
     return year, pub_date
 
 
+# Titles PubMed (or its parser) gives a record that has none.
+_TITLE_PLACEHOLDERS = frozenset({"[not available]", "no title", "unknown title"})
+
+
 def _append_unique_preserving_order(target: list[Any], values: list[Any]) -> None:
     """Append values not already present, using a set when values are hashable."""
     try:
@@ -255,10 +259,10 @@ class Author:
 
     @property
     def citation_name(self) -> str:
-        """Return name in citation format: 'Smith J' or 'Smith JA'."""
+        """Return name in citation format: 'Smith J' or 'Smith JA' ('Dupont JP' for Jean-Pierre)."""
         if self.family_name and self.given_name:
             # Extract initials
-            initials = "".join(word[0].upper() for word in self.given_name.split() if word)
+            initials = "".join(word[0].upper() for word in re.split(r"[\s-]+", self.given_name) if word)
             return f"{self.family_name} {initials}"
         return self.display_name
 
@@ -294,6 +298,21 @@ class Author:
             orcid=data.get("orcid"),
             affiliation=data.get("affiliation"),
         )
+
+
+def _authors_with_orcids(authors: list[Author], other: list[Author]) -> list[Author]:
+    """Copy ``authors``, adding ORCIDs from ``other`` where both lists name the same people."""
+    if len(authors) != len(other):
+        return authors.copy()
+    return [
+        replace(author, orcid=match.orcid)
+        if not author.orcid
+        and match.orcid
+        and author.family_name
+        and author.family_name.casefold() in match.display_name.casefold()
+        else author
+        for author, match in zip(authors, other, strict=True)
+    ]
 
 
 @dataclass
@@ -881,11 +900,36 @@ class UnifiedArticle:
     # Instance Methods
     # ===================================================================
 
+    @property
+    def _has_pubmed_record(self) -> bool:
+        return any(source.source == "pubmed" for source in self.sources)
+
+    def _adopt_pubmed_citation(self, pubmed: UnifiedArticle) -> None:
+        """Take the citation from ``pubmed``: other sources may describe an earlier version.
+
+        A field PubMed leaves empty keeps its value. ``primary_source`` and open
+        access data do not change.
+        """
+        for name in ("title", "abstract", "journal", "journal_abbrev", "volume", "issue", "pages"):
+            value = getattr(pubmed, name)
+            if value and value.strip(" .").casefold() not in _TITLE_PLACEHOLDERS:
+                setattr(self, name, value)
+        if pubmed.year:
+            self.year = pubmed.year
+            if pubmed.publication_date or (self.publication_date and self.publication_date.year != pubmed.year):
+                self.publication_date = pubmed.publication_date
+        if pubmed.article_type != ArticleType.UNKNOWN:
+            self.article_type = pubmed.article_type
+        if pubmed.authors:
+            self.authors = _authors_with_orcids(pubmed.authors, self.authors)
+
     def merge_from(self, other: UnifiedArticle, *, merge_identifiers: bool = True) -> None:
         """
         Merge data from another UnifiedArticle into this one.
 
         Strategy:
+        - Take type, title, abstract, date, journal, volume, pages and authors
+          from PubMed when only ``other`` has a PubMed record
         - Fill in missing fields
         - Combine lists (authors, oa_links)
         - Keep track of all sources
@@ -915,6 +959,9 @@ class UnifiedArticle:
             if not self.arxiv_id and other.arxiv_id:
                 self.arxiv_id = other.arxiv_id
 
+        if other._has_pubmed_record and not self._has_pubmed_record:
+            self._adopt_pubmed_citation(other)
+
         # Merge bibliographic (fill missing)
         if not self.abstract and other.abstract:
             self.abstract = other.abstract
@@ -930,7 +977,12 @@ class UnifiedArticle:
             self.pages = other.pages
         if not self.year and other.year:
             self.year = other.year
-        if not self.publication_date and other.publication_date:
+        # Against a PubMed year, a date from another year belongs to another version.
+        if (
+            not self.publication_date
+            and other.publication_date
+            and (not self._has_pubmed_record or self.year in (None, other.publication_date.year))
+        ):
             self.publication_date = other.publication_date
         if not self.publisher and other.publisher:
             self.publisher = other.publisher
