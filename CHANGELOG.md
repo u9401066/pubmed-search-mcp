@@ -78,6 +78,11 @@ samples, so the tests passed. A weekly workflow now checks the live formats.
 ### Added
 
 - A weekly workflow, `provider-contracts.yml`, that checks live provider formats.
+- Report on a second look at screening exclusions, replaying 11 real Opus runs.
+  Ranking each run's exclusions by likeness to its inclusions placed 9 of 12
+  missed inclusions in the first 20, but these were only three distinct studies.
+- Roadmap table of seven amplifier directions, each with the result that would
+  reject it.
 
 ### Documentation
 
@@ -86,14 +91,6 @@ samples, so the tests passed. A weekly workflow now checks the live formats.
   cells without a gain, the higher cost for larger models and four refuted
   hypotheses. The builder generates its figure, tables and main numbers from
   pinned evidence.
-
-### Added
-
-- Report on a second look at screening exclusions, replaying 11 real Opus runs.
-  Ranking each run's exclusions by likeness to its inclusions placed 9 of 12
-  missed inclusions in the first 20, but these were only three distinct studies.
-- Roadmap table of seven amplifier directions, each with the result that would
-  reject it.
 
 ## [0.19.0] - 2026-12-18
 
