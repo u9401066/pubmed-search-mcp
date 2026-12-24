@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from pubmed_search.infrastructure.sources import clinical_trials
 from pubmed_search.infrastructure.sources.base_client import APIRequestError
 from pubmed_search.infrastructure.sources.clinical_trials import (
     BASE_URL,
@@ -200,7 +201,7 @@ class TestClinicalTrialsClientSearch:
             await client.search("diabetes treatment")
 
     async def test_search_limit_capped(self, mock_response_data):
-        """Test that limit is capped at 20."""
+        """Test that limit is capped at the largest page."""
         mock_response = MagicMock()
         mock_response.json.return_value = mock_response_data
         mock_response.raise_for_status = MagicMock()
@@ -217,7 +218,7 @@ class TestClinicalTrialsClientSearch:
         # Check that pageSize was capped
         call_args = mock_async_client.get.call_args
         params = call_args[1]["params"]
-        assert params["pageSize"] == 20
+        assert params["pageSize"] == 50
 
 
 # =============================================================================
@@ -414,3 +415,42 @@ async def test_study_identity_required_and_actual_enrollment_remains_actual():
     formatted = format_trials_section([study])
     assert "Actual enrollment: 0" in formatted
     assert "Target enrollment" not in formatted
+
+
+async def test_related_trials_come_in_the_registrys_relevance_order(monkeypatch):
+    client = ClinicalTrialsClient()
+    reply = MagicMock(status_code=200, json=lambda: {"studies": [], "totalCount": 9})
+    request = AsyncMock(return_value=reply)
+    monkeypatch.setattr(client, "_execute_request", request)
+    monkeypatch.setattr(clinical_trials, "get_clinical_trials_client", lambda: client)
+    result = await clinical_trials.search_related_trials("knee pain", limit=2)
+    assert result.total == 9
+    request.assert_awaited_once()
+    assert request.await_args.kwargs["params"]["sort"] == "@relevance"
+    assert request.await_args.kwargs["params"]["query.term"] == "knee pain"
+
+
+def test_rows_show_allocation_results_and_the_trials_own_papers():
+    study = {
+        "protocolSection": {
+            "identificationModule": {"nctId": "NCT00000001", "briefTitle": "T"},
+            "designModule": {"designInfo": {"allocation": "NON_RANDOMIZED"}},
+            "referencesModule": {
+                "references": [
+                    {"pmid": "11", "type": "RESULT"},
+                    {"pmid": "12", "type": "BACKGROUND"},
+                    {"pmid": "13", "type": "DERIVED"},
+                ]
+            },
+        },
+        "hasResults": True,
+    }
+    row = ClinicalTrialsClient()._normalize_study(study)
+    assert row["linked_pmids"] == ["11", "13"]
+    assert "non-randomized | results posted | PMID 11, 13" in format_trials_section([row])
+    unstated = ClinicalTrialsClient()._normalize_study(
+        {"protocolSection": {"identificationModule": {"nctId": "NCT00000002"}}}
+    )
+    assert "results" not in format_trials_section([unstated]).lower()
+    study["protocolSection"]["designModule"]["designInfo"]["allocation"] = "NA"
+    assert " na " not in format_trials_section([ClinicalTrialsClient()._normalize_study(study)]).lower()

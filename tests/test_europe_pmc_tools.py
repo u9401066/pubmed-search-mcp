@@ -261,6 +261,14 @@ class TestGetFulltext:
         mock_unpaywall.get_oa_status.return_value = {"is_oa": False}
         with (
             patch(
+                "pubmed_search.presentation.mcp_server.tools.europe_pmc.get_europe_pmc_client",
+                return_value=MagicMock(search=AsyncMock(return_value={"results": []})),
+            ),
+            patch(
+                "pubmed_search.infrastructure.sources.ncbi_pmc.get_ncbi_pmc_client",
+                return_value=MagicMock(find_article_ids=AsyncMock(return_value=None)),
+            ),
+            patch(
                 "pubmed_search.presentation.mcp_server.tools.europe_pmc.get_unpaywall_client",
                 return_value=mock_unpaywall,
             ),
@@ -530,7 +538,7 @@ class TestGetFulltext:
 
         parsed = json.loads(result)
         artifact = parsed["artifact"]
-        assert artifact["tool"] == "get_fulltext"
+        assert artifact["read_via"].startswith("read_session(")
         assert "local_path" not in artifact
         stored_artifact = manager.list_artifacts(tool="get_fulltext")[0]
         stored = json.loads(Path(stored_artifact["local_path"]).read_text(encoding="utf-8"))
@@ -905,7 +913,7 @@ class TestGetFulltext:
         mock_downloader.get_fulltext.assert_awaited_once()
 
     @pytest.mark.asyncio
-    async def test_pdf_retrieval_fallback_persists_raw_text_sidecar(self, tools, tmp_path):
+    async def test_pdf_retrieval_fallback_returns_and_persists_the_whole_text(self, tools, tmp_path):
         raw_text = "Recovered from publisher PDF " * 700
         manager = SessionManager(data_dir=str(tmp_path))
         set_session_manager(manager)
@@ -944,149 +952,108 @@ class TestGetFulltext:
         finally:
             set_session_manager(None)
 
-        assert "characters truncated" in result
-        artifact = manager.list_artifacts(tool="get_fulltext")[0]
-        raw = manager.read_artifact(artifact["artifact_id"], file_name="raw_content.txt", max_chars=0)
-        assert raw["content"] == raw_text
-
-    @pytest.mark.asyncio
-    async def test_large_json_fulltext_response_uses_artifact_preview(self, tools, tmp_path, monkeypatch):
-        monkeypatch.setenv("PUBMED_FULLTEXT_INLINE_MAX_CHARS", "500")
-        manager = SessionManager(data_dir=str(tmp_path))
-        set_session_manager(manager)
-        long_content = "Long section body " * 300
-        mock_client = AsyncMock()
-        mock_client.get_fulltext_xml.return_value = "<xml/>"
-        mock_client.parse_fulltext_xml = MagicMock(
-            return_value={
-                "title": "Large Fulltext",
-                "sections": [{"title": "Introduction", "content": long_content}],
-            }
-        )
-
-        try:
-            with patch(
-                "pubmed_search.presentation.mcp_server.tools.europe_pmc.get_europe_pmc_client",
-                return_value=mock_client,
-            ):
-                result = await tools["get_fulltext"](
-                    source=PMCIDSource(kind="pmcid", value="PMC7096777"), output_format="json"
-                )
-        finally:
-            set_session_manager(None)
-
-        parsed = json.loads(result)
-        assert parsed["artifact"]["artifact_id"]
-        assert "omitted from inline response" in parsed["content"]
-        assert len(parsed["content"]) < len(long_content)
-        stored = manager.read_artifact(parsed["artifact"]["artifact_id"], max_chars=0)
-        assert long_content[:1000] in stored["content"]
-
-    @pytest.mark.asyncio
-    async def test_large_markdown_fulltext_response_uses_artifact_preview(self, tools, tmp_path, monkeypatch):
-        monkeypatch.setenv("PUBMED_FULLTEXT_INLINE_MAX_CHARS", "500")
-        manager = SessionManager(data_dir=str(tmp_path))
-        set_session_manager(manager)
-        long_content = "Long markdown body " * 300
-        mock_client = AsyncMock()
-        mock_client.get_fulltext_xml.return_value = "<xml/>"
-        mock_client.parse_fulltext_xml = MagicMock(
-            return_value={
-                "title": "Large Markdown Fulltext",
-                "sections": [{"title": "Introduction", "content": long_content}],
-            }
-        )
-
-        try:
-            with patch(
-                "pubmed_search.presentation.mcp_server.tools.europe_pmc.get_europe_pmc_client",
-                return_value=mock_client,
-            ):
-                result = await tools["get_fulltext"](source=PMCIDSource(kind="pmcid", value="PMC7096777"))
-        finally:
-            set_session_manager(None)
-
-        assert "omitted from inline response" in result
-        assert "Persistent Artifact" in result
+        assert raw_text.strip() in result
         artifact = manager.list_artifacts(tool="get_fulltext")[0]
         stored = manager.read_artifact(artifact["artifact_id"], max_chars=0)
-        assert long_content[:1000] in stored["content"]
+        assert raw_text.strip() in stored["content"]
 
-    @pytest.mark.asyncio
-    async def test_large_fulltext_is_capped_even_without_artifact_store(self, tools, monkeypatch):
-        monkeypatch.setenv("PUBMED_FULLTEXT_INLINE_MAX_CHARS", "500")
-        set_session_manager(None)
-        tail_sentinel = "TAIL_MUST_NOT_ESCAPE_INLINE_CAP"
-        long_content = ("No artifact body " * 500) + tail_sentinel
-        mock_client = AsyncMock()
-        mock_client.get_fulltext_xml.return_value = "<xml/>"
-        mock_client.parse_fulltext_xml = MagicMock(
-            return_value={
-                "title": "Bounded Without Artifact",
-                "sections": [{"title": "Results", "content": long_content}],
-            }
+    @staticmethod
+    async def _read_long_article(tools, **arguments):
+        """Four sections of 4,000 characters, a short back-matter section, and a table in the last one."""
+        table = "Table 1\nOutcomes\nArm | Events\nA | 11\nB | 9"
+        sections = [
+            {"title": title, "content": f"{title} text. " * (4_000 // len(f"{title} text. "))}
+            for title in ("Introduction", "Methods", "Results", "Discussion")
+        ]
+        sections.append({"title": "Funding", "content": "Funding text."})
+        sections[2] = {
+            **sections[2],
+            "content": f"{sections[2]['content']}\n\n{table}",
+            "tables": [{"text": table, "header": ""}],
+        }
+        client = AsyncMock()
+        client.get_fulltext_xml.return_value = "<xml/>"
+        client.parse_fulltext_xml = MagicMock(
+            return_value={"title": "Long", "abstract": "Short abstract.", "sections": sections}
         )
-
-        with patch(
-            "pubmed_search.presentation.mcp_server.tools.europe_pmc.get_europe_pmc_client",
-            return_value=mock_client,
-        ):
-            result = await tools["get_fulltext"](source=PMCIDSource(kind="pmcid", value="PMC7096777"))
-
-        assert tail_sentinel not in result
-        assert "omitted from inline response" in result
-        assert "not persisted" in result
+        with patch("pubmed_search.presentation.mcp_server.tools.europe_pmc.get_europe_pmc_client", return_value=client):
+            return await tools["get_fulltext"](source=PMCIDSource(kind="pmcid", value="PMC7096777"), **arguments)
 
     @pytest.mark.asyncio
-    async def test_large_structured_fulltext_is_capped_without_artifact_store(self, tools, monkeypatch):
-        monkeypatch.setenv("PUBMED_FULLTEXT_INLINE_MAX_CHARS", "500")
-        set_session_manager(None)
-        tail_sentinel = "STRUCTURED_TAIL_MUST_NOT_ESCAPE"
-        long_content = ("Structured body " * 500) + tail_sentinel
-        mock_client = AsyncMock()
-        mock_client.get_fulltext_xml.return_value = "<xml/>"
-        mock_client.parse_fulltext_xml = MagicMock(
-            return_value={
-                "title": "Bounded Structured",
-                "sections": [{"title": "Results", "content": long_content}],
-            }
+    async def test_a_reply_over_the_budget_names_what_is_missing_and_the_call_that_returns_it(self, tools, monkeypatch):
+        monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", "12000")
+        result = await self._read_long_article(tools)
+
+        assert len(result) <= 12_000
+        title, _, heading, notice, *_ = result.split("\n")
+        assert title == "# Long" and "Not in this reply" in heading
+        assert notice.count("get_fulltext(") == 1 and result.count("Not in this reply") == 1
+        assert 'sections="Introduction, Discussion")' in notice
+        assert "read_session" not in result
+        # The abstract, methods, results and their table stay, each complete.
+        assert "\nArm | Events\nA | 11\nB | 9" in result
+        assert result.count("Methods text.") == 4_000 // len("Methods text. ")
+        assert "Discussion text." not in result
+
+        rest = await self._read_long_article(tools, sections="Introduction, Discussion")
+        assert "Not in this reply" not in rest
+        assert all(f"{name} text." in rest for name in ("Introduction", "Discussion"))
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("published", [True, False])
+    async def test_partial_json_is_machine_readable_and_never_complete(self, tools, monkeypatch, tmp_path, published):
+        from pubmed_search.presentation.mcp_server.tools import agent_output
+
+        monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", "14000")
+        if not published:
+            monkeypatch.setattr(agent_output, "_PUBLISHED_TOOLS", frozenset({"get_fulltext"}))
+        manager = SessionManager(data_dir=str(tmp_path))
+        set_session_manager(manager)
+        try:
+            result = await self._read_long_article(tools, output_format="json")
+        finally:
+            set_session_manager(None)
+
+        payload = json.loads(result)
+        assert len(result) <= 14_000
+        assert payload["status"] == "partial" and payload["content_truncated"] is True
+        assert payload["coverage_status"] == "complete"
+        shown = {row["title"] for row in payload["content_sections"]}
+        assert "Results" in shown
+        assert shown.isdisjoint(payload["omitted_sections"])
+        assert shown | set(payload["omitted_sections"]) == {
+            "Abstract", "Introduction", "Methods", "Results", "Results > Table 1", "Discussion", "Funding"
+        }  # fmt: skip
+        assert payload["read_omitted"][0].startswith('get_fulltext(source={"kind":"pmcid","value":"PMC7096777"}')
+        assert ("read_session" in result) is published
+        # The artifact always holds the whole article.
+        artifact = manager.list_artifacts(tool="get_fulltext")[0]
+        stored = json.loads(manager.read_artifact(artifact["artifact_id"], max_chars=0)["content"])
+        assert stored["status"] == "complete" and len(stored["content_sections"]) == 7
+
+    @pytest.mark.asyncio
+    async def test_a_section_longer_than_one_reply_is_read_part_by_part(self, tools, monkeypatch):
+        monkeypatch.setenv("PUBMED_RESPONSE_BUDGET_CHARS", "6000")
+        monkeypatch.setattr(
+            "pubmed_search.presentation.mcp_server.tools.artifact_memory.tools_published", lambda *_: False
         )
-
-        with patch(
-            "pubmed_search.presentation.mcp_server.tools.europe_pmc.get_europe_pmc_client",
-            return_value=mock_client,
-        ):
-            result = await tools["get_fulltext"](
-                source=PMCIDSource(kind="pmcid", value="PMC7096777"), output_format="json"
-            )
-
-        parsed = json.loads(result)
-        assert tail_sentinel not in parsed["content"]
-        assert "omitted from inline response" in parsed["content"]
-        assert parsed.get("artifact") is None
-
-    @pytest.mark.asyncio
-    async def test_limited_structured_fulltext_carries_the_text_once(self, tools, monkeypatch):
-        """content_sections used to repeat the whole inline preview next to content."""
-        monkeypatch.setenv("PUBMED_FULLTEXT_INLINE_MAX_CHARS", "2000")
-        set_session_manager(None)
-        sections = [{"title": f"Section {index}", "content": "body text " * 400} for index in range(3)]
-        mock_client = AsyncMock()
-        mock_client.get_fulltext_xml.return_value = "<xml/>"
-        mock_client.parse_fulltext_xml = MagicMock(return_value={"title": "Sections", "sections": sections})
-
-        with patch(
-            "pubmed_search.presentation.mcp_server.tools.europe_pmc.get_europe_pmc_client",
-            return_value=mock_client,
-        ):
-            result = await tools["get_fulltext"](
-                source=PMCIDSource(kind="pmcid", value="PMC7096777"), output_format="json"
-            )
-
-        parsed = json.loads(result)
-        assert result.count("body text body text") == parsed["content"].count("body text body text")
-        assert parsed["content_sections"] == [{"title": f"Section {index}", "chars": 4000} for index in range(3)]
-        assert len(result) < 2 * 2000 + 4000  # preview once, plus metadata
+        words = " ".join(f"w{index}" for index in range(2_000))
+        client = AsyncMock()
+        client.get_fulltext_xml.return_value = "<xml/>"
+        client.parse_fulltext_xml = MagicMock(
+            return_value={"title": "T", "sections": [{"title": "A", "content": words}]}
+        )
+        source = PMCIDSource(kind="pmcid", value="PMC7096777")
+        read, request = [], None
+        with patch("pubmed_search.presentation.mcp_server.tools.europe_pmc.get_europe_pmc_client", return_value=client):
+            for _ in range(5):
+                payload = json.loads(await tools["get_fulltext"](source=source, sections=request, output_format="json"))
+                assert len(payload["content_sections"]) == 1
+                read.append(payload["content_sections"][0]["content"])
+                if not payload["omitted_sections"]:
+                    break
+                request = ", ".join(payload["omitted_sections"])
+        assert " ".join(read) == words
 
     @pytest.mark.asyncio
     async def test_markdown_artifact_default_read_contains_untruncated_section_payload(self, tools, tmp_path):
@@ -1112,7 +1079,7 @@ class TestGetFulltext:
         finally:
             set_session_manager(None)
 
-        assert tail_sentinel not in result
+        assert tail_sentinel in result.replace("\\", "")
         artifact = manager.list_artifacts(tool="get_fulltext")[0]
         stored = manager.read_artifact(artifact["artifact_id"], max_chars=0)
         assert stored["file"]["name"] == "payload.json"

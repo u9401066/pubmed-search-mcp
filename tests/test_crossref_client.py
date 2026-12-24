@@ -180,6 +180,13 @@ class TestCrossRefClientSearchByTitle:
         assert len(results) == 1
         assert results[0]["DOI"] == "10.1000/exact"
 
+    async def test_search_by_title_can_rank_by_author(self):
+        client = CrossRefClient()
+        client._make_request = AsyncMock(return_value={"items": []})
+
+        await client.search_by_title("Random Forests", author="Breiman")
+        assert "query.author=Breiman" in client._make_request.await_args.args[0]
+
     async def test_search_by_title_empty(self):
         """Test title search with no results."""
         client = CrossRefClient()

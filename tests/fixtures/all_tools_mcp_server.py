@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.domain.entities.article import UnifiedArticle
 from pubmed_search.domain.entities.figure import ArticleFigure, ArticleFiguresResult
-from pubmed_search.infrastructure.ncbi.citation import ArticleReferences
+from pubmed_search.domain.value_objects.linked_pmids import LinkedPmids
 from pubmed_search.infrastructure.ncbi.icite import ICiteMixin
 from pubmed_search.infrastructure.sources import unified_broker
 from pubmed_search.presentation.mcp_server import create_server
@@ -27,6 +27,7 @@ from pubmed_search.shared.source_contracts import SourceAdapterResult
 PRIMARY_PMID = "12345678"
 _CANONICAL_PUBMED_SEARCH = unified_broker._search_pubmed_adapter
 PIPELINE_PMID = "42424242"
+LINKED_PMIDS = {"related": "23456789", "citing": "34567890", "references": "45678901"}
 
 
 def _require_fixture(condition: bool, message: str) -> None:
@@ -240,38 +241,33 @@ class DeterministicSearcher(ICiteMixin):
             "6121568",
             "25288149",
             "40378294",
+            *LINKED_PMIDS.values(),
         }
         _require_fixture(bool(pmids) and set(pmids) <= known_pmids, f"unexpected detail PMIDs {pmids!r}")
         return [_article(str(pmid)) for pmid in pmids]
 
-    async def get_related_articles(self, pmid: str, limit: int) -> list[dict[str, Any]]:
-        _require_fixture(pmid == PRIMARY_PMID, f"related PMID was not forwarded exactly: {pmid!r}")
-        _require_fixture(limit == 1, f"related limit was not forwarded exactly: {limit!r}")
-        return [_article("23456789")][:limit]
+    async def get_linked_pmids(self, pmid: str, relation: str) -> LinkedPmids:
+        _require_fixture(pmid == PRIMARY_PMID, f"linked PMID was not forwarded exactly: {pmid!r}")
+        return LinkedPmids((LINKED_PMIDS[relation],), pubmed=1, icite=None if relation == "related" else 0)
 
     async def get_citing_articles(self, pmid: str, limit: int) -> list[dict[str, Any]]:
-        _require_fixture(pmid in {PRIMARY_PMID, "111"}, f"unexpected citing PMID {pmid!r}")
-        if pmid == "111":
-            _require_fixture(limit == 2, f"citation-tree citing limit was not forwarded: {limit!r}")
-            return [_article("222")][:limit]
-        _require_fixture(limit == 1, f"direct citing limit was not forwarded exactly: {limit!r}")
-        return [_article("34567890")][:limit]
+        _require_fixture(pmid == "111", f"unexpected citing PMID {pmid!r}")
+        _require_fixture(limit == 2, f"citation-tree citing limit was not forwarded: {limit!r}")
+        return [_article("222")][:limit]
 
     async def get_article_references(self, pmid: str, limit: int) -> list[dict[str, Any]]:
-        _require_fixture(pmid in {PRIMARY_PMID, "111"}, f"unexpected reference PMID {pmid!r}")
-        if pmid == "111":
-            _require_fixture(limit == 2, f"citation-tree reference limit was not forwarded: {limit!r}")
-            return [_article("333")][:limit]
-        _require_fixture(limit == 1, f"direct reference limit was not forwarded exactly: {limit!r}")
-        return [_article("45678901")][:limit]
-
-    async def get_article_references_with_source(self, pmid: str, limit: int) -> ArticleReferences:
-        return ArticleReferences(await self.get_article_references(pmid, limit), "pubmed")
+        _require_fixture(pmid == "111", f"unexpected reference PMID {pmid!r}")
+        _require_fixture(limit == 2, f"citation-tree reference limit was not forwarded: {limit!r}")
+        return [_article("333")][:limit]
 
     async def get_citation_metrics(
         self, pmids: list[str], fields: list[str] | None = None
     ) -> dict[str, dict[str, Any]]:
-        _require_fixture(fields is None, "unexpected citation field selection")
+        if fields is not None:  # unified_search shows counts on its rows
+            _require_fixture(fields[0] == "citation_count", "unexpected citation field selection")
+            return {pmid: {"citation_count": 7} for pmid in pmids}
+        if len(pmids) == 1 and pmids[0] in LINKED_PMIDS.values():
+            return {}
         expected_batches = [
             [PRIMARY_PMID],
             ["50000001", "50000002", "50000003"],

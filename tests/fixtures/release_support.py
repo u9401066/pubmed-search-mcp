@@ -65,6 +65,7 @@ def smoke_env(root: Path) -> dict[str, str]:
             "PUBMED_MESH_AUTO_UPDATE": "false",
             "PUBMED_AUTH_REQUIRED": "false",
             "PUBMED_SERVER_MODE": "local",
+            "PUBMED_TOOL_PROFILE": "full",
             "INSTITUTIONAL_DIRECT_FETCH": "false",
             "NO_PROXY": "127.0.0.1,localhost",
             "no_proxy": "127.0.0.1,localhost",

@@ -23,7 +23,7 @@ RESOLUTION_SECONDS = 0.3
 
 
 class _SlowResolver:
-    """Resolves only 'propofol', after a fixed delay, and records when it finished."""
+    """Resolves 'propofol' and 'delirium', after a fixed delay, and records when it finished."""
 
     def __init__(self) -> None:
         self.finished_at: float | None = None
@@ -31,9 +31,10 @@ class _SlowResolver:
     async def resolve_entity(self, text: str) -> ResolvedEntity | None:
         await asyncio.sleep(RESOLUTION_SECONDS)
         self.finished_at = time.monotonic()
-        if text.lower() != "propofol":
-            return None
-        return ResolvedEntity("propofol", "Propofol", "chemical", "@CHEMICAL_Propofol", mesh_id="D015742")
+        return {
+            "propofol": ResolvedEntity("propofol", "Propofol", "chemical", "@CHEMICAL_Propofol", mesh_id="D015742"),
+            "delirium": ResolvedEntity("delirium", "Delirium", "disease", "@DISEASE_Delirium", mesh_id="D003693"),
+        }.get(text.lower())
 
 
 class _ModerateAnalyzer:

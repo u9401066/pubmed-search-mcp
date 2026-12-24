@@ -303,7 +303,7 @@ class TestCORELivePayload:
         with patch.object(core, "_make_request", new=AsyncMock(return_value=page)):
             result = await service.retrieve(FulltextRequest(doi="10.1371/journal.pone.0263395"))
 
-        assert result.fulltext_content == "Actual full body"
+        assert result.content_sections[0]["content"] == "Actual full body"
         assert downloader.get_fulltext.await_args.kwargs["strategy"] == "extract_text"
 
 

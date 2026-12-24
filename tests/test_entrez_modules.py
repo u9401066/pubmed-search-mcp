@@ -153,8 +153,8 @@ class TestCitationMixin:
             assert len(results) == 2
 
 
-class TestArticleReferenceFallback:
-    """PubMed reference links cover PMC deposits only; iCite supplies the rest."""
+class TestLinkedPmids:
+    """PubMed links cover PMC deposits only, iCite misses some of them: the list is their union."""
 
     @staticmethod
     def _searcher(*, icite_rows=None, icite_error=None, with_icite=True):
@@ -185,41 +185,40 @@ class TestArticleReferenceFallback:
             patch("pubmed_search.infrastructure.ncbi.citation.Entrez.read", return_value=rows if links else [{}]),
         )
 
-    async def test_pubmed_links_are_used_when_present(self):
-        searcher, fetched, icite_calls = self._searcher(icite_rows={"999": {"pmid": 999, "references": [5]}})
+    async def test_references_are_the_union_of_both_sources(self):
+        searcher, fetched, icite_calls = self._searcher(
+            icite_rows={"999": {"pmid": 999, "references": [222, "444", 222, 999, "not-a-pmid", True, 555]}}
+        )
         elink, read = self._elink(["111", "222"])
         with elink, read:
-            found = await searcher.get_article_references_with_source("999", limit=20)
-
-        assert (found.source, [row["pmid"] for row in found.articles]) == ("pubmed", ["111", "222"])
-        assert icite_calls == []
-
-    async def test_icite_supplies_references_pubmed_lacks(self):
-        searcher, fetched, icite_calls = self._searcher(
-            icite_rows={"999": {"pmid": 999, "references": [333, "444", 333, 999, "not-a-pmid", True, 555]}}
-        )
-        elink, read = self._elink([])
-        with elink, read:
-            found = await searcher.get_article_references_with_source("999", limit=2)
-            listed = await searcher.get_article_references("999", limit=20)
+            found = await searcher.get_linked_pmids("999", "references")
+            listed = await searcher.get_article_references("999", limit=3)
 
         assert icite_calls[0] == (["999"], ["pmid", "references"])
-        assert found.source == "icite" and not found.icite_unavailable
-        assert fetched[0] == ["333", "444"]  # deduplicated, self excluded, limit applied
-        assert [row["pmid"] for row in listed] == ["333", "444", "555"]
+        assert found.pmids == ("111", "222", "444", "555")
+        assert (found.pubmed, found.icite, found.icite_unavailable) == (2, 3, False)
+        assert [row["pmid"] for row in listed] == fetched[0] == ["111", "222", "444"]
+
+    async def test_citing_articles_are_merged_newest_first(self):
+        searcher, _, _ = self._searcher(icite_rows={"999": {"pmid": 999, "cited_by": [1500, 3000]}})
+        rows = [{"LinkSetDb": [{"LinkName": "pubmed_pubmed_citedin", "Link": [{"Id": "2000"}, {"Id": "1500"}]}]}]
+        with (
+            patch("pubmed_search.infrastructure.ncbi.citation.Entrez.elink", return_value=MagicMock()),
+            patch("pubmed_search.infrastructure.ncbi.citation.Entrez.read", return_value=rows),
+        ):
+            found = await searcher.get_linked_pmids("999", "citing")
+
+        assert found.pmids == ("3000", "2000", "1500")
 
     async def test_icite_outage_is_reported_not_hidden(self):
         from pubmed_search.shared.exceptions import ServiceUnavailableError
 
-        searcher, fetched, _ = self._searcher(
-            icite_error=ServiceUnavailableError("request failed", service="NIH iCite")
-        )
-        elink, read = self._elink([])
+        searcher, _, _ = self._searcher(icite_error=ServiceUnavailableError("request failed", service="NIH iCite"))
+        elink, read = self._elink(["111"])
         with elink, read:
-            found = await searcher.get_article_references_with_source("999", limit=20)
+            found = await searcher.get_linked_pmids("999", "references")
 
-        assert (found.articles, found.source, found.icite_unavailable) == ([], None, True)
-        assert fetched == []
+        assert (found.pmids, found.icite, found.icite_unavailable) == (("111",), None, True)
 
     @pytest.mark.parametrize("with_icite", [True, False])
     async def test_no_source_lists_references(self, with_icite):
@@ -228,10 +227,10 @@ class TestArticleReferenceFallback:
         )
         elink, read = self._elink([])
         with elink, read:
-            found = await searcher.get_article_references_with_source("999", limit=20)
+            found = await searcher.get_linked_pmids("999", "references")
+            listed = await searcher.get_article_references("999", limit=20)
 
-        assert (found.articles, found.source, found.icite_unavailable) == ([], None, False)
-        assert fetched == []
+        assert (found.pmids, found.icite_unavailable, listed, fetched) == ((), False, [], [])
 
 
 class TestICiteMixin:

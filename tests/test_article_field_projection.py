@@ -63,10 +63,12 @@ async def test_markdown_projection_is_a_table_and_pages_within_the_budget(monkey
     tool = _fetch_tool()
     text = await tool(pmids=",".join(str(n) for n in range(10, 60)), fields="title,year")
 
-    assert text.startswith("## 50 articles: title,year")
+    first_line = text.splitlines()[0]
+    assert first_line.startswith("**Showing ") and "of 50 articles" in first_line
+    assert 'fetch_article_details(pmids="' in first_line and 'fields="title,year")' in first_line
+    assert first_line.split('",')[0].endswith(",59")
     assert "| 10 | Trial 10 \\| arm | 2020 |" in text  # a pipe in a title cannot break the table
     assert len(text) <= 1500
-    assert 'fetch_article_details(pmids="' in text and 'fields="title,year")' in text
 
 
 async def test_unknown_fields_are_refused_with_the_vocabulary() -> None:

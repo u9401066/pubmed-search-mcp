@@ -416,7 +416,7 @@ class TestFormatFiguresOutput:
         assert "\n```mermaid" not in output
         assert "javascript:" not in output
         assert "unsafe URL omitted" in output
-        assert "\\[click\\]\\(https://attacker.invalid\\)" in output
+        assert "[click]\\(https://attacker.invalid)" in output
 
 
 async def test_figure_resolution_rejects_a_different_pubmed_record():
