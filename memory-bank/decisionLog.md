@@ -1,5 +1,16 @@
 # Decision Log
 
+## [2026-12-24] A shell command beside the MCP tools
+
+- Opus with a shell worked through Bash (129 of 141 calls in R6) and rated its
+  own scripts above every server. Replies that enter the context must be cut;
+  files need not. So the same services get a second presentation, not a second
+  implementation, and incomplete output has its own exit code.
+- Preference is measured blind on tasks fixed before the change. It is not
+  evidence of better results; that needs an arm without the tool.
+- The stdio default is the 14-tool core profile; hosts that load definitions on
+  demand set `PUBMED_TOOL_PROFILE=full`.
+
 ## [2026-12-22] Capability amplifier as the selection rule
 
 - Build only what a stronger model still cannot supply for itself; measure it

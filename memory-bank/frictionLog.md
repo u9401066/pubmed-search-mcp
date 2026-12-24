@@ -103,7 +103,7 @@ transcript count is.
   to the agent: the losses were screening judgments, not stopping.
 - **Hypothesis:** the ledger only offers abstract batches, the costliest
   first pass; Opus prefers a title pass when it pays for its own context.
-- **Fix candidates (R6):** a title-only first pass in `next_batch`, with
+- **Fix candidates:** a title-only first pass in `next_batch`, with
   abstracts only for records kept at the title stage; and/or F4's subagent
   screening.
 - **Re-measure:** S12 P ledger adoption unprompted; S12 P-guided cost and
@@ -117,6 +117,49 @@ transcript count is.
   they are three distinct studies, and PMID 9877135 ranked 113-319.
 - **Hypothesis:** showing at most 20 doubtful exclusions before closing
   recovers part of the loss at small cost.
-- **Fix candidate (R6):** a second-look list at close.
+- **Fix candidate:** a second-look list at close.
 - **Re-measure:** S12 P-guided F2 and cost with and without the list
   (`docs/reports/second_look_2026-12-22.md`).
+
+### F9 - recall completion surfaces studies that the agent then excludes (open)
+
+- **Evidence:** R6 (six reviews, 48 missed studies, first full round). With
+  guidance 34 of the missed PMIDs appeared in tool output against 26 for Opus
+  alone with a shell, but 22 against 20 were returned. Most of the difference
+  was read and excluded; several old records have no abstract.
+- **Hypothesis:** reading the full text before excluding a doubtful record
+  recovers part of it. Finding more candidates will not.
+- **Fix candidate:** the skill now asks for that when an abstract is missing or
+  silent on a criterion; the ledger itself only knows include and exclude.
+- **Re-measure:** S13 P-shell-guided, returned out of surfaced.
+
+### F10 - importing a finished screening costs a PMID paste (open)
+
+- **Evidence:** R6: agents pasted lists of hundreds of excluded PMIDs into
+  `seed`; guided runs cost 2.7 times the runs without the plugin.
+- **Fix candidate:** import a PubMed query's whole result as screened in one
+  call (`seed` with `pipeline` and `decision` needs a saved run first).
+- **Re-measure:** S13 P-shell-guided cost.
+
+### F11 - the command does not reach trial registries or MeSH (open)
+
+- **Evidence:** blind re-test (2026-12-24, ten tasks). On the trial-watch task
+  the command led own scripts by 1 point (84 against 83); on the other nine by
+  23 to 39. The evaluator wrote code for ClinicalTrials.gov and for preprints
+  outside PubMed. The strategy evaluator had to know the right MeSH heading.
+- **Hypothesis:** a registry search with allocation, status, results and linked
+  PMIDs, and a MeSH lookup, remove most of the remaining scripting.
+- **Fix candidate:** `trials` and `mesh` subcommands over the existing services.
+- **Re-measure:** the same two task types with new topics
+  (`docs/reports/tool-preference-2026/`).
+
+### F12 - nobody chose the MCP server first when a command was offered (open)
+
+- **Evidence:** same re-test: first choice 10 of 10 for the command, 0 for the
+  server, although the server scored above own scripts on 9 of 10 tasks. Two
+  complaints recur: replies cut by size need several calls, and the ledger's
+  schema has to be read before its first use.
+- **Hypothesis:** in a host with a shell the server's part is state and checks
+  (ledger, chronicle, `evidence_check`), not retrieval.
+- **Re-measure:** unprompted adoption in a real host with only the plugin
+  installed.

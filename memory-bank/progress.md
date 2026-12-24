@@ -1,5 +1,12 @@
 # Progress (Updated: 2026-12-24)
 
+## 2026-12-24 — v0.20.0 shell command and blind evaluation
+
+- Done: `pubmed-search` command, recall completion, R6, 14 core tools as the
+  stdio default, six friction packages, two blind evaluations.
+- Open: adoption without a prompt in a real host; S12 against an agent with a
+  shell; trial registry and MeSH lookup in the command; F7 to F12.
+
 ## 2026-12-24 — v0.19.1 provider format corrections
 
 - Done: 114 confirmed parser defects, live contract tests, weekly workflow.
