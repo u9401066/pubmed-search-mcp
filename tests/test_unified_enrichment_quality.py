@@ -34,7 +34,7 @@ from pubmed_search.infrastructure.sources.unified_enrichment import (
     _enrich_with_crossref,
     run_unified_enrichments,
 )
-from pubmed_search.presentation.mcp_server.tools.unified_formatting import _format_as_json
+from pubmed_search.presentation.mcp_server.tools.unified_formatting import _format_as_json, _format_unified_results
 
 
 @pytest.mark.asyncio
@@ -402,3 +402,31 @@ def test_enrichment_diagnostics_reach_structured_result_and_artifact_metadata() 
     assert envelope.metadata["enrichment"] == diagnostic
     audit = envelope.files["audit.json"]
     assert any(check["check"] == "enrichment_coverage" and check["severity"] == "warn" for check in audit["checks"])
+
+
+async def test_missing_unpaywall_contact_is_reported_as_configuration_not_as_an_outage(monkeypatch) -> None:
+    from pubmed_search.infrastructure.sources.runtime import SourceRuntime, bind_source_runtime
+    from pubmed_search.shared.settings import DEFAULT_EMAIL
+
+    monkeypatch.delenv("NCBI_EMAIL", raising=False)
+    monkeypatch.delenv("UNPAYWALL_EMAIL", raising=False)
+    article = UnifiedArticle(title="Result", primary_source="pubmed", pmid="1", doi="10.1001/jama.2020.1585")
+    with bind_source_runtime(SourceRuntime(contact_email=DEFAULT_EMAIL)):
+        report = await run_unified_enrichments(
+            [article], include_crossref=False, include_journal_metrics=False, include_unpaywall=True
+        )
+
+    diagnostic = report.to_diagnostic()
+    provider = diagnostic["providers"][0]
+    assert provider["failure_categories"] == {"configuration_required": 1}
+    assert "UNPAYWALL_EMAIL or NCBI_EMAIL" in provider["action_required"]
+    assert article.oa_links == []
+
+    text = await _format_unified_results(
+        [article],
+        QueryAnalyzer().analyze("aspirin"),
+        AggregationStats(total_input=1, unique_articles=1, by_source={"pubmed": 1}),
+        enrichment_metadata=diagnostic,
+    )
+    assert "**unpaywall needs configuration**" in text
+    assert "UNPAYWALL_EMAIL or NCBI_EMAIL" in text

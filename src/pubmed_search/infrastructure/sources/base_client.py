@@ -44,7 +44,7 @@ _RESPONSE_STREAM_CHUNK_BYTES = 64 * 1024
 _MAX_REDIRECTS = 20
 
 
-APIRequestFailureReason = Literal["timeout", "transport", "invalid_response", "too_large"]
+APIRequestFailureReason = Literal["timeout", "transport", "invalid_response", "too_large", "contact_required"]
 
 
 class APIRequestError(RuntimeError):

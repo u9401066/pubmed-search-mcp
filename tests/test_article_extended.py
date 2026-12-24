@@ -504,6 +504,116 @@ class TestFromCrossref:
         assert a.oa_links == [] and not a.has_open_access
         assert a.sources[0].raw_data == data
 
+    async def test_article_number_is_the_locator_when_there_are_no_pages(self):
+        data = {"DOI": "10.1038/s41467-026-68956-6", "title": ["T"], "volume": "17", "article-number": "2269"}
+        assert UnifiedArticle.from_crossref(data).pages == "2269"
+        assert UnifiedArticle.from_crossref({**data, "page": "1-9"}).pages == "1-9"
+
+    async def test_escaped_entities_in_titles_are_decoded(self):
+        data = {
+            "DOI": "10.1002/alz.71577",
+            "title": ["Tau &amp; amyloid"],
+            "container-title": ["Alzheimer's &amp; Dementia"],
+            "short-container-title": ["Alzheimer's &amp;amp; Dementia"],
+        }
+        a = UnifiedArticle.from_crossref(data)
+        assert (a.title, a.journal, a.journal_abbrev) == (
+            "Tau & amyloid",
+            "Alzheimer's & Dementia",
+            "Alzheimer's & Dementia",
+        )
+        assert a.sources[0].raw_data["short-container-title"] == ["Alzheimer's &amp;amp; Dementia"]
+
+    @pytest.mark.parametrize(
+        ("abstract", "expected"),
+        [
+            (
+                "<jats:title>Abstract</jats:title>\n                  <jats:p>\n  Array programming provides</jats:p>",
+                "Array programming provides",
+            ),
+            (
+                "<jats:sec><jats:title>Background</jats:title><jats:p>CO<jats:sub>2</jats:sub> and "
+                "<jats:italic>S. aureus</jats:italic> (p &lt; 0.05).</jats:p></jats:sec>"
+                "<jats:sec><jats:title>Methods:</jats:title><jats:p>10<jats:sup>9</jats:sup> CFU</jats:p></jats:sec>",
+                "Background: CO2 and S. aureus (p < 0.05). Methods: 10^9 CFU",
+            ),
+            ("<ns4:p>Hikikomori &amp;lt;30 years</ns4:p>", "Hikikomori <30 years"),
+            ("<jats:p>&lt;p&gt;Counts of &lt;em&gt;n&lt;/em&gt; &lt; 5&lt;/p&gt;</jats:p>", "Counts of n < 5"),
+            ("Plain text, a < b and c > d", "Plain text, a < b and c > d"),
+            ("<jats:p/>", None),
+            (None, None),
+        ],
+    )
+    async def test_jats_abstract_becomes_plain_text(self, abstract, expected):
+        assert UnifiedArticle.from_crossref({"title": ["T"], "abstract": abstract}).abstract == expected
+
+    @pytest.mark.parametrize(
+        ("abstract", "expected"),
+        [
+            # 10.1089/scd.2019.0300: Crossref pretty-prints the inline tags.
+            (
+                "<jats:p>three doses (1\u2009×\u200910\n                    <jats:sup>6</jats:sup>\n"
+                "                    , or 5\u2009×\u200910\n                    <jats:sup>6</jats:sup>\n"
+                "                    cells)</jats:p>",
+                "three doses (1 × 10^6 , or 5 × 10^6 cells)",
+            ),
+            # 10.1101/2023.08.29.23294760 and 10.1038/s41439-023-00246-9
+            ("<jats:p>p=3×10\n  <jats:sup>-3</jats:sup>\n  )</jats:p>", "p=3×10^-3 )"),
+            ("<jats:p>value\u2009&lt;\u200910<jats:sup>–6</jats:sup>)</jats:p>", "value < 10^–6)"),
+            # 10.1007/jhep01(2025)109: the minus sign has its own tag.
+            (
+                "<jats:p>9 × 10\n  <jats:sup>\n    <jats:italic>−</jats:italic>\n    5\n  </jats:sup>\n  ,</jats:p>",
+                "9 × 10^−5 ,",
+            ),
+            # 10.21203/rs.3.rs-3789770/v1
+            ("<p><italic>p=1.22×10</italic><sup><italic>-5</italic></sup></p>", "p=1.22×10^-5"),
+            ("<p>10&lt;sup&gt;6&lt;/sup&gt; cells</p>", "10^6 cells"),
+            # 10.1017/jfm.2026.12295
+            (
+                "<jats:p><mml:math><mml:msup>\n <mml:mn>10</mml:mn>\n <mml:mrow>\n  <mml:mo>−</mml:mo>\n"
+                "  <mml:mn>4</mml:mn>\n </mml:mrow>\n</mml:msup></mml:math></jats:p>",
+                "10^−4",
+            ),
+            # A count before a nuclide is not a base: 10.1097/rlu.0000000000003295
+            (
+                "<jats:p>In total, 341\n  <jats:sup>131</jats:sup>\n  I uptake foci</jats:p>",
+                "In total, 341 131I uptake foci",
+            ),
+            (
+                "<jats:p>49\n <jats:sup>18</jats:sup>F-FDG and 20 <jats:sup>99m</jats:sup>Tc</jats:p>",
+                "49 18F-FDG and 20 99mTc",
+            ),
+            (
+                "<jats:p>10<jats:sup>12</jats:sup> L and 10\n <jats:sup>11</jats:sup>\n CFU</jats:p>",
+                "10^12 L and 10^11 CFU",
+            ),
+            # Other superscripts after a digit are no exponents.
+            (
+                "<jats:p>CD34\n <jats:sup>+</jats:sup>\n 5 cells, CD45<jats:sup>−</jats:sup> 7</jats:p>",
+                "CD34 + 5 cells, CD45− 7",
+            ),
+            (
+                "<jats:p>the 1<jats:sup>st</jats:sup> of 12 kg/m\n <jats:sup>2</jats:sup></jats:p>",
+                "the 1st of 12 kg/m 2",
+            ),
+        ],
+    )
+    async def test_abstract_superscripts_after_a_digit_stay_readable(self, abstract, expected):
+        assert UnifiedArticle.from_crossref({"title": ["T"], "abstract": abstract}).abstract == expected
+
+    @pytest.mark.parametrize(
+        ("subtype", "expected"),
+        [
+            ("preprint", ArticleType.PREPRINT),
+            (None, ArticleType.PREPRINT),
+            ("other", ArticleType.UNKNOWN),
+            ("blog", ArticleType.UNKNOWN),
+        ],
+    )
+    async def test_only_preprint_posted_content_is_a_preprint(self, subtype, expected):
+        data = {"title": ["Figure S2"], "type": "posted-content", "subtype": subtype}
+        assert UnifiedArticle.from_crossref(data).article_type == expected
+
 
 class TestFromOpenalex:
     async def test_basic(self):

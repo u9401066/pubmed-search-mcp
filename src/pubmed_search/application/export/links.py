@@ -21,6 +21,7 @@ from pubmed_search.domain.value_objects.article_identifiers import (
     try_normalize_pmcid,
     try_normalize_pmid,
 )
+from pubmed_search.shared.article_identity import doi_resolver_url
 
 if TYPE_CHECKING:
     from pubmed_search.application.client import LiteratureSearcher
@@ -48,7 +49,7 @@ def get_fulltext_links(article: dict[str, Any]) -> dict[str, Any]:
     links = {
         "pmid": pmid,
         "pubmed_url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else None,
-        "doi_url": f"https://doi.org/{doi}" if doi else None,
+        "doi_url": doi_resolver_url(doi) if doi else None,
         "pmc_url": None,
         "pmc_pdf_url": None,
         "has_free_fulltext": False,

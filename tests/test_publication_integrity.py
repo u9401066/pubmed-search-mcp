@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 from typing import Any
 
+import pytest
 from Bio import Entrez
 
 from pubmed_search.application.reference_verification import ReferenceVerificationService
@@ -21,6 +22,7 @@ from pubmed_search.domain.services.publication_integrity import (
     STATUS_EXPRESSION_OF_CONCERN,
     STATUS_NONE_FOUND,
     STATUS_RETRACTED,
+    STATUS_UPDATED,
     assess_integrity,
 )
 from pubmed_search.infrastructure.ncbi.search import SearchMixin
@@ -197,3 +199,155 @@ async def test_reference_list_raises_integrity_alerts() -> None:
     retracted_row = report["results"][0]
     assert retracted_row["status"] == "verified"
     assert retracted_row["notes"][0].startswith("Cited work is flagged retracted")
+
+
+# ----------------------------------------------------------------------------
+# Crossref update links (live /works records from 2026, trimmed)
+# ----------------------------------------------------------------------------
+
+
+def _link(doi: str, kind: str, source: str = "publisher") -> dict[str, Any]:
+    return {
+        "DOI": doi,
+        "type": kind,
+        "source": source,
+        "updated": {"date-parts": [[2024, 1, 15]], "date-time": "2024-01-15T00:00:00Z", "timestamp": 1705276800000},
+    }
+
+
+def _crossref(doi: str, title: str, *, to: list[Any] | None = None, by: list[Any] | None = None) -> dict[str, Any]:
+    record: dict[str, Any] = {"DOI": doi, "title": [title]}
+    if to is not None:
+        record["update-to"] = to
+    if by is not None:
+        record["updated-by"] = by
+    return record
+
+
+def test_crossref_new_version_of_a_cochrane_review_is_not_a_notice() -> None:
+    record = _crossref(
+        "10.1002/14651858.cd013071.pub2",
+        "Testosterone replacement in men with sexual dysfunction",
+        to=[_link("10.1002/14651858.cd013071", "new_version")],
+    )
+    integrity = assess_integrity([("crossref", record)])
+    assert (integrity.status, integrity.is_notice, integrity.badge) == (STATUS_NONE_FOUND, False, None)
+
+    # The superseded version still says that a newer one exists.
+    older = _crossref(
+        "10.1002/14651858.cd013071", "Testosterone", by=[_link("10.1002/14651858.cd013071.pub2", "new_version")]
+    )
+    assert assess_integrity([("crossref", older)]).status == STATUS_UPDATED
+
+
+def test_crossref_self_references_do_not_make_a_notice() -> None:
+    doi = "10.1101/2020.01.30.927871"
+    links = [_link(doi.upper(), "retraction", "retraction-watch")]
+    withdrawn = assess_integrity([("crossref", _crossref(doi, "Uncanny similarity of inserts", to=links, by=links))])
+    assert (withdrawn.status, withdrawn.is_notice) == (STATUS_RETRACTED, False)
+
+    version = [_link("10.21203/rs.3.rs-1/v2", "new_version")]
+    current = assess_integrity([("crossref", _crossref("10.21203/rs.3.rs-1/v2", "A preprint", to=version, by=version))])
+    assert (current.status, current.is_notice) == (STATUS_NONE_FOUND, False)
+
+
+@pytest.mark.parametrize(
+    ("doi", "title", "to", "by"),
+    [
+        (
+            "10.2166/ws.2026.139",
+            "Retraction:\n                    <i>Water Supply</i>\n (2024) 24 (5), 1498–1514: Spatial distribution",
+            [
+                _link("10.2166/ws.2024.110", "retraction", "retraction-watch"),
+                _link("10.2166/ws.2024.110", "retraction"),
+            ],
+            [_link("10.2166/ws.2024.110", "retraction")],
+        ),
+        (  # No Retraction Watch entry on either side.
+            "10.2166/ws.2024.150",
+            "Retraction: <i>Water Supply</i> 21 (4): 1514–1524: Evaluating the stormwater management model",
+            [_link("10.2166/ws.2021.027", "retraction")],
+            [_link("10.2166/ws.2021.027", "retraction")],
+        ),
+        (
+            "10.1016/S0140-6736(20)31324-6",
+            "Retraction—Hydroxychloroquine or chloroquine with or without a macrolide for treatment of COVID-19",
+            [_link("10.1016/s0140-6736(20)31180-6", "retraction", "retraction-watch")],
+            [_link("10.1016/s0140-6736(20)31180-6", "retraction")],
+        ),
+        (
+            "10.2166/ws.2026.163",
+            "Expression of Concerns: <i>Water Supply</i> (2025) 25 (4), 749–763",
+            [_link("10.2166/ws.2025.036", "expression_of_concern")],
+            [_link("10.2166/ws.2025.036", "expression_of_concern")],
+        ),
+        (
+            "10.4103/0974-1208.165155",
+            "Understanding implantation window, a crucial phenomenon: Retraction",
+            [_link("10.4103/0974-1208.97777", "retraction")],
+            [_link("10.4103/0974-1208.97777", "retraction")],
+        ),
+    ],
+)
+def test_crossref_notice_with_links_in_both_directions_is_a_notice_not_a_retracted_article(
+    doi: str, title: str, to: list[Any], by: list[Any]
+) -> None:
+    integrity = assess_integrity([("crossref", _crossref(doi, title, to=to, by=by))])
+
+    assert (integrity.status, integrity.is_notice, integrity.badge) == (STATUS_NONE_FOUND, True, "[NOTICE RECORD]")
+
+
+@pytest.mark.parametrize(
+    ("doi", "title", "to_source", "by_source"),
+    [
+        # Retraction Watch sits on the wrong side of this genuinely retracted article.
+        (
+            "10.4103/jisppd.jisppd_160_20",
+            "Relationship between dental fluorosis and I.Q of school going children",
+            "retraction-watch",
+            "publisher",
+        ),
+        ("10.2166/ws.2021.027", "Retracted: Evaluating the stormwater management model", "publisher", "publisher"),
+        ("10.1016/x", "RETRACTED: Hydroxychloroquine or chloroquine", "publisher", "publisher"),
+        # Article titles that merely start with a notice word.
+        ("10.2166/ws.2020.001", "Removal of arsenic from drinking water", "publisher", "publisher"),
+        ("10.1000/a", "Withdrawal of antihypertensive drugs in older people", "publisher", "publisher"),
+        ("10.1000/b", "Retraction of the tympanic membrane in children", "publisher", "publisher"),
+        # A notice title does not overrule Retraction Watch.
+        ("10.1007/s00335-023-10003-6", "Retraction Note: MiR-519d-3p", "publisher", "retraction-watch"),
+    ],
+)
+def test_crossref_retraction_is_never_cleared_when_the_direction_is_uncertain(
+    doi: str, title: str, to_source: str, by_source: str
+) -> None:
+    other = "10.4103/0970-4388.322493"
+    record = _crossref(
+        doi, title, to=[_link(other, "retraction", to_source)], by=[_link(other, "retraction", by_source)]
+    )
+
+    integrity = assess_integrity([("crossref", record)])
+
+    assert integrity.status == STATUS_RETRACTED
+    assert integrity.badge == "[RETRACTED]"
+    assert integrity.is_notice is title.startswith("Retraction Note")
+
+
+@pytest.mark.parametrize(
+    ("kind", "status"),
+    [
+        ("err", STATUS_CORRECTED),
+        ("corrected", STATUS_CORRECTED),
+        ("corrected-article", STATUS_CORRECTED),
+        ("Erratum", STATUS_CORRECTED),
+        ("publisher-note", STATUS_UPDATED),
+        ("retration", STATUS_RETRACTED),
+        ("comment", STATUS_NONE_FOUND),
+        ("article", STATUS_NONE_FOUND),
+    ],
+)
+def test_crossref_live_update_type_spellings(kind: str, status: str) -> None:
+    record = _crossref("10.1016/j.jef.2016.03.002", "Korean diet", by=[_link("10.1016/j.jef.2016.04.001", kind)])
+    assert assess_integrity([("crossref", record)]).status == status
+
+    notice = _crossref("10.1016/j.jef.2016.04.001", "Erratum", to=[_link("10.1016/j.jef.2016.03.002", kind)])
+    assert assess_integrity([("crossref", notice)]).is_notice is (status != STATUS_NONE_FOUND)

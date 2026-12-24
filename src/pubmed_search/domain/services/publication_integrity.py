@@ -19,6 +19,7 @@ is reported as ``is_notice`` so it is not mistaken for the article it updates.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -88,9 +89,13 @@ _PUBMED_STATUS_TYPES: Mapping[str, str] = {
 # Europe PMC records may still carry the old name.
 _PUBMED_NOTICE_TYPES = frozenset({"retraction notice", "retraction of publication", "published erratum"})
 
-# Crossref ``updated-by[].type`` (Crossmark / Retraction Watch vocabulary).
+# Crossref ``updated-by[].type`` (Crossmark / Retraction Watch vocabulary), with
+# the publisher spellings and misspellings seen live. Other live types, such as
+# ``comment`` or ``article``, are not integrity notices.
 _CROSSREF_UPDATE_TYPES: Mapping[str, str] = {
     "retraction": STATUS_RETRACTED,
+    "retration": STATUS_RETRACTED,
+    "retracion": STATUS_RETRACTED,
     "withdrawal": STATUS_RETRACTED,
     "removal": STATUS_RETRACTED,
     "partial_retraction": STATUS_PARTIALLY_RETRACTED,
@@ -98,11 +103,35 @@ _CROSSREF_UPDATE_TYPES: Mapping[str, str] = {
     "correction": STATUS_CORRECTED,
     "erratum": STATUS_CORRECTED,
     "corrigendum": STATUS_CORRECTED,
+    "err": STATUS_CORRECTED,
+    "corrected": STATUS_CORRECTED,
+    "corrected_article": STATUS_CORRECTED,
     "addendum": STATUS_UPDATED,
     "clarification": STATUS_UPDATED,
+    "publisher_note": STATUS_UPDATED,
     "new_version": STATUS_UPDATED,
     "new_edition": STATUS_UPDATED,
 }
+# A record that updates an earlier version is an article, not a notice.
+_CROSSREF_VERSION_TYPES = frozenset({"new_version", "new_edition"})
+
+_MARKUP_RE = re.compile(r"<[^>]*>")
+# Titles that only a notice carries: "Retraction: ...", "Retraction Notice",
+# "Expression of Concern: ...", "...: Retraction". An article about tissue
+# retraction, drug withdrawal or arsenic removal must not match, nor must the
+# "Retracted:" prefix of the retracted article itself.
+_NOTICE_TITLE_RE = re.compile(
+    r"""
+    ^\W*(?:
+        (?:editorial\s+)?expressions?\s+of\s+concerns?\b
+        | (?:partial\s+)?retraction\s*(?:$|[:—]|\s[-–]\s|(?:notice|note|statement|to)\b)
+        | (?:withdrawal|removal)\s*(?:$|(?:notice|note|statement)\b)
+        | (?:notice|statement)\s+of\s+(?:retraction|withdrawal|removal)\b
+    )
+    | :\s*(?:retraction|expressions?\s+of\s+concerns?)\W*$
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
 
 
 @dataclass(frozen=True)
@@ -238,14 +267,59 @@ def _crossref_date(update: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _crossref_updates(value: object) -> list[tuple[str, str, Mapping[str, Any]]]:
+    """Return ``(kind, casefolded DOI, entry)`` for each Crossref update link."""
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [
+        (
+            _text(entry.get("type")).casefold().replace("-", "_").replace(" ", "_"),
+            _text(entry.get("DOI")).casefold(),
+            entry,
+        )
+        for entry in value
+        if isinstance(entry, Mapping)
+    ]
+
+
+def _has_notice_title(raw: Mapping[str, Any]) -> bool:
+    title = raw.get("title")
+    if isinstance(title, (list, tuple)):
+        title = title[0] if title else None
+    return _NOTICE_TITLE_RE.search(_MARKUP_RE.sub("", _text(title)).strip()) is not None
+
+
 def _crossref_notices(raw: Mapping[str, Any]) -> tuple[list[IntegrityNotice], bool]:
+    own_doi = _text(raw.get("DOI")).casefold()
+    updated_by = _crossref_updates(raw.get("updated-by"))
+    # Only a link to another work, of a notice type, marks this record as a
+    # notice: articles also list themselves, and new versions list the old one.
+    notice_targets = {
+        doi
+        for kind, doi, _entry in _crossref_updates(raw.get("update-to"))
+        if kind in _CROSSREF_UPDATE_TYPES and kind not in _CROSSREF_VERSION_TYPES and not (own_doi and doi == own_doi)
+    }
+
+    # Some publishers deposit one link in both directions, so the article and
+    # its notice each claim to update the other. The record's own title decides
+    # which side it is. The retracted status stays whenever that is uncertain,
+    # including when Retraction Watch says that this record was updated.
+    reversed_links: set[str] = set()
+    two_way = notice_targets & {doi for _kind, doi, _entry in updated_by if doi}
+    if two_way:
+        if _has_notice_title(raw):
+            reversed_links = two_way - {
+                doi for _kind, doi, entry in updated_by if _text(entry.get("source")).casefold() == "retraction-watch"
+            }
+        else:
+            notice_targets -= two_way
+
     notices: list[IntegrityNotice] = []
-    for update in raw.get("updated-by") or ():
-        if not isinstance(update, Mapping):
-            continue
-        kind = _text(update.get("type")).casefold().replace("-", "_").replace(" ", "_")
+    for kind, doi, update in updated_by:
         status = _CROSSREF_UPDATE_TYPES.get(kind)
-        if status is None:
+        if status is None or doi in reversed_links:
+            continue
+        if kind in _CROSSREF_VERSION_TYPES and own_doi and doi == own_doi:
             continue
         notices.append(
             IntegrityNotice(
@@ -256,8 +330,7 @@ def _crossref_notices(raw: Mapping[str, Any]) -> tuple[list[IntegrityNotice], bo
                 date=_crossref_date(update),
             )
         )
-    is_notice = any(isinstance(item, Mapping) for item in raw.get("update-to") or ())
-    return notices, is_notice
+    return notices, bool(notice_targets)
 
 
 def assess_integrity(records: Iterable[tuple[str, Mapping[str, Any]]]) -> PublicationIntegrity:

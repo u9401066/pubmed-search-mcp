@@ -10,6 +10,7 @@ from pubmed_search.infrastructure.sources.base_client import APIRequestError
 from pubmed_search.infrastructure.sources.unpaywall import (
     DEFAULT_EMAIL,
     UnpaywallClient,
+    UnpaywallContactRequiredError,
 )
 from pubmed_search.shared.async_utils import RetryableOperationError
 
@@ -92,12 +93,48 @@ class TestMakeRequest:
 
         response = httpx.Response(
             422,
-            json={"error": True, "message": "Please use your own email address"},
+            json={
+                "HTTP_status_code": 422,
+                "error": True,
+                "message": "Please use your own email address in API calls. See http://unpaywall.org/products/api",
+            },
             request=httpx.Request("GET", "https://api.unpaywall.org/v2/10.1234/test"),
         )
         client._execute_request = AsyncMock(return_value=response)
-        with pytest.raises(APIRequestError, match="HTTP 422"):
+        with pytest.raises(APIRequestError, match=r"HTTP 422.*set UNPAYWALL_EMAIL or NCBI_EMAIL"):
             await client.get_oa_status("10.1234/test")
+
+    async def test_422_for_another_reason_stays_an_http_error(self, client):
+        import httpx
+
+        response = httpx.Response(
+            422,
+            json={"error": True, "message": "invalid request"},
+            request=httpx.Request("GET", "https://api.unpaywall.org/v2/10.1234/test"),
+        )
+        client._execute_request = AsyncMock(return_value=response)
+        with pytest.raises(APIRequestError, match="HTTP 422") as caught:
+            await client.get_oa_status("10.1234/test")
+        assert not isinstance(caught.value, UnpaywallContactRequiredError)
+
+    @pytest.mark.parametrize("contact", [None, "pubmed-search@example.com", "pubmed-search-mcp@example.com"])
+    async def test_placeholder_contact_is_never_sent(self, monkeypatch, contact):
+        from pubmed_search.infrastructure.sources.runtime import SourceRuntime, bind_source_runtime
+
+        monkeypatch.delenv("NCBI_EMAIL", raising=False)
+        monkeypatch.delenv("UNPAYWALL_EMAIL", raising=False)
+        with bind_source_runtime(SourceRuntime(contact_email=contact)):
+            unconfigured = UnpaywallClient(email=contact)
+        unconfigured._execute_request = AsyncMock()
+
+        with pytest.raises(UnpaywallContactRequiredError, match="set UNPAYWALL_EMAIL or NCBI_EMAIL"):
+            await unconfigured.get_oa_status("10.1234/test")
+        unconfigured._execute_request.assert_not_awaited()
+
+    async def test_a_real_contact_wins_over_a_placeholder(self, monkeypatch):
+        monkeypatch.delenv("UNPAYWALL_EMAIL", raising=False)
+        monkeypatch.setenv("NCBI_EMAIL", "library@example.org")
+        assert UnpaywallClient(email="pubmed-search@example.com")._email == "library@example.org"
 
     async def test_429(self, client):
         from unittest.mock import AsyncMock
@@ -371,3 +408,71 @@ async def test_pdf_lookup_handles_explicitly_null_best_location(client):
         ),
     ):
         assert await client.get_pdf_link("10.1234/test") == "https://example.org/actual.pdf"
+
+
+def _elife_record(bad_url: str) -> dict:
+    """Live /v2/10.7554/elife.* record of 2026-12, trimmed."""
+    best = {
+        "host_type": "publisher",
+        "is_best": True,
+        "license": "cc-by",
+        "url": bad_url,
+        "url_for_landing_page": "https://doi.org/10.7554/elife.80379",
+        "url_for_pdf": bad_url,
+        "version": "publishedVersion",
+    }
+    preprint = "https://www.biorxiv.org/content/biorxiv/early/2022/03/26/2022.03.25.485806.full.pdf"
+    pmc = "https://pmc.ncbi.nlm.nih.gov/articles/PMC9977274/pdf/elife-80379.pdf"
+    return {
+        "doi": "10.7554/elife.80379",
+        "is_oa": True,
+        "oa_status": "gold",
+        "best_oa_location": best,
+        "oa_locations": [
+            dict(best),
+            {"host_type": "repository", "url": preprint, "url_for_pdf": preprint, "version": "submittedVersion"},
+            {"host_type": "repository", "url": pmc, "url_for_pdf": pmc, "version": "publishedVersion"},
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "https://elifesciences.org/articles/80379.bib",
+        "https://elifesciences.org/articles/80379.xml?download=true",
+        "https://cdn.elifesciences.org/articles/85492/elife-85492-fig3-data1-v2.pdf",
+        "https://cdn.elifesciences.org/articles/85492/elife-85492-supp1-v2.pdf",
+    ],
+)
+async def test_citation_and_figure_data_files_are_not_the_article_pdf(client, bad_url):
+    payload = _elife_record(bad_url)
+    client._make_request = AsyncMock(return_value=payload)
+
+    status = await client.get_oa_status("10.7554/elife.80379")
+    assert status["best_oa_location"]["url_for_pdf"] is None
+    assert status["best_oa_location"]["url"] == "https://doi.org/10.7554/elife.80379"
+    assert bad_url not in str(status)
+    # The provider payload is not modified.
+    assert payload["best_oa_location"]["url_for_pdf"] == bad_url
+
+    # The published copy is preferred to the preprint listed before it.
+    assert await client.get_pdf_link("10.7554/elife.80379") == (
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC9977274/pdf/elife-80379.pdf"
+    )
+    links = (await client.enrich_article("10.7554/elife.80379"))["oa_links"]
+    assert [link["is_best"] for link in links] == [True, False, False]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.nature.com/articles/s41586-020-2649-2.pdf",
+        "https://academic.oup.com/x/article-pdf/doi/10.1093/x/1",
+        "https://elifesciences.org/download/aHR0cHM6Ly9jZG4=/elife-61805-v2.pdf?_hash=abc",
+        "https://example.org/bitstreams/d9abcb43/download",
+    ],
+)
+async def test_ordinary_pdf_links_are_kept(client, url):
+    client._make_request = AsyncMock(return_value=_elife_record(url))
+    assert await client.get_pdf_link("10.7554/elife.80379") == url

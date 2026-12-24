@@ -807,6 +807,11 @@ async def _format_unified_results(
                 f"skipped {int(enrichment_metadata.get('skipped', 0) or 0)}, "
                 f"failed {int(enrichment_metadata.get('failed', 0) or 0)}"
             )
+            output_parts.extend(
+                f"**{provider.get('source')} needs configuration**: {provider['action_required']}"
+                for provider in enrichment_metadata.get("providers") or []
+                if provider.get("action_required")
+            )
 
         # Show total count info with PubMed total
         returned_count = int((result_filter_counts or {}).get("returned", len(articles)))

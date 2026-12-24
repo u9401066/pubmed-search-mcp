@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 EnrichmentSource = Literal["crossref", "journal_metrics", "unpaywall"]
 EnrichmentFailureCategory = Literal[
+    "configuration_required",
     "invalid_response",
     "provider_unavailable",
     "rate_limited",
@@ -47,6 +48,10 @@ _ENRICHMENT_ORDER: dict[EnrichmentSource, int] = {
     "unpaywall": 2,
 }
 _MAX_ITEM_ENRICHMENTS = 10
+_CONTACT_REQUIRED_ACTION = (
+    "This provider refuses requests without the operator's own contact email, so open-access links were not "
+    "checked. Set UNPAYWALL_EMAIL or NCBI_EMAIL to a real address."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +102,7 @@ class EnrichmentOutcome:
 
     def to_diagnostic(self) -> dict[str, Any]:
         category_counts = Counter(failure.category for failure in self.failures)
-        return {
+        diagnostic: dict[str, Any] = {
             "source": self.source,
             "status": self.status,
             "attempted": self.attempted,
@@ -106,6 +111,9 @@ class EnrichmentOutcome:
             "failed": self.failed,
             "failure_categories": dict(sorted(category_counts.items())),
         }
+        if category_counts["configuration_required"]:
+            diagnostic["action_required"] = _CONTACT_REQUIRED_ACTION
+        return diagnostic
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +174,8 @@ def _classify_enrichment_failure(error: Exception) -> EnrichmentFailureCategory:
         status_code = error.response.status_code
     if status_code == 429:
         return "rate_limited"
+    if getattr(error, "reason", None) == "contact_required":
+        return "configuration_required"
     if isinstance(error, (TimeoutError, httpx.TimeoutException)):
         return "timeout"
     if isinstance(error, httpx.HTTPStatusError):

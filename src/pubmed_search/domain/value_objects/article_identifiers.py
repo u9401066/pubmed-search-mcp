@@ -22,7 +22,11 @@ _ASCII_CONTROL_LIMIT = 0x20
 _PMID_RE = re.compile(rf"[1-9][0-9]{{0,{MAX_PMID_DIGITS - 1}}}")
 _PMID_PREFIX_RE = re.compile(r"^(?:pmid|pubmed)\s*:\s*", re.IGNORECASE)
 _PMCID_RE = re.compile(rf"(?:pmcid\s*:\s*)?(?:pmc)?([1-9][0-9]{{0,{MAX_PMID_DIGITS - 1}}})", re.IGNORECASE)
-_DOI_RE = re.compile(r"10\.[0-9]{4,9}/[-._;()/:A-Z0-9]+", re.IGNORECASE)
+# Wiley and others built DOIs from SICIs, for example
+# ``10.1002/(sici)1097-0258(19980430)17:8<841::aid-sim781>3.0.co;2-d``. The
+# pattern is spelled out so that markup after a plain DOI is still rejected.
+SICI_DOI_PATTERN = r"10\.[0-9]{4,9}/[-._;()/:A-Z0-9+]+<[0-9][^<>\s]*>[-._;()/:A-Z0-9]+?;2-[A-Z0-9#+]"
+_DOI_RE = re.compile(rf"{SICI_DOI_PATTERN}|10\.[0-9]{{4,9}}/[-._;()/:A-Z0-9]+", re.IGNORECASE)
 # 10.64898 replaced 10.1101 for new bioRxiv and medRxiv preprints.
 _OPENRXIV_DOI_RE = re.compile(r"10\.(?:1101|64898)/(?:[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.)?([0-9]{8}|[0-9]{6})(?:v[0-9]+)?")
 _MEDRXIV_NUMBER_DIGITS = 8

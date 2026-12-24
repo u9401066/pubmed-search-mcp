@@ -21,6 +21,7 @@ import html
 import json
 import re
 from typing import Any
+from urllib.parse import quote
 
 _DOI_PREFIXES = (
     "https://doi.org/",
@@ -29,6 +30,7 @@ _DOI_PREFIXES = (
     "http://dx.doi.org/",
     "doi:",
 )
+_DOI_URL_SAFE = "/:;()%!$&'*+,=@~"
 _SCRIPT_OPEN_RE = re.compile(r"<su[bp]>", re.IGNORECASE)
 _SCRIPT_CLOSE_RE = re.compile(r"</su[bp]>", re.IGNORECASE)
 _INLINE_MARKUP_RE = re.compile(r"</?(?:i|b|u|em|strong)>", re.IGNORECASE)
@@ -54,6 +56,16 @@ def normalize_article_doi(doi: str | None) -> str:
     while prefix := next((prefix for prefix in _DOI_PREFIXES if normalized.startswith(prefix)), None):
         normalized = normalized.removeprefix(prefix).strip()
     return normalized
+
+
+def doi_resolver_url(doi: str) -> str:
+    """Return the ``https://doi.org/`` link for a DOI.
+
+    SICI DOIs contain ``<``, ``>`` and ``#``. Unescaped, ``#`` starts a URL
+    fragment and the link opens nothing. An escape that is already present and
+    every character of an ordinary DOI stay as they are.
+    """
+    return "https://doi.org/" + quote(doi, safe=_DOI_URL_SAFE)
 
 
 def plain_title(title: object) -> str:

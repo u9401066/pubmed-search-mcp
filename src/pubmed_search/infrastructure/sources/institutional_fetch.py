@@ -51,6 +51,7 @@ from pubmed_search.infrastructure.http.safe_outbound import (
     fetch_public_url,
     redact_url_for_log,
 )
+from pubmed_search.shared.article_identity import doi_resolver_url
 from pubmed_search.shared.settings import load_settings
 
 logger = logging.getLogger(__name__)
@@ -485,7 +486,7 @@ async def probe_direct(
         return result
 
     start = time.monotonic()
-    response, chain, error = await _probe_url(f"https://doi.org/{canonical_doi}", timeout=timeout)
+    response, chain, error = await _probe_url(doi_resolver_url(canonical_doi), timeout=timeout)
     result.duration_ms = int((time.monotonic() - start) * 1000)
     result.redirect_chain = chain
 
@@ -569,7 +570,7 @@ async def probe_ezproxy(
 
     # Resolve DOI to publisher URL first so we know which host to rewrite.
     start = time.monotonic()
-    base_response, base_chain, base_error = await _probe_url(f"https://doi.org/{canonical_doi}", timeout=timeout)
+    base_response, base_chain, base_error = await _probe_url(doi_resolver_url(canonical_doi), timeout=timeout)
     if base_error or base_response is None or not base_response.url:
         result.attempted = True
         result.error = f"DOI resolution failed: {base_error or 'no response'}"

@@ -166,6 +166,94 @@ def article_from_pubmed(data: dict[str, Any]) -> UnifiedArticle:
     )
 
 
+_MAX_ENTITY_PASSES = 3
+# Publishers use different namespace prefixes (``jats:p``, ``ns4:p``, ``p``).
+_JATS_TITLE_RE = re.compile(r"<(?:[\w-]+:)?title\b[^<>]*>(.*?)</(?:[\w-]+:)?title>", re.IGNORECASE | re.DOTALL)
+_JATS_BLOCK_RE = re.compile(
+    r"</?(?:[\w-]+:)?(?:p|sec|title|abstract|list|list-item|disp-formula|break|div|br|ul|ol|li)(?:\s[^<>]*)?/?>",
+    re.IGNORECASE,
+)
+_JATS_TAG_RE = re.compile(r"</?[A-Za-z][\w:-]*(?:\s[^<>]*)?/?>")
+# Crossref pretty-prints many abstracts, so white space and inline tags can stand
+# around a superscript: "10\n   <jats:sup><jats:italic>−</jats:italic> 5</jats:sup>".
+_INLINE_GAP = (
+    r"(?i:\s|</?(?:[\w-]+:)?(?:italic|bold|underline|i|b|u|em|strong|sub|span|xref|mrow|mn|mo)(?:\s[^<>]*)?>)*"
+)
+_SUP_AFTER_DIGIT = rf"(?<=\d){_INLINE_GAP}(?i:<(?:[\w-]+:)?sup(?:\s[^<>]*)?>){_INLINE_GAP}"
+# "10<sup>9</sup>" must become neither the number 109 nor the two numbers "10 9".
+_EXPONENT_RE = re.compile(rf"{_SUP_AFTER_DIGIT}(?:([-+−–—‐‑‒]){_INLINE_GAP})?(?=\d)")
+# A nuclide after a count is no exponent: "49 <sup>18</sup>F-FDG PET scans". Mass
+# number and symbol must both match, because "10<sup>12</sup> L" is a power.
+_NUCLIDES = {
+    "H": "1|2|3", "He": "3", "C": "11|13|14", "N": "13|15", "O": "15|17|18", "F": "18|19", "FDG": "18", "P": "31|32|33",
+    "S": "35", "Ca": "45", "Cr": "51", "Co": "57|60", "Fe": "59", "Cu": "64|67", "Ga": "67|68", "Se": "75",
+    "Rb": "82", "Zr": "89", "Sr": "89|90", "Y": "90", "Tc": "99m", "In": "111", "I": "123|124|125|131",
+    "Xe": "129|133", "Cs": "137", "Sm": "153", "Tb": "161", "Ho": "166", "Lu": "177", "Re": "186|188",
+    "Tl": "201", "At": "211", "Pb": "212", "Bi": "213", "Ra": "223", "Ac": "225",
+}  # fmt: skip
+_NUCLIDE_RE = re.compile(
+    rf"{_SUP_AFTER_DIGIT}(\d+m?){_INLINE_GAP}(?i:</(?:[\w-]+:)?sup>){_INLINE_GAP}(\[?)([A-Z][A-Za-z]*)"
+)
+# MathML writes a power as <msup><mn>10</mn><mn>6</mn></msup>.
+_MATHML_POWER_RE = re.compile(
+    r"<(?:[\w-]+:)?msup>\s*(?:<(?:[\w-]+:)?mrow>\s*)?<(?:[\w-]+:)?mn>\s*([\d.]*\d)\s*</(?:[\w-]+:)?mn>"
+    r"\s*(?:</(?:[\w-]+:)?mrow>)?",
+    re.IGNORECASE,
+)
+# HTML that a publisher deposited entity-escaped inside the abstract.
+_ESCAPED_HTML_RE = re.compile(
+    r"</?(?:p|div|br|ul|ol|li|b|i|u|em|strong|sup|sub|span)(?:\s+[\w:-]+=[^<>]*)?\s*/?>", re.IGNORECASE
+)
+
+
+def _unescape_entities(text: str) -> str:
+    """Decode entities, including the doubly escaped ``&amp;amp;`` Crossref serves."""
+    for _ in range(_MAX_ENTITY_PASSES):
+        decoded = html.unescape(text)
+        if decoded == text:
+            break
+        text = decoded
+    return text
+
+
+def _mark_superscripts(text: str) -> str:
+    """Write a superscript number after a digit as ``10^6`` and keep nuclides apart from counts."""
+
+    def nuclide(match: re.Match[str]) -> str:
+        mass, bracket, symbol = match.groups()
+        known = mass in _NUCLIDES.get(symbol, "").split("|")
+        return f" {bracket}{mass}{symbol}" if known else match.group()
+
+    text = _MATHML_POWER_RE.sub(r"\1<sup>", text)
+    return _EXPONENT_RE.sub(r"^\1", _NUCLIDE_RE.sub(nuclide, text))
+
+
+def _crossref_text(value: object) -> str | None:
+    """Return the first Crossref text value with its entities decoded."""
+    if isinstance(value, list):
+        value = value[0] if value else None
+    return _unescape_entities(value) or None if isinstance(value, str) else None
+
+
+def _crossref_abstract(value: object) -> str | None:
+    """Convert a Crossref JATS abstract to plain text with ``Heading: `` labels."""
+    if not isinstance(value, str):
+        return None
+
+    def heading(match: re.Match[str]) -> str:
+        label = " ".join(_JATS_TAG_RE.sub("", match.group(1)).split())
+        if not label or label.rstrip(":.").casefold() == "abstract":
+            return " "
+        return f" {label} " if label.endswith((":", ".", "?")) else f" {label}: "
+
+    # Tags go before entities are decoded, so an escaped "p &lt; 0.05" survives.
+    # Inline tags leave no space behind ("CO<sub>2</sub>"); block tags do.
+    text = _JATS_BLOCK_RE.sub(" ", _JATS_TITLE_RE.sub(heading, _mark_superscripts(value)))
+    text = _mark_superscripts(_unescape_entities(_JATS_TAG_RE.sub("", text)))
+    text = _ESCAPED_HTML_RE.sub(lambda tag: " " if _JATS_BLOCK_RE.fullmatch(tag.group()) else "", text)
+    return " ".join(text.split()) or None
+
+
 def article_from_crossref(data: dict[str, Any]) -> UnifiedArticle:
     """Create UnifiedArticle from CrossRef work metadata."""
     authors = _authors(data.get("author"))
@@ -191,15 +279,10 @@ def article_from_crossref(data: dict[str, Any]) -> UnifiedArticle:
         "dataset": ArticleType.DATASET,
     }
     article_type = type_map.get(cr_type, ArticleType.UNKNOWN)
-
-    journal = None
-    journal_abbrev = None
-    container = data.get("container-title", [])
-    if container:
-        journal = container[0]
-    short_container = data.get("short-container-title", [])
-    if short_container:
-        journal_abbrev = short_container[0]
+    # Posted content also covers supplementary figures, conference abstracts and
+    # blog posts; those have another subtype and no known article type.
+    if cr_type == "posted-content" and (data.get("subtype") or "preprint") != "preprint":
+        article_type = ArticleType.UNKNOWN
 
     pmc = None
     for alt_id in data.get("alternative-id", []):
@@ -210,18 +293,18 @@ def article_from_crossref(data: dict[str, Any]) -> UnifiedArticle:
     # Crossref full-text/TDM URLs can require subscriptions. Preserve them in
     # raw_data; only OA resolvers may promote access links to oa_links.
     return UnifiedArticle(
-        title=(data["title"][0] if isinstance(data.get("title"), list) and data["title"] else data.get("title"))
-        or "Unknown Title",
+        title=_crossref_text(data.get("title")) or "Unknown Title",
         primary_source="crossref",
         doi=data.get("DOI"),
         pmc=pmc,
         authors=authors,
-        abstract=data.get("abstract"),
-        journal=journal,
-        journal_abbrev=journal_abbrev,
+        abstract=_crossref_abstract(data.get("abstract")),
+        journal=_crossref_text(data.get("container-title")),
+        journal_abbrev=_crossref_text(data.get("short-container-title")),
         volume=data.get("volume"),
         issue=data.get("issue"),
-        pages=data.get("page"),
+        # Journals without page ranges are cited by article number.
+        pages=data.get("page") or data.get("article-number"),
         year=year,
         publication_date=pub_date,
         publisher=data.get("publisher"),

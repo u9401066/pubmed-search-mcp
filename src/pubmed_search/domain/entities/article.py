@@ -43,6 +43,7 @@ from enum import Enum
 from typing import Any, Literal
 
 from pubmed_search.domain.services.publication_integrity import PublicationIntegrity, assess_integrity
+from pubmed_search.shared.article_identity import doi_resolver_url
 
 MONTHS_PER_YEAR = 12
 
@@ -805,7 +806,7 @@ class UnifiedArticle:
 
         # DOI as URL
         if self.doi:
-            citation += f" https://doi.org/{self.doi}"
+            citation += f" {doi_resolver_url(self.doi)}"
 
         return citation
 
@@ -820,7 +821,7 @@ class UnifiedArticle:
     def doi_url(self) -> str | None:
         """Get DOI resolver URL if DOI available."""
         if self.doi:
-            return f"https://doi.org/{self.doi}"
+            return doi_resolver_url(self.doi)
         return None
 
     @property

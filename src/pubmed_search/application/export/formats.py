@@ -20,6 +20,8 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from pubmed_search.shared.article_identity import doi_resolver_url
+
 logger = logging.getLogger(__name__)
 
 SUPPORTED_FORMATS = ["ris", "bibtex", "csv", "medline", "json"]
@@ -364,7 +366,7 @@ def export_ris(articles: list[dict[str, Any]], include_abstract: bool = True) ->
         if article.get("pmid"):
             lines.append(f"UR  - https://pubmed.ncbi.nlm.nih.gov/{article['pmid']}/")
         if article.get("doi"):
-            lines.append(f"L2  - https://doi.org/{article['doi']}")
+            lines.append(f"L2  - {doi_resolver_url(article['doi'])}")
         if article.get("pmc_id"):
             lines.append(f"L1  - https://www.ncbi.nlm.nih.gov/pmc/articles/{article['pmc_id']}/pdf/")
 
@@ -448,7 +450,7 @@ def export_bibtex(articles: list[dict[str, Any]], include_abstract: bool = True)
         if keywords:
             fields["keywords"] = ", ".join(keywords)
         if article["doi"]:
-            fields["url"] = f"https://doi.org/{article['doi']}"
+            fields["url"] = doi_resolver_url(article["doi"])
         elif pmid:
             fields["url"] = f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
         # All fields receive one escaping pass, including journal/DOI/author metadata.
@@ -559,7 +561,7 @@ def export_csv(articles: list[dict[str, Any]], include_abstract: bool = True, de
             "MeSH_Terms": "; ".join(article.get("mesh_terms", [])),
             # URLs
             "PubMed_URL": f"https://pubmed.ncbi.nlm.nih.gov/{article['pmid']}/" if article.get("pmid") else "",
-            "DOI_URL": f"https://doi.org/{article['doi']}" if article.get("doi") else "",
+            "DOI_URL": doi_resolver_url(article["doi"]) if article.get("doi") else "",
             "PMC_URL": f"https://www.ncbi.nlm.nih.gov/pmc/articles/{article['pmc_id']}/"
             if article.get("pmc_id")
             else "",
@@ -696,7 +698,7 @@ def export_json(articles: list[dict[str, Any]], include_abstract: bool = True, p
             "mesh_terms": article.get("mesh_terms", []),
             "urls": {
                 "pubmed": f"https://pubmed.ncbi.nlm.nih.gov/{article['pmid']}/" if article.get("pmid") else None,
-                "doi": f"https://doi.org/{article['doi']}" if article.get("doi") else None,
+                "doi": doi_resolver_url(article["doi"]) if article.get("doi") else None,
                 "pmc": f"https://www.ncbi.nlm.nih.gov/pmc/articles/{article['pmc_id']}/"
                 if article.get("pmc_id")
                 else None,

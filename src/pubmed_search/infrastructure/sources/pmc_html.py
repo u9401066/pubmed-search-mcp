@@ -55,7 +55,7 @@ from pubmed_search.shared.async_utils import RetryableOperationError, get_rate_l
 from pubmed_search.shared.exceptions import RateLimitError
 from pubmed_search.shared.tenancy import current_tenant
 
-from .contact import first_contact_email, get_source_contact_email
+from .contact import first_contact_email, get_source_contact_email, is_configured_contact
 from .runtime import get_source_runtime
 
 if TYPE_CHECKING:
@@ -88,8 +88,6 @@ MAX_HTML_CHARS = 8_000_000
 _MAX_SECTIONS = 5_000
 _SHORT_SEARCH_DEPTH = 4
 ALLOWED_PAGE_HOSTS = ("pmc.ncbi.nlm.nih.gov", ".ncbi.nlm.nih.gov")
-# Built-in defaults that only look like a contact; NCBI must never receive them.
-PLACEHOLDER_CONTACTS = frozenset({"pubmed-search@example.com", "pubmed-search-mcp@example.com"})
 DEFAULT_PROCESS_PAGES_PER_HOUR = 60
 DEFAULT_TENANT_PAGES_PER_HOUR = 20
 _MAX_SECTION_TITLE_CHARS = 300
@@ -811,14 +809,6 @@ def is_bot_challenge(html: str) -> bool:
     if any(marker in lowered[:200_000] for marker in _CHALLENGE_MARKERS):
         return True
     return len(lowered) < 50_000 and any(phrase in lowered for phrase in _GENERIC_CHALLENGE_PHRASES)
-
-
-def is_configured_contact(email: str | None) -> bool:
-    """Whether ``email`` is an operator-configured contact (not empty, not a built-in placeholder)."""
-    if not isinstance(email, str):
-        return False
-    cleaned = email.strip().lower()
-    return bool(cleaned) and "@" in cleaned and cleaned not in PLACEHOLDER_CONTACTS
 
 
 class PageVolumeBudget:

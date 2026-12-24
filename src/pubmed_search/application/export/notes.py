@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from pubmed_search.shared.article_identity import doi_resolver_url
 from pubmed_search.shared.file_io import atomic_write_text
 from pubmed_search.shared.markdown import (
     escape_markdown_block,
@@ -801,7 +802,7 @@ def _render_custom_template(
         note_format=note_format,
         created=created_at.isoformat(),
         pubmed_url=f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else "",
-        doi_url=f"https://doi.org/{doi}" if doi else "",
+        doi_url=doi_resolver_url(doi) if doi else "",
         csl_json=csl_json,
         citation=_format_citation(article, authors),
         keywords=", ".join(_string_list(article.get("keywords"))),
@@ -886,7 +887,7 @@ def _render_medpaper_note(
         f"**PMID**: {escape_markdown_text(pmid)}",
     ]
     if doi:
-        lines.append(f"**DOI**: {markdown_link(doi, f'https://doi.org/{doi}')}")
+        lines.append(f"**DOI**: {markdown_link(doi, doi_resolver_url(doi))}")
     if pmc_id:
         lines.append(f"**PMC**: {escape_markdown_text(pmc_id)}")
 
@@ -981,7 +982,7 @@ def _article_links(pmid: str, doi: str, pmc_id: str) -> list[str]:
     if pmid:
         links.append(f"PubMed: {markdown_link(pmid, f'https://pubmed.ncbi.nlm.nih.gov/{pmid}/')}")
     if doi:
-        links.append(f"DOI: {markdown_link(doi, f'https://doi.org/{doi}')}")
+        links.append(f"DOI: {markdown_link(doi, doi_resolver_url(doi))}")
     if pmc_id:
         links.append(f"PMC: {markdown_link(pmc_id, f'https://www.ncbi.nlm.nih.gov/pmc/articles/{pmc_id}/')}")
     return links or ["PubMed:"]
@@ -992,7 +993,7 @@ def _format_pubmed_link(pmid: str) -> str:
 
 
 def _format_doi_link(doi: str) -> str:
-    return markdown_link(doi, f"https://doi.org/{doi}")
+    return markdown_link(doi, doi_resolver_url(doi))
 
 
 def _format_pmc_link(pmc_id: str) -> str:

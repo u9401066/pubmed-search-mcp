@@ -26,6 +26,7 @@ from pubmed_search.domain.value_objects import normalize_doi, normalize_pmcid, n
 from pubmed_search.infrastructure.http.safe_outbound import SafeFetchPolicy, fetch_public_url
 from pubmed_search.infrastructure.provider_payload import is_provider_error_envelope
 from pubmed_search.infrastructure.sources.base_client import raise_provider_schema_error
+from pubmed_search.shared.article_identity import doi_resolver_url
 
 from .contact import first_contact_email, get_source_contact_email
 from .fulltext_models import PDFLink, PDFSource
@@ -332,7 +333,7 @@ class FulltextDiscoveryPhase:
 
         return [
             PDFLink(
-                url=f"https://doi.org/{doi_clean}",
+                url=doi_resolver_url(doi_clean),
                 source=PDFSource.DOI_REDIRECT,
                 access_type="unknown",
                 is_direct_pdf=False,

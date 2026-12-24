@@ -24,6 +24,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
 from pubmed_search.domain.value_objects import preprint_server_for_doi
+from pubmed_search.shared.article_identity import doi_resolver_url
 from pubmed_search.shared.async_utils import RequestExecutionPolicy, create_async_http_client, get_transport_kernel
 from pubmed_search.shared.source_contracts import (
     SourceAdapterCall,
@@ -721,7 +722,7 @@ class FulltextDownloader:
 
         doi = str(article_metadata.get("doi") or "").strip()
         if doi:
-            return f"https://doi.org/{doi}"
+            return doi_resolver_url(doi)
 
         return None
 
