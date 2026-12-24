@@ -16,6 +16,7 @@ import logging
 from typing import TYPE_CHECKING, Any, cast
 
 from .tool_registry import TOOL_CATEGORIES as TOOL_REGISTRY_CATEGORIES
+from .tools.agent_output import tools_published
 
 if TYPE_CHECKING:
     from mcp.server.mcpserver import MCPServer
@@ -24,14 +25,16 @@ logger = logging.getLogger(__name__)
 _JSON_MIME_TYPE = "application/json"
 
 
-def _resource_kwargs(*, name: str, title: str, description: str, category: str) -> dict[str, object]:
-    """Build consistent host-facing metadata for JSON resources."""
+def _resource_kwargs(
+    *, name: str, title: str, description: str, category: str, mime_type: str = _JSON_MIME_TYPE
+) -> dict[str, object]:
+    """Build consistent host-facing metadata for resources."""
     return {
         "name": name,
         "title": title,
         "description": description,
-        "mime_type": _JSON_MIME_TYPE,
-        "meta": {"pubmedSearch": {"category": category, "format": "json"}},
+        "mime_type": mime_type,
+        "meta": {"pubmedSearch": {"category": category, "format": mime_type.rpartition("/")[2]}},
     }
 
 
@@ -181,6 +184,61 @@ TOOL_CATEGORIES = TOOL_REGISTRY_CATEGORIES
 # ============================================================================
 
 
+_PIPELINE_REFERENCE = """\
+# Pipelines for unified_search(pipeline=...)
+
+YAML or JSON. A plan runs instead of `query`, with at most 20 steps.
+
+## Templates
+
+```yaml
+template: pico
+template_params: {P: ICU patients, I: remimazolam, C: propofol, O: sedation}
+```
+
+| Template | template_params |
+|---|---|
+| `pico` | `P`, `I`, `C`, `O` |
+| `comprehensive` | `query` |
+| `exploration` | `pmid` |
+| `gene_drug` | `term` |
+| `snowball` | `query` (with `seed_limit`) or `pmids`, `limit` |
+
+## Steps
+
+```yaml
+name: Two searches, fused
+steps:
+  - {id: s1, action: search, params: {query: remimazolam ICU, sources: [pubmed, europe_pmc], limit: 50}}
+  - {id: s2, action: search, params: {query: propofol ICU, sources: [pubmed], limit: 50}}
+  - {id: merged, action: merge, inputs: [s1, s2], params: {method: rrf}}
+  - {id: enriched, action: metrics, inputs: [merged]}
+output: {format: markdown, limit: 20, ranking: impact}
+```
+
+| Action | Params |
+|---|---|
+| `search` | `query`, `sources`, `limit`, `min_year`, `max_year` |
+| `pico` | `P`, `I`, `C`, `O` |
+| `expand` | `topic` (MeSH and synonyms) |
+| `details` | `pmids` |
+| `related`, `citing`, `references` | `pmid` or `seed_limit`, and `limit` |
+| `metrics` | none; takes `inputs` only (iCite) |
+| `merge` | `method`: `union`, `intersection` or `rrf` |
+| `filter` | `min_year`, `max_year`, `article_types`, `min_citations`, `has_abstract` |
+
+`seed_limit` (1-10) follows the first unique PMIDs of `inputs`; it excludes
+`pmid`, and the seeds are left out of the result.
+
+`globals` holds default params for every action that declares the same key.
+`variables` holds typed values for `${name}` placeholders; a replacement inside
+a longer text must be a string.
+
+`dry_run=true` validates and previews a plan without searching.
+`stop_at="merged"` runs it only through that step.
+"""
+
+
 def register_resources(mcp: MCPServer):
     """Register all MCP resources for filter and tool documentation."""
 
@@ -314,14 +372,37 @@ def register_resources(mcp: MCPServer):
             _resource_kwargs(
                 name="pubmed_tools_reference",
                 title="PubMed MCP Tool Reference",
-                description="Category view of all registered MCP tools.",
+                description="Category view of the MCP tools this server publishes.",
                 category="tools",
             ),
         ),
     )
     def get_tools_reference() -> str:
         """Complete reference for all available MCP tools."""
-        return json.dumps(TOOL_CATEGORIES, indent=2, ensure_ascii=False)
+        published = {
+            name: {**category, "tools": [tool for tool in category["tools"] if tools_published(tool)]}
+            for name, category in TOOL_CATEGORIES.items()
+        }
+        return json.dumps(
+            {name: category for name, category in published.items() if category["tools"]}, indent=2, ensure_ascii=False
+        )
+
+    @mcp.resource(
+        "pubmed://pipelines/reference",
+        **cast(
+            "Any",
+            _resource_kwargs(
+                name="pubmed_pipelines_reference",
+                title="Pipeline Reference",
+                description="Templates, actions and parameters of unified_search pipelines.",
+                category="tools",
+                mime_type="text/markdown",
+            ),
+        ),
+    )
+    def get_pipeline_reference() -> str:
+        """Templates, actions and parameters of multi-step search plans."""
+        return _PIPELINE_REFERENCE
 
     @mcp.resource(
         "pubmed://icd/mapping",

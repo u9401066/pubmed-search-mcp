@@ -22,12 +22,13 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field
 
-from pubmed_search.domain.services.publication_integrity import assess_integrity
-from pubmed_search.domain.value_objects import (
-    IdentifierValidationError,
-)
-from pubmed_search.shared.exceptions import ErrorContext, ServiceUnavailableError
-from pubmed_search.shared.markdown import escape_markdown_text
+from pubmed_search.application.chronicle.citation_source import SearcherCitationSource
+from pubmed_search.application.citation_network.listing import LinkSelection, list_linked, shared_references
+from pubmed_search.domain.services.publication_integrity import STATUS_NONE_FOUND, assess_integrity
+from pubmed_search.domain.value_objects import MAX_PMIDS_PER_REQUEST, IdentifierValidationError
+from pubmed_search.domain.value_objects.publication_types import publication_type_terms
+from pubmed_search.shared.exceptions import ErrorContext, PublicRequestError, ServiceUnavailableError
+from pubmed_search.shared.markdown import escape_markdown_table_cell, escape_markdown_text
 from pubmed_search.shared.settings import load_settings
 
 from ._common import (
@@ -48,18 +49,24 @@ from .agent_output import (
     make_next_tool,
     make_section_provenance,
     make_source_count_row,
-    markdown_budget_note,
     normalize_output_format,
     preferred_structured_output_format,
     serialize_structured_payload,
 )
+from .citation_lists import (
+    ListFormat,
+    PageCall,
+    format_linked_list,
+    format_shared_references,
+)
 from .tool_input import ExplicitPMIDBatchInput, PMIDBatchInput, PMIDText  # noqa: TC001 - runtime MCP schema annotations
+from .tool_response import NO_ABSTRACT
+from .tool_session import last_search_note
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-
     from mcp.server.mcpserver import MCPServer
 
+    from pubmed_search.domain.value_objects.linked_pmids import LinkRelation
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
 logger = logging.getLogger(__name__)
@@ -75,8 +82,22 @@ MAX_RCR_FILTER = 1_000_000.0
 NonNegativeCitationCount = Annotated[int, Field(strict=True, ge=0, le=MAX_CITATION_COUNT_FILTER)]
 NonNegativeMetric = Annotated[float, Field(strict=True, ge=0, le=MAX_RCR_FILTER, allow_inf_nan=False)]
 PercentileThreshold = Annotated[float, Field(strict=True, ge=0, le=100, allow_inf_nan=False)]
-RelatedLimit = Annotated[int, Field(strict=True, ge=1, le=50)]
-CitationLinkLimit = Annotated[int, Field(strict=True, ge=1, le=100)]
+MAX_LIST_PAGE = 500
+DEFAULT_LIST_PAGE = 100
+DEFAULT_SHARED_PAGE = 30
+ListLimit = Annotated[int, Field(strict=True, ge=1, le=MAX_LIST_PAGE)]
+ListOffset = Annotated[int, Field(strict=True, ge=0)]
+ListYear = Annotated[int, Field(strict=True, ge=1000, le=2100)]
+_METRIC_FIELDS = (
+    "title",
+    "journal",
+    "year",
+    "citation_count",
+    "relative_citation_ratio",
+    "nih_percentile",
+    "citations_per_year",
+    "apt",
+)
 _CITATION_SORT_FIELDS = {
     "citation_count",
     "relative_citation_ratio",
@@ -98,11 +119,9 @@ def _normalize_public_pmid(value: object) -> str:
     return pmids[0]
 
 
-def _validate_limit(value: object, *, maximum: int) -> int:
-    """Apply bounds to direct Python calls as well as MCP protocol calls."""
-    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
-        raise ValueError(f"limit must be an integer between 1 and {maximum}")
-    return value
+def _unless(value: str, default: str) -> str | None:
+    """*value* for a continuation call, or ``None`` when it is the default."""
+    return None if value == default else value
 
 
 def _validate_citation_metric_inputs(
@@ -173,12 +192,15 @@ def _project_article(article: dict[str, Any], fields: tuple[str, ...]) -> dict[s
     row: dict[str, Any] = {"pmid": str(article.get("pmid") or "")}
     for field in fields:
         if field == "integrity":
-            row["integrity"] = assess_integrity([("pubmed", article)]).status
+            row["integrity"] = assess_integrity([("pubmed", article)]).label
         elif field == "design":
             from pubmed_search.domain.services.study_design import classify_study_design
 
             row["design"] = classify_study_design(
-                article.get("publication_types"), article.get("mesh_terms"), title=article.get("title")
+                article.get("publication_types"),
+                article.get("mesh_terms"),
+                title=article.get("title"),
+                abstract=article.get("abstract"),
             ).family
         elif field == "year":
             row["year"] = str(article.get("year") or "")
@@ -193,8 +215,7 @@ def _format_projection(
     requested_pmids: list[str], articles: list[dict[str, Any]], fields: tuple[str, ...], output_format: str
 ) -> str:
     rows = [_project_article(article, fields) for article in articles]
-    found = {row["pmid"] for row in rows}
-    missing = [pmid for pmid in requested_pmids if pmid not in found]
+    missing = _missing_pmids(requested_pmids, articles)
     payload: dict[str, Any] = {
         "tool": "fetch_article_details",
         "fields": list(fields),
@@ -212,24 +233,40 @@ def _format_projection(
         return fit_record_list_to_budget(
             payload, key="articles", output_format=output_format, budget_chars=budget, remainder_call=rest_call
         )
-    lines = [f"## {len(rows)} articles: {field_arg}", "", "| PMID | " + " | ".join(fields) + " |"]
-    lines.append("|" + "---|" * (len(fields) + 1))
-    shown = 0
-    for row in rows:
-        cells = [
-            escape_markdown_text("; ".join(value) if isinstance(value, list) else str(value))
-            for value in (row[field] for field in fields)
-        ]
-        line = f"| {row['pmid']} | " + " | ".join(cells) + " |"
-        if budget and shown and sum(len(text) + 1 for text in lines) + len(line) > budget - 400:
-            break
-        lines.append(line)
-        shown += 1
-    if missing:
-        lines += ["", f"PubMed returned no record for: {', '.join(missing)}"]
-    if shown < len(rows):
-        lines += ["", f"{len(rows) - shown} more within the response budget: `{rest_call(rows[shown:])}`"]
-    return "\n".join(lines)
+    header = [f"PubMed returned no record for: {', '.join(missing)}", ""] if missing else []
+    header += ["| PMID | " + " | ".join(fields) + " |", "|" + "---|" * (len(fields) + 1)]
+    lines = [
+        f"| {row['pmid']} | " + " | ".join(_projection_cell(field, row[field]) for field in fields) + " |"
+        for row in rows
+    ]
+
+    def render(shown: int) -> str:
+        title, footer = _shown_records(shown, len(rows), budget, rest_call(rows[shown:]))
+        return (
+            "\n".join([f"## {title}: {field_arg}" if shown == len(rows) else title, "", *header, *lines[:shown]])
+            + footer
+        )
+
+    return fit_markdown_records_to_budget(len(rows), render, budget_chars=budget)
+
+
+def _projection_cell(field: str, value: Any) -> str:
+    if field == "abstract" and not value:
+        return NO_ABSTRACT
+    if field == "integrity" and value == STATUS_NONE_FOUND:
+        return "no notices"
+    return escape_markdown_table_cell("; ".join(value) if isinstance(value, list) else value)
+
+
+def _shown_records(shown: int, total: int, budget_chars: int | None, rest_call: str) -> tuple[str, str]:
+    """First and last line of a record list; a cut is stated in both, its call in the first."""
+    if shown >= total:
+        return f"{total} article{'s' if total != 1 else ''}", ""
+    return (
+        f"**Showing {shown} of {total} articles** (response budget {budget_chars or 0:,} characters). "
+        f"The rest: `{rest_call}`",
+        f"\n\n{total - shown} more articles: use the call in the first line.",
+    )
 
 
 def _format_fetch_article_details_json(
@@ -289,6 +326,7 @@ def _format_fetch_article_details_json(
         "tool": "fetch_article_details",
         "pmids_requested": requested_pmids,
         "article_count": len(articles),
+        "missing_pmids": _missing_pmids(requested_pmids, articles),
         "articles": articles,
         "source_counts": [make_source_count_row("pubmed", len(articles))],
         "next_tools": next_tools,
@@ -327,117 +365,66 @@ def _format_fetch_article_details_json(
     )
 
 
-def _format_fetch_article_details_markdown(results: list[dict[str, Any]]) -> str:
-    """Markdown records within the response budget; the omitted tail is named as one call."""
+def _format_fetch_article_details_markdown(requested_pmids: list[str], results: list[dict[str, Any]]) -> str:
+    """Complete records within the response budget; the first line names what is left out."""
     budget = load_settings().response_budget_chars or None
+    missing = _missing_pmids(requested_pmids, results)
 
     def render(shown: int) -> str:
         rest = ",".join(str(row.get("pmid")) for row in results[shown:] if row.get("pmid"))
-        return format_search_results(results[:shown], include_doi=True) + markdown_budget_note(
-            shown, len(results), budget, f'fetch_article_details(pmids="{rest}")'
-        )
+        heading, footer = _shown_records(shown, len(results), budget, f'fetch_article_details(pmids="{rest}")')
+        if missing:
+            heading += f"\n\nPubMed returned no record for: {', '.join(missing)}"
+        return format_search_results(results[:shown], heading=heading, full_abstracts=True).rstrip() + footer
 
     return fit_markdown_records_to_budget(len(results), render, budget_chars=budget)
 
 
-def _format_citation_metrics_structured(
-    requested_pmids: list[str],
-    resolved_pmids: list[str],
-    articles: list[dict[str, Any]],
-    *,
-    sort_by: str,
-    min_citations: int | None,
-    min_rcr: float | None,
-    min_percentile: float | None,
-    total_metrics: int,
-    output_format: OutputFormat = "json",
-) -> str:
+def _missing_pmids(requested_pmids: list[str], articles: list[dict[str, Any]]) -> list[str]:
+    found = {str(article.get("pmid") or "") for article in articles}
+    return [pmid for pmid in requested_pmids if pmid not in found]
+
+
+@dataclass(frozen=True)
+class _MetricsPage:
+    """The ranked iCite rows of one get_citation_metrics call, and what they leave out."""
+
+    rows: list[dict[str, Any]]
+    offset: int
+    matched: int
+    requested: int
+    without_data: list[str]
+    sort_by: str
+    filters: dict[str, Any]
+    set_note: str
+
+
+def _format_citation_metrics_structured(page: _MetricsPage, call: PageCall, output_format: OutputFormat) -> str:
     """Format get_citation_metrics as a structured agent-facing payload."""
-    structured_output_format = preferred_structured_output_format(output_format)
-    normalized_articles: list[dict[str, Any]] = []
-    for article in articles:
-        icite = article.get("icite", {})
-        normalized_articles.append(
-            {
-                "pmid": str(icite.get("pmid") or article.get("pmid") or ""),
-                "title": icite.get("title"),
-                "journal": icite.get("journal"),
-                "year": icite.get("year"),
-                "citation_count": icite.get("citation_count"),
-                "relative_citation_ratio": icite.get("relative_citation_ratio"),
-                "nih_percentile": icite.get("nih_percentile"),
-                "citations_per_year": icite.get("citations_per_year"),
-                "apt": icite.get("apt"),
-            }
-        )
-
-    lead_pmid = next((article["pmid"] for article in normalized_articles if article.get("pmid")), None)
-    pmid_csv, pmid_note = hint_pmids([article["pmid"] for article in normalized_articles], listed_in="pmids_resolved")
-
-    next_tool_candidates: list[dict[str, str]] = []
-    if pmid_csv:
-        next_tool_candidates.append(
+    structured = preferred_structured_output_format(output_format)
+    rows = [{key: row.get(key) for key in ("pmid", *_METRIC_FIELDS)} for row in page.rows]
+    pmid_csv, pmid_note = hint_pmids([row["pmid"] for row in rows], listed_in="articles")
+    next_tools, next_commands = finalize_next_tools(
+        [
             make_next_tool(
                 "fetch_article_details",
-                "Hydrate the ranked PMIDs with richer PubMed metadata before deeper review or export." + pmid_note,
-                f'fetch_article_details(pmids="{pmid_csv}", output_format="{structured_output_format}")',
+                "Read the records behind the ranking." + pmid_note,
+                f'fetch_article_details(pmids="{pmid_csv}", output_format="{structured}")',
             )
-        )
-    if lead_pmid:
-        next_tool_candidates.append(
-            make_next_tool(
-                "get_fulltext",
-                "Move from citation impact into fulltext access for the strongest PMID first.",
-                (
-                    f'get_fulltext(source={{"kind":"pmid","value":"{lead_pmid}"}}, extended_sources=True, '
-                    f'output_format="{structured_output_format}")'
-                ),
-            )
-        )
-        next_tool_candidates.append(
-            make_next_tool(
-                "find_related_articles",
-                "Use the highest-impact PMID as a seed for neighborhood exploration.",
-                f'find_related_articles(pmid="{lead_pmid}", limit=10)',
-            )
-        )
-    if len(normalized_articles) > 1 and pmid_csv:
-        next_tool_candidates.append(
-            make_next_tool(
-                "prepare_export",
-                "Export the ranked citation set once you are ready to compare it offline." + pmid_note,
-                f'prepare_export(pmids="{pmid_csv}", format="ris")',
-            )
-        )
-
-    next_tools, next_commands = finalize_next_tools(next_tool_candidates)
-    visible_fields = sorted(
-        {
-            key
-            for article in normalized_articles
-            for key, value in article.items()
-            if value not in (None, "", [], {}, ())
-        }
+        ]
     )
-    filters = {
-        key: value
-        for key, value in {
-            "min_citations": min_citations,
-            "min_rcr": min_rcr,
-            "min_percentile": min_percentile,
-        }.items()
-        if value is not None
-    }
-
+    more = page.offset + len(rows) < page.matched
     payload = {
-        "tool": "get_citation_metrics",
-        "pmids_requested": requested_pmids,
-        "pmids_resolved": resolved_pmids,
-        "article_count": len(normalized_articles),
-        "sort_by": sort_by,
-        "filters": filters,
-        "articles": normalized_articles,
-        "source_counts": [make_source_count_row("nih-icite", len(normalized_articles), total_metrics)],
+        "tool": call.tool,
+        "requested": page.requested,
+        "article_count": page.matched,
+        "no_icite_data": page.without_data,
+        "sort_by": page.sort_by,
+        "filters": page.filters,
+        "offset": page.offset,
+        "next": call.after(len(rows)) if more else None,
+        "articles": rows,
+        "source_counts": [make_source_count_row("nih-icite", len(rows), page.matched)],
         "next_tools": next_tools,
         "next_commands": next_commands,
         "section_provenance": {
@@ -445,415 +432,308 @@ def _format_citation_metrics_structured(
                 surfacing_source="NIH iCite",
                 canonical_host="NIH iCite",
                 provenance="direct",
-                note="Citation metrics are fetched directly from the NIH iCite service for the resolved PMIDs.",
-                fields=visible_fields,
-            ),
-            "source_counts": make_section_provenance(
-                surfacing_source="pubmed-search-mcp",
-                canonical_host=None,
-                provenance="derived",
-                note="Counts reflect how many iCite metric rows survived sorting and filter constraints.",
-                upstream_sources=["nih-icite"],
-            ),
-            "next_tools": make_section_provenance(
-                surfacing_source="pubmed-search-mcp",
-                canonical_host="pubmed-search-mcp",
-                provenance="derived",
-                note="Next-tool suggestions are inferred locally from the ranked PMID set and chosen metric sort.",
-            ),
+                note="Metrics come directly from NIH iCite; null means iCite reports no value.",
+            )
         },
     }
-    rest_call = _citation_metrics_rest_call(
-        sort_by=sort_by,
-        filters=filters,
-        output_format=structured_output_format,
-    )
+    if page.set_note:
+        payload["pmids_note"] = page.set_note
     return fit_record_list_to_budget(
         payload,
         key="articles",
         output_format=output_format,
         budget_chars=load_settings().response_budget_chars or None,
-        remainder_call=lambda rest: rest_call([str(row.get("pmid")) for row in rest if row.get("pmid")]),
+        remainder_call=lambda rest: call.after(len(rows) - len(rest)),
+        adjust=lambda candidate, shown: {**candidate, "next": call.after(shown)} if shown < len(rows) else candidate,
     )
 
 
-def _citation_metrics_rest_call(
-    *, sort_by: str, filters: dict[str, Any], output_format: str | None = None
-) -> Callable[[list[str]], str]:
-    """The get_citation_metrics call that returns the given PMIDs with the same sort, filters and format."""
-    options = "".join(f", {name}={value!r}" for name, value in filters.items() if value is not None)
-    fmt = f', output_format="{output_format}"' if output_format else ""
-
-    def call(pmids: list[str]) -> str:
-        return f'get_citation_metrics(pmids="{",".join(pmids)}", sort_by="{sort_by}"{options}{fmt})'
-
-    return call
+def _metric(value: object, digits: int) -> str:
+    return "-" if isinstance(value, bool) or not isinstance(value, (int, float)) else f"{value:.{digits}f}"
 
 
-def _format_citation_metrics_markdown(
-    articles: list[dict[str, Any]],
-    *,
-    sort_by: str,
-    min_citations: int | None,
-    min_rcr: float | None,
-    min_percentile: float | None,
-) -> str:
-    """Markdown citation rows within the response budget; the omitted tail is named as one call."""
-    header = f"📊 **Citation Metrics** ({len(articles)} articles)\nSorted by: {sort_by}\n"
-    if any(value is not None for value in (min_citations, min_rcr, min_percentile)):
-        filters = []
-        if min_citations is not None:
-            filters.append(f"citations≥{min_citations}")
-        if min_rcr is not None:
-            filters.append(f"RCR≥{min_rcr}")
-        if min_percentile is not None:
-            filters.append(f"percentile≥{min_percentile}")
-        header += f"Filters: {', '.join(filters)}\n"
-    header += "\n"
-
-    rows: list[str] = []
-    for i, article in enumerate(articles, 1):
-        icite = article["icite"]
-        pmid = icite.get("pmid", article["pmid"])
-        title = escape_markdown_text(str(icite.get("title") or "Unknown")[:80])
-        year = escape_markdown_text(icite.get("year") or "?")
-        journal = escape_markdown_text(icite.get("journal") or "Unknown")
-
-        citations = icite.get("citation_count", 0) or 0
-        rcr = icite.get("relative_citation_ratio")
-        percentile = icite.get("nih_percentile")
-        cpy = icite.get("citations_per_year")
-        apt = icite.get("apt")
-
-        row = f"**{i}. [{pmid}]** {title}...\n"
-        row += f"   📅 {year} | 📰 {journal}\n"
-        row += f"   📈 Citations: **{citations}**"
-        if rcr is not None:
-            row += f" | RCR: **{rcr:.2f}**"
-        if percentile is not None:
-            row += f" | Percentile: **{percentile:.1f}%**"
-        if cpy is not None:
-            row += f" | {cpy:.1f}/yr"
-        if apt is not None and apt > 0.5:
-            row += f" | 🏥 APT: {apt:.2f}"
-        rows.append(row + "\n\n")
-
-    legend = (
-        "---\n**Legend**: RCR=Relative Citation Ratio (1.0=field average), "
-        "APT=Approximate Potential to Translate (clinical relevance)\n"
-    )
-    budget = load_settings().response_budget_chars or None
-    rest_call = _citation_metrics_rest_call(
-        sort_by=sort_by,
-        filters={"min_citations": min_citations, "min_rcr": min_rcr, "min_percentile": min_percentile},
-    )
+def _format_citation_metrics_markdown(page: _MetricsPage, call: PageCall) -> str:
+    """One line per article; the rest is one call away."""
+    head = f"Citation metrics (NIH iCite) for {page.requested:,} PMIDs"
+    head += f" ({page.set_note})." if page.set_note else "."
+    if page.without_data:
+        head += f" No iCite data for {len(page.without_data):,}: {', '.join(page.without_data)}."
+    if page.filters:
+        head += f" {page.matched:,} pass {', '.join(f'{name}={value}' for name, value in page.filters.items())}."
+    legend = "RCR 1.0 = field average; percentile among NIH-funded papers; APT = likelihood of clinical citation."
+    lines = [
+        " | ".join(
+            (
+                str(row["pmid"]),
+                *(escape_markdown_text(row.get(key) or "-") for key in ("year", "journal")),
+                _metric(row.get("citation_count"), 0),
+                _metric(row.get("relative_citation_ratio"), 2),
+                _metric(row.get("nih_percentile"), 1),
+                _metric(row.get("citations_per_year"), 1),
+                _metric(row.get("apt"), 2),
+                escape_markdown_text(row.get("title") or "-"),
+            )
+        )
+        for row in page.rows
+    ]
 
     def render(shown: int) -> str:
-        rest = [str(article["pmid"]) for article in articles[shown:]]
-        note = markdown_budget_note(shown, len(articles), budget, rest_call(rest))
-        return header + "".join(rows[:shown]) + legend + (note.lstrip("\n") + "\n" if note else "")
-
-    return fit_markdown_records_to_budget(len(articles), render, budget_chars=budget)
-
-
-@dataclass(frozen=True, slots=True)
-class _LinkedRecords:
-    """Records a citation-link lookup returned, with optional reply notes."""
-
-    articles: list[dict[str, Any]]
-    note: str = ""
-    no_result_note: str = ""
-
-
-def _plain_lookup(
-    method: Callable[[str, int], Awaitable[list[dict[str, Any]]]],
-) -> Callable[[str, int], Awaitable[_LinkedRecords]]:
-    async def lookup(pmid: str, limit: int) -> _LinkedRecords:
-        return _LinkedRecords(await method(pmid, limit))
-
-    return lookup
-
-
-_REFERENCE_SOURCE_NOTES = {
-    "pubmed": "Reference list: PubMed/PMC reference links (references deposited in PMC).",
-    "icite": (
-        "Reference list: NIH iCite. PubMed has no PMC-deposited reference links for this article; "
-        "the records themselves come from PubMed."
-    ),
-}
-
-
-def _references_lookup(searcher: LiteratureSearcher) -> Callable[[str, int], Awaitable[_LinkedRecords]]:
-    """get_article_references lookup that says which source listed the references."""
-
-    async def lookup(pmid: str, limit: int) -> _LinkedRecords:
-        found = await searcher.get_article_references_with_source(pmid, limit)
-        return _LinkedRecords(
-            list(found.articles),
-            note=_REFERENCE_SOURCE_NOTES.get(found.source or "", ""),
-            no_result_note=(
-                "NIH iCite, which lists references PubMed lacks, could not be read; retry later"
-                if found.icite_unavailable
-                else ""
-            ),
+        first, last = page.offset + 1, page.offset + shown
+        text = "\n".join(
+            [
+                f"{head} Showing {first:,}-{last:,} of {page.matched:,} by {page.sort_by}.",
+                legend,
+                "",
+                "PMID | year | journal | citations | RCR | percentile | per year | APT | title",
+                *lines[:shown],
+            ]
         )
+        return text + (f"\n\n{page.matched - last:,} more: `{call.after(shown)}`" if last < page.matched else "")
 
-    return lookup
-
-
-def _format_linked_records(heading: str, records: _LinkedRecords, *, pmid: str) -> str:
-    """Records within the response budget; the omitted tail is named as one fetch_article_details call."""
-    articles = records.articles
-    budget = load_settings().response_budget_chars or None
-    header = heading.format(pmid=pmid, count=len(articles)) + (f"{records.note}\n\n" if records.note else "")
-
-    def render(shown: int) -> str:
-        rest = ",".join(str(row.get("pmid")) for row in articles[shown:] if row.get("pmid"))
-        return (
-            header
-            + format_search_results(articles[:shown])
-            + markdown_budget_note(shown, len(articles), budget, f'fetch_article_details(pmids="{rest}")')
-        )
-
-    return fit_markdown_records_to_budget(len(articles), render, budget_chars=budget)
+    return fit_markdown_records_to_budget(
+        len(lines), render, budget_chars=load_settings().response_budget_chars or None
+    )
 
 
-async def _citation_link_reply(
+def _argument_error(tool_name: str, error: Exception, output_format: str) -> str:
+    name = "pmids" if tool_name == "get_article_references" else "pmid"
+    return ResponseFormatter.error(
+        error=str(error), example=f'{tool_name}({name}="12345678")', tool_name=tool_name, output_format=output_format
+    )
+
+
+async def _linked_list_reply(
+    searcher: LiteratureSearcher,
+    relation: LinkRelation,
     *,
     tool_name: str,
     pmid: object,
-    limit: object,
-    maximum: int,
-    lookup: Callable[[str, int], Awaitable[_LinkedRecords]],
-    heading: str,
-    no_result_suggestions: list[str],
+    selection: LinkSelection,
+    output_format: ListFormat,
+    arguments: dict[str, Any],
+    empty: str,
     failure: str,
 ) -> str:
-    """Validate, look up and render one citation-link tool (related, citing, references)."""
+    """Validate, look up and render the articles linked to one PMID."""
     try:
-        normalized_pmid = _normalize_public_pmid(pmid)
-        normalized_limit = _validate_limit(limit, maximum=maximum)
+        article = _normalize_public_pmid(pmid)
+        _validate_page(selection.offset, selection.limit, years=(selection.min_year, selection.max_year))
+        if selection.publication_type:
+            publication_type_terms(selection.publication_type)
     except (IdentifierValidationError, ValueError) as exc:
-        return ResponseFormatter.error(
-            error=exc,
-            suggestion=f"Provide one PMID string and a limit between 1 and {maximum}",
-            example=f'{tool_name}(pmid="12345678")',
-            tool_name=tool_name,
-        )
+        return _argument_error(tool_name, exc, output_format)
 
     logger.info("%s for one PMID", tool_name)
     try:
-        records = await lookup(normalized_pmid, normalized_limit)
+        result = await list_linked(searcher, article, relation, selection)
+    except PublicRequestError as exc:
+        return _argument_error(tool_name, exc, output_format)
     except Exception as exc:
         logger.warning("%s failed (%s)", tool_name, type(exc).__name__)
         return ResponseFormatter.error(
             error=public_source_failure(failure, exc, operation=tool_name),
             suggestion="Check PMID format and try again",
             tool_name=tool_name,
+            output_format=output_format,
         )
-    if not records.articles:
+    if not result.linked.pmids:
+        outage = "NIH iCite, which lists links PubMed lacks, could not be read; retry later"
         return ResponseFormatter.no_results(
-            query=f"PMID {normalized_pmid}",
-            suggestions=[*([records.no_result_note] if records.no_result_note else []), *no_result_suggestions],
+            query=f"PMID {article}",
+            suggestions=[outage if result.linked.icite_unavailable else empty],
+            output_format=output_format,
+            tool_name=tool_name,
         )
-    return _format_linked_records(heading, records, pmid=normalized_pmid)
+    call = PageCall(tool_name, arguments, selection.offset)
+    return format_linked_list(result, relation, article, selection, call, output_format)
+
+
+def _validate_page(
+    offset: object,
+    limit: object,
+    *,
+    maximum: int = MAX_LIST_PAGE,
+    years: tuple[int | None, int | None] = (None, None),
+) -> None:
+    """Apply the paging bounds to direct Python calls as well as MCP protocol calls."""
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError("offset must be a non-negative integer")
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= maximum):
+        raise ValueError(f"limit must be an integer between 1 and {maximum}")
+    if years[0] is not None and years[1] is not None and years[0] > years[1]:
+        raise ValueError("min_year must not exceed max_year")
+
+
+async def _paper_set(
+    searcher: LiteratureSearcher, pmids: str | list[str] | None, query: str | None
+) -> tuple[list[str], str]:
+    """The papers get_article_references was asked about, and where they came from."""
+    if (pmids is None) == (query is None):
+        raise ValueError("Provide either pmids or query")
+    if pmids is not None:
+        requested = _normalize_public_pmid_batch(pmids)
+        return resolve_pmid_selection(requested, complete=True), last_search_note(requested)
+    population = await SearcherCitationSource(searcher).population(InputNormalizer.normalize_query(query or ""))
+    available = population.provenance["available"]
+    if population.provenance["truncated"]:
+        return population.pmids, f"the first {len(population.pmids):,} of {available:,} PubMed matches"
+    return population.pmids, "every PubMed match of the query"
 
 
 def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
     """Register discovery tools for exploring PubMed."""
 
     @mcp.tool()
-    async def find_related_articles(pmid: PMIDText, limit: RelatedLimit = 5) -> str:
+    async def find_related_articles(
+        pmid: PMIDText, limit: ListLimit = 20, offset: ListOffset = 0, output_format: ListFormat = "lines"
+    ) -> str:
         """
         Find articles related to a given PubMed article.
-        Uses PubMed's "Related Articles" feature to find similar papers.
 
-        ═══════════════════════════════════════════════════════════════
-        🔗 CITATION NETWORK EXPLORATION WORKFLOW
-        ═══════════════════════════════════════════════════════════════
-
-        This is ONE of THREE tools for exploring citation networks:
-
-        1️⃣ find_related_articles() ← YOU ARE HERE
-           │  📌 Algorithm-based similarity (like PubMed "Similar Articles")
-           │  📌 Finds papers with similar topics, MeSH terms, authors
-           │  📌 Good for: Discovering related research you might have missed
-           └─► Returns: Similar papers (not based on citations)
-
-        2️⃣ find_citing_articles()
-           │  📌 Forward citation search (who cited THIS paper?)
-           │  📌 Finds papers published AFTER the source article
-           │  📌 Good for: Tracking impact, finding follow-up studies
-           └─► Returns: Papers that cite this article
-
-        3️⃣ get_article_references()
-           │  📌 Backward citation search (what did THIS paper cite?)
-           │  📌 Finds papers published BEFORE the source article
-           │  📌 Good for: Finding foundational papers, methodology sources
-           └─► Returns: This article's bibliography
-
-        ═══════════════════════════════════════════════════════════════
-        EXAMPLE WORKFLOW:
-        ═══════════════════════════════════════════════════════════════
-
-        Step 1: Start with a key paper
-            find_related_articles(pmid="23132851")
-            → Find similar research directions
-
-        Step 2: Explore backward (foundations)
-            get_article_references(pmid="23132851")
-            → Find the foundational papers it builds on
-
-        Step 3: Explore forward (impact)
-            find_citing_articles(pmid="23132851")
-            → Find how the field developed after this paper
+        PubMed's "Similar articles" (text and MeSH similarity, not citations),
+        most similar first, one line per record with the total. For citations
+        use find_citing_articles and get_article_references.
 
         Args:
-            pmid: PubMed ID of the source article ("12345678" or "PMID:12345678").
-            limit: Maximum number of related articles to return (1-50, default: 5).
-
-        Returns:
-            List of related articles with details.
+            output_format: "lines", "abstracts" (full abstract under each line),
+                "pmids" (identifiers only) or "json".
         """
-        return await _citation_link_reply(
+        return await _linked_list_reply(
+            searcher,
+            "related",
             tool_name="find_related_articles",
             pmid=pmid,
-            limit=limit,
-            maximum=50,
-            lookup=_plain_lookup(searcher.get_related_articles),
-            heading="📚 **Related Articles for PMID {pmid}** ({count} found)\n\n",
-            no_result_suggestions=[
-                "Check if the PMID is correct",
-                "Try find_citing_articles to see papers citing this article",
-                "Try get_article_references to see this article's bibliography",
-            ],
+            selection=LinkSelection(offset=offset, limit=limit, records=output_format != "pmids"),
+            output_format=output_format,
+            arguments={"pmid": pmid, "limit": limit, "output_format": _unless(output_format, "lines")},
+            empty="PubMed computes no similar articles for this PMID; check that it is correct",
             failure="PubMed related-article lookup failed",
         )
 
     @mcp.tool()
-    async def find_citing_articles(pmid: PMIDText, limit: CitationLinkLimit = 10) -> str:
+    async def find_citing_articles(
+        pmid: PMIDText,
+        min_year: ListYear | None = None,
+        max_year: ListYear | None = None,
+        publication_type: Annotated[str | None, Field(max_length=80)] = None,
+        sort: Literal["newest", "most_cited"] = "newest",
+        limit: ListLimit | None = None,
+        offset: ListOffset = 0,
+        output_format: ListFormat = "lines",
+    ) -> str:
         """
         Find articles that cite a given PubMed article.
-        Uses PubMed Central's citation data to find papers that reference this article.
 
-        ═══════════════════════════════════════════════════════════════
-        📈 FORWARD CITATION SEARCH (Impact Tracking)
-        ═══════════════════════════════════════════════════════════════
-
-        Direction: Source Paper → Papers that cite it (FORWARD in time)
-
-        USE CASES:
-        ──────────
-        - 🔬 Track research impact: Who built on this work?
-        - 📊 Find follow-up studies: What happened after this discovery?
-        - 🔄 Identify controversies: Papers that challenge or refute findings
-        - 📚 Literature review: Ensure you have the latest developments
-
-        COMPLEMENTARY TOOLS:
-        ────────────────────
-        - get_article_references(): BACKWARD search (what this paper cited)
-        - find_related_articles(): Similar papers (topic-based, not citation-based)
-
-        ═══════════════════════════════════════════════════════════════
-        EXAMPLE:
-        ═══════════════════════════════════════════════════════════════
-
-        # Find papers that cite a landmark CRISPR paper
-        find_citing_articles(pmid="23287718", limit=20)
-        → Returns papers published AFTER 2012 that reference this work
-
-        # Then analyze citation metrics
-        get_citation_metrics(pmids="last")
-        → See which citing papers are most influential
+        The union of NIH iCite and PubMed citation links, one line per record:
+        PMID, year, journal, type, citations, retraction or correction flag,
+        title. The first line gives the total and the count per source; filters
+        run over all citing articles, not over the page.
 
         Args:
-            pmid: PubMed ID of the source article ("12345678" or "PMID:12345678").
-            limit: Maximum number of citing articles to return (1-100, default: 10).
-
-        Returns:
-            List of citing articles with details.
+            publication_type: "rct", "trial", "meta", "systematic review",
+                "review", "guideline" or any PubMed publication type;
+                comma-separated for either.
+            limit: Records per page (default 100; every PMID with "pmids").
+            output_format: "lines", "abstracts" (full abstract under each line),
+                "pmids" (identifiers only) or "json".
         """
-        return await _citation_link_reply(
+        page = limit or (None if output_format == "pmids" else DEFAULT_LIST_PAGE)
+        return await _linked_list_reply(
+            searcher,
+            "citing",
             tool_name="find_citing_articles",
             pmid=pmid,
-            limit=limit,
-            maximum=100,
-            lookup=_plain_lookup(searcher.get_citing_articles),
-            heading="📖 **Articles Citing PMID {pmid}** ({count} found)\n\n",
-            no_result_suggestions=[
-                "Article may not be indexed in PMC",
-                "Article may have no citations yet",
-                "Try find_related_articles for similar papers",
-                "Try get_article_references to see its bibliography",
-            ],
+            selection=LinkSelection(
+                min_year=min_year,
+                max_year=max_year,
+                publication_type=publication_type,
+                most_cited_first=sort == "most_cited",
+                offset=offset,
+                limit=page,
+                records=output_format != "pmids",
+            ),
+            output_format=output_format,
+            arguments={
+                "pmid": pmid,
+                "min_year": min_year,
+                "max_year": max_year,
+                "publication_type": publication_type,
+                "sort": _unless(sort, "newest"),
+                "limit": limit,
+                "output_format": _unless(output_format, "lines"),
+            },
+            empty="Neither PubMed nor NIH iCite lists an article citing this one",
             failure="PubMed citing-article lookup failed",
         )
 
     @mcp.tool()
-    async def get_article_references(pmid: PMIDText, limit: CitationLinkLimit = 20) -> str:
+    async def get_article_references(
+        pmids: PMIDBatchInput | None = None,
+        query: Annotated[str | None, Field(max_length=4000)] = None,
+        limit: ListLimit | None = None,
+        offset: ListOffset = 0,
+        output_format: ListFormat = "lines",
+    ) -> str:
         """
-        Get the references (bibliography) of a PubMed article.
+        Get the references of one article, or what a set of articles builds on.
 
-        Returns the list of articles that this paper cites in its bibliography.
-        The reference list comes from PubMed's reference links (references
-        deposited in PMC) or, when PubMed has none, from NIH iCite; the reply
-        names which source listed it.
-        This is the OPPOSITE of find_citing_articles:
-        - get_article_references: Papers THIS article cites (backward in time)
-        - find_citing_articles: Papers that cite THIS article (forward in time)
-
-        ═══════════════════════════════════════════════════════════════
-        📚 BACKWARD CITATION SEARCH (Foundation Discovery)
-        ═══════════════════════════════════════════════════════════════
-
-        Direction: Source Paper → Papers it cited (BACKWARD in time)
-
-        USE CASES:
-        ──────────
-        - 🏛️ Find foundational papers: Core works the field builds on
-        - ⚗️ Methodology sources: Papers describing techniques used
-        - 📖 Background reading: Build understanding of a topic
-        - 🔍 Verify claims: Check sources for specific assertions
-
-        ═══════════════════════════════════════════════════════════════
-        EXAMPLE WORKFLOW:
-        ═══════════════════════════════════════════════════════════════
-
-        # Start with a recent review article
-        get_article_references(pmid="38123456", limit=50)
-        → Get the bibliography of this review
-
-        # Find most-cited foundational papers
-        get_citation_metrics(pmids="last", sort_by="citation_count")
-        → Identify which references are the most influential
-
-        # Read a foundational paper
-        fetch_article_details(pmids="12345678")
-        → Get full details of an important reference
+        One PMID: its reference list (PubMed links and NIH iCite), one line per
+        reference, with the total. Several PMIDs, "last" or a PubMed query: the
+        references most cited within the set as n/N, with total citations,
+        co-published versions merged, and which of them cite each other.
 
         Args:
-            pmid: PubMed ID of the source article ("12345678" or "PMID:12345678").
-            limit: Maximum number of references to return (1-100, default: 20).
-
-        Returns:
-            List of referenced articles with details.
+            query: PubMed query; its whole result set is the set of papers.
+            limit: References per page (default 100; 30 for a set).
+            output_format: "lines", "abstracts" (full abstract under each line),
+                "pmids" (identifiers only) or "json".
         """
-        return await _citation_link_reply(
-            tool_name="get_article_references",
-            pmid=pmid,
-            limit=limit,
-            maximum=100,
-            lookup=_references_lookup(searcher),
-            heading=(
-                "📚 **References of PMID {pmid}** ({count} found)\n\n"
-                "These are the papers cited BY this article (its bibliography):\n\n"
-            ),
-            no_result_suggestions=[
-                "Neither PubMed (references deposited in PMC) nor NIH iCite lists references for this article",
-                "Try find_citing_articles to see papers citing this article",
-            ],
-            failure="PubMed article-reference lookup failed",
-        )
+        tool_name = "get_article_references"
+        failure = "PubMed article-reference lookup failed"
+        query = (query or "").strip() or None
+        try:
+            _validate_page(offset, limit)
+            papers, note = await _paper_set(searcher, pmids, query)
+        except (LastSearchUnavailableError, IdentifierValidationError, ValueError) as exc:
+            return _argument_error(tool_name, exc, output_format)
+        except Exception as exc:
+            logger.warning("%s failed (%s)", tool_name, type(exc).__name__)
+            return ResponseFormatter.error(
+                error=public_source_failure(failure, exc, operation=tool_name), tool_name=tool_name
+            )
+        arguments = {
+            "pmids": None if query else ("last" if note else papers),
+            "query": query,
+            "limit": limit,
+            "output_format": _unless(output_format, "lines"),
+        }
+        if len(papers) == 1:
+            page = limit or (None if output_format == "pmids" else DEFAULT_LIST_PAGE)
+            return await _linked_list_reply(
+                searcher,
+                "references",
+                tool_name=tool_name,
+                pmid=papers[0],
+                selection=LinkSelection(offset=offset, limit=page, records=output_format != "pmids"),
+                output_format=output_format,
+                arguments=arguments,
+                empty="Neither PubMed (references deposited in PMC) nor NIH iCite lists references for this article",
+                failure=failure,
+            )
+        if not papers:
+            return ResponseFormatter.no_results(query=query, tool_name=tool_name, output_format=output_format)
+        try:
+            shared = await shared_references(
+                searcher, papers, offset=offset, limit=limit or DEFAULT_SHARED_PAGE, records=output_format != "pmids"
+            )
+        except Exception as exc:
+            logger.warning("%s failed (%s)", tool_name, type(exc).__name__)
+            return ResponseFormatter.error(
+                error=public_source_failure("Reference-list lookup failed", exc, operation=tool_name),
+                tool_name=tool_name,
+                output_format=output_format,
+            )
+        return format_shared_references(shared, note, PageCall(tool_name, arguments, offset), output_format)
 
     @mcp.tool()
     async def fetch_article_details(
@@ -874,9 +754,8 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
         """
         Fetch detailed information for one or more PubMed articles.
 
-        For many records, ask only for what you need with ``fields`` (one small
-        row per record): classifying 300 records by type or retraction status
-        is ``fields="publication_types,integrity"``, one call.
+        For many records, name the ``fields`` you need (one row per record):
+        ``fields="publication_types,integrity"`` classifies 300 in one call.
 
         Args:
             pmids: PubMed IDs - accepts multiple formats:
@@ -889,7 +768,7 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                    Inputs are string-only and fail as a complete batch when any PMID is invalid.
 
         Returns:
-            Detailed information for each article.
+            Full abstracts; line 1 gives the call for records that did not fit.
         """
         normalized_output_format = normalize_output_format(output_format)
         try:
@@ -982,7 +861,7 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
             if is_structured_output_format(normalized_output_format):
                 return _format_fetch_article_details_json(normalized_pmids, results, normalized_output_format)
 
-            return _format_fetch_article_details_markdown(results)
+            return _format_fetch_article_details_markdown(normalized_pmids, results)
         except Exception as exc:
             logger.warning("Article-detail lookup failed (%s)", type(exc).__name__)
             return ResponseFormatter.error(
@@ -1001,41 +880,24 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
         min_citations: NonNegativeCitationCount | None = None,
         min_rcr: NonNegativeMetric | None = None,
         min_percentile: PercentileThreshold | None = None,
+        top: Annotated[int, Field(strict=True, ge=1, le=MAX_PMIDS_PER_REQUEST)] | None = None,
+        offset: ListOffset = 0,
         output_format: Literal["markdown", "json", "toon"] = "markdown",
     ) -> str:
         """
-        Get citation metrics from NIH iCite for articles.
+        Get citation metrics from NIH iCite for articles, ranked, one line each.
 
-        Returns field-normalized citation data including:
-        - citation_count: Total number of citations
-        - relative_citation_ratio (RCR): Field-normalized metric (1.0 = average)
-        - nih_percentile: Percentile ranking (0-100)
-        - citations_per_year: Citation velocity
-        - apt: Approximate Potential to Translate (clinical relevance 0-1)
-
-        Can sort and filter results by citation metrics.
+        Citations, relative citation ratio (RCR, 1.0 = field average), NIH
+        percentile, citations per year and APT (chance of clinical citation).
+        PMIDs iCite has no data for are listed; an iCite outage is an error,
+        never an empty result.
 
         Args:
-            pmids: PubMed IDs - accepts multiple formats:
-                   - "12345678,87654321" (comma-separated)
-                   - ["12345678", "87654321"] (list)
-                   - '["12345678", "87654321"]' (JSON array string)
-                   - "PMID:12345678" (with prefix)
-                   - "last" to use PMIDs from the last search
-                   Batches are fail-closed and limited to 1,000 items before deduplication.
-            sort_by: Metric to sort by:
-                - "citation_count": Raw citation count (default)
-                - "relative_citation_ratio": Field-normalized (recommended)
-                - "nih_percentile": Percentile ranking
-                - "citations_per_year": Citation velocity
-            min_citations: Filter out articles with fewer citations
-            min_rcr: Filter out articles with RCR below threshold (e.g., 1.0 = average)
-            min_percentile: Filter out articles below percentile (e.g., 50 = top half)
-
-        Returns:
-            Articles with citation metrics, sorted and filtered as requested.
-            iCite transport or response failures return an explicit retryable
-            error and are never rendered as an empty/unindexed result.
+            pmids: PMIDs in any usual form (up to 1,000), or "last" for the
+                records of the last search.
+            min_citations: Keep articles with at least this many citations.
+                min_rcr and min_percentile filter the same way.
+            top: Return only the first N of the ranking.
         """
         normalized_output_format = normalize_output_format(output_format)
 
@@ -1047,7 +909,8 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                 min_rcr=min_rcr,
                 min_percentile=min_percentile,
             )
-            pmid_list = resolve_pmid_selection(normalized_pmids)
+            _validate_page(offset, top, maximum=MAX_PMIDS_PER_REQUEST)
+            pmid_list = resolve_pmid_selection(normalized_pmids, complete=True)
         except LastSearchUnavailableError as exc:
             return ResponseFormatter.error(
                 error=str(exc),
@@ -1110,27 +973,37 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                 )
 
             articles = searcher.sort_by_citations(articles, metric=sort_by)
-
-            if is_structured_output_format(normalized_output_format):
-                return _format_citation_metrics_structured(
-                    normalized_pmids,
-                    pmid_list,
-                    articles,
-                    sort_by=sort_by,
-                    min_citations=min_citations,
-                    min_rcr=min_rcr,
-                    min_percentile=min_percentile,
-                    total_metrics=len(metrics),
+            filters = {"min_citations": min_citations, "min_rcr": min_rcr, "min_percentile": min_percentile}
+            page = _MetricsPage(
+                rows=[{**row["icite"], "pmid": str(row["pmid"])} for row in articles[offset:][:top]],
+                offset=offset,
+                matched=len(articles),
+                requested=len(pmid_list),
+                without_data=[pmid for pmid in pmid_list if pmid not in metrics],
+                sort_by=sort_by,
+                filters={name: value for name, value in filters.items() if value is not None},
+                set_note=last_search_note(normalized_pmids),
+            )
+            call = PageCall(
+                "get_citation_metrics",
+                {
+                    "pmids": "last" if normalized_pmids == ["last"] else pmid_list,
+                    "sort_by": sort_by,
+                    **filters,
+                    "top": top,
+                    "output_format": _unless(normalized_output_format, "markdown"),
+                },
+                offset,
+            )
+            if not page.rows:
+                return ResponseFormatter.error(
+                    error=f"offset {offset} is past the {len(articles)} ranked articles",
+                    tool_name="get_citation_metrics",
                     output_format=normalized_output_format,
                 )
-
-            return _format_citation_metrics_markdown(
-                articles,
-                sort_by=sort_by,
-                min_citations=min_citations,
-                min_rcr=min_rcr,
-                min_percentile=min_percentile,
-            )
+            if is_structured_output_format(normalized_output_format):
+                return _format_citation_metrics_structured(page, call, normalized_output_format)
+            return _format_citation_metrics_markdown(page, call)
 
         except ServiceUnavailableError as exc:
             logger.warning("Citation-metrics lookup failed (%s)", type(exc).__name__)

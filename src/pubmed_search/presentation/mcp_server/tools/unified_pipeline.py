@@ -28,13 +28,15 @@ from pubmed_search.application.pipeline.executor import (
     pipeline_outcome_message,
     run_uses_exhaustive_retrieval,
 )
+from pubmed_search.application.pipeline.record_lineage import final_record_set, retrieval_summary
 from pubmed_search.application.pipeline.report_generator import mesh_correction_warnings
 from pubmed_search.shared.credential_sanitizer import contains_credential_material
 from pubmed_search.shared.exceptions import PublicRequestError
 from pubmed_search.shared.settings import load_settings
 
 from ._common import ResponseFormatter, get_mesh_correction_service
-from .agent_output import MAX_HINT_PMIDS, fit_record_list_to_budget
+from .agent_output import MAX_HINT_PMIDS, fit_record_list_to_budget, tools_published
+from .pipeline_tools import record_page_call
 
 if TYPE_CHECKING:
     from pubmed_search.application.pipeline.store import PipelineStore
@@ -60,6 +62,9 @@ class PipelineModeOutcome:
     exhaustive: bool = False
     # The run record this execution saved, when it reached storage.
     run_id: str | None = None
+    pipeline_name: str | None = None
+    # Every PMID of the final record set; ``articles`` is only the ranked preview of an exhaustive run.
+    record_pmids: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -354,6 +359,8 @@ async def _execute_pipeline_mode_outcome(
             exhaustive_run and recorded_run is not None and recorded_run.retrieval.get("exhaustive") is True
         ),
         run_id=recorded_run.run_id if recorded_run is not None else None,
+        pipeline_name=recorded_run.pipeline_name if recorded_run is not None else None,
+        record_pmids=final_record_set(step_results)[1] if exhaustive_run else [],
     )
 
 
@@ -631,11 +638,11 @@ def _exhaustive_next_steps(run: Any) -> dict[str, str]:
     if run is None:
         return {}
     name, run_id = run.pipeline_name, run.run_id
+    export = f'prepare_export(pipeline_run="{name}@{run_id}", format="ris")'
     return {
-        "page_records": (
-            f'get_pipeline_history(name="{name}", run_id="{run_id}", view="records", offset=0, limit=100)'
-        ),
-        "export": f'prepare_export(pipeline_run="{name}@{run_id}", format="ris")',
+        "page_records": record_page_call(name, run_id, 0),
+        "all_pmids": record_page_call(name, run_id, 0, view="pmids"),
+        **({"export": export} if tools_published("prepare_export") else {}),
         "prisma_s": f'get_pipeline_history(name="{name}", run_id="{run_id}", view="prisma_s")',
         "screening_queue": (
             f'pipeline_screening(request={{"action": "queue", "pipeline": "{name}", "run_id": "{run_id}"}})'
@@ -655,7 +662,6 @@ def _format_exhaustive_pipeline_json(
     persistence: RunPersistence | None = None,
 ) -> str:
     """Return a bounded summary; the complete record set stays in the run artifact."""
-    from pubmed_search.application.pipeline.record_lineage import final_record_set, retrieval_summary
 
     preview = min(config.output.limit, PIPELINE_EXHAUSTIVE_PREVIEW)
     final_pmids = run.pmids if run is not None else final_record_set(step_results)[1]
@@ -724,7 +730,6 @@ def _format_exhaustive_pipeline_markdown(
     persistence: RunPersistence | None = None,
 ) -> str:
     """Render the same bounded summary as Markdown."""
-    from pubmed_search.application.pipeline.record_lineage import final_record_set, retrieval_summary
     from pubmed_search.shared.markdown import escape_markdown_text
 
     preview = min(config.output.limit, PIPELINE_EXHAUSTIVE_PREVIEW)

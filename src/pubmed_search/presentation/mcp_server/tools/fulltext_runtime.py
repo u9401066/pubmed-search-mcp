@@ -16,10 +16,11 @@ from pubmed_search.infrastructure.sources.registry import get_source_registry
 from pubmed_search.shared.settings import load_settings
 from pubmed_search.shared.tenancy import current_tenant
 
+from .agent_output import tools_published
 from .tool_session import get_session_manager, get_tool_session_runtime
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from pubmed_search.application.fulltext.cache import FulltextCache, XMLFetcher
     from pubmed_search.application.fulltext.plan import FulltextAccessContext
@@ -63,6 +64,26 @@ def bind_cached_fulltext_fetcher(fetch: XMLFetcher) -> XMLFetcher:
     context; resolving the cache here keeps every task on one shared cache.
     """
     return _bind_cached(fetch, get_tool_session_runtime().fulltext_cache)
+
+
+def bind_cached_ncbi_fetcher(fetch: XMLFetcher) -> XMLFetcher:
+    """Share NCBI PMC XML across explicit reads of one stable tenant."""
+    return _bind_cached(fetch, get_tool_session_runtime().ncbi_pmc_cache)
+
+
+def bind_cached_structured_sources() -> Callable[[str], frozenset[str]] | None:
+    """Tell which structured sources can answer for an article from this tenant's caches."""
+    tenant = current_tenant()
+    if not tenant.owns_durable_storage:
+        return None
+    tenant_id = tenant.tenant_id
+    runtime = get_tool_session_runtime()
+    caches = {
+        "europe_pmc": runtime.fulltext_cache,
+        "ncbi_pmc": runtime.ncbi_pmc_cache,
+        "pmc_html": runtime.article_page_cache,
+    }
+    return lambda pmcid: frozenset(source for source, cache in caches.items() if cache.holds(pmcid, tenant=tenant_id))
 
 
 def bind_cached_article_page_fetcher(fetch: XMLFetcher) -> XMLFetcher:
@@ -165,7 +186,9 @@ def build_fulltext_access_context(settings: AppSettings, *, article_page_enabled
     identity = current_tenant()
     return FulltextAccessContext(
         article_page_enabled=article_page_enabled,
-        registration_allowed=identity.owns_durable_storage and supplied_fulltext_store() is not None,
+        registration_allowed=tools_published("register_fulltext")
+        and identity.owns_durable_storage
+        and supplied_fulltext_store() is not None,
         file_intake_allowed=not identity.is_authenticated,
         openurl_configured=openurl_configured,
         ezproxy_configured=bool(settings.ezproxy_enabled and settings.ezproxy_host),

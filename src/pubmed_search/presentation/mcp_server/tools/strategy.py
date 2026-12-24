@@ -44,98 +44,60 @@ def register_strategy_tools(mcp: MCPServer, searcher: LiteratureSearcher):
         """
         Gather search intelligence for a topic - returns RAW MATERIALS for Agent to decide.
 
-        This tool provides the BUILDING BLOCKS for search, not finished queries.
-        The Agent decides how to use them.
-
-        ══════════════════════════════════════════════════════════════════════
-        TWO USAGE MODES:
-        ══════════════════════════════════════════════════════════════════════
-
         MODE 1: KEYWORD SEARCH (single topic)
-        ─────────────────────────────────────
-        User: "搜尋 remimazolam 的文獻"
-
-        Step 1: generate_search_queries("remimazolam")
-        Step 2: Build a Boolean query from returned materials
-        Step 3: analyze_search_query(query="<combined_boolean_query>")
-        Step 4: unified_search(query="<combined_boolean_query>")
-
-        ══════════════════════════════════════════════════════════════════════
+        1. generate_search_queries("remimazolam")
+        2. Build a Boolean query from the returned materials.
+        3. analyze_search_query(comparison={"blocks": {...}}): PubMed counts per block.
+        4. unified_search(query="<combined_boolean_query>")
 
         MODE 2: PICO SEARCH (clinical question)
-        ───────────────────────────────────────
-        User: "remimazolam 在 ICU 鎮靜比 propofol 好嗎？會減少 delirium 嗎？"
-
-        Step 1: Agent extracts P/I/C/O from the clinical question, then calls
-                validate_pico_plan(description=..., p=..., i=..., c=..., o=...) to
-                validate the structured handoff and get a runnable PICO pipeline.
-
-        Step 2: For EACH PICO element, call generate_search_queries() IN PARALLEL:
-                - generate_search_queries("ICU patients")     → P materials
-                - generate_search_queries("remimazolam")      → I materials
-                - generate_search_queries("propofol")         → C materials
-                - generate_search_queries("delirium")         → O materials
-
-        Step 3: Combine materials using Boolean logic:
-                High precision: (P_terms) AND (I_terms) AND (C_terms) AND (O_terms)
-                Recall-oriented: (P_terms) AND (I_terms OR C_terms); validate against eligible seed papers
-
-        Step 4: Add Clinical Query filter if appropriate:
-                - filters="clinical_query:therapy"   → 治療效果比較
-                - filters="clinical_query:diagnosis" → 診斷相關
-                - filters="clinical_query:prognosis" → 預後相關
-                - filters="clinical_query:etiology"  → 病因相關
-
-            Step 5: Validate the final query with analyze_search_query()
-            Step 6: Execute unified_search() with the final Boolean query
-
-        ══════════════════════════════════════════════════════════════════════
+        "remimazolam 在 ICU 鎮靜比 propofol 好嗎？會減少 delirium 嗎？"
+        1. Extract P/I/C/O yourself. Full profile: validate_pico_plan(description=..., p=...,
+           i=..., c=..., o=...) returns a runnable PICO pipeline.
+        2. For EACH element call generate_search_queries() IN PARALLEL: "ICU patients",
+           "remimazolam", "propofol", "delirium".
+        3. Combine: high precision (P) AND (I) AND (C) AND (O); recall-oriented
+           (P) AND (I OR C), checked against eligible seed papers.
+        4. Optional filters="clinical_query:therapy" (or diagnosis, prognosis, etiology).
+        5. Check with analyze_search_query(), then run unified_search().
 
         Features:
-        - Spelling correction via NCBI ESpell
+        - Spelling correction via NCBI ESpell, only where PubMed uses the corrected word far
+          more often; spelling.refused lists the others with both counts
         - MeSH lookup of stopword-bounded topic phrases, longest first; a phrase
           maps only when it equals a record's preferred term or an entry term
           (ignoring case, hyphen spacing and simple plurals)
-        - Synonym expansion from confirmed MeSH records
         - Data-driven MeSH candidates for up to 2 unmapped phrases (multi-word
           first): MeSH headings most often indexed on MEDLINE records that use
-          the phrase in title/abstract (check tags such as Humans, Male,
-          Adult and study-design headings removed) nominate candidates, which
-          are ranked by the F1 of exact recall and precision from PubMed
-          counts. Bounded NCBI traffic: one search, one MEDLINE fetch and up
-          to 6 x 2 heading counts per phrase, at most 20 requests per call;
-          see coverage.mesh_cooccurrence.
-        - **Query analysis**: Shows how PubMed actually interprets each query
-          (Agent's understanding vs PubMed's actual interpretation)
+          the phrase in title/abstract, ranked by the F1 of recall and precision in
+          PubMed counts; see coverage.mesh_cooccurrence
+        - How PubMed actually interprets each suggested query
 
         Args:
             topic: Search topic - can be a single keyword or PICO element
             strategy: Affects suggested_queries (if included)
-                - "comprehensive": Multiple angles, includes reviews (default)
+                - "comprehensive": Multiple angles, with reviews
                 - "focused": Adds RCT publication-type filter; study quality still requires appraisal
-                - "exploratory": Broader search with more synonyms
-            check_spelling: Whether to check/correct spelling (default: True)
-            include_suggestions: Include pre-built query suggestions (default: True)
+                - "exploratory": Broader, with more synonyms
+            include_suggestions: Include pre-built queries (default: True)
 
         Returns:
             JSON with RAW MATERIALS:
             - corrected_topic: Spell-checked topic
             - keywords: Extracted significant keywords
             - mesh_terms: Confirmed mappings only. Each has input, preferred,
-              synonyms, mesh_id, search_field, matched_on ("preferred" or
-              "entry_term"), matched_term and pubmed_atm (whether PubMed's own
-              automatic term mapping agrees, differs or does not map the phrase)
+              synonyms (entry terms, plurals and inversions folded; synonyms_total when cut),
+              mesh_id, search_field, matched_on ("preferred" or "entry_term"), matched_term and
+              pubmed_atm (whether PubMed's own term mapping agrees, differs or has none)
             - mesh_candidates: Unconfirmed links with a reason
               ("pubmed_atm_only", "ambiguous_exact_term", "co_occurrence");
               review before use. co_occurrence entries list candidates with
-              preferred, search_clause, share, records, background_count,
-              joint_count, recall, precision and score, plus evidence (query, sort,
-              retrieved_at, evidence_total, sample_size, excluded headings).
-              They are related concepts, not equivalents, and never appear
-              in mesh_terms or suggested_queries
+              preferred, search_clause, share, counts, recall, precision and score,
+              plus evidence. They are related concepts, not equivalents, and never
+              appear in mesh_terms or suggested_queries
             - unmapped_phrases: Topic phrases without a confirmed MeSH term;
               cover them with free-text [Title/Abstract] terms
-            - all_synonyms: Flattened synonyms of confirmed mappings
+            - all_synonyms: all of them
             - suggested_queries: Optional pre-built queries (MeSH clauses come
               from confirmed mappings only) with:
               - estimated_count: How many results PubMed would return
@@ -192,7 +154,7 @@ def register_strategy_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                     ),
                     "example_mesh_query": '"{preferred}"[{search_field}]',
                     "example_synonym_query": '"{synonym}"[Title/Abstract]',
-                    "note": 'Check pubmed_translation. To preview combined blocks use analyze_search_query(query=fixed_scope, comparison={"blocks": named_clauses}).',
+                    "note": 'Check pubmed_translation. For counts per block and the effect of dropping one use analyze_search_query(comparison={"blocks": named_clauses}).',
                 }
 
                 return json.dumps(result, indent=2, ensure_ascii=False)

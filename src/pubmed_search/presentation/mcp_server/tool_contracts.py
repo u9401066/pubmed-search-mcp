@@ -6,18 +6,20 @@ import inspect
 import json
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from functools import wraps
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import CallToolResult, Icon, InputRequiredResult, TextContent, ToolAnnotations
+from mcp.types import CallToolResult, GetPromptResult, Icon, InputRequiredResult, TextContent, ToolAnnotations
 from pydantic import ValidationError
 
 from .input_contract import (
     InputNormalizationError,
     InvalidToolArgumentsError,
     accepted_input_schema,
+    example_arguments,
     invalid_arguments_result,
     normalization_events,
     normalize_tool_arguments,
@@ -26,7 +28,12 @@ from .input_contract import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+    from mcp.server.lowlevel.helper_types import ReadResourceContents
     from mcp.server.mcpserver import Context
+    from mcp.types import ContentBlock
+    from pydantic import AnyUrl
 
     from .tools.tool_session import ToolSessionRuntime
 
@@ -35,6 +42,7 @@ _CallableT = TypeVar("_CallableT", bound=Callable[..., Any])
 _INVALID_ARGUMENTS_MESSAGE = (
     "Invalid tool arguments. Consult tools/list inputSchema and retry with exact field names and JSON value types."
 )
+_UNKNOWN_TOOL_MESSAGE = "Unknown tool: this server does not publish a tool with that name. See tools/list."
 _TOOL_EXECUTION_ERROR_MESSAGE = "Tool execution failed. Retry later or use a narrower request."
 MAX_MCP_TEXT_RESPONSE_CHARS = 500_000
 _RESPONSE_BUDGET_MESSAGE = (
@@ -145,6 +153,18 @@ def _looks_like_tool_error(value: Any) -> bool:
         first = value[0]
         return isinstance(first, TextContent) and _looks_like_tool_error(first.text)
     return False
+
+
+def _note_unpublished_tools(blocks: Sequence[ContentBlock], output_format: Any = None) -> list[ContentBlock]:
+    """The content blocks of a reply, each text noted by :func:`note_unpublished_tools`."""
+    from .tools.agent_output import note_unpublished_tools
+
+    return [
+        block.model_copy(update={"text": note_unpublished_tools(block.text, output_format)})
+        if isinstance(block, TextContent)
+        else block
+        for block in blocks
+    ]
 
 
 def _text_response_size(value: CallToolResult) -> int:
@@ -258,6 +278,8 @@ class PubMedMCPServer(MCPServer[Any]):
         failures use the same fail-closed policy because exception messages can
         carry upstream URLs, response bodies, credentials, or local paths.
         """
+        if self._tool_manager.get_tool(name) is None:
+            return CallToolResult(content=[TextContent(type="text", text=_UNKNOWN_TOOL_MESSAGE)], is_error=True)
         events: list[dict[str, str]] = []
         token = normalization_events.set(events)
         try:
@@ -273,8 +295,10 @@ class PubMedMCPServer(MCPServer[Any]):
                     content=[TextContent(type="text", text=_TOOL_EXECUTION_ERROR_MESSAGE)],
                     is_error=True,
                 )
-            payload = invalid_arguments_result(cause.errors)
+            payload = invalid_arguments_result(cause.errors, cause.example)
             details = "; ".join(f"{item['path'] or '/'}: {item['message']}" for item in payload["errors"])
+            if cause.example:
+                details += f" Example: {name} {json.dumps(cause.example)}"
             return CallToolResult(
                 content=[
                     TextContent(type="text", text=f"{_INVALID_ARGUMENTS_MESSAGE} {details}\n{json.dumps(payload)}")
@@ -295,8 +319,38 @@ class PubMedMCPServer(MCPServer[Any]):
                     is_error=True,
                 )
             if not result.is_error and _looks_like_tool_error(result):
-                return result.model_copy(update={"is_error": True})
+                result = result.model_copy(update={"is_error": True})
+            result = result.model_copy(
+                update={"content": _note_unpublished_tools(result.content, arguments.get("output_format"))}
+            )
         return result
+
+    async def get_prompt(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        context: Context[Any, Any] | None = None,
+    ) -> GetPromptResult | InputRequiredResult:
+        """Render a prompt; it says which profile the tools it names and this server hides need."""
+        result = await super().get_prompt(name, arguments, context)
+        if isinstance(result, GetPromptResult):
+            for message in result.messages:
+                message.content = _note_unpublished_tools([message.content])[0]
+        return result
+
+    async def read_resource(
+        self, uri: AnyUrl | str, context: Context[Any, Any] | None = None
+    ) -> Iterable[ReadResourceContents] | InputRequiredResult:
+        """Read a resource; it says which profile the tools it names and this server hides need."""
+        from .tools.agent_output import note_unpublished_tools
+
+        result = await super().read_resource(uri, context)
+        if isinstance(result, InputRequiredResult):
+            return result
+        return [
+            replace(item, content=note_unpublished_tools(item.content)) if isinstance(item.content, str) else item
+            for item in result
+        ]
 
     def tool(
         self,
@@ -349,6 +403,14 @@ class PubMedMCPServer(MCPServer[Any]):
             # The SDK's generic pre-parser can otherwise alter free-text JSON.
             object.__setattr__(tool.fn_metadata, "pre_parse_json", lambda data: normalize_tool_arguments(data, schema))
 
+            def rejected(issues: list[dict[str, Any]], data: dict[str, Any]) -> InvalidToolArgumentsError:
+                example = example_arguments(issues, schema, data)
+                try:
+                    argument_model.model_validate(normalize_tool_arguments(example or {}, schema))
+                except (ValidationError, InputNormalizationError):
+                    example = None  # a rule the schema does not state; no example is better than one that fails
+                return InvalidToolArgumentsError(issues, example)
+
             # Mark errors at the validation call itself. A ValidationError
             # raised inside a tool must never imply that nothing executed.
             def validate_arguments(data: dict[str, Any]) -> dict[str, Any]:
@@ -367,13 +429,13 @@ class PubMedMCPServer(MCPServer[Any]):
                                 issue["path"] == path or issue["path"].startswith(path + "/") for path in failed_paths
                             )
                         )
-                        raise InvalidToolArgumentsError(issues) from None
+                        raise rejected(issues, data) from None
                     if issues:
-                        raise InvalidToolArgumentsError(issues)
+                        raise rejected(issues, data)
                     record_field_normalizations(normalized, validated.model_dump(), schema, schema)
                     return validated.model_dump_one_level()
                 except (ValidationError, InputNormalizationError) as exc:
-                    raise InvalidToolArgumentsError(validation_issues(exc, schema)) from None
+                    raise rejected(validation_issues(exc, schema), data) from None
 
             object.__setattr__(tool.fn_metadata, "validate_arguments", validate_arguments)
             del registered

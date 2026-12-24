@@ -33,8 +33,13 @@ from pubmed_search.presentation.mcp_server.session_tools import notify_session_r
 from pubmed_search.shared.credential_sanitizer import redact_credential_assignments
 from pubmed_search.shared.settings import load_settings
 
-from .agent_output import is_structured_output_format, serialize_structured_payload
-from .artifact_memory import artifact_markdown_note, artifact_persistence_enabled, persist_tool_artifact
+from .agent_output import is_structured_output_format, serialize_structured_payload, tools_published
+from .artifact_memory import (
+    artifact_markdown_note,
+    artifact_persistence_enabled,
+    artifact_reachable,
+    persist_tool_artifact,
+)
 from .fulltext_runtime import prefetch_search_fulltext, supplied_fulltext_store
 from .search_run_journal import (
     SearchRunJournal,
@@ -90,6 +95,8 @@ def _search_run_hint(run: dict[str, Any] | None) -> str:
         return ""
     if handoff.get("history_available") is False:
         return " Durable search history was unavailable; recovery is not guaranteed."
+    if not tools_published("read_session"):
+        return ""
     run_id = str(handoff["run_id"])
     return f' Inspect with read_session(request={{"action":"search_run","run_id":"{run_id}"}}).'
 
@@ -149,6 +156,7 @@ async def persist_unified_search_artifact(
             source_metadata=dict(getattr(execution, "source_metadata", {}) or {}),
             enrichment_metadata=dict(getattr(execution, "enrichment_metadata", {}) or {}),
             source_statuses=dict(getattr(execution, "source_statuses", {}) or {}),
+            metadata_only_sources=_metadata_only_sources(plan),
             counts_first=False,
             compact_output=False,
             include_analysis=True,
@@ -165,6 +173,7 @@ async def persist_unified_search_artifact(
             broadening=getattr(execution, "broadening", None),
             mesh_correction=getattr(execution, "mesh_correction", None),
             hybrid=getattr(execution, "hybrid", None),
+            notes=getattr(execution, "notes", None),
         )
     except Exception as exc:
         logger.warning("Failed to prepare unified_search artifact payload (%s)", type(exc).__name__)
@@ -191,12 +200,21 @@ async def persist_unified_search_artifact(
     )
 
 
+def _metadata_only_sources(plan: Any) -> list[str]:
+    """Sources the caller named that enrich records but answer no query."""
+    return [source for source in getattr(plan, "user_sources", None) or [] if source == "crossref"]
+
+
 def _full_set_for(plan: Any, execution: Any) -> dict[str, Any] | None:
     """The exhaustive-retrieval handoff when PubMed holds more records than were returned."""
     counts = (getattr(execution, "source_api_counts", None) or {}).get("pubmed")
     if not counts or getattr(plan.request, "hybrid", False):
         return None
-    returned, total = counts
+    total = counts[1]
+    # The records this reply lists; the count above sums what every PubMed query of the run fetched.
+    returned = sum(
+        "pubmed" in {article.primary_source, *(row.source for row in article.sources)} for article in execution.ranked
+    )
     if total is None:
         # Deep search reports the merged PubMed count without a total; the
         # exact tier's ESearch count is the size of the query's result set.
@@ -217,7 +235,7 @@ def _full_set_for(plan: Any, execution: Any) -> dict[str, Any] | None:
     handoff = full_set_handoff(
         query=query,
         total=total,
-        returned=int(returned or 0),
+        returned=returned,
         requested_limit=plan.request.limit,
         systematic_requested=plan.request.systematic_search,
         min_year=plan.effective_min_year,
@@ -388,12 +406,8 @@ async def run_unified_search(
                 suggestion=(
                     f"Provide a search query.{run_hint}"
                     if str(exc) == "Empty query"
-                    else (
-                        "Correct the invalid limit, filters, options, or retrieval-mode combination and retry."
-                        f"{run_hint}"
-                    )
+                    else (f"Correct the argument named above and retry.{run_hint}")
                 ),
-                example='unified_search(query="machine learning in anesthesia")',
                 tool_name="unified_search",
                 output_format=output_format,
             )
@@ -456,7 +470,7 @@ async def run_unified_search(
             planner=build_unified_search_plan,
             executor=execute_unified_search,
             source_broker=source_broker,
-            enrichment=UnifiedEnrichmentAdapter(),
+            enrichment=UnifiedEnrichmentAdapter(searcher),
             analyzer_factory=analyzer_factory,
             enhancer_factory=enhancer_factory,
             source_registry_factory=lambda: registry,
@@ -561,6 +575,7 @@ async def run_unified_search(
                 source_metadata=execution.source_metadata,
                 enrichment_metadata=execution.enrichment_metadata,
                 source_statuses=execution.source_statuses,
+                metadata_only_sources=_metadata_only_sources(plan),
                 counts_first=request.counts_first,
                 compact_output=request.compact_output,
                 include_analysis=request.show_analysis,
@@ -568,7 +583,7 @@ async def run_unified_search(
                 include_next_tools=request.include_next_tools,
                 include_section_provenance=request.include_section_provenance,
                 output_format=request.output_format,
-                artifact_manifest=artifact,
+                artifact_manifest=artifact if artifact_reachable(artifact) else None,
                 search_run_handoff=search_run_handoff,
                 result_filter_counts=execution.result_filter_counts,
                 exclude_seen_message=execution.exclude_seen_message,
@@ -580,6 +595,7 @@ async def run_unified_search(
                 record_detail=request.record_detail,
                 full_set=full_set,
                 response_budget_chars=response_budget_chars,
+                notes=getattr(execution, "notes", None),
                 retry_arguments={
                     "query": query,
                     "limit": limit,
@@ -600,16 +616,10 @@ async def run_unified_search(
             execution.pubmed_total_count,
             plan.icd_matches,
             include_trials=request.include_clinical_trials,
-            include_rank_scores=request.include_rank_scores,
-            original_query=plan.analysis.original_query,
-            enhanced_entities=plan.matched_entity_names or None,
             relaxation_result=execution.relaxation_result,
-            deep_search_metrics=execution.deep_search_metrics,
             prefetched_trials=execution.prefetched_trials,
             clinical_trials_coverage=execution.clinical_trials_coverage,
             source_api_counts=execution.source_api_counts or None,
-            source_disagreement=execution.source_disagreement,
-            reproducibility_score=execution.reproducibility_score,
             source_errors=execution.source_errors,
             source_metadata=execution.source_metadata,
             enrichment_metadata=execution.enrichment_metadata,
@@ -622,6 +632,9 @@ async def run_unified_search(
             full_set=full_set,
             response_budget_chars=response_budget_chars,
             record_detail=request.record_detail,
+            notes=getattr(execution, "notes", None),
+            source_statuses=execution.source_statuses,
+            metadata_only_sources=_metadata_only_sources(plan),
         )
         # Markdown rendering can add a typed adjunct-format failure. Refresh
         # the provisional terminal state before embedding it in the artifact.

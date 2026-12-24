@@ -21,7 +21,7 @@ Unified multi-source literature search gateway
 
 | Tool | Description |
 | --- | --- |
-| `unified_search` | Unified Search - Single entry point for multi-source academic search. |
+| `unified_search` | Search PubMed and other literature sources at once: PubMed, Europe PMC, |
 
 ## 查詢智能
 
@@ -42,8 +42,8 @@ MeSH expansion, agent-provided PICO handoff, and query analysis
 | `fetch_article_details` | Fetch detailed information for one or more PubMed articles. |
 | `find_related_articles` | Find articles related to a given PubMed article. |
 | `find_citing_articles` | Find articles that cite a given PubMed article. |
-| `get_article_references` | Get the references (bibliography) of a PubMed article. |
-| `get_citation_metrics` | Get citation metrics from NIH iCite for articles. |
+| `get_article_references` | Get the references of one article, or what a set of articles builds on. |
+| `get_citation_metrics` | Get citation metrics from NIH iCite for articles, ranked, one line each. |
 
 ## 全文工具
 
@@ -51,7 +51,7 @@ MeSH expansion, agent-provided PICO handoff, and query analysis
 
 | Tool | Description |
 | --- | --- |
-| `get_fulltext` | Enhanced multi-source fulltext retrieval. |
+| `get_fulltext` | Read one article: abstract, body, tables and figure captions as text. |
 | `register_fulltext` | Register article fulltext obtained by the host agent or the user. |
 | `get_text_mined_terms` | Get text-mined annotations from Europe PMC. |
 
@@ -131,7 +131,7 @@ Reference verification, pre-delivery evidence checks and the shared evidence led
 | --- | --- |
 | `verify_reference_list` | Verify a plain-text reference list against PubMed evidence. |
 | `evidence_check` | Check an answer's cited records, quotes and numbers before delivering it. |
-| `evidence_ledger` | Screen a candidate set of any size, or build an evidence table covering every study, for one questio |
+| `evidence_ledger` | Find studies a search missed, screen any number of records, or build a complete evidence table. |
 
 ## 圖表擷取
 
@@ -202,6 +202,7 @@ mcp_server/
     ├── article_source.py
     ├── artifact_memory.py
     ├── chronicle.py
+    ├── citation_lists.py
     ├── citation_tree.py
     ├── discovery.py
     ├── europe_pmc.py

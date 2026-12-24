@@ -10,6 +10,7 @@ from typing import Any, cast
 from pubmed_search.shared.settings import load_settings
 
 from ._common import get_session_manager
+from .agent_output import tools_published
 
 logger = logging.getLogger(__name__)
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -64,7 +65,8 @@ def artifact_locator(
     """Return the compact artifact locator suitable for tool responses.
 
     ``budget_chars`` sizes the emitted read commands; when omitted, the
-    response budget is read from settings once.
+    response budget is read from settings once. Without a published
+    ``read_session`` the locator carries no read commands.
     """
     if not manifest:
         return None
@@ -106,13 +108,15 @@ def artifact_locator(
     if budget_chars is None:
         budget_chars = load_settings().response_budget_chars
 
+    readable = tools_published("read_session")
+
     def _read_command(file_name: str) -> str:
-        if not artifact_id:
+        if not artifact_id or not readable:
             return ""
         return artifact_read_command("artifact_id", artifact_id, file_name, budget_chars=budget_chars)
 
     def _read_uri_command(file_name: str) -> str:
-        if not artifact_uri:
+        if not artifact_uri or not readable:
             return ""
         return artifact_read_command("artifact_uri", artifact_uri, file_name, budget_chars=budget_chars)
 
@@ -143,14 +147,16 @@ def artifact_locator(
             "max_chars_parameter": "max_chars",
             "supports_paging": True,
             "read_via": _read_uri_command(primary_file) if primary_file else "",
-        },
+        }
+        if readable
+        else None,
         "read_via_uri": _read_uri_command(primary_file) if primary_file else "",
         "read_via": _read_command(primary_file) if primary_file else "",
     }
     if include_local_paths:
         locator["local_path"] = manifest.get("local_path")
         locator["manifest_path"] = manifest.get("manifest_path")
-    return {key: value for key, value in locator.items() if value not in (None, "", [])}
+    return {key: value for key, value in locator.items() if value not in (None, "", [], {})}
 
 
 async def persist_tool_artifact(
@@ -188,6 +194,11 @@ async def persist_tool_artifact(
         return None
 
 
+def artifact_reachable(artifact: dict[str, Any] | None) -> bool:
+    """Whether the caller can open the artifact: a local path, or a published ``read_session``."""
+    return bool(artifact and (artifact.get("local_path") or tools_published("read_session")))
+
+
 def artifact_inline_reference(artifact: dict[str, Any]) -> dict[str, Any]:
     """Return the part of an artifact locator a JSON response embeds.
 
@@ -196,12 +207,11 @@ def artifact_inline_reference(artifact: dict[str, Any]) -> dict[str, Any]:
     per-file read commands stay in the artifact (``read_session``), so a large
     rendering is not sent twice.
     """
-    read_order = artifact.get("read_order") or artifact.get("files") or []
     reference = {
         "artifact_id": artifact.get("artifact_id"),
         "artifact_uri": artifact.get("artifact_uri"),
         "audit_status": artifact.get("audit_status") or "unknown",
-        "files": read_order,
+        "files": artifact.get("read_order") or artifact.get("files") or [],
         "start_with": (artifact.get("read_files_by_uri") or {}).get("audit.json") or artifact.get("read_via_uri"),
         "read_via": artifact.get("read_via"),
         "local_path": artifact.get("local_path"),
@@ -211,32 +221,16 @@ def artifact_inline_reference(artifact: dict[str, Any]) -> dict[str, Any]:
 
 
 def artifact_markdown_note(artifact: dict[str, Any] | None) -> str:
-    """Render a compact local-first artifact note for markdown responses."""
-    if not artifact:
+    """Say where the persisted payload is; empty when this profile offers no way to read it."""
+    if not artifact or not artifact_reachable(artifact):
         return ""
 
-    read_order = artifact.get("read_order") or artifact.get("files") or []
-    audit_status = artifact.get("audit_status") or "unknown"
-    uri_start = (artifact.get("read_files_by_uri") or {}).get("audit.json") or artifact.get("read_via_uri", "")
-    id_start = (artifact.get("read_files") or {}).get("audit.json") or artifact.get("read_via", "")
-    lines = [
-        "",
-        "---",
-        "## Persistent Artifact",
-        "",
-        f"- Artifact ID: `{artifact.get('artifact_id', '')}`",
-        f"- URI: `{artifact.get('artifact_uri', '')}`",
-        f"- Audit status: `{audit_status}`",
-        f"- Files: {', '.join(f'`{file}`' for file in read_order)}",
-        "",
-        "The response above is a compact summary. Use artifact files for the full persisted payload and audit trail.",
-    ]
-    if uri_start:
-        lines.append(f"- Start with URI: `{uri_start}`")
-    if id_start:
-        lines.append(f"- Start with ID: `{id_start}`")
+    lines = ["", "---", "## Persistent Artifact", ""]
+    location = f"`{artifact.get('artifact_id', '')}` (audit: {artifact.get('audit_status') or 'unknown'})"
     if artifact.get("local_path"):
-        lines.insert(5, f"- Local file: `{artifact.get('local_path', '')}`")
-    if artifact.get("manifest_path"):
-        lines.insert(6 if artifact.get("local_path") else 5, f"- Manifest: `{artifact.get('manifest_path', '')}`")
+        location += f", local file `{artifact['local_path']}`"
+    lines.append(f"Full payload and audit trail: {location}")
+    read_call = (artifact.get("read_files_by_uri") or {}).get("audit.json") or artifact.get("read_via_uri")
+    if read_call and tools_published("read_session"):
+        lines.append(f"Read it with `{read_call}`")
     return "\n".join(lines)

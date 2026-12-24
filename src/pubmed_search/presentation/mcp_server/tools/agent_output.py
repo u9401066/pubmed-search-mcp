@@ -14,6 +14,7 @@ Maintenance:
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 if TYPE_CHECKING:
@@ -111,15 +112,16 @@ def fit_record_list_to_budget(
     low, high, best = 1, len(records), None
     while low <= high:  # keep at least one record; the largest prefix that fits
         middle = (low + high) // 2
+        # First, so that a reader of the head of a long reply sees that it was cut.
         candidate = {
-            **payload,
-            key: records[:middle],
             "response_budget": {
                 "budget_chars": budget_chars,
                 "shown": middle,
                 "omitted": len(records) - middle,
                 "rest": remainder_call(records[middle:]),
             },
+            **payload,
+            key: records[:middle],
         }
         if adjust is not None:
             candidate = adjust(candidate, middle)
@@ -231,6 +233,7 @@ def make_next_tool(tool: str, reason: str, command: str) -> dict[str, str]:
 
 
 _PUBLISHED_TOOLS: frozenset[str] | None = None
+_UNPUBLISHED_TOOL: re.Pattern[str] | None = None
 
 
 def tools_published(*names: str) -> bool:
@@ -238,10 +241,46 @@ def tools_published(*names: str) -> bool:
     return _PUBLISHED_TOOLS is None or all(name in _PUBLISHED_TOOLS for name in names)
 
 
-def set_published_tools(names: frozenset[str] | None) -> None:
-    """Restrict next-tool suggestions to the published tool profile (``None`` = all)."""
-    global _PUBLISHED_TOOLS  # one profile per server process
+def set_published_tools(names: frozenset[str] | None, unpublished: frozenset[str] = frozenset()) -> None:
+    """Restrict next-tool suggestions to the published tool profile (``None`` = all).
+
+    ``unpublished`` are the tools the profile leaves out; see :func:`note_unpublished_tools`.
+    """
+    global _PUBLISHED_TOOLS, _UNPUBLISHED_TOOL  # one profile per server process
     _PUBLISHED_TOOLS = names
+    _UNPUBLISHED_TOOL = re.compile(rf"\b(?:{'|'.join(sorted(unpublished))})\b") if unpublished else None
+
+
+def note_unpublished_tools(reply: str, output_format: str | None = None) -> str:
+    """``reply`` with the profile that the tools it names and this server does not publish need.
+
+    The server passes every tool reply, prompt and resource through here, so
+    advice written for the full tool set needs no profile check of its own. A
+    JSON or TOON reply gets a field, so that it still parses; text gets a last line.
+    """
+    if _UNPUBLISHED_TOOL is None or "PUBMED_TOOL_PROFILE" in reply:
+        return reply
+    names = sorted(set(_UNPUBLISHED_TOOL.findall(reply)))
+    if not names:
+        return reply
+    note = f"Not published by this server: {', '.join(names)} (needs PUBMED_TOOL_PROFILE=full)."
+    text = reply.rstrip()
+    if _is_json_object(text):
+        head = text[:-1].rstrip()
+        gap = "\n  " if "\n" in text else ""
+        return f'{head},{gap}"unpublished_tools": {json.dumps(note)}{gap[:1]}}}'
+    if normalize_output_format(output_format) == "toon":
+        return f"{text}\nunpublished_tools: {json.dumps(note)}"
+    return f"{text}\n\n{note}"
+
+
+def _is_json_object(text: str) -> bool:
+    if not text.startswith("{"):
+        return False
+    try:
+        return isinstance(json.loads(text), dict)
+    except ValueError:
+        return False
 
 
 def finalize_next_tools(

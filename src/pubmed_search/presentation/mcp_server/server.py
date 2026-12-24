@@ -225,6 +225,7 @@ def _make_lifespan(
                 tool_runtime = runtime_getter()
                 if isinstance(tool_runtime, ToolSessionRuntime):
                     await tool_runtime.fulltext_cache.aclose()
+                    await tool_runtime.ncbi_pmc_cache.aclose()
                     await tool_runtime.article_page_cache.aclose()
                     await tool_runtime.host_callbacks.aclose()
                     await tool_runtime.citation_tasks.aclose()
@@ -248,6 +249,7 @@ def create_server(
     stateless_http: bool = False,
     mode: ServerMode | None = None,
     allow_container_bind: bool | None = None,
+    default_tool_profile: Literal["core", "full"] = "full",
 ) -> PubMedMCPServer:
     """
     Create and configure the PubMed Search MCP server.
@@ -271,6 +273,7 @@ def create_server(
             for authenticated multi-tenant HTTP.
         allow_container_bind: Permit a local-mode all-interface bind only when
             a container port is published to host loopback.
+        default_tool_profile: Tools to publish when ``PUBMED_TOOL_PROFILE`` is unset.
 
     Returns:
         Configured MCPServer instance. Transport-level options are recorded on the
@@ -280,6 +283,7 @@ def create_server(
     effective_mode = settings.server_mode if mode is None else mode
     if effective_mode not in {"local", "service"}:
         raise ValueError("mode must be 'local' or 'service'")
+    tool_profile = settings.tool_profile or default_tool_profile
     logger.info("Initializing PubMed Search MCP Server...")
 
     from pubmed_search.infrastructure.sources.runtime import SourceRuntime
@@ -371,7 +375,7 @@ def create_server(
     # ── Create MCP server with lifespan ─────────────────────────────────
     mcp = PubMedMCPServer(
         name,
-        instructions=CORE_SERVER_INSTRUCTIONS if settings.tool_profile == "core" else SERVER_INSTRUCTIONS,
+        instructions=CORE_SERVER_INSTRUCTIONS if tool_profile == "core" else SERVER_INSTRUCTIONS,
         version=__version__,
         lifespan=_make_lifespan(container, pipeline_runtime, source_runtime),
         token_verifier=token_verifier,
@@ -405,8 +409,8 @@ def create_server(
         source_runtime=source_runtime,
     )
     logger.info("Tool registration complete: %s", stats)
-    published = apply_tool_profile(mcp, settings.tool_profile)
-    logger.info("Tool profile %s publishes %d tools", settings.tool_profile, len(published))
+    published = apply_tool_profile(mcp, tool_profile)
+    logger.info("Tool profile %s publishes %d tools", tool_profile, len(published))
 
     # ── Per-tenant session isolation ────────────────────────────────────
     # Tool dependencies are installed on ``mcp`` before registration and
@@ -495,6 +499,8 @@ def main():
         data_dir=settings.data_dir,  # tenant-ok: root for the session registry, which splits per tenant
         workspace_dir=workspace_dir,
         mode="local",
+        # Many stdio hosts put every tool definition into the model's context.
+        default_tool_profile="core",
     )
 
     # Run stdio MCP server (blocks)

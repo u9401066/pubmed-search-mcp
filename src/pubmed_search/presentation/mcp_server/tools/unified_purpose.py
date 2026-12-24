@@ -91,7 +91,7 @@ async def run_purpose_search(request: UnifiedSearchRequest, *, searcher: Any, ou
             ledger,
             agent="unified_search",
             purpose=purpose,
-            query=request.query,
+            query=request.pubmed_query,
             min_year=request.min_year,
             max_year=request.max_year,
         )

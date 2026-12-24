@@ -233,9 +233,9 @@ TOOL_CATEGORIES: dict[str, dict[str, Any]] = {
 
 
 #: Tool profiles. ``full`` publishes every registered tool. ``core`` keeps the
-#: tools an agent needs for search, appraisal, citation graph, full text and
-#: reference checking, so each session starts with a smaller tool list and
-#: shorter server instructions. Hidden tools are not registered in ``core``.
+#: tools an agent needs for search, complete result sets, screening, appraisal,
+#: citation graph, full text and reference checking, so each session starts with
+#: a smaller tool list and shorter server instructions. Hidden tools are not registered in ``core``.
 TOOL_PROFILES: dict[str, tuple[str, ...] | None] = {
     "full": None,
     "core": (
@@ -250,12 +250,24 @@ TOOL_PROFILES: dict[str, tuple[str, ...] | None] = {
         "get_fulltext",
         "verify_reference_list",
         "evidence_check",
+        "evidence_ledger",
+        "get_pipeline_history",
+        "pipeline_screening",
     ),
 }
 
 
+#: The tool a prompt is about; the prompt is withdrawn with it. Any other prompt
+#: that mentions a tool outside the profile stays and says which profile it needs.
+PROMPT_SUBJECTS: dict[str, str] = {
+    "export_results": "prepare_export",
+    "gene_drug_research": "search_gene",
+    "text_mining_workflow": "get_text_mined_terms",
+}
+
+
 def apply_tool_profile(mcp: MCPServer, profile: str) -> tuple[str, ...]:
-    """Remove tools outside ``profile`` and return the published tool names.
+    """Remove tools outside ``profile``, and prompts about them, and return the published tool names.
 
     Next-tool suggestions are restricted to the same set so no response points
     an agent at a tool it cannot call.
@@ -276,7 +288,10 @@ def apply_tool_profile(mcp: MCPServer, profile: str) -> tuple[str, ...]:
         raise RuntimeError(msg)
     for name in sorted(registered - set(keep)):
         mcp._tool_manager.remove_tool(name)  # noqa: SLF001 - SDK has no public removal API
-    set_published_tools(frozenset(keep))
+    for prompt, subject in PROMPT_SUBJECTS.items():
+        if subject not in keep:
+            mcp._prompt_manager.remove_prompt(prompt)  # noqa: SLF001 - SDK has no public removal API
+    set_published_tools(frozenset(keep), frozenset(registered - set(keep)))
     return keep
 
 

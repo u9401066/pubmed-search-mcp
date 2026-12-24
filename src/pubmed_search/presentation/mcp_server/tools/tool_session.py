@@ -16,7 +16,11 @@ from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.citation_network import CitationTaskSupervisor
 from pubmed_search.application.fulltext.cache import FulltextCache
-from pubmed_search.domain.value_objects.article_identifiers import normalize_pmid_batch
+from pubmed_search.domain.value_objects.article_identifiers import (
+    MAX_PMIDS_PER_REQUEST,
+    IdentifierValidationError,
+    normalize_pmid,
+)
 from pubmed_search.shared.exceptions import PublicRequestError
 
 from .tool_runtime import HostCallbackRuntime
@@ -44,6 +48,7 @@ class ToolSessionRuntime:
     host_callbacks: HostCallbackRuntime = field(default_factory=HostCallbackRuntime)
     citation_tasks: CitationTaskSupervisor = field(default_factory=CitationTaskSupervisor)
     fulltext_cache: FulltextCache = field(default_factory=FulltextCache)
+    ncbi_pmc_cache: FulltextCache = field(default_factory=FulltextCache)
     # Parsed PMC article pages (explicit single-article reads only); small and short-lived.
     article_page_cache: FulltextCache = field(
         default_factory=lambda: FulltextCache(
@@ -168,34 +173,70 @@ def latest_search_record() -> dict[str, Any] | None:
     return latest if isinstance(latest, dict) else None
 
 
-def get_last_search_pmids() -> list[str]:
-    """Return the PMIDs of the latest search, or ``[]`` when none is recorded."""
-    record = latest_search_record()
+def _record_pmids(record: dict[str, Any] | None) -> list[str]:
     pmids = record.get("pmids") if record else None
     return list(pmids) if isinstance(pmids, list) else []
 
 
-def resolve_pmid_selection(pmids: list[str]) -> list[str]:
+def get_last_search_pmids() -> list[str]:
+    """Return the PMIDs of the latest search, or ``[]`` when none is recorded."""
+    return _record_pmids(latest_search_record())
+
+
+def resolve_pmid_selection(pmids: list[str], *, complete: bool = False) -> list[str]:
     """Replace the normalized ``["last"]`` sentinel with the latest search's PMIDs.
 
     Explicit PMID lists pass through unchanged.  Resolving ``last`` only reads
-    the active session; it never creates one.
+    the active session; it never creates one.  ``complete`` is for callers that
+    can work on a whole result set; the others get the per-request limit.
 
     Raises:
         LastSearchUnavailableError: ``last`` was asked for and no search is recorded.
-        IdentifierValidationError: the recorded PMIDs do not form a valid batch.
+        IdentifierValidationError: a recorded value is not a PMID, or the set exceeds the limit.
     """
     if pmids != ["last"]:
         return pmids
-    recorded = get_last_search_pmids()
+    record = latest_search_record()
+    recorded = _record_pmids(record)
     if not recorded:
         raise LastSearchUnavailableError(NO_LAST_SEARCH_MESSAGE)
-    return normalize_pmid_batch(recorded, allow_last=False)
+    if not complete and len(recorded) > MAX_PMIDS_PER_REQUEST:
+        message = f"'last' is the complete set of {len(recorded):,} PMIDs and a call takes {MAX_PMIDS_PER_REQUEST:,}"
+        name, _, run_id = str((record or {}).get("pipeline_run") or "").rpartition("@")
+        if name:
+            message += (
+                f'. Export it with prepare_export(pipeline_run="{name}@{run_id}"), or pass part of the PMIDs from '
+                f'get_pipeline_history(name="{name}", run_id="{run_id}", view="pmids")'
+            )
+        raise IdentifierValidationError(message)
+    return list(dict.fromkeys(normalize_pmid(pmid) for pmid in recorded))
+
+
+#: Enough of a query to recognize the search it belongs to.
+_NOTE_QUERY_CHARS = 100
+
+
+def last_search_note(pmids: list[str]) -> str:
+    """Which search ``last`` stands for and how much of it; empty for explicit PMIDs."""
+    if pmids != ["last"]:
+        return ""
+    record = latest_search_record() or {}
+    recorded, matched = len(_record_pmids(record)), record.get("matched_count")
+    query = " ".join(str(record.get("query") or "").split())
+    note = f"the {recorded:,} records of your last search"
+    if query:
+        note += f": {query if len(query) <= _NOTE_QUERY_CHARS else query[: _NOTE_QUERY_CHARS - 3] + '...'}"
+    if matched == recorded:
+        return note
+    # Fewer matches than records: other sources added some, and their totals are not known.
+    extent = f"out of {matched:,} matches" if matched and matched > recorded else "not necessarily every match"
+    return f"{note}, {extent}; pass PMIDs to cover others"
 
 
 __all__ = [
     "bind_tool_session_runtime",
     "get_last_search_pmids",
+    "last_search_note",
     "latest_search_record",
     "LastSearchUnavailableError",
     "NO_LAST_SEARCH_MESSAGE",
