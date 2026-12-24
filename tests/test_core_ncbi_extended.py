@@ -114,7 +114,7 @@ class TestNCBIExtendedClient:
             "maplocation": "17q21.31",
             "otheraliases": "IRIS, PSCP, BRCAI, BRCC1",
             "summary": "This gene encodes a protein...",
-            "geneticsource": "protein-coding",
+            "geneticsource": "genomic",
         }
 
         normalized = client._normalize_gene(gene)
@@ -125,6 +125,7 @@ class TestNCBIExtendedClient:
         assert normalized["organism"] == "Homo sapiens"
         assert normalized["chromosome"] == "17"
         assert "IRIS" in normalized["aliases"]
+        assert normalized["genetic_source"] == "genomic"
         assert normalized["_source"] == "ncbi_gene"
 
     async def test_normalize_compound(self):
@@ -155,7 +156,7 @@ class TestNCBIExtendedClient:
         assert normalized["_source"] == "pubchem"
 
     async def test_normalize_clinvar(self):
-        """Test ClinVar normalization."""
+        """The retired flat ESummary shape still normalizes."""
         from pubmed_search.infrastructure.sources.ncbi_extended import (
             NCBIExtendedClient,
         )
@@ -182,6 +183,9 @@ class TestNCBIExtendedClient:
         assert normalized["accession"] == "VCV000012345"
         assert "BRCA1" in normalized["gene_symbols"]
         assert normalized["clinical_significance"] == "Pathogenic"
+        assert normalized["review_status"] == "criteria provided, multiple submitters"
+        assert (normalized["chromosome"], normalized["start"], normalized["stop"]) == ("17", 43057051, 43057051)
+        assert normalized["conditions"] == ["Breast-ovarian cancer"]
         assert normalized["_source"] == "clinvar"
 
 

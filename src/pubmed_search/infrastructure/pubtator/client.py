@@ -205,7 +205,7 @@ class PubTatorClient(BaseAPIClient):
     async def find_entity(
         self,
         query: str,
-        concept: Literal["gene", "disease", "chemical", "species", "variant"] | None = None,
+        concept: Literal["gene", "disease", "chemical", "variant"] | None = None,
         limit: int = 5,
     ) -> list[EntityMatch]:
         """
@@ -213,7 +213,7 @@ class PubTatorClient(BaseAPIClient):
 
         Args:
             query: Search text (e.g., "propofol", "BRCA1")
-            concept: Filter by entity type
+            concept: Filter by entity type; autocomplete does not cover species
             limit: Maximum results
 
         Returns:
@@ -263,7 +263,7 @@ class PubTatorClient(BaseAPIClient):
         Returns:
             dict with 'count' and 'pmids'
         """
-        params = {"text": entity_id, "limit": limit}
+        params = {"text": entity_id, "size": limit}
 
         data = await self._request("search/", params)
         if not data:
@@ -289,7 +289,7 @@ class PubTatorClient(BaseAPIClient):
     async def resolve_entity(
         self,
         text: str,
-        preferred_type: Literal["gene", "disease", "chemical", "species", "variant"] | None = None,
+        preferred_type: Literal["gene", "disease", "chemical", "variant"] | None = None,
     ) -> ResolvedEntity | None:
         """
         Resolve text to standardized entity.
@@ -319,6 +319,8 @@ class PubTatorClient(BaseAPIClient):
             entity_id=match.entity_id,
             mesh_id=match.mesh_id,
             ncbi_id=match.identifier if match.type == "gene" else None,
+            search_field=match.mesh_search_field,
+            exact_heading=match.is_exact_heading,
         )
 
     # ==================== Relation APIs ====================
@@ -426,9 +428,11 @@ class PubTatorClient(BaseAPIClient):
                     infons = annotation["infons"]
                     category = categories.get(str(infons.get("type", "")).lower())
                     if category:
-                        annotations[category].append(
-                            {"text": annotation.get("text", ""), "id": infons.get("identifier", "")}
-                        )
+                        identifier = infons.get("identifier", "")
+                        if category == "variants":
+                            # The identifier of a variant is a composite tmVar string.
+                            identifier = infons.get("rsid") or identifier
+                        annotations[category].append({"text": annotation.get("text", ""), "id": identifier})
         return annotations
 
 

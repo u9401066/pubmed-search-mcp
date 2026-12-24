@@ -136,6 +136,23 @@ class TestSemanticEnhancer:
         # Should also include remaining query
         assert "sedation" in query
 
+    async def test_build_mesh_query_uses_the_field_of_each_concept(self, enhancer):
+        """A supplementary concept matches nothing under [MeSH Terms]."""
+        entities = [
+            ResolvedEntity(
+                original_text="remimazolam",
+                resolved_name="remimazolam",
+                entity_type="chemical",
+                entity_id="@CHEMICAL_remimazolam",
+                mesh_id="C522201",
+                search_field="Supplementary Concept",
+            )
+        ]
+
+        query = enhancer._build_mesh_query("remimazolam sedation", entities)
+
+        assert query == '("remimazolam"[Supplementary Concept]) AND (remimazolam sedation)'
+
 
 class TestSemanticEnhancerAsync:
     """Async tests for SemanticEnhancer."""

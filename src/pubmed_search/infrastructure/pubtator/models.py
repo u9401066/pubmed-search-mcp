@@ -42,10 +42,27 @@ class EntityMatch:
         match = re.fullmatch(r"(?:MESH:)?([DC][0-9]+)", self.identifier or "", re.IGNORECASE)
         return match.group(1).upper() if match else None
 
+    @property
+    def mesh_search_field(self) -> str | None:
+        """PubMed field of the MeSH record: C-prefixed UIs are supplementary concepts."""
+        if self.mesh_id is None:
+            return None
+        return "Supplementary Concept" if self.mesh_id.startswith("C") else "MeSH Terms"
+
+    @property
+    def is_exact_heading(self) -> bool:
+        """Whether the name can be trusted as the MeSH heading.
+
+        PubTator3 strips commas ("Hypertension, Pulmonary" arrives as
+        "Hypertension Pulmonary"), which a one-word name cannot have lost.
+        """
+        return " " not in self.name
+
     def to_pubmed_query(self) -> str:
         """Convert to PubMed search query format."""
         if self.mesh_id:
-            return f'"{self.name}"[MeSH Terms]'
+            heading = f'"{self.name}"[{self.mesh_search_field}]'
+            return heading if self.is_exact_heading else f'({heading} OR "{self.name}"[All Fields])'
         return f'"{self.name}"'
 
 

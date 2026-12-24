@@ -13,6 +13,7 @@ API Documentation: https://www.ncbi.nlm.nih.gov/books/NBK25497/
 from __future__ import annotations
 
 import logging
+import re
 import urllib.parse
 from typing import Any
 
@@ -31,6 +32,9 @@ ENTREZ_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 
 # Default values
 DEFAULT_EMAIL = "pubmed-search-mcp@example.com"
+
+# Gene ESummary "status" codes; a live record sends an empty string.
+_GENE_RECORD_STATUS = {"": "live", "0": "live", "1": "replaced", "2": "discontinued"}
 
 
 def _require_payload(payload: object) -> dict[str, Any]:
@@ -137,7 +141,89 @@ def _require_pubmed_links(payload: object, *, requested_id: str, source_db: str)
             if "links" not in linksetdb:
                 raise_provider_schema_error("NCBI")
             pmids.extend(_normalize_provider_ids(linksetdb["links"]))
-    return pmids
+    # Link sets overlap: the general set repeats the RIF and OMIM citations.
+    return list(dict.fromkeys(pmids))
+
+
+def _organism_clause(organism: str) -> str:
+    """Build the Entrez organism filter, or ``""`` when no usable name is left.
+
+    Entrez reads ``(human)[Organism]`` as free text plus the word "Organism",
+    so the name must be a quoted phrase directly before its field tag.
+    """
+    name = re.sub(r'\[[^\]]*\]|["\[\]]', " ", organism)
+    name = " ".join(name.split())
+    if name.isascii() and name.isdigit():
+        name = f"txid{name}"
+    return f'"{name}"[Organism]' if name else ""
+
+
+def _optional_int(value: object) -> int | None:
+    """Convert an ESummary integer, which may arrive as a numeric string."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and re.fullmatch(r"[+-]?[0-9]+", value.strip()):
+        return int(value)
+    return None
+
+
+def _compound_count(compound: dict[str, Any], key: str) -> int | None:
+    """Read one computed PubChem property; ESummary reports a zero as ``""``.
+
+    ``""`` counts as zero only when the row carries computed properties at all,
+    which a heavy-atom count shows.
+    """
+    value = compound.get(key)
+    if value == "" and _optional_int(compound.get("heavyatomcount")) is not None:
+        return 0
+    return _optional_int(value)
+
+
+def _trait_names(trait_set: object) -> list[str]:
+    """Return the distinct condition names of one ClinVar trait set."""
+    traits = trait_set if isinstance(trait_set, list) else []
+    return list(dict.fromkeys(t["trait_name"] for t in traits if isinstance(t, dict) and t.get("trait_name")))
+
+
+def _clinvar_classification(value: object) -> dict[str, Any] | None:
+    """Return one ClinVar classification block, or ``None`` when it is unused."""
+    if not isinstance(value, dict) or not value.get("description"):
+        return None
+    return {
+        "description": value["description"],
+        "review_status": value.get("review_status") or "",
+        "conditions": _trait_names(value.get("trait_set")),
+    }
+
+
+def _clinvar_location(variant: dict[str, Any]) -> dict[str, Any]:
+    """Return the single genomic location of a ClinVar record, with its assembly.
+
+    Haplotypes and diplotypes hold several variants, and a pseudoautosomal
+    variant has an X and a Y location; no single position describes those, so
+    they stay empty.
+    """
+    measures = variant.get("variation_set")
+    if not isinstance(measures, list):
+        # Retired flat shape.
+        locations = [variant]
+    elif len(measures) == 1 and isinstance(measures[0], dict):
+        locations = [loc for loc in measures[0].get("variation_loc") or [] if isinstance(loc, dict)]
+    else:
+        locations = []
+    current = [loc for loc in locations if loc.get("status") == "current"]
+    # Older records are placed on superseded assemblies only.
+    candidates = current or [loc for loc in locations if loc.get("assembly_name") == locations[0].get("assembly_name")]
+    positions = {(loc.get("chr"), loc.get("start"), loc.get("stop")) for loc in candidates}
+    location = candidates[0] if len(positions) == 1 else {}
+    return {
+        "chromosome": location.get("chr") or "",
+        "start": _optional_int(location.get("start")),
+        "stop": _optional_int(location.get("stop")),
+        "assembly": location.get("assembly_name") or "",
+    }
 
 
 class NCBIExtendedClient(BaseAPIClient):
@@ -227,14 +313,15 @@ class NCBIExtendedClient(BaseAPIClient):
         try:
             # Build query
             search_query = query
-            if organism:
-                search_query = f"({query}) AND ({organism})[Organism]"
+            organism_clause = _organism_clause(organism) if organism else ""
+            if organism_clause:
+                search_query = f"({query}) AND {organism_clause}"
 
             # Search
             search_url = (
                 f"{ENTREZ_BASE}/esearch.fcgi?db=gene"
                 f"&term={urllib.parse.quote(search_query)}"
-                f"&retmax={limit}&retmode=json"
+                f"&retmax={limit}&retmode=json&sort=relevance"
             )
 
             search_result = await self._make_request(search_url, expect_json=True)
@@ -304,6 +391,7 @@ class NCBIExtendedClient(BaseAPIClient):
 
     def _normalize_gene(self, gene: dict) -> dict:
         """Normalize gene data to common format."""
+        current_id = _optional_int(gene.get("currentid"))
         return {
             "gene_id": gene.get("uid"),
             "symbol": gene.get("name", ""),
@@ -314,7 +402,9 @@ class NCBIExtendedClient(BaseAPIClient):
             "map_location": gene.get("maplocation", ""),
             "aliases": gene.get("otheraliases", "").split(", ") if gene.get("otheraliases") else [],
             "summary": gene.get("summary", ""),
-            "gene_type": gene.get("geneticsource", ""),
+            "genetic_source": gene.get("geneticsource", ""),
+            "record_status": _GENE_RECORD_STATUS.get(str(gene.get("status"))),
+            "replaced_by": str(current_id) if current_id and current_id > 0 else None,
             "_source": "ncbi_gene",
         }
 
@@ -340,7 +430,8 @@ class NCBIExtendedClient(BaseAPIClient):
         try:
             # Search PubChem Compound
             search_url = (
-                f"{ENTREZ_BASE}/esearch.fcgi?db=pccompound&term={urllib.parse.quote(query)}&retmax={limit}&retmode=json"
+                f"{ENTREZ_BASE}/esearch.fcgi?db=pccompound&term={urllib.parse.quote(query)}"
+                f"&retmax={limit}&retmode=json&sort=relevance"
             )
 
             search_result = await self._make_request(search_url, expect_json=True)
@@ -426,11 +517,11 @@ class NCBIExtendedClient(BaseAPIClient):
             "inchi": compound.get("inchi", ""),
             "inchikey": compound.get("inchikey", ""),
             "synonyms": synonyms[:10],  # Limit synonyms
-            "charge": compound.get("charge"),
-            "heavy_atom_count": compound.get("heavyatomcount"),
-            "rotatable_bond_count": compound.get("rotatablebondcount"),
-            "hydrogen_bond_donor_count": compound.get("hydrogenbonddonorcount"),
-            "hydrogen_bond_acceptor_count": compound.get("hydrogenbondacceptorcount"),
+            "charge": _compound_count(compound, "totalformalcharge" if "totalformalcharge" in compound else "charge"),
+            "heavy_atom_count": _optional_int(compound.get("heavyatomcount")),
+            "rotatable_bond_count": _compound_count(compound, "rotatablebondcount"),
+            "hydrogen_bond_donor_count": _compound_count(compound, "hydrogenbonddonorcount"),
+            "hydrogen_bond_acceptor_count": _compound_count(compound, "hydrogenbondacceptorcount"),
             "_source": "pubchem",
         }
 
@@ -456,7 +547,8 @@ class NCBIExtendedClient(BaseAPIClient):
         try:
             # Search ClinVar
             search_url = (
-                f"{ENTREZ_BASE}/esearch.fcgi?db=clinvar&term={urllib.parse.quote(query)}&retmax={limit}&retmode=json"
+                f"{ENTREZ_BASE}/esearch.fcgi?db=clinvar&term={urllib.parse.quote(query)}"
+                f"&retmax={limit}&retmode=json&sort=relevance"
             )
 
             search_result = await self._make_request(search_url, expect_json=True)
@@ -480,9 +572,22 @@ class NCBIExtendedClient(BaseAPIClient):
 
     def _normalize_clinvar(self, variant: dict) -> dict:
         """Normalize ClinVar data to common format."""
-        # Get clinical significance
-        clinical_sig = variant.get("clinical_significance", {})
-        significance = clinical_sig.get("description", "") if isinstance(clinical_sig, dict) else str(clinical_sig)
+        # Germline classification; the retired shape kept it at the top level.
+        germline = variant.get("germline_classification")
+        if not isinstance(germline, dict):
+            clinical_sig = variant.get("clinical_significance") or ""
+            germline = {
+                "description": clinical_sig.get("description") if isinstance(clinical_sig, dict) else str(clinical_sig),
+                "review_status": variant.get("review_status"),
+                "trait_set": variant.get("trait_set"),
+            }
+        # Somatic classifications are separate statements, never a fallback for
+        # the germline one.
+        somatic = {
+            key: classification
+            for key in ("clinical_impact_classification", "oncogenicity_classification")
+            if (classification := _clinvar_classification(variant.get(key))) is not None
+        }
 
         # Get genes
         genes = variant.get("genes") or []
@@ -496,12 +601,11 @@ class NCBIExtendedClient(BaseAPIClient):
             "accession": variant.get("accession"),
             "title": variant.get("title", ""),
             "gene_symbols": gene_symbols,
-            "clinical_significance": significance,
-            "review_status": variant.get("review_status", ""),
+            "clinical_significance": germline.get("description") or "",
+            "review_status": germline.get("review_status") or "",
             "variation_type": variant.get("obj_type", ""),
-            "chromosome": variant.get("chr", ""),
-            "start": variant.get("start"),
-            "stop": variant.get("stop"),
-            "conditions": [c.get("trait_name", "") for c in (variant.get("trait_set") or []) if isinstance(c, dict)],
+            **_clinvar_location(variant),
+            "conditions": _trait_names(germline.get("trait_set")),
+            **somatic,
             "_source": "clinvar",
         }
