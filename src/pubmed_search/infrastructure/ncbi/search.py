@@ -32,6 +32,7 @@ from .base import (
     DEFAULT_ENTREZ_TOOL,
     NCBIProviderSchemaError,
     SearchStrategy,
+    article_title,
     execute_entrez_operation,
     raise_ncbi_infrastructure_error,
     run_entrez_callable,
@@ -123,6 +124,9 @@ MESH_SUBHEADINGS = {
     "rehabilitation": "/rehabilitation",
     "classification": "/classification",
 }
+
+# ``e250061``, ``eaaf9547``, ``3479``, ``bcr2016218959``, ``2024.12.11.628068``, ``arXiv:2303.03793v1``.
+_ARTICLE_NUMBER_RE = re.compile(r"(?:arXiv:)?[A-Za-z]{0,5}\d[\w.-]{0,24}")
 
 
 class ESearchIdList(tuple[list[str], int, str, str]):  # noqa: SLOT001 - instance __dict__ carries diagnostics
@@ -612,7 +616,7 @@ class SearchMixin:
             raise TypeError("NCBI returned invalid PubMed article metadata")
         pubmed_data = article.get("PubmedData", {})
 
-        title = plain_title(article_data.get("ArticleTitle", "No title"))
+        title = article_title(article_data)
 
         # Extract authors with full details
         authors, authors_full = self._extract_authors(article_data)
@@ -622,6 +626,15 @@ class SearchMixin:
 
         # Extract Journal info (includes ISSN)
         journal_info = self._extract_journal_info(article_data)
+        if not journal_info["pages"] and (number := self._extract_article_number(article_data, pubmed_data)):
+            journal_info["article_number"] = number
+
+        epub_date = self._extract_epub_date(article_data)
+        if getattr(article_data, "attributes", {}).get("PubModel") == "Electronic-eCollection" and (
+            epub_date and epub_date[:4] != journal_info["year"]
+        ):
+            # PubMed cites such an article with the year it came out, not with that of its collection.
+            journal_info["electronic_year"] = epub_date[:4]
 
         # Extract identifiers (DOI, PMC ID)
         doi, pmc_id = self._extract_identifiers(pubmed_data)
@@ -658,8 +671,9 @@ class SearchMixin:
             "publication_types": publication_types,
             "comments_corrections": comments_corrections,
             "accession_numbers": self._extract_accession_numbers(article_data),
-            "epub_date": self._extract_epub_date(article_data),
+            "epub_date": epub_date,
             **journal_info,
+            **({} if self._lists_all_authors(article_data, journal_info["year"]) else {"authors_complete": False}),
         }
 
     def _parse_pubmed_book(self, record: dict) -> dict[str, Any]:
@@ -701,7 +715,10 @@ class SearchMixin:
         )
         published = document.get("ContributionDate") or book.get("PubDate") or {}
         journal_info = self._extract_journal_info(
-            {"Journal": {"Title": book_title, "JournalIssue": {"PubDate": published}}}
+            {
+                "Journal": {"Title": book_title, "JournalIssue": {"PubDate": published}},
+                "Pagination": document.get("Pagination") or {},
+            }
         )
         return {
             "pmid": str(document.get("PMID", "")),
@@ -736,6 +753,19 @@ class SearchMixin:
             if parts[0]:
                 return "-".join(part.zfill(2) for part in parts if part)
         return ""
+
+    @staticmethod
+    def _lists_all_authors(article_data: dict, year: str) -> bool:
+        """Whether the author list is whole; ``authors_complete`` is written only where it is not.
+
+        MEDLINE kept 10 authors of an article from 1984 to 1995 and 25 from
+        1996 to 1999, and marks only a part of the shortened lists.
+        """
+        authors = article_data.get("AuthorList") or []
+        if getattr(authors, "attributes", {}).get("CompleteYN") == "N":
+            return False
+        limit = 10 if "1984" <= year <= "1995" else 25 if "1996" <= year <= "1999" else 0
+        return len(authors) != limit or not limit
 
     def _extract_authors(self, article_data: dict) -> tuple:
         """Extract author information from article data."""
@@ -818,6 +848,8 @@ class SearchMixin:
                 year = year_match.group(1)
 
         pagination = article_data.get("Pagination", {})
+        # Book chapters have only the first and last page, not the citation form.
+        page_range = "-".join(str(pagination[key]) for key in ("StartPage", "EndPage") if pagination.get(key))
 
         # Extract ISSN (electronic preferred, then print)
         issn = ""
@@ -847,8 +879,23 @@ class SearchMixin:
             "pub_date": pub_date_str,
             "volume": journal_issue.get("Volume", ""),
             "issue": journal_issue.get("Issue", ""),
-            "pages": pagination.get("MedlinePgn", ""),
+            "pages": pagination.get("MedlinePgn") or page_range,
         }
+
+    @staticmethod
+    def _extract_article_number(article_data: dict, pubmed_data: dict) -> str:
+        """The publisher's item number, which PubMed prints in place of pages: ``21(10):3479``.
+
+        Before an article has its place, and in the form ``S0140-6736(10)62288-5``, it is only an identifier.
+        """
+        if pubmed_data.get("PublicationStatus") == "aheadofprint":
+            return ""
+        numbers = [
+            str(location)
+            for location in article_data.get("ELocationID") or []
+            if getattr(location, "attributes", {}).get("EIdType") == "pii"
+        ]
+        return next((number for number in numbers if _ARTICLE_NUMBER_RE.fullmatch(number)), "")
 
     @staticmethod
     def _extract_accession_numbers(article_data: dict) -> list[str]:

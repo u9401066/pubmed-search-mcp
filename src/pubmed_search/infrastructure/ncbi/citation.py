@@ -196,6 +196,7 @@ class CitationMixin:
             linked = await self._linked_ids(pmid, linkname, operation)
         except Exception as exc:
             raise_ncbi_infrastructure_error(operation, exc)
+        by_pubmed, by_icite = set(linked), set(listed or [])
         merged = list(dict.fromkeys([*linked, *(listed or [])]))
         if relation == "citing":
             merged.sort(key=int, reverse=True)
@@ -204,6 +205,10 @@ class CitationMixin:
             pubmed=len(linked),
             icite=None if listed is None else len(listed),
             icite_unavailable=listed is None and field is not None and get_metrics is not None,
+            sources={
+                item: tuple(name for name, found in (("pubmed", by_pubmed), ("icite", by_icite)) if item in found)
+                for item in merged
+            },
         )
 
     async def get_pubmed_links(self, pmids: Sequence[str], relation: LinkRelation) -> dict[str, tuple[str, ...]]:

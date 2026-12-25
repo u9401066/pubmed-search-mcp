@@ -5,6 +5,12 @@ but its normal redirect handling is intentionally unsuitable for URLs supplied
 through MCP tools.  This module adds the security boundary required by those
 callers: public-address validation before every hop, manual redirects, bounded
 streaming, a total deadline, and URL-safe diagnostics.
+
+A connection goes to the address that was checked, so a name cannot be pointed
+at an internal host in between. Most forward proxies refuse such a bare address.
+With ``PUBMED_TRUST_OUTBOUND_PROXY`` the operator lets the proxy named in the
+environment resolve the name instead: the URL and the locally resolved addresses
+are still checked, but the proxy decides where the connection ends.
 """
 
 from __future__ import annotations
@@ -21,6 +27,7 @@ import httpx
 
 from pubmed_search.shared.async_utils import get_shared_async_client
 from pubmed_search.shared.logging_utils import harden_http_client_logging
+from pubmed_search.shared.settings import load_settings
 
 logger = logging.getLogger(__name__)
 
@@ -77,12 +84,16 @@ class SafeFetchPolicy:
     max_redirects: int = 5
     allowed_hosts: tuple[str, ...] = ()
     """Exact hosts, or ``.suffix`` entries for subdomains; empty allows any public host."""
+    silence_timeout: float | None = None
+    """How long one hop may stay silent, when that is shorter than the total."""
 
     def __post_init__(self) -> None:
         if isinstance(self.max_bytes, bool) or not isinstance(self.max_bytes, int) or self.max_bytes < 1:
             raise ValueError("max_bytes must be positive")
         if isinstance(self.total_timeout, bool) or not 0 < self.total_timeout <= 120:
             raise ValueError("total_timeout must be between 0 and 120 seconds")
+        if self.silence_timeout is not None and self.silence_timeout <= 0:
+            raise ValueError("silence_timeout must be positive")
         if (
             isinstance(self.max_redirects, bool)
             or not isinstance(self.max_redirects, int)
@@ -243,6 +254,25 @@ def _pinned_request_url(target: _ValidatedOutboundTarget) -> tuple[httpx.URL, st
     return target.url.copy_with(host=preferred), target.url.raw_host.decode("ascii")
 
 
+def _proxied(client: Any, url: httpx.URL) -> bool:
+    """Whether *client* itself sends this URL through a proxy.
+
+    The client is asked, because it reads ``NO_PROXY`` by rules of its own: it takes an entry written as a
+    URL, which the standard library does not. A client made from the environment has one transport of its
+    own and mounts the proxies beside it. When it cannot be asked the answer is no, which keeps the
+    connection on the checked address.
+    """
+    choose = getattr(client, "_transport_for_url", None) if isinstance(client, httpx.AsyncClient) else None
+    return choose is not None and choose(url) is not getattr(client, "_transport", None)
+
+
+def untrusted_proxy_in_use() -> bool:
+    """Whether a proxy stands before the web that this module may not hand a hostname to."""
+    return not load_settings().trust_outbound_proxy and _proxied(
+        get_shared_async_client(), httpx.URL("https://example.org/")
+    )
+
+
 def _cookie_header(cookies: Mapping[str, str] | None) -> str:
     if not cookies:
         return ""
@@ -312,6 +342,7 @@ async def _fetch_public_url(
     resolver: AddressResolver,
     redirect_extractor: RedirectExtractor | None,
     client: Any,
+    on_response: Callable[[httpx.Response], None] | None,
 ) -> SafeFetchResult:
     current: str | httpx.URL = url
     initial_origin: tuple[str, str, int] | None = None
@@ -351,18 +382,22 @@ async def _fetch_public_url(
             request_headers["Cookie"] = ""
 
         logger.info("Fetching validated outbound resource (redirect hop %s)", hop)
+        by_proxy = load_settings().trust_outbound_proxy and _proxied(client, target.url)
         pinned_url, sni_hostname = _pinned_request_url(target)
+        if by_proxy:
+            pinned_url = target.url
         try:
             async with client.stream(
                 "GET",
                 pinned_url,
                 headers=request_headers,
                 follow_redirects=False,
-                timeout=policy.total_timeout,
+                timeout=min(policy.total_timeout, policy.silence_timeout or policy.total_timeout),
                 extensions={"sni_hostname": sni_hostname},
             ) as streamed:
                 try:
-                    _validate_peer_if_available(streamed)
+                    if not by_proxy:
+                        _validate_peer_if_available(streamed)
                     if streamed.is_redirect:
                         location = streamed.headers.get("location")
                         if location:
@@ -377,6 +412,8 @@ async def _fetch_public_url(
                             )
                             return SafeFetchResult(response=response, redirect_chain=tuple(chain))
                     else:
+                        if on_response is not None:
+                            on_response(streamed)
                         body = await _read_bounded(streamed, max_bytes=policy.max_bytes, chain=chain)
                         response = httpx.Response(
                             streamed.status_code,
@@ -414,8 +451,12 @@ async def fetch_public_url(
     resolver: AddressResolver = resolve_host_addresses,
     redirect_extractor: RedirectExtractor | None = None,
     client: Any | None = None,
+    on_response: Callable[[httpx.Response], None] | None = None,
 ) -> SafeFetchResult:
-    """Fetch one public URL through the shared client under strict limits."""
+    """Fetch one public URL through the shared client under strict limits.
+
+    *on_response* sees the status and headers of a final response before its body is read.
+    """
     harden_http_client_logging()
     selected_client = client if client is not None else get_shared_async_client()
     try:
@@ -428,6 +469,7 @@ async def fetch_public_url(
                 resolver=resolver,
                 redirect_extractor=redirect_extractor,
                 client=selected_client,
+                on_response=on_response,
             ),
             timeout=policy.total_timeout,
         )
@@ -445,5 +487,6 @@ __all__ = [
     "fetch_public_url",
     "redact_url_for_log",
     "resolve_host_addresses",
+    "untrusted_proxy_in_use",
     "validate_public_url",
 ]

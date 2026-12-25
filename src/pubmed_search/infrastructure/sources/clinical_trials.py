@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import httpx
 
@@ -34,6 +34,7 @@ from pubmed_search.infrastructure.sources.base_client import (
 )
 from pubmed_search.shared.async_utils import (
     CircuitBreakerPolicy,
+    RateLimitPolicy,
     RequestExecutionPolicy,
     RetryableOperationError,
     RetryPolicy,
@@ -41,7 +42,13 @@ from pubmed_search.shared.async_utils import (
     get_transport_kernel,
     parse_retry_after,
 )
+from pubmed_search.shared.exceptions import PublicRequestError
 from pubmed_search.shared.markdown import escape_markdown_text, markdown_link
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from pubmed_search.application.trials.registry import TrialQuery
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +64,121 @@ ROW_FIELDS = (
 # "BACKGROUND" references are papers the protocol cites, not reports of the trial.
 _TRIAL_REPORTS = frozenset({"RESULT", "DERIVED"})
 _LISTED_PMIDS = 5
+#: Rows of a structured registry search. Kept apart from ``ROW_FIELDS``, whose rows go into unified_search replies.
+REGISTERED_FIELDS = (
+    f"{ROW_FIELDS},NCTIdAlias,StudyType,CollaboratorName,StartDateType,PrimaryCompletionDate,PrimaryCompletionDateType,"
+    "CompletionDate,CompletionDateType,ResultsFirstPostDate,ReferenceCitation,PrimaryOutcomeMeasure,"
+    "PrimaryOutcomeTimeFrame,SecondaryOutcomeMeasure,SecondaryOutcomeTimeFrame"
+)
+#: The most the API allows. A page is about 2 MB and takes a second or two.
+MAX_REGISTERED_PAGE = 1_000
+#: The registry answers HTTP 429 without a Retry-After from about the 11th request within ten seconds, for every
+#: client at the same address (measured 2026-12-24). Requests this far apart were all answered, also 35 in a row.
+SECONDS_BETWEEN_REQUESTS = 1.2
+_INTERACTIVE_RETRY = RetryPolicy(max_attempts=3, base_delay=0.5, max_delay=10.0)
+#: A set is worth waiting for: a refusal lasted less than ten seconds, and one lost page loses the whole set.
+_SET_RETRY = RetryPolicy(max_attempts=4, base_delay=8.0, max_delay=30.0)
+_SET_TIMEOUT = 30.0
+_DATE_AREAS = {
+    "start": "StartDate",
+    "primary-completion": "PrimaryCompletionDate",
+    "completion": "CompletionDate",
+    "registered": "StudyFirstPostDate",
+    "results": "ResultsFirstPostDate",
+}
+
+
+def _query_params(query: TrialQuery) -> dict[str, str]:
+    """The registry's own search fields; every restriction applies."""
+    params = {
+        "query.cond": query.condition,
+        "query.intr": query.intervention,
+        "query.term": query.term,
+        "query.spons": query.sponsor,
+        "filter.overallStatus": ",".join(query.status),
+    }
+    clauses = [
+        f"AREA[{area}]({' OR '.join(values)})"
+        for area, values in (("DesignAllocation", query.allocation), ("Phase", query.phase))
+        if values
+    ]
+    if query.results is not None:
+        clauses.append(f"AREA[HasResults]{str(query.results).lower()}")
+    area = _DATE_AREAS[query.date]
+    if query.undated:
+        clauses.append(f"AREA[{area}]MISSING")
+    elif query.since or query.until:
+        since = f"{query.since}-01-01" if query.since else "MIN"
+        until = f"{query.until}-12-31" if query.until else "MAX"
+        clauses.append(f"AREA[{area}]RANGE[{since},{until}]")
+    params["filter.advanced"] = " AND ".join(clauses)
+    return {name: value for name, value in params.items() if value}
+
+
+def _refuse(response: httpx.Response) -> NoReturn:
+    reason = " ".join(response.text.split())[:300]
+    raise PublicRequestError(f"ClinicalTrials.gov could not read the search: {reason}")
+
+
+def _registered_study(study: dict[str, Any]) -> dict[str, Any]:
+    """One registration in the registry's own words; what it does not state is ``None``.
+
+    ``NA`` (not applicable) is a statement of the registry and stays apart from a missing value.
+    """
+    protocol = study.get("protocolSection")
+    identification = protocol.get("identificationModule") if isinstance(protocol, dict) else None
+    nct = identification.get("nctId") if isinstance(identification, dict) else None
+    if not isinstance(protocol, dict) or not isinstance(nct, str) or not re.fullmatch(r"NCT[0-9]{8}", nct):
+        raise_provider_schema_error("ClinicalTrials.gov")
+
+    def module(name: str) -> dict[str, Any]:
+        return protocol.get(f"{name}Module") or {}
+
+    status, design, sponsors = module("status"), module("design"), module("sponsorCollaborators")
+    enrollment = design.get("enrollmentInfo") or {}
+    dates = {
+        name: status.get(f"{key}DateStruct") or {}
+        for name, key in (("start", "start"), ("primary_completion", "primaryCompletion"), ("completion", "completion"))
+    }
+    return {
+        "nct": nct,
+        "aliases": module("identification").get("nctIdAliases") or [],
+        "title": module("identification").get("briefTitle"),
+        "official_title": module("identification").get("officialTitle"),
+        "status": status.get("overallStatus"),
+        "study_type": design.get("studyType"),
+        "allocation": (design.get("designInfo") or {}).get("allocation"),
+        "phases": design.get("phases") or [],
+        "enrollment": enrollment.get("count"),
+        "enrollment_type": enrollment.get("type"),
+        **{f"{name}_date": value.get("date") for name, value in dates.items()},
+        **{f"{name}_date_type": value.get("type") for name, value in dates.items()},
+        "has_results": study.get("hasResults") if isinstance(study.get("hasResults"), bool) else None,
+        "results_date": (status.get("resultsFirstPostDateStruct") or {}).get("date"),
+        "conditions": module("conditions").get("conditions") or [],
+        "interventions": [
+            ": ".join(filter(None, (item.get("type"), item.get("name"))))
+            for item in module("armsInterventions").get("interventions") or []
+        ],
+        "sponsor": (sponsors.get("leadSponsor") or {}).get("name"),
+        "collaborators": [item["name"] for item in sponsors.get("collaborators") or [] if item.get("name")],
+        **{
+            f"{kind}_outcomes": [
+                measure + (f" [{frame}]" if (frame := item.get("timeFrame")) else "")
+                for item in module("outcomes").get(f"{kind}Outcomes") or []
+                if (measure := item.get("measure"))
+            ]
+            for kind in ("primary", "secondary")
+        },
+        "references": [
+            {
+                "pmid": pmid if (pmid := str(item.get("pmid") or "")).isdigit() else None,
+                "type": item.get("type"),
+                "citation": item.get("citation"),
+            }
+            for item in module("references").get("references") or []
+        ],
+    }
 
 
 class ClinicalTrialsClient:
@@ -73,11 +195,13 @@ class ClinicalTrialsClient:
         self._client: httpx.AsyncClient | None = None
         self._transport_kernel = get_transport_kernel()
 
-    def _build_execution_policy(self) -> RequestExecutionPolicy:
+    def _build_execution_policy(self, *, whole_set: bool = False) -> RequestExecutionPolicy:
+        """Every request keeps the registry's pace; one that is part of *whole_set* also waits longer for its answer."""
         return RequestExecutionPolicy(
             service_name="clinical-trials",
-            timeout=self.timeout,
-            retry=RetryPolicy(max_attempts=3, base_delay=0.5, max_delay=10.0),
+            timeout=max(self.timeout, _SET_TIMEOUT) if whole_set else self.timeout,
+            retry=_SET_RETRY if whole_set else _INTERACTIVE_RETRY,
+            rate_limit=RateLimitPolicy(name="clinical-trials", rate=1, per=SECONDS_BETWEEN_REQUESTS),
             circuit_breaker_policy=CircuitBreakerPolicy(
                 name="clinical-trials",
                 failure_threshold=5,
@@ -91,6 +215,7 @@ class ClinicalTrialsClient:
         path: str,
         *,
         params: dict[str, Any] | None = None,
+        whole_set: bool = False,
     ) -> httpx.Response:
         async def do_request() -> httpx.Response:
             response = await self.client.get(f"{BASE_URL}{path}", params=params)
@@ -102,7 +227,9 @@ class ClinicalTrialsClient:
                 )
             return response
 
-        return await self._transport_kernel.execute(do_request, policy=self._build_execution_policy())
+        return await self._transport_kernel.execute(
+            do_request, policy=self._build_execution_policy(whole_set=whole_set)
+        )
 
     @property
     def client(self) -> httpx.AsyncClient:
@@ -151,21 +278,35 @@ class ClinicalTrialsClient:
             - linked_pmids: publications of the trial itself (not its background reading)
             - url: Link to ClinicalTrials.gov page
         """
+        params: dict[str, Any] = {
+            "query.term": query,
+            "pageSize": min(limit, MAX_PAGE_SIZE),
+            "countTotal": "true",
+            # The API's own default order is not relevance. Relevance weighs title, condition and intervention most.
+            "sort": "@relevance",
+            "fields": ROW_FIELDS,
+        }
+
+        # Add status filter if specified
+        if status:
+            params["filter.overallStatus"] = ",".join(status)
+
+        return await self._studies_page(params, self._normalize_study, query=query)
+
+    async def _studies_page(
+        self,
+        params: dict[str, Any],
+        normalize: Callable[[dict[str, Any]], dict[str, Any]],
+        *,
+        query: str | None = None,
+        explain_refusal: bool = False,
+        whole_set: bool = False,
+    ) -> SourceSearchPage[dict[str, Any]]:
+        """One page of ``/studies``; with *explain_refusal* the registry's reason for HTTP 400 reaches the caller."""
         try:
-            params: dict[str, Any] = {
-                "query.term": query,
-                "pageSize": min(limit, MAX_PAGE_SIZE),
-                "countTotal": "true",
-                # The API's own default order is not relevance. Relevance weighs title, condition and intervention most.
-                "sort": "@relevance",
-                "fields": ROW_FIELDS,
-            }
-
-            # Add status filter if specified
-            if status:
-                params["filter.overallStatus"] = ",".join(status)
-
-            response = await self._execute_request("/studies", params=params)
+            response = await self._execute_request("/studies", params=params, whole_set=whole_set)
+            if explain_refusal and response.status_code == 400:
+                _refuse(response)
             response.raise_for_status()
 
             data = response.json()
@@ -178,8 +319,9 @@ class ClinicalTrialsClient:
             total, warnings = coerce_optional_total(data.get("totalCount"))
             return SourceSearchPage(
                 source="clinical_trials",
-                items=[self._normalize_study(s) for s in studies],
+                items=[normalize(s) for s in studies],
                 total=total,
+                next_token=data.get("nextPageToken") or None,
                 query=query,
                 warnings=warnings,
             )
@@ -192,11 +334,35 @@ class ClinicalTrialsClient:
         except httpx.RequestError as exc:
             logger.warning("ClinicalTrials.gov search failed (%s)", type(exc).__name__)
             raise APIRequestError("ClinicalTrials.gov") from None
-        except APIRequestError:
+        except (APIRequestError, PublicRequestError):
             raise
         except Exception as exc:
             logger.warning("ClinicalTrials.gov search failed (%s)", type(exc).__name__)
             raise APIRequestError("ClinicalTrials.gov") from exc
+
+    async def registered_page(
+        self, query: TrialQuery, *, size: int, token: str | None = None, count_only: bool = False
+    ) -> SourceSearchPage[dict[str, Any]]:
+        """One page of a structured registry search, most relevant first, with the registry's total.
+
+        Raises:
+            PublicRequestError: The registry cannot read a search expression; its reason is given.
+        """
+        params = {
+            **_query_params(query),
+            "pageSize": min(size, MAX_REGISTERED_PAGE),
+            "countTotal": "true",
+            "sort": "@relevance",
+            "fields": "NCTId" if count_only else REGISTERED_FIELDS,
+        }
+        if token:
+            params["pageToken"] = token
+        return await self._studies_page(params, _registered_study, explain_refusal=True, whole_set=True)
+
+    async def registered_studies(self, nct_ids: Sequence[str]) -> list[dict[str, Any]]:
+        """The studies with these numbers, current or earlier ones, in the registry's order."""
+        params = {"filter.ids": ",".join(nct_ids), "pageSize": len(nct_ids), "fields": REGISTERED_FIELDS}
+        return (await self._studies_page(params, _registered_study, whole_set=True)).items
 
     def _normalize_study(self, study: dict) -> dict[str, Any]:
         """Normalize API response to simplified format."""

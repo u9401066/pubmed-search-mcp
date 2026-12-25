@@ -14,6 +14,7 @@ Maintenance:
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import urllib.parse
@@ -29,6 +30,7 @@ from pubmed_search.infrastructure.sources.base_client import raise_provider_sche
 from pubmed_search.shared.article_identity import doi_resolver_url
 
 from .contact import first_contact_email, get_source_contact_email
+from .fulltext_fetch import pages_in_range
 from .fulltext_models import PDFLink, PDFSource
 from .pmc_oa_storage import parse_pmc_oa_listing, pmc_oa_article_pdf, pmc_oa_listing_url
 
@@ -37,7 +39,10 @@ if TYPE_CHECKING:
 
     import httpx
 
-PMC_LINK_LOOKUP_TIMEOUT_SECONDS = 15.0
+logger = logging.getLogger(__name__)
+
+# The lookup runs in a thread, which a finished command still waits for.
+PMC_LINK_LOOKUP_TIMEOUT_SECONDS = 8.0
 NCBI_ELINK_ENDPOINT = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/elink.fcgi"
 DEFAULT_CROSSREF_MAILTO = "pubmed-search@example.com"
 # Identifier resolvers lead to a landing page, never straight to a PDF
@@ -203,17 +208,18 @@ class FulltextDiscoveryPhase:
 
         if oa_info and oa_info.get("is_oa"):
             best = oa_info.get("best_oa_location") or {}
-            if best.get("url_for_pdf"):
+            # Some repository copies are known by their address only, which may be the file itself or its page.
+            if url := best.get("url_for_pdf") or best.get("url"):
                 host_type = best.get("host_type", "unknown")
                 source = PDFSource.UNPAYWALL_PUBLISHER if host_type == "publisher" else PDFSource.UNPAYWALL_REPOSITORY
                 links.append(
                     PDFLink(
-                        url=best["url_for_pdf"],
+                        url=url,
                         source=source,
                         access_type=oa_info.get("oa_status", "open_access"),
                         version=best.get("version"),
                         license=best.get("license"),
-                        is_direct_pdf=True,
+                        is_direct_pdf=bool(best.get("url_for_pdf")),
                         confidence=0.9,
                     )
                 )
@@ -300,6 +306,20 @@ class FulltextDiscoveryPhase:
                 )
 
         return links
+
+    async def get_article_pages(self, doi: str | None, *, timeout: float) -> int | None:
+        """How many pages the article has in its journal; None when that is not known within *timeout* seconds."""
+        from pubmed_search.infrastructure.sources import get_openalex_client
+
+        if not doi or timeout <= 0:
+            return None
+        try:
+            work = await asyncio.wait_for(get_openalex_client().get_work(f"doi:{doi}"), timeout)
+        except Exception as exc:
+            logger.debug("No page numbers of the article (%s)", type(exc).__name__)
+            return None
+        first, _, last = str((work or {}).get("pages") or "").partition("-")
+        return pages_in_range(first, last)
 
     async def get_openurl_links(self, pmid: str | None, doi: str | None) -> list[PDFLink]:
         from pubmed_search.infrastructure.sources.openurl import get_openurl_link

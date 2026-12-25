@@ -95,6 +95,8 @@ class AppSettings(BaseSettings):
     allowed_hosts_raw: str = Field(default="", alias="PUBMED_ALLOWED_HOSTS")
     allowed_origins_raw: str = Field(default="", alias="PUBMED_ALLOWED_ORIGINS")
     trusted_proxy_ips_raw: str = Field(default="", alias="PUBMED_TRUSTED_PROXY_IPS")
+    # Off: user-influenced URLs are connected to by checked address, which most forward proxies refuse.
+    trust_outbound_proxy: bool = Field(default=False, alias="PUBMED_TRUST_OUTBOUND_PROXY")
     tenant_isolation: bool = Field(default=True, alias="PUBMED_TENANT_ISOLATION")
     tenant_max_concurrency: int = Field(
         default=DEFAULT_TENANT_MAX_CONCURRENCY,

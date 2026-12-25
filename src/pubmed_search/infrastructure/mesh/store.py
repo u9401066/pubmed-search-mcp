@@ -31,7 +31,7 @@ from pubmed_search.domain.services.mesh_phrase_matching import RecordType, term_
 from .records import SOURCE_RECORD_TYPES, SourceKind, VocabularyRecord, iter_records
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
 SCHEMA_VERSION = 1
@@ -253,6 +253,7 @@ class MeshStoreReader:
         self.meta = read_meta(path)
         self._db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
         self._lock = threading.Lock()
+        self._tree: tuple[dict[str, str], dict[str, list[str]]] | None = None
 
     @property
     def production_year(self) -> int:
@@ -277,6 +278,38 @@ class MeshStoreReader:
                     uis_by_key[key].append(ui)
             records = self._load({ui for uis in uis_by_key.values() for ui in uis})
         return {key: [records[ui] for ui in sorted(uis) if ui in records] for key, uis in uis_by_key.items()}
+
+    def tree(self) -> tuple[dict[str, str], dict[str, list[str]]]:
+        """Heading by tree number, and the headings directly below each tree number."""
+        with self._lock:
+            if self._tree is None:
+                headings: dict[str, str] = {}
+                below: dict[str, list[str]] = {}
+                for preferred, trees in self._db.execute(
+                    "SELECT preferred, tree_numbers FROM record WHERE tree_numbers != '[]'"
+                ):
+                    for number in json.loads(trees):
+                        headings[number] = preferred
+                        below.setdefault(number.rpartition(".")[0], []).append(preferred)
+                self._tree = headings, below
+            return self._tree
+
+    def records_with(self, fragments: Sequence[str], *, whole: bool = False) -> list[VocabularyRecord]:
+        """Records with a term that contains every one of *fragments*, whatever the case and order.
+
+        With *whole* a fragment has to stand between characters that are neither letters a-z nor digits.
+        """
+        if not fragments:
+            return []
+        condition = "' ' || lower(text) || ' ' GLOB ?" if whole else "instr(lower(text), ?)"
+        clause = " AND ".join(condition for _ in fragments)
+        wanted = [f"*[^a-z0-9]{fragment.lower()}[^a-z0-9]*" if whole else fragment.lower() for fragment in fragments]
+        with self._lock:
+            uis = self._db.execute(
+                f"SELECT DISTINCT ui FROM term WHERE {clause}",  # noqa: S608  # nosec B608 - bound placeholders only
+                wanted,
+            ).fetchall()
+            return list(self._load({ui for (ui,) in uis}).values())
 
     def record(self, ui: str) -> VocabularyRecord | None:
         with self._lock:
