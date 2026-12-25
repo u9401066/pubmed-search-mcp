@@ -45,14 +45,17 @@ def _fetch_tool() -> Any:
 
 async def test_projection_returns_only_the_requested_fields() -> None:
     tool = _fetch_tool()
-    payload = json.loads(await tool(pmids="1,2,9", output_format="json", fields="publication_types,integrity,design"))
+    payload = json.loads(
+        await tool(pmids="1,2,9", output_format="json", fields="publication_types,integrity,marks,design")
+    )
 
-    assert payload["fields"] == ["publication_types", "integrity", "design"]
+    assert payload["fields"] == ["publication_types", "integrity", "marks", "design"]
     assert payload["missing_pmids"] == ["9"]
     assert payload["articles"][1] == {
         "pmid": "2",
         "publication_types": ["Randomized Controlled Trial", "Retracted Publication"],
         "integrity": "retracted",
+        "marks": ["retracted"],
         "design": "trial",
     }
     assert "abstract" not in json.dumps(payload)

@@ -1,0 +1,303 @@
+{
+ "esearch": {
+  "count": "1",
+  "retmax": "1",
+  "retstart": "0",
+  "idlist": [
+   "68003015"
+  ],
+  "translationset": [],
+  "translationstack": [
+   {
+    "term": "difficile[WORD]",
+    "field": "WORD",
+    "count": "21",
+    "explode": "N"
+   },
+   {
+    "term": "difficilevidera[WORD]",
+    "field": "WORD",
+    "count": "1",
+    "explode": "N"
+   },
+   "OR",
+   "GROUP",
+   {
+    "term": "infection[WORD]",
+    "field": "WORD",
+    "count": "395",
+    "explode": "N"
+   },
+   {
+    "term": "infections[WORD]",
+    "field": "WORD",
+    "count": "327",
+    "explode": "N"
+   },
+   "OR",
+   "GROUP",
+   "AND"
+  ],
+  "querytranslation": "(difficile[WORD] OR difficilevidera[WORD]) AND (infection[WORD] OR infections[WORD])"
+ },
+ "esummary": {
+  "68003015": {
+   "uid": "68003015",
+   "ds_meshui": "D003015",
+   "ds_recordtype": "descriptor",
+   "ds_yearintroduced": "1968",
+   "ds_meshterms": [
+    "Clostridium Infections",
+    "Clostridium Infection",
+    "Infection, Clostridium",
+    "Clostridioides sordellii Infection",
+    "Infection, Clostridioides sordellii",
+    "Clostridium difficile Infections",
+    "Infection, Clostridium difficile",
+    "Clostridioides difficile Infection",
+    "Clostridioides difficile Infections",
+    "difficile Infection, Clostridioides",
+    "Infection, Clostridioides difficile",
+    "Clostridium difficile Infection",
+    "Clostridium perfringens Infections",
+    "Clostridium perfringens Infection",
+    "Clostridioides perfringens Infections",
+    "Clostridioides perfringens Infection",
+    "Infection, Clostridioides perfringens",
+    "Clostridium plagarum Infections",
+    "Clostridium plagarum Infection",
+    "Infection, Clostridium plagarum",
+    "Clostridium perfringens Food Poisoning",
+    "Clostridioides perfringens Food Poisoning",
+    "Clostridium plagarum Food Poisoning",
+    "Clostridium sordellii Infections",
+    "Infection, Clostridium sordellii",
+    "Clostridial Infection",
+    "Clostridial Infections",
+    "Infection, Clostridial",
+    "Clostridium sordellii Infection",
+    "Paeniclostridium sordellii Infections",
+    "Infection, Paeniclostridium sordellii",
+    "Paeniclostridium sordellii Infection",
+    "Paraclostridium sordelli Infections",
+    "Infection, Paraclostridium sordelli",
+    "Paraclostridium sordelli Infection",
+    "Clostridioides Infections",
+    "Clostridioides Infection",
+    "Infection, Clostridioides"
+   ],
+   "ds_idxlinks": [
+    {
+     "parent": 68016908,
+     "treenum": "C01.150.252.410.222",
+     "children": [
+      "68001906",
+      "68004761",
+      "68004767",
+      "68005738",
+      "68013742"
+     ]
+    }
+   ]
+  },
+  "68016908": {
+   "uid": "68016908",
+   "ds_meshui": "D016908",
+   "ds_recordtype": "descriptor",
+   "ds_yearintroduced": "1992",
+   "ds_meshterms": [
+    "Gram-Positive Bacterial Infections",
+    "Gram Positive Bacterial Infections",
+    "Infections, Gram-Positive Bacterial",
+    "Bacterial Infection, Gram-Positive",
+    "Gram-Positive Bacterial Infection",
+    "Infection, Gram-Positive Bacterial",
+    "Infections, Gram Positive Bacterial",
+    "Bacterial Infections, Gram-Positive",
+    "Bacterial Infections, Gram Positive"
+   ],
+   "ds_idxlinks": [
+    {
+     "parent": 68001424,
+     "treenum": "C01.150.252.410",
+     "children": [
+      "68000193",
+      "68016863",
+      "68039941",
+      "68003015",
+      "68004889",
+      "68008088",
+      "68013203",
+      "68013290"
+     ]
+    }
+   ]
+  },
+  "68001906": {
+   "uid": "68001906",
+   "ds_meshui": "D001906",
+   "ds_recordtype": "descriptor",
+   "ds_yearintroduced": "",
+   "ds_meshterms": [
+    "Botulism",
+    "Clostridium botulinum Infection",
+    "Clostridium botulinum Infections",
+    "Infection, Clostridium botulinum",
+    "Botulism, Toxico-Infectious",
+    "Botulism, Toxico Infectious",
+    "Toxico-Infectious Botulism",
+    "Toxico Infectious Botulism",
+    "Botulism, Infantile",
+    "Infantile Botulism",
+    "Infant Botulism",
+    "Botulism, Infant",
+    "Infant Botulisms",
+    "Foodborne Botulism",
+    "Botulism, Foodborne",
+    "Foodborne Botulisms",
+    "Wound Botulism",
+    "Botulism, Wound",
+    "Wound Botulisms"
+   ],
+   "ds_idxlinks": [
+    {
+     "parent": 68003015,
+     "treenum": "C01.150.252.410.222.151",
+     "children": []
+    },
+    {
+     "parent": 68020511,
+     "treenum": "C10.668.758.200",
+     "children": []
+    },
+    {
+     "parent": 68020258,
+     "treenum": "C10.720.150",
+     "children": []
+    },
+    {
+     "parent": 68005517,
+     "treenum": "C25.723.415.151",
+     "children": []
+    }
+   ]
+  },
+  "68004761": {
+   "uid": "68004761",
+   "ds_meshui": "D004761",
+   "ds_recordtype": "descriptor",
+   "ds_yearintroduced": "1985",
+   "ds_meshterms": [
+    "Enterocolitis, Pseudomembranous",
+    "Pseudomembranous Enterocolitis",
+    "Antibiotic-Associated Colitis",
+    "Antibiotic Associated Colitis",
+    "Colitis, Antibiotic-Associated",
+    "Colitis, Pseudomembranous",
+    "Pseudomembranous Colitis",
+    "Clostridium Enterocolitis",
+    "Enteritis, Pseudomembranous",
+    "Pseudomembranous Enteritis"
+   ],
+   "ds_idxlinks": [
+    {
+     "parent": 68003015,
+     "treenum": "C01.150.252.410.222.310",
+     "children": []
+    },
+    {
+     "parent": 68004760,
+     "treenum": "C06.405.205.596.800",
+     "children": []
+    },
+    {
+     "parent": 68004760,
+     "treenum": "C06.405.469.363.800",
+     "children": []
+    }
+   ]
+  },
+  "68004767": {
+   "uid": "68004767",
+   "ds_meshui": "D004767",
+   "ds_recordtype": "descriptor",
+   "ds_yearintroduced": "1991(1969)",
+   "ds_meshterms": [
+    "Enterotoxemia",
+    "Enterotoxemias"
+   ],
+   "ds_idxlinks": [
+    {
+     "parent": 68003015,
+     "treenum": "C01.150.252.410.222.325",
+     "children": []
+    },
+    {
+     "parent": 68000820,
+     "treenum": "C22.313",
+     "children": []
+    }
+   ]
+  },
+  "68005738": {
+   "uid": "68005738",
+   "ds_meshui": "D005738",
+   "ds_recordtype": "descriptor",
+   "ds_yearintroduced": "",
+   "ds_meshterms": [
+    "Gas Gangrene",
+    "Gangrene, Gas",
+    "Gangrenes, Gas",
+    "Gas Gangrenes"
+   ],
+   "ds_idxlinks": [
+    {
+     "parent": 68003015,
+     "treenum": "C01.150.252.410.222.440",
+     "children": []
+    }
+   ]
+  },
+  "68013742": {
+   "uid": "68013742",
+   "ds_meshui": "D013742",
+   "ds_recordtype": "descriptor",
+   "ds_yearintroduced": "",
+   "ds_meshterms": [
+    "Tetanus",
+    "Clostridium tetani Infection",
+    "Clostridium tetani Infections",
+    "Infection, Clostridium tetani",
+    "Infections, Clostridium tetani"
+   ],
+   "ds_idxlinks": [
+    {
+     "parent": 68003015,
+     "treenum": "C01.150.252.410.222.864",
+     "children": []
+    }
+   ]
+  },
+  "67522201": {
+   "uid": "67522201",
+   "ds_meshui": "C522201",
+   "ds_recordtype": "supplemental-record",
+   "ds_yearintroduced": "",
+   "ds_meshterms": [
+    "remimazolam",
+    "CNS 7056",
+    "methyl 3-(8-bromo-1-methyl-6-(2-pyridinyl)-4H-imidazo(1,2-a)(1,4)benzodiazepin-4-yl)propanoate",
+    "ONO 2745",
+    "ONO-2745",
+    "ONO2745"
+   ],
+   "ds_idxlinks": [
+    {
+     "parent": 1000048,
+     "treenum": "@167407",
+     "children": []
+    }
+   ]
+  }
+ }
+}

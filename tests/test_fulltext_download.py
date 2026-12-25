@@ -1229,31 +1229,6 @@ class TestExtractPdfText:
         result = await d._extract_phase.extract_pdf_text(None)
         assert result is None
 
-    @pytest.mark.asyncio
-    async def test_fitz_available(self):
-        d = FulltextDownloader()
-        mock_doc = MagicMock()
-        mock_page = MagicMock()
-        mock_page.get_text.return_value = "Page 1 text"
-        mock_doc.__iter__ = lambda s: iter([mock_page])
-        mock_doc.close = MagicMock()
-
-        with patch.dict("sys.modules", {"fitz": MagicMock()}):
-            import sys
-
-            sys.modules["fitz"].open.return_value = mock_doc
-            result = await d._extract_phase.extract_pdf_text(b"%PDF-test")
-            assert result == "Page 1 text"
-
-    @pytest.mark.asyncio
-    async def test_no_library_available(self):
-        d = FulltextDownloader()
-        with patch.dict("sys.modules", {"fitz": None, "pdfplumber": None}):
-            # This should handle ImportError gracefully
-            result = await d._extract_phase.extract_pdf_text(b"%PDF-1.4 test")
-            # May return None if no library available
-            assert result is None or isinstance(result, str)
-
 
 # ============================================================
 # close

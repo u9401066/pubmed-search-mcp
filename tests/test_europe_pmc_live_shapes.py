@@ -172,7 +172,7 @@ async def test_core_record_is_complete_and_plain(client: EuropePMCClient) -> Non
 
     assert row["title"] == "Early piperacillin/tazobactam administration."
     assert row["abstract"] == (
-        "Background: Mortality was lower (p < 0.05), E. coli 10(9)/L. Results: Risk was < 5% and > 1%."
+        "Background: Mortality was lower (p < 0.05), E. coli 10^9/L. Results: Risk was < 5% and > 1%."
     )
     assert (row["volume"], row["issue"]) == ("40", "3")
     assert (row["journal"], row["journal_abbrev"]) == (

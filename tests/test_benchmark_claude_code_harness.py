@@ -617,3 +617,22 @@ def test_the_manuscript_compares_the_complete_r6_pass() -> None:
     assert [result[arm]["found"] for arm in ("A-shell", "P-shell", "P-shell-guided")] == [20, 21, 22]
     assert result["missed"] == 48
     assert abs(result["P-shell"]["diff"]) < result["P-shell"]["ci95"]
+
+
+def test_a_survey_resumes_the_finished_session_without_naming_a_tool(tmp_path: Path) -> None:
+    from scripts.benchmark_claude_code_harness import SESSIONS, SURVEY_PROMPT, hidden
+
+    def command(**options: object) -> list[str]:
+        return build_command(TASKS["S13b"], "P-shell", "any-model", tmp_path, None, **options)  # type: ignore[arg-type]
+
+    assert "--no-session-persistence" in command()
+    first, asked = command(session="abc"), command(session="abc", survey=True)
+    assert first[first.index("--session-id") + 1] == asked[asked.index("--resume") + 1] == "abc"
+    assert asked[asked.index("-p") + 1] == SURVEY_PROMPT
+    assert "pubmed" not in SURVEY_PROMPT.lower()
+    # The same tools and settings, so the resumed session is the one that did the work.
+    assert first[first.index("--tools") :][:2] == asked[asked.index("--tools") :][:2]
+
+    mounted = hidden(["claude"], ["/tmp", str(SESSIONS)], tmp_path)[4]
+    assert f"mount --bind {tmp_path} {SESSIONS}" in mounted
+    assert f"tmpfs none {SESSIONS}" not in mounted
