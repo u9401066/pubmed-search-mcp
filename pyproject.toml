@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pubmed-search-mcp"
-version = "0.20.0"
+version = "0.21.0"
 description = "MCP SDK v2 server for PubMed and multi-source biomedical literature research"
 readme = "README.md"
 license = "Apache-2.0"
@@ -82,6 +82,12 @@ institutional = [
     # feature has a stdlib fallback.
     "trafilatura>=1.12",
 ]
+pdf = [
+    # Reads the text of downloaded or supplied PDFs. Optional to keep the default
+    # install small. PyMuPDF is used instead when the user has it, but is not
+    # offered here because of its AGPL licence.
+    "pdfplumber>=0.11.8",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pubmed_search"]
@@ -138,6 +144,7 @@ dev = [
     "bandit>=1.8.0",
     "safety>=3.2.10",
     "pytest-timeout>=2.3.1",
+    "pdfplumber>=0.11.8",  # the pdf extra, so that its tests run
     "vulture>=2.14",
     "types-requests>=2.32.4.20260107",
     "types-cachetools>=6.2.0",
@@ -352,7 +359,7 @@ skips = [
     "B603",   # subprocess without shell=True — scripts intentional
     "B311",   # pseudo-random — not crypto, used for jitter/test data
 ]
-exclude_dirs = ["tests", "scripts/_tmp", "docs/reports/decision-model-2026/scripts", "docs/reports/local-deciders-2026/scripts", "docs/reports/research-gaps-2026/scripts", "docs/reports/r5-2026/scripts"]
+exclude_dirs = ["tests", "scripts/_tmp", "docs/reports/decision-model-2026/scripts", "docs/reports/local-deciders-2026/scripts", "docs/reports/research-gaps-2026/scripts", "docs/reports/r5-2026/scripts", "docs/reports/tool-vs-script-2026/scripts"]
 
 # ─────────────────────────────────────────────────────────────
 # Deptry — dependency hygiene
@@ -362,7 +369,7 @@ extend_exclude = ["scripts", "tests", "docs"]
 
 [tool.deptry.per_rule_ignores]
 # DEP001 (missing): lazy optional imports — installed separately when needed
-DEP001 = ["fitz", "pdfplumber"]
+DEP001 = ["fitz", "pymupdf"]
 # DEP002 (unused): indirect usage (biopython→requests, platform-specific pywin32)
 DEP002 = ["requests", "pywin32"]
 # DEP003 (transitive): re-exports or direct usage of transitive deps
