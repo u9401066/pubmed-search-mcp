@@ -1,0 +1,127 @@
+{
+ "records": {
+  "probes": 70,
+  "answered_by_both": 70,
+  "agree_fully": 59,
+  "stated_incomplete": 0,
+  "silent_probes": 11,
+  "silent_differences": 18,
+  "stated_differences": 0,
+  "not_told": 0,
+  "not_told_true": 0,
+  "tool_said_incomplete": 0,
+  "errors_ref": 0,
+  "errors_tool": 0,
+  "missing_ref": 0,
+  "missing_tool": 0,
+  "fields_compared": 3780,
+  "fields_differing": {
+   "journal": 11,
+   "year": 6,
+   "pages": 1
+  }
+ },
+ "status": {
+  "probes": 60,
+  "answered_by_both": 60,
+  "agree_fully": 0,
+  "stated_incomplete": 58,
+  "silent_probes": 2,
+  "silent_differences": 2,
+  "stated_differences": 0,
+  "not_told": 224,
+  "not_told_true": 42,
+  "tool_said_incomplete": 0,
+  "errors_ref": 0,
+  "errors_tool": 0,
+  "missing_ref": 0,
+  "missing_tool": 0,
+  "fields_compared": 1200,
+  "fields_differing": {
+   "retracted": 1,
+   "notice_pmids": 1
+  }
+ },
+ "refcheck": {
+  "probes": 60,
+  "agree_fully": 60,
+  "references": 300,
+  "references_right": 300,
+  "scored_against": "answers known when the questions were made"
+ },
+ "quotes": {
+  "probes": 40,
+  "answered_by_both": 40,
+  "agree_fully": 40,
+  "stated_incomplete": 0,
+  "silent_probes": 0,
+  "silent_differences": 0,
+  "stated_differences": 0,
+  "not_told": 0,
+  "not_told_true": 0,
+  "tool_said_incomplete": 0,
+  "errors_ref": 0,
+  "errors_tool": 0,
+  "missing_ref": 0,
+  "missing_tool": 0,
+  "fields_compared": 200,
+  "fields_differing": {},
+  "expected": {
+   "ref": {
+    "probes": 40,
+    "agree_fully": 40,
+    "fields_compared": 200,
+    "fields_differing": 0,
+    "silent_differences": 0
+   },
+   "tool": {
+    "probes": 40,
+    "agree_fully": 40,
+    "fields_compared": 200,
+    "fields_differing": 0,
+    "silent_differences": 0
+   }
+  }
+ },
+ "fulltext": {
+  "probes": 30,
+  "answered_by_both": 30,
+  "agree_fully": 21,
+  "stated_incomplete": 0,
+  "silent_probes": 9,
+  "silent_differences": 43,
+  "stated_differences": 0,
+  "not_told": 0,
+  "not_told_true": 0,
+  "tool_said_incomplete": 0,
+  "errors_ref": 0,
+  "errors_tool": 0,
+  "missing_ref": 0,
+  "missing_tool": 0,
+  "fields_compared": 338,
+  "fields_differing": {
+   "label": 14,
+   "rows": 10,
+   "columns": 8,
+   "cell": 6,
+   "sections": 5
+  }
+ },
+ "total": {
+  "probes": 260,
+  "answered_by_both": 200,
+  "agree_fully": 120,
+  "stated_incomplete": 58,
+  "silent_probes": 22,
+  "silent_differences": 63,
+  "stated_differences": 0,
+  "not_told": 224,
+  "not_told_true": 42,
+  "tool_said_incomplete": 0,
+  "errors_ref": 0,
+  "errors_tool": 0,
+  "missing_ref": 60,
+  "missing_tool": 60,
+  "fields_compared": 5518
+ }
+}

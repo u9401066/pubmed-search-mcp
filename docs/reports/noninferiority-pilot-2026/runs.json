@@ -362,5 +362,397 @@
   "full server, no skills": 13998,
   "core server, no skills": 11973,
   "skills only": 12323
+ },
+ "rerun": {
+  "build": "unreleased 0.21.0 build installed from a wheel; both arms have the Skill tool",
+  "runs": [
+   {
+    "task": "p-citing",
+    "arm": "A-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.1508,
+    "wall_s": 58.2,
+    "first_request_tokens": 11387,
+    "input_tokens": 75842,
+    "output_tokens": 3072,
+    "tools": {
+     "Bash": 4,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {}
+   },
+   {
+    "task": "p-citing",
+    "arm": "P-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.1788,
+    "wall_s": 58.8,
+    "first_request_tokens": 13957,
+    "input_tokens": 75664,
+    "output_tokens": 2100,
+    "tools": {
+     "Bash": 3,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {
+     "citing": 3,
+     "search": 1
+    }
+   },
+   {
+    "task": "p-find",
+    "arm": "A-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 1.2963,
+    "wall_s": 137.2,
+    "first_request_tokens": 11612,
+    "input_tokens": 517705,
+    "output_tokens": 10998,
+    "tools": {
+     "Bash": 20,
+     "ToolSearch": 1,
+     "WebSearch": 2,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {}
+   },
+   {
+    "task": "p-find",
+    "arm": "P-shell",
+    "score": 0.973,
+    "perfect": false,
+    "cost_usd": 1.8234,
+    "wall_s": 552.8,
+    "first_request_tokens": 14181,
+    "input_tokens": 1254350,
+    "output_tokens": 13591,
+    "tools": {
+     "Bash": 24,
+     "ToolSearch": 2,
+     "WebSearch": 3,
+     "mcp:unified_search": 1,
+     "mcp:get_fulltext": 2,
+     "WebFetch": 4,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {
+     "search": 8,
+     "fetch": 4,
+     "refs": 1,
+     "citing": 1,
+     "fulltext": 10,
+     "expand": 1
+    }
+   },
+   {
+    "task": "p-fulltext",
+    "arm": "A-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.212,
+    "wall_s": 128.4,
+    "first_request_tokens": 12045,
+    "input_tokens": 56023,
+    "output_tokens": 2055,
+    "tools": {
+     "ToolSearch": 1,
+     "Bash": 4,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {}
+   },
+   {
+    "task": "p-fulltext",
+    "arm": "P-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.3413,
+    "wall_s": 203.4,
+    "first_request_tokens": 14614,
+    "input_tokens": 77704,
+    "output_tokens": 990,
+    "tools": {
+     "Bash": 3,
+     "Read": 2,
+     "StructuredOutput": 2
+    },
+    "subcommands_written": {
+     "search": 4,
+     "fulltext": 3
+    }
+   },
+   {
+    "task": "p-quotes",
+    "arm": "A-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.1586,
+    "wall_s": 13.9,
+    "first_request_tokens": 12451,
+    "input_tokens": 51927,
+    "output_tokens": 1419,
+    "tools": {
+     "Bash": 2,
+     "ToolSearch": 1,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {}
+   },
+   {
+    "task": "p-quotes",
+    "arm": "P-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.2207,
+    "wall_s": 38.2,
+    "first_request_tokens": 15020,
+    "input_tokens": 98179,
+    "output_tokens": 2383,
+    "tools": {
+     "Bash": 3,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {
+     "check-quotes": 2,
+     "fetch": 3,
+     "search": 5
+    }
+   },
+   {
+    "task": "p-refcheck",
+    "arm": "A-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.201,
+    "wall_s": 72.8,
+    "first_request_tokens": 12992,
+    "input_tokens": 57523,
+    "output_tokens": 3836,
+    "tools": {
+     "Bash": 2,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {}
+   },
+   {
+    "task": "p-refcheck",
+    "arm": "P-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.2229,
+    "wall_s": 61.1,
+    "first_request_tokens": 15560,
+    "input_tokens": 64623,
+    "output_tokens": 3317,
+    "tools": {
+     "Bash": 2,
+     "ToolSearch": 1,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {
+     "check-refs": 2,
+     "fetch": 2,
+     "search": 4
+    }
+   },
+   {
+    "task": "p-registry",
+    "arm": "A-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.572,
+    "wall_s": 103.1,
+    "first_request_tokens": 11601,
+    "input_tokens": 180521,
+    "output_tokens": 4173,
+    "tools": {
+     "Bash": 4,
+     "ToolSearch": 1,
+     "Read": 1,
+     "WebSearch": 2,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {}
+   },
+   {
+    "task": "p-registry",
+    "arm": "P-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.5762,
+    "wall_s": 60.0,
+    "first_request_tokens": 14171,
+    "input_tokens": 200273,
+    "output_tokens": 3720,
+    "tools": {
+     "Bash": 5,
+     "Read": 1,
+     "ToolSearch": 1,
+     "WebSearch": 2,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {
+     "trials": 1,
+     "search": 8,
+     "fetch": 2
+    }
+   },
+   {
+    "task": "p-retract",
+    "arm": "A-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.1142,
+    "wall_s": 18.7,
+    "first_request_tokens": 11686,
+    "input_tokens": 42119,
+    "output_tokens": 1932,
+    "tools": {
+     "Bash": 2,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {}
+   },
+   {
+    "task": "p-retract",
+    "arm": "P-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.1318,
+    "wall_s": 17.3,
+    "first_request_tokens": 14258,
+    "input_tokens": 34842,
+    "output_tokens": 1600,
+    "tools": {
+     "Bash": 1,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {
+     "fetch": 2
+    }
+   },
+   {
+    "task": "p-screen",
+    "arm": "A-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 1.0535,
+    "wall_s": 231.0,
+    "first_request_tokens": 12260,
+    "input_tokens": 196800,
+    "output_tokens": 1336,
+    "tools": {
+     "Bash": 8,
+     "ToolSearch": 1,
+     "Read": 3,
+     "WebSearch": 5,
+     "WebFetch": 5,
+     "StructuredOutput": 2
+    },
+    "subcommands_written": {}
+   },
+   {
+    "task": "p-screen",
+    "arm": "P-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 1.0529,
+    "wall_s": 312.4,
+    "first_request_tokens": 14828,
+    "input_tokens": 515802,
+    "output_tokens": 6127,
+    "tools": {
+     "Bash": 10,
+     "Read": 2,
+     "ToolSearch": 1,
+     "mcp:get_fulltext": 4,
+     "WebSearch": 3,
+     "WebFetch": 5,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {
+     "fetch": 4,
+     "fulltext": 3
+    }
+   },
+   {
+    "task": "p-setstats",
+    "arm": "A-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.1716,
+    "wall_s": 54.5,
+    "first_request_tokens": 11644,
+    "input_tokens": 67164,
+    "output_tokens": 2725,
+    "tools": {
+     "Bash": 3,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {}
+   },
+   {
+    "task": "p-setstats",
+    "arm": "P-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.1785,
+    "wall_s": 46.6,
+    "first_request_tokens": 14215,
+    "input_tokens": 76218,
+    "output_tokens": 2209,
+    "tools": {
+     "Bash": 3,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {
+     "search": 4,
+     "count": 1,
+     "fetch": 1
+    }
+   },
+   {
+    "task": "p-shared",
+    "arm": "A-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.2242,
+    "wall_s": 52.9,
+    "first_request_tokens": 11406,
+    "input_tokens": 60755,
+    "output_tokens": 3156,
+    "tools": {
+     "Bash": 3,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {}
+   },
+   {
+    "task": "p-shared",
+    "arm": "P-shell",
+    "score": 1.0,
+    "perfect": true,
+    "cost_usd": 0.1466,
+    "wall_s": 46.9,
+    "first_request_tokens": 13973,
+    "input_tokens": 49351,
+    "output_tokens": 2334,
+    "tools": {
+     "Bash": 2,
+     "StructuredOutput": 1
+    },
+    "subcommands_written": {
+     "shared": 2,
+     "refs": 1
+    }
+   }
+  ],
+  "startup_tokens": {
+   "no plugin, Skill tool": 10877,
+   "full plugin": 13421
+  }
  }
 }

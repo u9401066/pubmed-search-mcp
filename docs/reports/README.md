@@ -5,7 +5,8 @@ test suite is not a measured improvement on a public retrieval benchmark.
 
 | Evidence | Start here |
 | --- | --- |
-| R8 pilot (2026-12-24) | [Does an agent with a shell do as well with the plugin? Ten tasks, both arms perfect, the plugin arm costs more and never runs the command (繁中)](noninferiority_pilot_2026-12-24.md), [data](noninferiority-pilot-2026/runs.json) |
+| Tool versus script (2026-12-24) | [Does the `pubmed-search` command return what an independent program gets from the raw APIs? 600 questions in 15 families, the defects found, and a check on fresh questions after the fixes (繁中)](tool_vs_script_2026-12-24.md), [programs and questions](tool-vs-script-2026/README.md) |
+| R8 pilot (2026-12-24) | [Does an agent with a shell do as well with the plugin? Ten tasks, nearly all perfect; the command went from 0 to 10 of 10 tasks after the session-start text was cut, and the plugin arm still costs somewhat more (繁中)](noninferiority_pilot_2026-12-24.md), [data](noninferiority-pilot-2026/runs.json) |
 | Tool preference (2026-12-24) | [Would an agent that can write scripts choose these tools? Blind ratings on 8 baseline tasks and 10 new ones, with the `pubmed-search` command (繁中)](tool_preference_2026-12-24.md), [data](tool-preference-2026/) |
 | Recall completion and R6 (2026-12-23) | [Finding the studies a query missed from the ones already included: replay on 40 published reviews, and R6: Opus with a shell, alone vs with this server. No measurable gain in R6. Also corrects the baseline of R1 to R5 (繁中)](recall_completion_2026-12-23.md), [results and protocol](recall-completion-2026/) |
 | Second look at exclusions (2026-12-22) | [Can the server point to included studies that a screening agent wrongly excluded? Replay of 11 real Opus screening runs (繁中)](second_look_2026-12-22.md), [data](second-look-2026/results.json) |
