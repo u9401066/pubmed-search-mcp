@@ -14,7 +14,7 @@ from pubmed_search.application.fulltext.service import DEFAULT_STRUCTURED_HEDGE_
 from pubmed_search.infrastructure.sources.runtime import get_source_runtime
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Awaitable, Callable, Mapping
 
     from pubmed_search.application.fulltext.cache import XMLFetcher
     from pubmed_search.application.fulltext.plan import FulltextAccessContext
@@ -34,6 +34,7 @@ def build_fulltext_service(
     supplied_fulltext_lookup: SuppliedFulltextLookup | None = None,
     access_context: Callable[[bool], FulltextAccessContext] | None = None,
     hedge_seconds: float = DEFAULT_STRUCTURED_HEDGE_SECONDS,
+    abstract_reader: Callable[[str], Awaitable[str | None]] | None = None,
 ) -> FulltextService:
     """Compose the service inside a bound source runtime.
 
@@ -48,6 +49,7 @@ def build_fulltext_service(
         supplied_fulltext_lookup: Finds text a user registered.
         access_context: Describes the access routes, given whether PMC article pages may be read.
         hedge_seconds: How long the preferred source may take before the next one is asked too.
+        abstract_reader: Finds the abstract of a PMID, for an article without readable text.
     """
     from pubmed_search.infrastructure.sources.figure_client import get_figure_client
     from pubmed_search.infrastructure.sources.fulltext_download import FulltextDownloader
@@ -89,6 +91,8 @@ def build_fulltext_service(
         access_context=access_context(page_contact is not None) if access_context else None,
         deadline_seconds=settings.fulltext_deadline_seconds,
         structured_hedge_seconds=hedge_seconds,
+        abstract_reader=abstract_reader,
+        image_addresses=lambda pmcid, files, on_page: get_figure_client().image_urls(pmcid, files, on_page=on_page),
     )
 
 

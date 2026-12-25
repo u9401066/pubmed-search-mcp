@@ -68,9 +68,11 @@ _LISTED_PMIDS = 5
 REGISTERED_FIELDS = (
     f"{ROW_FIELDS},NCTIdAlias,StudyType,CollaboratorName,StartDateType,PrimaryCompletionDate,PrimaryCompletionDateType,"
     "CompletionDate,CompletionDateType,ResultsFirstPostDate,ReferenceCitation,PrimaryOutcomeMeasure,"
-    "PrimaryOutcomeTimeFrame,SecondaryOutcomeMeasure,SecondaryOutcomeTimeFrame"
+    "PrimaryOutcomeTimeFrame,SecondaryOutcomeMeasure,SecondaryOutcomeTimeFrame,StudyFirstPostDate,SecondaryId,"
+    "SecondaryIdType,DesignInterventionModel,DesignMasking,DesignWhoMasked,ArmGroupLabel,ArmGroupType,"
+    "ArmGroupDescription,ArmGroupInterventionName,InterventionDescription,LocationCountry"
 )
-#: The most the API allows. A page is about 2 MB and takes a second or two.
+#: The most the API allows. A page is about 4 MB and takes a second or two.
 MAX_REGISTERED_PAGE = 1_000
 #: The registry answers HTTP 429 without a Retry-After from about the 11th request within ten seconds, for every
 #: client at the same address (measured 2026-12-24). Requests this far apart were all answered, also 35 in a row.
@@ -120,6 +122,19 @@ def _refuse(response: httpx.Response) -> NoReturn:
     raise PublicRequestError(f"ClinicalTrials.gov could not read the search: {reason}")
 
 
+def _titled(title: Any, text: Any) -> str:
+    return ": ".join(str(part) for part in (title, text) if part)
+
+
+def _with(text: Any, details: Any, separator: str = ", ") -> str | None:
+    """*text* with a list of details in brackets, when the registry states any."""
+    return f"{text} [{separator.join(details)}]" if text and details else text or None
+
+
+def _descriptions(items: list[dict[str, Any]], title: str) -> list[str]:
+    return [_titled(item.get(title), item["description"]) for item in items if item.get("description")]
+
+
 def _registered_study(study: dict[str, Any]) -> dict[str, Any]:
     """One registration in the registry's own words; what it does not state is ``None``.
 
@@ -136,6 +151,10 @@ def _registered_study(study: dict[str, Any]) -> dict[str, Any]:
 
     status, design, sponsors = module("status"), module("design"), module("sponsorCollaborators")
     enrollment = design.get("enrollmentInfo") or {}
+    info = design.get("designInfo") or {}
+    masking = info.get("maskingInfo") or {}
+    arms = module("armsInterventions").get("armGroups") or []
+    interventions = module("armsInterventions").get("interventions") or []
     dates = {
         name: status.get(f"{key}DateStruct") or {}
         for name, key in (("start", "start"), ("primary_completion", "primaryCompletion"), ("completion", "completion"))
@@ -147,7 +166,9 @@ def _registered_study(study: dict[str, Any]) -> dict[str, Any]:
         "official_title": module("identification").get("officialTitle"),
         "status": status.get("overallStatus"),
         "study_type": design.get("studyType"),
-        "allocation": (design.get("designInfo") or {}).get("allocation"),
+        "allocation": info.get("allocation"),
+        "intervention_model": info.get("interventionModel"),
+        "masking": _with(masking.get("masking"), masking.get("whoMasked")),
         "phases": design.get("phases") or [],
         "enrollment": enrollment.get("count"),
         "enrollment_type": enrollment.get("type"),
@@ -155,11 +176,24 @@ def _registered_study(study: dict[str, Any]) -> dict[str, Any]:
         **{f"{name}_date_type": value.get("type") for name, value in dates.items()},
         "has_results": study.get("hasResults") if isinstance(study.get("hasResults"), bool) else None,
         "results_date": (status.get("resultsFirstPostDateStruct") or {}).get("date"),
-        "conditions": module("conditions").get("conditions") or [],
-        "interventions": [
-            ": ".join(filter(None, (item.get("type"), item.get("name"))))
-            for item in module("armsInterventions").get("interventions") or []
+        "registered_date": (status.get("studyFirstPostDateStruct") or {}).get("date"),
+        "secondary_ids": [
+            _titled(item.get("type"), item["id"])
+            for item in module("identification").get("secondaryIdInfos") or []
+            if item.get("id")
         ],
+        "countries": list(
+            dict.fromkeys(
+                item["country"] for item in module("contactsLocations").get("locations") or [] if item.get("country")
+            )
+        ),
+        "conditions": module("conditions").get("conditions") or [],
+        "interventions": [_titled(item.get("type"), item.get("name")) for item in interventions],
+        "intervention_descriptions": _descriptions(interventions, "name"),
+        "arms": [
+            _with(_titled(item.get("type"), item.get("label")), item.get("interventionNames"), "; ") for item in arms
+        ],
+        "arm_descriptions": _descriptions(arms, "label"),
         "sponsor": (sponsors.get("leadSponsor") or {}).get("name"),
         "collaborators": [item["name"] for item in sponsors.get("collaborators") or [] if item.get("name")],
         **{

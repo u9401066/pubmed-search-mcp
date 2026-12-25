@@ -26,6 +26,21 @@ from .base import (
     run_entrez_callable,
 )
 
+#: Citations sent to ECitMatch in one request.
+_CITATION_BATCH = 100
+
+
+def _citation_line(journal: str, year: str, volume: str, first_page: str, author: str, *, key: str = "") -> str:
+    """One citation as ECitMatch reads it.
+
+    Raises:
+        ValueError: A field holds a character that separates fields or citations.
+    """
+    fields = (journal, year, volume, first_page, author)
+    if any(char in value for value in fields for char in "|\r\n\t"):
+        raise ValueError("Citation fields cannot contain record delimiters")
+    return "|".join((*fields, key, ""))
+
 
 class UtilsMixin:
     """
@@ -249,36 +264,39 @@ class UtilsMixin:
         Returns:
             PMID if found, None otherwise.
         """
-        if any(any(char in value for char in "|\r\n\t") for value in (journal, year, volume, first_page, author)):
-            raise ValueError("Citation fields cannot contain record delimiters")
         try:
-            citation_string = f"{journal}|{year}|{volume}|{first_page}|{author}||"
-
-            async def _do_citation_match() -> str:
-                handle = await asyncio.to_thread(
-                    run_entrez_callable,
-                    Entrez,
-                    Entrez.ecitmatch,
-                    db="pubmed",
-                    bdata=citation_string,
-                    **self._entrez_runtime_kwargs(),
-                )
-                try:
-                    return str((await asyncio.to_thread(handle.read)).strip())
-                finally:
-                    handle.close()
-
-            result = await self._execute_entrez(_do_citation_match, service_name="ncbi-utils:ecitmatch")
-
-            # ECitMatch appends the PMID to the pipe-delimited citation.
-            # Multiple/ambiguous rows must never resolve to a guessed article.
-            lines = result.splitlines()
-            if len(lines) != 1:
-                return None
-            fields = lines[0].split("|")
-            return try_normalize_pmid(fields[-1].strip()) if len(fields) == 7 else None
+            rows = await self._match_citations([_citation_line(journal, year, volume, first_page, author)])
+            # Several rows must never resolve to a guessed article.
+            return rows[0][1] if len(rows) == 1 else None
+        except ValueError:
+            raise
         except Exception as exc:
             raise_ncbi_infrastructure_error("citation_match", exc)
+
+    async def _match_citations(self, lines: list[str]) -> list[tuple[str, str | None]]:
+        """Send citations to ECitMatch in one request and read each answered row as its key and its PMID.
+
+        ECitMatch appends the PMID to the pipe-delimited citation, or why there is none
+        (``NOT_FOUND``, ``AMBIGUOUS (12 citations)``), which is no PMID here.
+        """
+
+        async def _do_citation_match() -> str:
+            handle = await asyncio.to_thread(
+                run_entrez_callable,
+                Entrez,
+                Entrez.ecitmatch,
+                db="pubmed",
+                bdata="\r".join(lines),
+                **self._entrez_runtime_kwargs(),
+            )
+            try:
+                return str((await asyncio.to_thread(handle.read)).strip())
+            finally:
+                handle.close()
+
+        result = await self._execute_entrez(_do_citation_match, service_name="ncbi-utils:ecitmatch")
+        rows = [line.split("|") for line in result.splitlines()]
+        return [(row[5], try_normalize_pmid(row[6].strip())) if len(row) == 7 else ("", None) for row in rows]
 
     async def verify_references(
         self,
@@ -287,10 +305,9 @@ class UtilsMixin:
         """
         Verify a batch of reference citations against PubMed via ECitMatch.
 
-        This promotes ECitMatch from a one-off utility into a first-class
-        reference-verification workflow: each citation is looked up concurrently
-        and the result contains the original citation fields plus the resolved
-        PMID (or None when not found) and a ``verified`` flag.
+        The citations go out together, a hundred in a request, and are told apart
+        by their number. The result contains the original citation fields plus the
+        resolved PMID (or None when not found) and a ``verified`` flag.
 
         Args:
             citations: List of citation dicts, each may contain any subset of:
@@ -307,18 +324,22 @@ class UtilsMixin:
             - ``verified``: ``True`` when a PMID was found, ``False`` otherwise.
         """
 
-        async def _verify_one(citation: dict[str, str]) -> dict[str, Any]:
-            pmid = await self.find_by_citation(
-                journal=citation.get("journal", ""),
-                year=citation.get("year", ""),
-                volume=citation.get("volume", ""),
-                first_page=citation.get("first_page", ""),
-                author=citation.get("author", ""),
-                title=citation.get("title", ""),
-            )
-            return {**citation, "pmid": pmid, "verified": pmid is not None}
-
-        return list(await asyncio.gather(*[_verify_one(c) for c in citations]))
+        fields = ("journal", "year", "volume", "first_page", "author")
+        lines = [
+            _citation_line(*(citation.get(name, "") for name in fields), key=str(number))
+            for number, citation in enumerate(citations)
+        ]
+        found: dict[str, str | None] = {}
+        try:
+            for start in range(0, len(lines), _CITATION_BATCH):
+                found.update(await self._match_citations(lines[start : start + _CITATION_BATCH]))
+        except Exception as exc:
+            raise_ncbi_infrastructure_error("citation_match", exc)
+        pmids = [found.get(str(number)) for number in range(len(citations))]
+        return [
+            {**citation, "pmid": pmid, "verified": pmid is not None}
+            for citation, pmid in zip(citations, pmids, strict=True)
+        ]
 
     async def get_database_info(self, db: str = "pubmed") -> dict[str, Any]:
         """

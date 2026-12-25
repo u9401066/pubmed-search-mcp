@@ -19,6 +19,9 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from pubmed_search.domain.services.mesh_correction import subheading_problems
+from pubmed_search.domain.services.pubmed_boolean import boolean_operator
+
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
@@ -32,6 +35,9 @@ _MAPPED_TERM = re.compile(
 _SKIPPED_WORDS = frozenset(
     ["a", "an", "and", "as", "at", "by", "for", "from", "in", "is", "not", "of", "on", "or", "the", "to", "with"]
 )
+#: A term without quotes and the field tag behind it; words before an operator belong to another term.
+_TAGGED_WORDS = re.compile(r"([^()\[\]\"]+)\[([^\]]+)\]")
+_NAMED_TERM = re.compile(r'(?:"([^"]+)"|([^"()\[\]]+))\[')
 _VOCABULARY_TARGET = re.compile(r'"([^"]+)"\[(?:MeSH Terms|Supplementary Concept)(?::noexp)?\]', re.IGNORECASE)
 
 
@@ -41,6 +47,52 @@ class TranslationEntry:
 
     source: str
     target: str
+
+    @property
+    def cut(self) -> bool:
+        """Whether PubMed names the text only up to the bracket of a name: ``Lancet (London, England``."""
+        return self.source.count("(") > self.source.count(")")
+
+    def tagged(self, query: str) -> bool:
+        """Whether the text has a field tag in *query*; PubMed names it with the tag unless it is cut."""
+        if not self.cut:
+            return self.source.rstrip().endswith("]")
+        words = r"\s+".join(map(re.escape, self.source.split()))
+        return re.search(rf"{words}\s*\)(?!\s*\[)", query, re.IGNORECASE) is None
+
+
+def _plain(text: str) -> str:
+    """Words as they compare between a query and its translation, which drops hyphens and capitals."""
+    return " ".join(re.findall(r"[\w*]+", text.casefold()))
+
+
+def _name_key(text: str) -> tuple[str, ...]:
+    """A name without its order, plural and capitals: "Failure, Renal" is "renal failures"."""
+    words = re.findall(r"\w+", re.sub(r"['\u2019]s\b", "", text.casefold()))
+    return tuple(sorted(word.removesuffix("s") for word in words if word not in _SKIPPED_WORDS))
+
+
+def _unreadable(query: str) -> tuple[dict[str, str], str]:
+    """The clauses PubMed cannot read, each with what to write instead, and *query* without them."""
+    problems = subheading_problems(query)
+    for clause in problems:
+        query = query.replace(clause, " ")
+    return problems, query
+
+
+@dataclass(frozen=True, slots=True)
+class ShortTag:
+    """A field tag that PubMed applied only to the last of the words before it."""
+
+    field: str
+    tagged: str
+    untagged: str
+
+    def __str__(self) -> str:
+        return (
+            f'[{self.field}] applies only to "{self.tagged}"; PubMed searched "{self.untagged}" without a field. '
+            "Tag every term, or quote a phrase"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +120,72 @@ class PubMedQueryDiagnostics:
             if entry.source.strip() and names:
                 mappings.append((entry.source.strip(), names))
         return tuple(mappings)
+
+    def untagged_expansions(self, query: str) -> list[str]:
+        """The words of *query* without a field tag that PubMed expanded with its automatic term mapping."""
+        # PubMed takes a clause it cannot read apart, and tag_notes says so.
+        problems, rest = _unreadable(query)
+        unread = " ".join(problems).casefold()
+        return [
+            f"{entry.source})" if entry.cut else entry.source
+            for entry in self.translation_set
+            if not entry.tagged(query) and (entry.source.casefold() not in unread or entry.source in rest)
+        ]
+
+    @property
+    def renamed_terms(self) -> list[tuple[str, str]]:
+        """Tagged terms PubMed searched under another name: ``("metamizole[nm]", "dipyrone")``.
+
+        PubMed lists every tagged heading, substance, author and journal among its mappings; most keep their name.
+        """
+        renamed = []
+        for entry in self.translation_set:
+            words, bracket, _field = entry.source.rpartition("[")
+            if not bracket or not entry.source.rstrip().endswith("]"):
+                continue
+            names = [
+                quoted or re.sub(r"^\s*(?:OR|AND)\s+", "", bare) for quoted, bare in _NAMED_TERM.findall(entry.target)
+            ]
+            if any(_name_key(name) != _name_key(words) for name in names):
+                renamed.append((entry.source, " or ".join(dict.fromkeys(name.strip() for name in names))))
+        return renamed
+
+    def short_tags(self, query: str) -> list[ShortTag]:
+        """Tags in *query* that a reader takes for the whole phrase and PubMed gave to its last words only.
+
+        ``kangaroo mother care stress[ti]`` runs as kangaroo, mother and "care stress"[Title]: a phrase without
+        quotes has its tag only as far back as PubMed knows the words as one phrase.
+        """
+        # Punctuation and the spaces around it, as in "failure, chronic/therapy", are one space, as in _plain.
+        translation = re.sub(r"[^\w*\"\[\]()]+", " ", (self.query_translation or "").casefold())
+        ignored = {word.casefold() for word in self.phrases_ignored}
+        mapped = {_plain(entry.source.rpartition("[")[0]) for entry in self.translation_set if "[" in entry.source}
+
+        def ran(words: Sequence[str]) -> bool:
+            text = _plain(" ".join(words))
+            pattern = rf'(?:" ?|(?<![\w*"] )(?<![\w*])){re.escape(text)} ?"?\[(?!all fields)'
+            return text in mapped or re.search(pattern, translation) is not None
+
+        found = []
+        for text, tag in _TAGGED_WORDS.findall(query):
+            words = text.split()
+            operators = [index for index, word in enumerate(words) if boolean_operator(word)]
+            words = words[operators[-1] + 1 :] if operators else words
+            if not words[1:] or ran(words):
+                continue
+            start = next((index for index in range(1, len(words)) if ran(words[index:])), None)
+            if start is not None and not ignored.issuperset(map(str.casefold, words[:start])):
+                tagged, untagged = (" ".join(part).strip("& ") for part in (words[start:], words[:start]))
+                found.append(ShortTag(tag, tagged, untagged))
+        return found
+
+    def tag_notes(self, query: str) -> list[str]:
+        """Where PubMed did not read a tagged clause of *query* as it is written."""
+        problems, rest = _unreadable(query)
+        notes = list(problems.values())
+        if not notes and "()" in (self.query_translation or ""):
+            notes = ["PubMed dropped part of the query and searched an empty () for it, which finds nothing"]
+        return [*notes, *map(str, self.short_tags(rest))]
 
     @property
     def has_issues(self) -> bool:
@@ -103,12 +221,14 @@ class PubMedQueryDiagnostics:
         }
         return not ran.isdisjoint(set(words) - _SKIPPED_WORDS)
 
-    def issue_messages(self, query: str = "", *, examples: int = 50) -> list[str]:
-        """Short human-readable warnings, one per kind of issue; *examples* limits the terms each names.
+    def issue_messages(self, query: str = "", *, stopwords: bool = True) -> list[str]:
+        """Short human-readable warnings, one per kind of issue, with every term concerned.
 
         A missing heading that ``query`` also searches in All Fields is not
         reported: its concept was searched, and PubMed lists the All Fields
-        phrase separately when that is missing too.
+        phrase separately when that is missing too. Without ``stopwords`` the
+        plain words PubMed skipped are left to the caller; a skipped clause
+        with a field tag is still named.
         """
         phrases = [
             phrase
@@ -119,8 +239,7 @@ class PubMedQueryDiagnostics:
         def missing(kind: str, named: Sequence[str]) -> str:
             if len(named) == 1:
                 return f"PubMed did not find {kind} {named[0]}; that clause matched nothing."
-            shown = ", ".join(named[:examples]) + (", ..." if len(named[:examples]) < len(named) else "")
-            return f"PubMed did not find {len(named)} {kind}s, whose clauses matched nothing: {shown}"
+            return f"PubMed did not find {len(named)} {kind}s, whose clauses matched nothing: {', '.join(named)}"
 
         split = [phrase for phrase in phrases if self._searched_as_words(phrase)]
         # PubMed also lists an unknown code or name here, whether or not the query quoted it.
@@ -128,15 +247,17 @@ class PubMedQueryDiagnostics:
         phrases = [phrase for phrase in phrases if phrase not in split and phrase not in single]
         messages = [missing(kind, named) for kind, named in (("quoted phrase", phrases), ("term", single)) if named]
         if split:
-            shown = ", ".join(split[:examples]) + (", ..." if len(split) > examples else "")
             this, it = ("this phrase", "it") if len(split) == 1 else ("these phrases", "them")
             hits = "" if "No items found." in self.output_messages else f", so a hit need not contain {it}"
-            messages.append(f"PubMed does not index {this} and searched the words separately{hits}: {shown}")
+            messages.append(f"PubMed does not index {this} and searched the words separately{hits}: {', '.join(split)}")
         if self.phrases_not_found:
             messages.append(missing("term", [repr(phrase) for phrase in self.phrases_not_found]))
-        messages.extend(f"PubMed does not recognize field tag [{field}]." for field in self.fields_not_found)
-        if self.phrases_ignored:
-            messages.append(f"PubMed ignored {', '.join(map(repr, self.phrases_ignored[:examples]))} (stopword).")
+        messages.extend(f"{note}." for note in self.tag_notes(query))
+        messages.extend(
+            f"[{field}] is not a PubMed field tag, so PubMed ignored it." for field in self.fields_not_found
+        )
+        if ignored := [phrase for phrase in self.phrases_ignored if stopwords or "[" in phrase]:
+            messages.append(f"PubMed ignored {', '.join(map(repr, ignored))} (stopword).")
         if self.provider_error:
             messages.append(f"PubMed reported an error: {self.provider_error}")
         return messages
@@ -211,4 +332,4 @@ def _strings(values: Iterable[Any] | None) -> tuple[str, ...]:
     return tuple(str(value) for value in values if isinstance(value, str) and value.strip())
 
 
-__all__ = ["PubMedQueryDiagnostics", "QueryProbe", "TranslationEntry"]
+__all__ = ["PubMedQueryDiagnostics", "QueryProbe", "ShortTag", "TranslationEntry"]

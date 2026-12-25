@@ -59,9 +59,24 @@ def table_row_cells(rows: list[list[TableCell]]) -> list[list[str]]:
 
 
 def _filled(rows: list[list[TableCell]], grid: list[list[str]] | None) -> list[list[str]]:
-    """The rows that hold any text, expanded when *grid* could be computed."""
+    """The rows that hold any text, expanded when *grid* could be computed.
+
+    A row that holds nothing but the start of a label which also covers the next row is left out:
+    expanded, that label stands beside the values of the next row.
+    """
     texts = grid if grid is not None else [[cell.text for cell in row] for row in rows]
-    return [line for row, line in zip(rows, texts, strict=True) if any(cell.text for cell in row)]
+    return [
+        line
+        for index, (row, line) in enumerate(zip(rows, texts, strict=True))
+        if any(cell.text for cell in row) and not (grid is not None and _only_starts_a_label(row, grid[index:]))
+    ]
+
+
+def _only_starts_a_label(row: list[TableCell], following: list[list[str]]) -> bool:
+    if len(following) < 2 or any(cell.heading or (cell.text and _span(cell.rowspan, 1) == 1) for cell in row):
+        return False
+    line, below = following[0], following[1]
+    return len(below) >= len(line) and all(text in ("", there) for text, there in zip(line, below, strict=False))
 
 
 def _expand(rows: list[list[TableCell]]) -> list[list[str]] | None:

@@ -23,7 +23,13 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from pubmed_search.application.fulltext.coverage import PDF_NOT_READABLE, PDF_PREVIEW, PDF_TOO_SLOW, PDF_WITHOUT_TEXT
+from pubmed_search.application.fulltext.coverage import (
+    LINK_NOT_OPENED,
+    PDF_NOT_READABLE,
+    PDF_PREVIEW,
+    PDF_TOO_SLOW,
+    PDF_WITHOUT_TEXT,
+)
 from pubmed_search.infrastructure.http.safe_outbound import (
     AddressResolver,
     OutboundResponseTooLargeError,
@@ -460,7 +466,7 @@ class FulltextFetchPhase:
                 source=source,
             )
         except SafeOutboundError:
-            return DownloadResult(success=False, error="PDF request failed", url=url, source=source)
+            return DownloadResult(success=False, error=LINK_NOT_OPENED, url=url, source=source)
         except httpx.TimeoutException:
             return DownloadResult(success=False, error="Download timeout", url=url, source=source)
         except Exception:

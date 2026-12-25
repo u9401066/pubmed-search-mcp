@@ -358,9 +358,10 @@ _NOT_DONE = re.compile(
     r"|\btrial\s+(?:is|would|should|could|may)\b",
     re.IGNORECASE,
 )
-# Taking in or allocating participants is yet to come: the study has no results.
+# Taking in or allocating participants is yet to come: the study has no results. Trials in general "will likely
+# enroll" and a later one "will need to recruit".
 _PLANNED_ENTRY = re.compile(
-    r"\bwill\s+(?:[\w-]+\s+){0,2}?(?:be\s+(?:[\w-]+\s+){0,2}?(?:randomi[sz]ed|randomly|assigned|allocated|recruited|enrol+ed)"
+    r"\bwill\s+(?!likely\b|need\b)(?:[\w-]+\s+){0,2}?(?:be\s+(?:[\w-]+\s+){0,2}?(?:randomi[sz]ed|randomly|assigned|allocated|recruited|enrol+ed)"
     r"|(?:randomi[sz]e|allocate|recruit|enrol+))\b",
     re.IGNORECASE,
 )
@@ -753,17 +754,22 @@ def _observes(indexed: StudyDesign | None) -> bool:
 _FINISHED = frozenset({FAMILY_TRIAL, FAMILY_SYNTHESIS})
 
 
+def _plans(abstract: str) -> list[str]:
+    """The words with which an abstract says how its own study will be done; empty when it does not."""
+    bounded = abstract[:_MAX_TEXT_CHARS]
+    if entry := _PLANNED_ENTRY.search(bounded):
+        return [entry.group(0)]
+    plans = [match.group(0) for match in _PLANNED_CONDUCT.finditer(bounded)][:_PLANS_NEEDED]
+    return plans if len(plans) == _PLANS_NEEDED else []
+
+
 def _as_announced(design: StudyDesign | None, abstract: str) -> StudyDesign | None:
     """*design*, or its protocol where the abstract says how the study will be done."""
     if design is None or design.family not in _FINISHED:
         return design
-    bounded = abstract[:_MAX_TEXT_CHARS]
-    if entry := _PLANNED_ENTRY.search(bounded):
-        plans = [entry.group(0)]
-    else:
-        plans = [match.group(0) for match in _PLANNED_CONDUCT.finditer(bounded)][:_PLANS_NEEDED]
-        if len(plans) < _PLANS_NEEDED:
-            return design
+    plans = _plans(abstract)
+    if not plans:
+        return design
     review = design.family == FAMILY_SYNTHESIS
     return StudyDesign(
         key="review_protocol" if review else "trial_protocol",
@@ -838,6 +844,11 @@ def title_announces_study(title: str) -> bool:
     PubMed types many protocols "Randomized Controlled Trial", which :func:`classify_study_design` reports.
     """
     return _title_design(_plain(title), None, None, frozenset({FAMILY_PROTOCOL})) is not None
+
+
+def abstract_announces_study(abstract: str) -> bool:
+    """Whether an abstract says how its study will be done, whatever PubMed typed the paper as; it may tell results, too."""
+    return bool(_plans(_plain(abstract)))
 
 
 def _presents_as_own(title: str, stated: StudyDesign) -> bool:
@@ -1082,6 +1093,7 @@ __all__ = [
     "MODEL_FAMILY_LABELS",
     "STUDY_DESIGN_SCHEMA_VERSION",
     "StudyDesign",
+    "abstract_announces_study",
     "classify_study_design",
     "indexed_design_family",
     "with_learned_design",

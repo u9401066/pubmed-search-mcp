@@ -34,6 +34,7 @@ from html.parser import HTMLParser
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.domain.services.mathml import MathNode, math_text
+from pubmed_search.domain.services.typography import drop_invisible
 from pubmed_search.domain.value_objects.article_identifiers import normalize_pmcid, try_normalize_doi
 from pubmed_search.infrastructure.http.safe_outbound import (
     AddressResolver,
@@ -51,6 +52,7 @@ from pubmed_search.infrastructure.sources.base_client import (
     APIResponseTooLargeError,
     raise_provider_schema_error,
 )
+from pubmed_search.infrastructure.sources.jats import is_licence_notice, is_pdf_notice
 from pubmed_search.infrastructure.sources.table_text import (
     TableCell,
     superscript_text,
@@ -169,6 +171,7 @@ _NON_BODY_SECTION_CLASSES = frozenset(
         "fn-group",
         "glossary",
         "kwd-group",
+        "pdf-only-notice",
         "ref-list",
         "sm",
         "supplementary-materials",
@@ -383,7 +386,7 @@ def _text(node: _Element | None) -> str:
         return ""
     parts: list[str] = []
     _collect_text(node, parts)
-    return " ".join("".join(parts).split())
+    return " ".join(drop_invisible("".join(parts)).split())
 
 
 def _block_text(node: _Element) -> str:
@@ -582,7 +585,7 @@ def _parse_figures(body: _Element) -> list[dict[str, Any]]:
                 "label": label,
                 "caption_title": caption_title or None,
                 "caption_text": caption_text,
-                "graphic_href": graphic_href,
+                "graphic_hrefs": [graphic_href] if graphic_href else [],
             }
         )
     return figures
@@ -681,7 +684,8 @@ def parse_pmc_article_html(html: str, *, pmcid: str | None = None, page_url: str
         ``title``, ``abstract``, ``sections`` (body only), ``figures``,
         ``references``, ``license`` (as displayed, or ``None``), plus page
         facts: ``canonical_url``, ``pmcid`` (declared, or ``""``), ``pmid``,
-        ``doi``, ``pdf_url``, ``pdf_only`` and ``courtesy_note``.
+        ``doi``, ``pdf_url``, ``pdf_only``, ``licence_notice`` and
+        ``courtesy_note``.
 
     Raises:
         ProviderSchemaError: The page is not a PMC article page (for example an
@@ -725,6 +729,10 @@ def parse_pmc_article_html(html: str, *, pmcid: str | None = None, page_url: str
         if unheaded:
             sections.append(_section("Body", unheaded))
         _walk_body_sections(body, sections)
+        text = " ".join(str(row["content"]) for row in sections)
+        licence_notice = is_licence_notice(text)
+        if licence_notice or is_pdf_notice(text):
+            sections = []
         figures = _parse_figures(body)
         references = _parse_references(body)
     except HTMLParseLimitError:
@@ -746,7 +754,10 @@ def parse_pmc_article_html(html: str, *, pmcid: str | None = None, page_url: str
         "pmid": _first_meta(meta, "citation_pmid"),
         "doi": try_normalize_doi(_first_meta(meta, "citation_doi")) or "",
         "pdf_url": pdf_url,
-        "pdf_only": bool(pdf_url) and not any(str(row.get("content") or "").strip() for row in sections),
+        "pdf_only": bool(pdf_url)
+        and not licence_notice
+        and not any(str(row.get("content") or "").strip() for row in sections),
+        "licence_notice": licence_notice,
         "courtesy_note": _text(courtesy),
     }
 

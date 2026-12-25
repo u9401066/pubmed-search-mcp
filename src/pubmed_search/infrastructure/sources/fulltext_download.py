@@ -222,15 +222,14 @@ class FulltextDownloader:
     ) -> list[SourceAdapterCall[PDFLink]]:
         calls: list[SourceAdapterCall[PDFLink]] = []
 
-        if pmcid or pmid:
+        # Without a PMCID nothing is said about PMC: who asks has looked for it already.
+        if pmcid:
             calls.append(
                 self._build_link_collection_call(
                     "pmc",
-                    partial(self._discovery_phase.get_pmc_links, pmid, pmcid),
+                    partial(self._discovery_phase.get_pmc_links, pmcid),
                 )
             )
-
-        if pmcid:
             calls.append(
                 self._build_link_collection_call(
                     "pmc_open_access",
