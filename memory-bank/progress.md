@@ -1,4 +1,11 @@
-# Progress (Updated: 2026-12-24)
+# Progress (Updated: 2026-12-25)
+
+## 2026-12-25 — v0.22.0 gate 1 of R8 and its deductions
+
+- Done: gate 1 (20 new tasks, all perfect, tools used unasked in 19), survey,
+  four repair packages each checked against raw APIs and the released version.
+- Open: gate 2 with 60 new, harder tasks; posted registry results by arm;
+  pictures over MCP; the final 390 tasks need a new budget from the user.
 
 ## 2026-12-24 — v0.21.0 unprompted use, trials, MeSH, tool-versus-script check
 

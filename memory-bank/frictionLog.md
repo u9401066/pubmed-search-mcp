@@ -206,3 +206,18 @@ transcript count is.
 - **Open:** posted registry results by arm; finding the source of a whole
   sentence.
 - **Re-measure:** new tasks only; these ten are spent.
+
+### F16 - deductions in the gate-1 survey (fixed, not yet rated again)
+
+- **Evidence:** 20 new tasks on 0.21.0
+  (`docs/reports/noninferiority-gate1-2026/satisfaction.json`): command 83.6
+  (60 to 95), MCP tools 67.8 (42 to 88), own API calls 81.5. Lowest: a table of
+  several panels printed only its first one without a word (60); papers cited by
+  their Spanish title were "not found" (62); `get_fulltext` answered twelve
+  unreadable papers at length (42 to 64).
+- **Fix:** 0.22.0, list in `docs/reports/noninferiority_gate1_2026-12-25.md`.
+  The first repairs broke two correct verdicts in reference checking; only a row
+  by row comparison with the released version showed it.
+- **Open:** posted registry results by arm; pictures over MCP; the source of a
+  whole sentence.
+- **Re-measure:** gate 2, new tasks only.
