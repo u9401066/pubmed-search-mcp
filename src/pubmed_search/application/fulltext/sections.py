@@ -27,7 +27,7 @@ BACK_MATTER = "Back matter"
 REFERENCES = ("References",)
 _NUMBER_RE = re.compile(r"^(\d{1,2}(?:\.\d{1,2})*)\.?\s+(?=\S)")
 _ITEM_RE = re.compile(
-    r"^((?:supplementa\w*|supporting|extended data|appendix)\s+)?(tab(?:le)?|fig(?:ure)?)s?\.?\s*([a-z]?\d+[a-z]?|[ivx]+)\b",
+    r"^((?:supplementa\w*|supporting|extended data|appendix)\s+)?(tab(?:le)?|fig(?:ure)?|[表图圖図])s?\.?\s*([a-z]?\d+[a-z]?|[ivx]+)\b",
     re.IGNORECASE,
 )
 _KIND_PATTERNS = {
@@ -357,7 +357,7 @@ def _item(value: str) -> tuple[str, str] | None:
     if match is None:
         return None
     prefix = "supplementary " if match.group(1) else ""
-    return prefix + ("table" if match.group(2).lower().startswith("tab") else "figure"), match.group(3).lower()
+    return prefix + ("table" if match.group(2).lower().startswith(("tab", "表")) else "figure"), match.group(3).lower()
 
 
 def _split_request(value: str, known: frozenset[str]) -> tuple[str, ...]:

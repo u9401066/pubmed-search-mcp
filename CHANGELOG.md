@@ -130,6 +130,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   complete is named `publisher_page_undecided`, not an abstract, unless it has
   little text and offers the article for sale.
   The source of a page that is read is called `Publisher page`.
+- The notes at the foot of a table stand below its data, also where the source
+  stores them first, and tables labelled in Chinese or Japanese (`表1`) keep that
+  label and can be asked for by it or as `Table 1`.
 - **A PDF found on a page must be the article.** Of the PDFs a page links to, the
   first was taken: a certificate, a cited report or the instructions for authors.
   Unless the page itself names the PDF of its article, the text must have the DOI

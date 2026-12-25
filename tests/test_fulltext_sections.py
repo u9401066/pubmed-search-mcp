@@ -242,3 +242,10 @@ def test_raised_citations_and_exponents_stay_apart_from_numbers() -> None:
     )
 
     assert parsed["sections"][0]["content"] == "in 2020.[2] At 10^5 cells, by 2021.[3] and [4]."
+
+
+@pytest.mark.parametrize("request_", ["表2", "Table 2"])
+def test_a_table_labelled_in_chinese_is_found_by_its_number(request_: str) -> None:
+    table = "<table-wrap><label>表{}</label><table><tbody><tr><td>年龄</td><td>0.99{}</td></tr></tbody></table></table-wrap>"
+    parsed = _article(_sec("结果", "<p>正文。</p>" + table.format(1, 1) + table.format(2, 2)))
+    assert _titles(parsed, request_) == ["结果 > 表2"]
