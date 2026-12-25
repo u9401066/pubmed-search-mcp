@@ -188,19 +188,12 @@ PUBMED_RECORDS = [
 ]
 
 # What is tried before a reference counts as not found.
-FALLBACKS = ("clause_search", "locator_search", "text_search")
-_TITLE_CLAUSE_RE = re.compile(r"^\(?(?P<words>[a-z0-9]+\[ti\](?: OR [a-z0-9]+\[ti\])*)\)?$")
-_TITLE_WORD_RE = re.compile(r"([a-z0-9]+)\[ti\]")
+FALLBACKS = ("clause_search", "locator_search", "place_search", "text_search", "broad_search")
 # Live ESearch returns no hits for a tagged PubMed stopword such as ``among[ti]``.
 _PUBMED_STOPWORD_SAMPLE = frozenset({"among", "the", "for", "and", "of", "on", "in", "with", "a"})
-_PLACE_QUERY_RE = re.compile(
-    r'^(?P<quote>"?)(?P<journal>[^"\[]+)"?\[ta\] AND "(?P<volume>[^"]+)"\[vi\](?: AND \((?P<pages>.+)\))?$'
+_QUERY_TOKEN_RE = re.compile(
+    r'\(|\)|\bAND\b|\bOR\b|"(?P<phrase>[^"]*)"\[(?P<phrase_tag>\w+)\]|(?!\s|AND\b|OR\b)(?P<words>[^\[()"]+?)\[(?P<tag>\w+)\]'
 )
-_AUTHOR_JOURNAL_QUERY_RE = re.compile(r'^(?P<author>[^\[]+)\[1au\] AND "(?P<journal>[^"]+)"\[ta\]$')
-_METADATA_QUERY_RE = re.compile(r'^(?P<author>[^\[]+)\[1au\] AND "(?P<journal>[^"]+)"\[ta\] AND (?P<locators>.+)$')
-_LOCATOR_QUERY_RE = re.compile(r"^(?P<rest>.+) AND \((?P<pairs>\([^()]+ AND [^()]+\[(?:vi|pg)\]\).*)\)$")
-_LOCATOR_TERM_RE = re.compile(r'"(?P<value>[^"]+)"\[(?P<tag>vi|pg)\]')
-_AID_QUERY_RE = re.compile(r'^"(?P<doi>[^"]+)"\[AID\]$')
 
 
 def _fold(value: str) -> str:
@@ -212,19 +205,9 @@ def _title_words(value: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", _fold(value)))
 
 
-def _title_query_matches(query: str, title: str) -> bool | None:
-    """Evaluate ``word[ti] AND (a[ti] OR b[ti])`` like ESearch; ``None`` if not a title query."""
-    clauses = query.split(" AND ")
-    if not all(_TITLE_CLAUSE_RE.match(clause) for clause in clauses):
-        return None
-    words = _title_words(title)
-    for clause in clauses:
-        alternatives = _TITLE_WORD_RE.findall(clause)
-        if any(alternative in _PUBMED_STOPWORD_SAMPLE for alternative in alternatives):
-            return False
-        if not any(alternative in words for alternative in alternatives):
-            return False
-    return True
+def _first_author(record: dict[str, Any]) -> str:
+    first = next(iter(record["authors_full"]), {})
+    return _fold(first.get("last_name") or first.get("collective_name") or "")
 
 
 def _first_page(pages: str) -> str:
@@ -263,7 +246,7 @@ class FakePubMed:
             and year == record["year"]
             and (not volume or volume == record["volume"])
             and (not first_page or first_page.lower() == _first_page(record["pages"]))
-            and (not author or _fold(author) == _fold(record["authors_full"][0].get("last_name", "")))
+            and (not author or _fold(author) == _first_author(record))
         ]
         return matches[0]["pmid"] if len(matches) == 1 else None
 
@@ -293,55 +276,61 @@ class FakePubMed:
         return SourceSearchPage(source="pubmed", items=items, total=len(hits), query=query)
 
     def _matches(self, query: str, record: dict[str, Any]) -> bool:
-        if '"' in query and "[Title]" in query:
-            # E-utilities cannot phrase-search long titles (QuotedPhraseNotFound, zero hits).
-            return False
-        title_match = _title_query_matches(query, record["title"])
-        if title_match is not None:
-            return title_match
         if "[" not in query:
             # Without field tags every word has to stand somewhere in the record.
             return set(query.split()) <= _title_words(
                 f"{record['title']} {record['journal']} {record['journal_abbrev']} {' '.join(record['authors'])}"
                 f" {record['year']} {record['volume']} {record['pages']}"
             )
-        if aid_match := _AID_QUERY_RE.match(query):
-            return _fold(aid_match.group("doi")) == _fold(record["doi"])
-        if locator_match := _LOCATOR_QUERY_RE.match(query):
-            values = {f"{record['year']}[dp]", f'"{record["volume"]}"[vi]', f'"{_first_page(record["pages"])}"[pg]'}
-            if not any(set(pair.strip("()").split(" AND ")) <= values for pair in locator_match["pairs"].split(" OR ")):
+        tokens = list(_QUERY_TOKEN_RE.finditer(query))
+        assert not "".join(_QUERY_TOKEN_RE.sub("", query).split()), f"Unexpected PubMed query shape: {query}"
+
+        def group(position: int) -> tuple[bool, int]:
+            """Read terms from left to right, as PubMed does, up to the closing bracket."""
+            value, operator = True, "AND"
+            while position < len(tokens) and tokens[position][0] != ")":
+                token = tokens[position]
+                position += 1
+                if token[0] in {"AND", "OR"}:
+                    operator = token[0]
+                    continue
+                if token[0] == "(":
+                    found, position = group(position)
+                    position += 1
+                else:
+                    found = self._has(token, record)
+                value = value and found if operator == "AND" else value or found
+            return value, position
+
+        return group(0)[0]
+
+    def _has(self, token: re.Match[str], record: dict[str, Any]) -> bool:
+        quoted = token["phrase"] is not None
+        text = _fold(token["phrase"] if quoted else token["words"])
+        match token["phrase_tag"] or token["tag"]:
+            case "Title":
+                # E-utilities cannot phrase-search long titles (QuotedPhraseNotFound, zero hits).
                 return False
-            if locator_match["rest"].endswith("[1au]"):
-                return _fold(locator_match["rest"][:-5]) == _fold(record["authors_full"][0].get("last_name", ""))
-            clauses = locator_match["rest"].removeprefix("((").removesuffix("))").split(") OR (")
-            return any(_title_query_matches(clause, record["title"]) for clause in clauses)
-        journals = {_fold(record["journal_abbrev"]), _fold(record["journal"])}
-        if place_match := _PLACE_QUERY_RE.match(query):
-            pages = place_match.group("pages")
-            journal = place_match.group("journal")
-            if not place_match.group("quote"):
-                journal = self.journal_mapping.get(journal, "")
-            return (
-                _fold(journal) in journals
-                and place_match.group("volume") == record["volume"]
-                and (pages is None or _first_page(record["pages"]) in re.findall(r"(\w+)\[pg\]", pages))
-            )
-        if author_match := _AUTHOR_JOURNAL_QUERY_RE.match(query):
-            return (
-                _fold(author_match.group("author")) == _fold(record["authors_full"][0].get("last_name", ""))
-                and _fold(author_match.group("journal")) in journals
-            )
-        metadata_match = _METADATA_QUERY_RE.match(query)
-        if metadata_match is None:
-            raise AssertionError(f"Unexpected PubMed query shape: {query}")
-        if _fold(metadata_match.group("author")) != _fold(record["authors_full"][0].get("last_name", "")):
-            return False
-        if _fold(metadata_match.group("journal")) not in {_fold(record["journal_abbrev"]), _fold(record["journal"])}:
-            return False
-        locator_values = {"vi": record["volume"].lower(), "pg": _first_page(record["pages"])}
-        terms = _LOCATOR_TERM_RE.findall(metadata_match.group("locators"))
-        assert terms, query
-        return any(value.lower() == locator_values[tag] for value, tag in terms)
+            case "ti":
+                return text not in _PUBMED_STOPWORD_SAMPLE and text in _title_words(record["title"])
+            case "tt":
+                return text not in _PUBMED_STOPWORD_SAMPLE and text in _title_words(record.get("original_title", ""))
+            case "1au":
+                return text == _first_author(record)
+            case "ta":
+                name = text if quoted else _fold(self.journal_mapping.get(text, ""))
+                return name in {_fold(record["journal_abbrev"]), _fold(record["journal"])}
+            case "vi":
+                # The parts of "54 Suppl 3" are indexed on their own too.
+                return text in {_fold(record["volume"]), *_fold(record["volume"]).split()}
+            case "pg":
+                return text == _first_page(record["pages"])
+            case "dp":
+                first, _, last = text.partition(":")
+                return first <= record["year"] <= (last or first)
+            case "AID":
+                return text == _fold(record["doi"])
+        raise AssertionError(f"Unexpected field in {token[0]}")
 
 
 @pytest.fixture
@@ -646,7 +635,7 @@ async def test_identifier_record_agreeing_on_one_field_is_kept_without_correctio
     assert row["resolution_method"] == "pmid"
     assert row["matched_article"]["pmid"] == "90000099"
     assert row["corrections"] == []
-    assert row["attempted_strategies"] == ["pmid", "ecitmatch", "metadata_search", *FALLBACKS[1:]]
+    assert row["attempted_strategies"] == ["pmid", "ecitmatch", "metadata_search", *FALLBACKS[1:-1]]
     assert row["identifier_assessment"]["assessment"] == "weakly_corroborated"
     assert row["identifier_assessment"]["agreeing_fields"] == ["first_author"]
     assert row["identifier_assessment"]["replaced_by_pmid"] is None
@@ -786,7 +775,7 @@ async def test_failed_year_tolerant_search_is_source_unavailable_not_unresolved(
 
     assert row["status"] == "source_unavailable"
     assert row["source_errors"] == [{"source": "PubMed metadata search", "error": "upstream source unavailable"}]
-    assert row["attempted_strategies"] == ["ecitmatch", "title_search", "metadata_search", *FALLBACKS]
+    assert row["attempted_strategies"] == ["ecitmatch", "title_search", "metadata_search", *FALLBACKS[:-1]]
     assert report["summary"]["unresolved"] == 0
 
 

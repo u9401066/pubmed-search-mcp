@@ -3,7 +3,10 @@
 Fixture provenance (2026-12-24): ``fixtures/trials/registry.json`` is a reply of
 the ClinicalTrials.gov API v2, with some references of two trials left out;
 ``papers.json`` holds the PubMed records of these papers, their abstracts cut to
-the first sentence and those that name a trial or an analysis.
+the first sentence and those that name a trial or an analysis. ``tops.json``
+(2026-12-25) is one registration with every field that is asked for, four of its
+references kept, and PubMed records cut the same way; one of them is registered
+in Japan.
 ``fixtures/mesh/desc2026_clostridium.xml`` holds descriptors of NLM's 2026 file
 without qualifiers and notes, ``esummary_clostridium.json`` replies of
 NCBI's ``db=mesh``.
@@ -26,9 +29,17 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
+from pubmed_search.application.records import record_values
 from pubmed_search.application.trials.registry import result_pmids
 from pubmed_search.domain.services.study_design import classify_study_design
 from pubmed_search.domain.services.trial_report import stated_role
+from pubmed_search.domain.value_objects.trial_numbers import (
+    _REGISTRIES,
+    parse_trial_number,
+    spellings,
+    trial_address,
+    trial_numbers,
+)
 from pubmed_search.infrastructure.mesh.installation import MeshInstallation
 from pubmed_search.infrastructure.mesh.runtime import reset_mesh_runtimes
 from pubmed_search.infrastructure.mesh.store import MeshStoreReader, build_store
@@ -45,6 +56,7 @@ if TYPE_CHECKING:
 FIXTURES = Path(__file__).parent / "fixtures"
 STUDIES = json.loads((FIXTURES / "trials" / "registry.json").read_text(encoding="utf-8"))["studies"]
 PAPERS = json.loads((FIXTURES / "trials" / "papers.json").read_text(encoding="utf-8"))
+TOPS = json.loads((FIXTURES / "trials" / "tops.json").read_text(encoding="utf-8"))
 MESH = json.loads((FIXTURES / "mesh" / "esummary_clostridium.json").read_text(encoding="utf-8"))
 CLOSTRIDIUM = FIXTURES / "mesh" / "desc2026_clostridium.xml"
 
@@ -124,17 +136,49 @@ def registry(monkeypatch: pytest.MonkeyPatch) -> Registry:
 
 
 def _finds(query: str, pmid: str, record: str) -> bool:
-    """Whether PubMed finds the record with a query of numbers, PMIDs and operators."""
-    query = re.sub(r'"(NCT\d{8})"\[all\]', lambda number: str(number[1] in record), query)
+    """Whether PubMed finds the record with a query of numbers, PMIDs and operators.
+
+    As PubMed does (tried on 2026-12-25): a number is found as a whole word, a hyphen in it does not
+    matter and its last part is found too, ``*`` stands for its end, and one whose letters and digits are apart
+    by the digits or by proximity. An entry of the databank list is found only whole, with or without the name of
+    its databank, and any sign in it is a blank.
+    """
+    row = json.loads(record)
+    shown = {
+        "all": record,
+        "tiab": f"{row['title']} {row.get('abstract', '')}",
+    }
+
+    def plain(text: str) -> str:
+        return " ".join(re.findall(r"\w+", text.lower()))
+
+    entries = {plain(form) for entry in row.get("databank_entries", []) for form in (entry, entry.split(" ", 1)[1])}
+
+    def found(term: re.Match[str]) -> str:
+        if term[2] == "si":
+            wanted = plain(term[1])
+            return str(any(entry.startswith(wanted) if term[1].endswith("*") else entry == wanted for entry in entries))
+        whole = re.findall(r"[\w-]+(?:/[\d/]+)?", shown[term[2]].lower())
+        words = [part.replace("-", "") for word in whole for part in (word, *word.split("-"))]
+        wanted = term[1].replace("-", "").lower()
+        if term[3]:
+            parts, near = (re.findall(r"\w+", text.lower()) for text in (shown[term[2]], term[1]))
+            size = len(near) + int(term[3][2:])
+            return str(any(set(near) <= set(parts[at : at + size]) for at in range(len(parts))))
+        if wanted.endswith("*"):
+            return str(any(word.startswith(wanted[:-1]) for word in words))
+        return str(wanted in words)
+
+    query = re.sub(r'"([^"]+)"\[(all|si|tiab)(:~\d)?\]', found, query)
     query = re.sub(r"(\d+)\[uid\]", lambda uid: str(uid[1] == pmid), query)
-    assert not set(re.findall(r"\w+", query)) - {"True", "False", "OR", "AND", "NOT"}
+    assert not set(re.findall(r"\w+", query)) - {"True", "False", "OR", "AND", "NOT"}, query
     return eval(query.replace("NOT", "and not").lower().replace("true", "True").replace("false", "False"))  # noqa: S307
 
 
 @pytest.fixture
 def papers(library: Library, monkeypatch: pytest.MonkeyPatch) -> Library:
     """PubMed with the recorded papers; a search for a number finds it in databank list and text."""
-    for paper in PAPERS:
+    for paper in [*PAPERS, *TOPS["papers"]]:
         library.add(paper["pmid"], paper["title"])
         library.records[paper["pmid"]] |= paper
 
@@ -245,7 +289,7 @@ def test_unknown_and_earlier_numbers_are_named(
     said = "\n".join(err)
     assert "no record of 1: NCT99999999" in said
     assert "NCT00001691 is now NCT00019435" in said
-    assert "1 input rows without an NCT number" in said
+    assert "1 input rows without a registration number" in said
 
 
 def _many(registry: Registry, count: int) -> None:
@@ -308,7 +352,9 @@ def test_a_result_is_supported_only_when_its_citation_is_not_older(
     [
         (("trials",), "give NCT numbers or a search"),
         (("trials", "NCT04959253", "--term", "x"), "not both"),
-        (("trials", "12345"), "not a NCT number"),
+        (("trials", "12345"), "not a trial registration number, and no file has that name"),
+        (("trials", "NL53205.042.15"), "file number of the Dutch ethics committees"),
+        (("trials", "NCT04959253", "--background"), "--background goes with --papers"),
         (("trials", "--term", "x", "--phase", "5"), "--phase: '5' is not one of"),
     ],
 )
@@ -341,7 +387,8 @@ def test_papers_say_where_the_link_comes_from_and_what_they_are(
     papers: Library, registry: Registry, shell: Any
 ) -> None:
     code, out, err = shell(
-        "trials", "NCT04959253", "NCT05733546", "NCT03429075", "NCT00019435", "NCT06957704", "--papers"
+        *("trials", "NCT04959253", "NCT05733546", "NCT03429075", "NCT00019435", "NCT06957704"),
+        *("--papers", "--background"),
     )
     assert code == 0, err
     rows = {(row["nct"], row["pmid"]): row for row in _rows(out)}
@@ -393,7 +440,10 @@ def test_a_number_in_the_competing_interests_is_only_a_mention_whatever_else_is_
 ) -> None:
     # PMID 40972137 reports NCT05557643; an author's interests name NCT05711940.
     papers.add("88", "Drug for delirium: a randomized controlled trial.", "Randomized Controlled Trial", year=2025)
-    papers.records["88"] |= {"accession_numbers": ["NCT04959253"], "coi_statement": "Paid for NCT03429075."}
+    papers.records["88"] |= {
+        "databank_entries": ["ClinicalTrials.gov NCT04959253"],
+        "coi_statement": "Paid for NCT03429075.",
+    }
     alone, both = (
         {(row["nct"], row["link"], row["role"]) for row in _rows(out) if row["pmid"] == "88"}
         for _, out, _ in (shell("trials", "NCT03429075", "--papers"), shell("trials", *_BOTH, "--papers"))
@@ -416,11 +466,578 @@ def test_a_background_reference_keeps_what_the_paper_says(papers: Library, regis
     papers.add("8", "Drug for depression some time that year", "Randomized Controlled Trial", year=2019)
     assert study["protocolSection"]["statusModule"]["startDateStruct"]["date"].startswith("2019-01")
     study["protocolSection"]["statusModule"]["startDateStruct"]["date"] = "2019-03"
-    code, out, err = shell("trials", "NCT03429075", "--papers")
+    code, out, err = shell("trials", "NCT03429075", "--papers", "--background")
     assert code == 0
     roles = {row["pmid"]: row["role"] for row in _rows(out) if row["link"] == "registry:BACKGROUND"}
     assert roles == {"5": "trial_report", "6": "protocol?", "7": "before_start", "8": "trial_report"}
     assert any("may be older than the trial" in line and line.endswith("8 (NCT03429075)") for line in err)
+
+
+def test_a_registry_extraction_has_every_design_column(papers: Library, registry: Registry, shell: Any) -> None:
+    registry.studies = [copy.deepcopy(TOPS["study"])]
+    design = registry.studies[0]["protocolSection"]["designModule"]["designInfo"]
+    design["maskingInfo"] = {"masking": "DOUBLE", "whoMasked": ["PARTICIPANT", "OUTCOMES_ASSESSOR"]}
+    code, out, _ = shell("trials", "NCT02901626", "--fields", "all", "--format", "jsonl")
+    assert code == 0
+    row = json.loads(out[0])
+    assert row["arms"] == [
+        "EXPERIMENTAL: Arabin Cervical Pessary [Device: Arabin Cervical Pessary]",
+        "NO_INTERVENTION: No Pessary",
+    ]
+    assert row["arm_descriptions"][0].startswith("Arabin Cervical Pessary: Arabin pessary. Participants will")
+    assert row["intervention_descriptions"][0].startswith("Arabin Cervical Pessary: The Arabin cervical pessary is")
+    assert row["masking"] == "DOUBLE [PARTICIPANT, OUTCOMES_ASSESSOR]"
+    assert row["intervention_model"] == "PARALLEL"
+    assert (row["start_date"], row["start_date_type"]) == ("2017-02-14", "ACTUAL")
+    assert (row["primary_completion_date"], row["primary_completion_date_type"]) == ("2022-04-02", "ACTUAL")
+    assert (row["registered_date"], row["results_date"]) == ("2016-09-15", "2023-06-22")
+    assert row["countries"] == ["United States"]
+    assert row["secondary_ids"] == ["NIH: UG1HD087230", "NIH: UG1HD027915"]
+    asked = registry.asked[0]["fields"].split(",")
+    assert {"ArmGroupDescription", "DesignWhoMasked", "LocationCountry", "SecondaryId", "StudyFirstPostDate"} <= {
+        *asked
+    }
+
+
+def test_a_result_paper_is_found_in_pubmed_when_the_sponsor_entered_none(
+    papers: Library, registry: Registry, shell: Any
+) -> None:
+    registry.studies = [TOPS["study"], *STUDIES]
+    code, out, err = shell("trials", "NCT02901626", "NCT03429075", "NCT05733546", "NCT04959253")
+    assert code == 0, err
+    rows = {row["nct"]: row for row in _rows(out)}
+    # Not the paper that calls itself an analysis of associations and is not typed as a trial.
+    assert rows["NCT02901626"]["result_pmids"] == "37490086"
+    assert rows["NCT02901626"]["result_sources"] == "37490086:pubmed"
+    assert rows["NCT03429075"]["result_sources"].split("|")[0] == "33852780:registry+pubmed"
+    # A chemistry paper lists the number of the first, and a protocol the number of the second.
+    assert rows["NCT05733546"]["result_pmids"] == "" == rows["NCT04959253"]["result_pmids"]
+    assert "2 without a result paper" in err[-1] and "does not mean that none is published" in err[-1]
+    # One search for all, and none when no column needs it.
+    assert len([query for query in papers.queries if "[si]" in query]) == 1
+    papers.queries.clear()
+    assert shell("trials", "NCT02901626", "--fields", "nct,title")[0] == 0
+    assert not papers.queries
+
+
+def test_results_that_were_not_looked_up_in_pubmed_are_not_an_empty_list(
+    papers: Library, registry: Registry, shell: Any
+) -> None:
+    papers.broken.add("PubMed search")
+    code, out, err = shell("trials", "NCT03429075", "NCT00019435")
+    assert code == 3
+    assert [row["result_sources"] for row in _rows(out)] == [
+        "33852780:registry+pubmed|pubmed incomplete",
+        "pubmed incomplete",
+    ]
+    assert any("PubMed did not answer for all papers of 2 trials" in line for line in err)
+
+
+def test_a_paper_that_may_not_report_the_trial_is_marked(papers: Library, registry: Registry, shell: Any) -> None:
+    # From the abstract of PMID 33050934; NCT02901626 ran from 2017-02 to 2022-04.
+    design = "This article reports the design and objectives of the phase 3 study. NCT02901626 is an ongoing trial."
+    for pmid, year, abstract, listed in (
+        ("5", 2019, "Baseline values. NCT02901626.", []),
+        (
+            "6",
+            2023,
+            "Extension of an earlier trial (NCT02901626).",
+            [f"ClinicalTrials.gov NCT0000000{n}" for n in "12"],
+        ),
+        ("7", 2023, design, ["ClinicalTrials.gov NCT02901626"]),
+        ("8", 2023, "Patients will be randomized 1:1. NCT02901626.", []),
+    ):
+        papers.add(pmid, "Pessary for short cervix: a randomized trial", "Randomized Controlled Trial", year=year)
+        papers.records[pmid] |= {"abstract": abstract, "databank_entries": listed}
+    study = copy.deepcopy(TOPS["study"])
+    study["protocolSection"]["referencesModule"]["references"] = [
+        {"pmid": "8", "type": "RESULT", "citation": "A. T. JAMA. 2023 Jul 25;330:340."},
+        {"pmid": "9", "type": "RESULT", "citation": "A. T. JAMA. 2020 Jul 25;330:340."},
+    ]
+    registry.studies = [study]
+    asked = ("trials", "NCT02901626", "--fields", "result_sources")
+    _, out, err = shell(*asked)
+    assert out[1].split("|") == [
+        "8:registry:protocol",
+        "9:registry:not_in_pubmed:before_completion",
+        "5:pubmed:before_completion",
+        "6:pubmed:3_trials",
+        "37490086:pubmed",
+    ]
+    assert not any("only result papers that may not" in line for line in err)
+    del papers.records["37490086"]
+    err = shell(*asked)[2]
+    assert any("1 have only result papers that may not report" in line and "NCT02901626" in line for line in err)
+
+
+def test_background_references_are_counted_and_left_out(papers: Library, registry: Registry, shell: Any) -> None:
+    study = copy.deepcopy(TOPS["study"])
+    references = study["protocolSection"]["referencesModule"]["references"]
+    # The trial's own report, entered as background.
+    references.append({"pmid": "37490086", "type": "BACKGROUND", "citation": "Hoffman MK. JAMA. 2023 Jul 25;330:340."})
+    references.append({"pmid": "9", "type": "BACKGROUND", "citation": "A. T. JAMA. 2024 Jul 25;330:340."})
+    alone = copy.deepcopy(STUDIES[1])
+    alone["protocolSection"]["identificationModule"]["nctId"] = "NCT00000009"
+    alone["protocolSection"]["referencesModule"] = {"references": references[:1]}
+    registry.studies = [study, alone]
+    code, out, err = shell("trials", "NCT02901626", "NCT00000009", "--papers")
+    assert code == 0
+    assert [(row["nct"][-2:], row["pmid"], row["link"]) for row in _rows(out)] == [
+        ("26", "37490086", "registry:DERIVED|pubmed:databank|pubmed:abstract|registry:BACKGROUND"),
+        ("26", "42181103", "registry:DERIVED|pubmed:databank|pubmed:abstract"),
+        ("09", "", "background_only"),
+    ]
+    assert any(
+        "4 references of 2 trials" in line and "1 of them not shown to be older" in line and "--background" in line
+        for line in err
+    )
+
+
+def test_a_number_of_another_registry_gives_its_papers_and_the_address_of_its_record(
+    papers: Library, registry: Registry, shell: Any
+) -> None:
+    code, out, err = shell("trials", "jrcts042180102", "--papers")
+    assert code == 0 and not registry.asked
+    assert [(row["nct"], row["pmid"], row["link"], row["registrations"]) for row in _rows(out)] == [
+        ("jRCTs042180102", "35589684", "pubmed:abstract", "1")
+    ]
+    assert any("https://jrct.mhlw.go.jp/en-latest-detail/jRCTs042180102" in line for line in err)
+
+    registry.studies = [TOPS["study"]]
+    code, out, err = shell("trials", "NCT02901626", "jRCTs042180102", "--fields", "nct,status,url")
+    assert code == 3 and "INCOMPLETE: 1 of 2 trials" in err[-1]
+    assert _rows(out)[1] == {
+        "nct": "jRCTs042180102",
+        "status": "",
+        "url": "https://jrct.mhlw.go.jp/en-latest-detail/jRCTs042180102",
+    }
+
+
+def test_a_number_is_found_in_every_form_pubmed_holds(papers: Library, registry: Registry, shell: Any) -> None:
+    trial = "Drug for coma: a randomized controlled trial."
+    for pmid, abstract, listed in (
+        ("33743237", "Registered with the Netherlands Trial Register, NTR 2224/NL2107.", ["NTR NTR 2224"]),
+        ("41570882", "Clinicaltrialsregister.eu; EUCTR2018-000005-23-NL.", []),
+        ("41348454", "Clinical Trials Register ACTRN12624000655549p; https://", ["ANZCTR ACTRN12624000655549p"]),
+        ("40313942", "", ["JPRN JPRN-UMIN000003984"]),
+        ("26604914", "ClinicalTrials.gov NCT 02901626.", []),
+        ("24994790", "www.clinicaltrialsregister.eu/ctr-search/trial/2008-000793-20/NL.", []),
+    ):
+        papers.add(pmid, trial, "Randomized Controlled Trial", year=2024)
+        papers.records[pmid] |= {"abstract": abstract, "databank_entries": listed}
+    registry.studies = [TOPS["study"]]
+    asked = (
+        "NTR 2224",
+        "EUCTR2018-000005-23-NL",
+        "ACTRN12624000655549p",
+        "JPRN-UMIN000003984",
+        "NCT02901626",
+        "2008-000793-20",
+    )
+    _, out, _ = shell("trials", *asked, "--papers")
+    rows = {row["pmid"]: row for row in _rows(out)}
+    ties = {pmid: (rows[pmid]["nct"], rows[pmid]["link"]) for pmid in rows if pmid not in {"37490086", "42181103"}}
+    assert ties == {
+        "33743237": ("NTR2224", "pubmed:databank|pubmed:abstract"),
+        "41570882": ("2018-000005-23", "pubmed:abstract"),
+        "41348454": ("ACTRN12624000655549", "pubmed:databank|pubmed:abstract"),
+        "40313942": ("UMIN000003984", "pubmed:databank"),
+        "26604914": ("NCT02901626", "pubmed:abstract"),
+        "24994790": ("2008-000793-20", "pubmed:abstract"),
+    }
+    # One Dutch trial, under its old and its new number.
+    assert rows["33743237"]["registrations"] == "1"
+    _, out, _ = shell("trials", *asked, "--fields", "nct,result_pmids")
+    assert [row["result_pmids"].split("|")[0] for row in _rows(out)][:4] == [
+        *("33743237", "41570882", "41348454", "40313942")
+    ]
+
+
+def test_a_short_number_needs_a_word_about_registration(papers: Library, registry: Registry, shell: Any) -> None:
+    papers.add("5", "Human coronavirus NL63 in children: a randomized trial", "Randomized Controlled Trial")
+    papers.add("6", "Drug for coma: a randomized trial", "Randomized Controlled Trial")
+    papers.records["6"]["abstract"] = "Registered in the Dutch trial register as NL63."
+    code, out, err = shell("trials", "NL63", "--papers")
+    assert code == 0 and [row["pmid"] for row in _rows(out)] == ["6"]
+    assert any(line.startswith("pubmed-search: NL63: NL or NTR") for line in err)
+
+
+def test_a_number_is_found_by_its_digits_and_the_name_of_its_registry(
+    papers: Library, registry: Registry, shell: Any
+) -> None:
+    # Abstracts of PMIDs 30102174, 25469309, 40240063, 43161361, 36660051, 41746943, 32785552, 43200335, 38047054.
+    written = {
+        "ISRCTN01027104": "This study is registered with ISRCTN, number 01027104. 221 patients",
+        "UMIN000009992": "in unnecessary CAGs. UMIN ID: 000009992.",
+        "UMIN000016894": "is not strongly recommended. UMIN-CTR000016894.",
+        "jRCTs051180164": "Japan Registry of Clinical Trials (jRCT s051180164).",
+        "jRCTs031200128": "registered in the jRCT database (jRCT031200128). The",
+        "jRCTa030220741": "cancer patients (jRCTa030220741; URL: https://jrct.mhlw.go.jp).",
+        "RBR-2hd6sm": "Trial registration : RBR 2hd6sm on November",
+        "IRCT20220803055605N1": "designs is warranted. IRCT20220803055605 N1. Registration",
+        "CTRI/2021/07/034751": "breast cancer patients (CTRI no: 2021/07/034751). Three groups",
+        # PMIDs 35977775, 33970256, 38064218, 25099545, 34775221, 27009620, 42028335, 38361839.
+        "ACTRN12621000680864": "TRIAL REGISTRATION: ANZCTR12621000680864.",
+        "ACTRN12618001759280": "TRIAL REGISTRATION: anzctr.org.au Identifier: ANZCTR12618001759280.",
+        "ACTRN12620000729921": "Identifier: ANZCTRN12620000729921.",
+        "ACTRN12612000906853": "This trial was registered at www.anzctr.org.au as 12612000906853.",
+        "UMIN000007651": "(http://www.umin.ac.jp; registration number ID 000007651).",
+        "UMINC000000137": "URL: http://www.umin.ac.jp/ctr/index.htm. Unique identifier: C000000137.",
+        "ChiCTR2200056954": "Trial Registration: Chinese Clinical Trial Registry: 2200056954.",
+        "CTRI/2021/07/035182": "in the CTRI (Clinical Trials Registry India, Number: CTRI-2021-07-035182).",
+    }
+    for pmid, abstract in enumerate(written.values(), start=11):
+        papers.add(str(pmid), "Drug for coma: a randomized trial", "Randomized Controlled Trial")
+        papers.records[str(pmid)]["abstract"] = abstract
+    # The same digits without the registry, and as the number of another one.
+    for pmid, abstract in (("30", "Grant 01027104, 2 patients."), ("31", "ClinicalTrials.gov, NCT 01027104.")):
+        papers.add(pmid, "Drug for coma: a randomized trial", "Randomized Controlled Trial")
+        papers.records[pmid]["abstract"] = abstract
+    code, out, err = shell("trials", *written, "--papers")
+    assert code == 0, err
+    found = [(row["nct"], row["pmid"], row["link"]) for row in _rows(out)]
+    assert found == [(number, str(pmid), "pubmed:abstract") for pmid, number in enumerate(written, start=11)]
+    assert any("1 papers have the digits" in line and "not counted: 30 (ISRCTN01027104)" in line for line in err)
+
+
+def test_the_dutch_register_and_older_australian_numbers_find_their_papers(
+    papers: Library, registry: Registry, shell: Any
+) -> None:
+    # PMIDs 31701267, 26511879, 26666295, 32222762, 30963779 and 19775469.
+    for pmid, abstract in {
+        "11": "TRIAL REGISTRATION: NTR - Dutch Trial Register number: 5589.",
+        "12": "http://www.trialregister.nl/trialreg/admin/rctview.asp?TC=2018 .",
+        "13": "Dutch trial registry: TC5262. Trial registration date",
+        "14": "were obtained under Netherlands Trial Registry number 1979 and 1298.",
+        "15": "Netherlands Trial Register number 8610.",
+        "16": "Australian Clinical Trials Registry; number: ACTRN012606000274572.",
+    }.items():
+        papers.add(pmid, "Drug for coma: a randomized trial", "Randomized Controlled Trial")
+        papers.records[pmid]["abstract"] = abstract
+    asked = (
+        "NTR5589",
+        "NTR2018",
+        "NTR5262",
+        "NTR1979",
+        "ACTRN012606000274572",
+        "NTR1298",
+        "NTR8610",
+        "NL5589",
+        "NL8610",
+    )
+    code, out, err = shell("trials", *asked, "--papers")
+    assert code == 0
+    assert {row["nct"]: row["pmid"] for row in _rows(out)} == {
+        "NTR5589": "11",
+        "NTR2018": "12",
+        "NTR5262": "13",
+        "NTR1979": "14",
+        "ACTRN12606000274572": "16",
+        "NTR1298": "",
+        "NTR8610": "",
+        "NL5589": "",
+        "NL8610": "",
+    }
+    # What cannot be read is named, also in a paper that names another trial asked for.
+    told = next(line for line in err if "have the digits of a number asked for" in line)
+    assert (
+        all(pair in told for pair in ("11 (NL5589)", "14 (NTR1298)", "15 (NTR8610)", "15 (NL8610)"))
+        and "3 papers" in told
+    )
+
+
+def test_digits_without_their_registry_are_told_in_the_table_of_trials(
+    papers: Library, registry: Registry, shell: Any
+) -> None:
+    registry.studies = [TOPS["study"]]
+    papers.add("5", "Drug for coma: a randomized trial", "Randomized Controlled Trial")
+    papers.records["5"]["abstract"] = "Study 02901626."
+    papers.add("6", "Drug for coma: a randomized trial", "Randomized Controlled Trial")
+    papers.records["6"]["abstract"] = "Registered at clinicaltrials.gov as 02901626."
+    code, out, err = shell("trials", "NCT02901626", "--fields", "nct,result_pmids")
+    assert code == 0 and "6" in _rows(out)[0]["result_pmids"].split("|")
+    assert any("not counted: 5 (NCT02901626)" in line for line in err)
+
+
+@pytest.mark.parametrize(
+    ("number", "digits"),
+    [
+        ("NCT02901626", "02901626"),
+        ("jRCTs031200128", "031200128"),
+        ("UMIN000009992", "000009992"),
+        ("ISRCTN01027104", "01027104"),
+        ("ACTRN12620000729921", "12620000729921"),
+        ("ChiCTR2200056954", "2200056954"),
+        ("DRKS00030614", "00030614"),
+        ("PACTR202205775486864", "202205775486864"),
+        ("TCTR20231106004", "20231106004"),
+        ("KCT0009790", "0009790"),
+    ],
+)
+def test_letters_that_are_read_with_the_digits_are_searched_with_them(number: str, digits: str) -> None:
+    # PubMed holds "ANZCTR12621000680864" as one word, which a search for the digits does not find.
+    parsed = parse_trial_number(number)
+    assert parsed is not None
+    registry = next(entry for entry in _REGISTRIES if entry.name == parsed.registry)
+    searched = {form.text for form in spellings(number)}
+    for letters in registry.joined:
+        text = f"{registry.names[0]} {letters}{digits}"
+        assert trial_numbers(text) == {parsed}, text
+        assert f"{letters}{digits}" in searched
+
+
+def test_the_digits_and_not_the_spelling_make_two_numbers_one(papers: Library, registry: Registry, shell: Any) -> None:
+    papers.add("5", "Drug for coma: a randomized trial", "Randomized Controlled Trial")
+    papers.records["5"]["abstract"] = "ChiCTR-TRC-10001234, ChiCTR 10001234."
+    code, out, _ = shell("trials", "ChiCTR-TRC-10001234", "ChiCTR10001234", "--papers")
+    assert code == 0
+    assert [(row["nct"], row["pmid"], row["registrations"]) for row in _rows(out)] == [
+        ("ChiCTR-TRC-10001234", "5", "1")
+    ]
+
+
+def test_a_dutch_number_is_not_looked_for_in_addresses(papers: Library, registry: Registry, shell: Any) -> None:
+    papers.add("5", "Drug for coma: a randomized trial", "Randomized Controlled Trial")
+    papers.records["5"]["affiliations"] = ["Arnhem, NL-6803, The Netherlands"]
+    # PMIDs 21881160 and 36076265: a pedometer.
+    papers.add("6", "Drug for coma: a randomized trial", "Randomized Controlled Trial")
+    papers.records["6"]["abstract"] = "wore a sealed NL-6803 pedometer. Steps registered by the NL-6803 pedometers"
+    papers.add("7", "Drug for coma: a randomized trial", "Randomized Controlled Trial")
+    papers.records["7"]["abstract"] = "analysis of the DHOPE-PRO trial (NL6803) included"
+    code, out, _ = shell("trials", "NL6803", "--papers")
+    assert code == 0 and [row["pmid"] for row in _rows(out)] == ["7"]
+    assert not any("[all]" in query for query in papers.queries)
+
+
+def test_a_refused_number_is_shown_with_all_that_was_given(library: Library, registry: Registry, shell: Any) -> None:
+    code, out, _ = shell("trials", "EU-CT 2023-505254-17-00, NTR 2224", "--papers", "--fields", "title")
+    assert code == 0 and [row["nct"] for row in _rows(out)] == ["2023-505254-17-00", "NTR2224"]
+    code, _, err = shell("trials", "study 2023-505254-17-00")
+    assert code == 2 and "argument 'study 2023-505254-17-00': 'study' is not a trial registration number" in err[0]
+
+
+def test_what_the_sponsor_entered_as_results_is_read_in_pubmed(papers: Library, registry: Registry, shell: Any) -> None:
+    # As for NCT04813094, NCT00329784 and NCT03679676: a guideline, an editorial and a design paper without the number.
+    for pmid, title, kind, abstract in (
+        ("5", "Guidelines for the management of preterm birth", "Practice Guideline", ""),
+        ("6", "Pessaries: time to stop", "Editorial", ""),
+        ("7", "Pessary for short cervix: design, rationale, and method of a trial", "Randomized Controlled Trial", ""),
+        ("8", "Another pessary trial", "Randomized Controlled Trial", "NCT00000001."),
+        ("9", "Pessary for short cervix", "Randomized Controlled Trial", ""),
+    ):
+        papers.add(pmid, title, kind, year=2024)
+        papers.records[pmid]["abstract"] = abstract
+    study = copy.deepcopy(TOPS["study"])
+    study["protocolSection"]["referencesModule"]["references"] = [
+        {"pmid": pmid, "type": "RESULT", "citation": "A. T. JAMA. 2024 Jul 25;330:340."} for pmid in "56789"
+    ]
+    registry.studies = [study]
+    del papers.records["37490086"], papers.records["9"]
+    code, out, err = shell("trials", "NCT02901626", "--fields", "result_sources")
+    assert code == 0 and out[1].split("|") == [
+        "5:registry:review",
+        "6:registry:comment",
+        "7:registry:protocol",
+        "8:registry:another_trial",
+        "9:registry:not_in_pubmed",
+    ]
+    assert any("1 have only result papers that may not report" in line for line in err)
+
+
+def test_a_second_registration_of_a_trial_is_not_another_trial(papers: Library, registry: Registry, shell: Any) -> None:
+    # As ClinicalTrials.gov has it for NCT01712490.
+    study = copy.deepcopy(TOPS["study"])
+    study["protocolSection"]["identificationModule"]["secondaryIdInfos"] = [
+        {"id": "2011-005450-60", "type": "EUDRACT_NUMBER"}
+    ]
+    registry.studies = [study]
+    papers.add("5", "Drug for lymphoma: a randomized trial", "Randomized Controlled Trial", year=2024)
+    papers.records["5"]["abstract"] = "EudraCT 2011-005450-60."
+    table = "pmid\tregistry\n1\tNCT02901626|2011-005450-60\n2\tNCT02901626|2014-000001-10|PRJNA1\n"
+    code, out, err = shell("trials", "-", "--fields", "nct,status,result_pmids", stdin=table)
+    assert code == 0, err
+    assert [(row["nct"], row["status"]) for row in _rows(out)] == [("NCT02901626", "TERMINATED")]
+    assert _rows(out)[0]["result_pmids"] == "5|37490086"
+    assert "1 of 1 trials" in err[-1]
+    assert any("2011-005450-60 is NCT02901626" in line for line in err)
+    assert any("passed over" in line and "2014-000001-10" in line for line in err)
+    # A paper that names no other number keeps its trial, and so does an argument.
+    code, out, _ = shell("trials", "-", "--fields", "nct", stdin=f"{table}3\t2014-000001-10\n")
+    assert code == 3 and out == ["nct", "NCT02901626", "2014-000001-10"]
+
+
+@pytest.mark.parametrize(
+    ("given", "value", "address"),
+    [
+        ("JPRN-UMIN000022141", "UMIN000022141", "trialsearch.who.int/Trial2.aspx?TrialID=JPRN-UMIN000022141"),
+        ("ISRCTN-14717755", "ISRCTN14717755", "www.isrctn.com/ISRCTN14717755"),
+        ("actrn12622000567729", "ACTRN12622000567729", "www.anzctr.org.au/ACTRN12622000567729.aspx"),
+        ("ChiCTR-TRC-10001234", "ChiCTR-TRC-10001234", "trialsearch.who.int/Trial2.aspx?TrialID=ChiCTR-TRC-10001234"),
+        ("ChiCTR-2000033524", "ChiCTR2000033524", "trialsearch.who.int/Trial2.aspx?TrialID=ChiCTR2000033524"),
+        ("CTRI/2024/10/075712", "CTRI/2024/10/075712", "trialsearch.who.int/Trial2.aspx?TrialID=CTRI/2024/10/075712"),
+        ("EUCTR2016-002463-33-DE", "2016-002463-33", "www.clinicaltrialsregister.eu/ctr-search/search?query=eudract_"),
+        ("2022-502832-37", "2022-502832-37-00", "euclinicaltrials.eu/ctis-public/view/2022-502832-37-00"),
+        ("DRKS00030614", "DRKS00030614", "drks.de/search/en/trial/DRKS00030614"),
+        ("SLCTR/ 2018/002", "SLCTR/2018/002", "slctr.lk/trials/slctr-2018-002"),
+        ("RBR-9D8Z6M", "RBR-9d8z6m", "ensaiosclinicos.gov.br/rg/RBR-9d8z6m"),
+        ("NL-OMON52854", "NL-OMON52854", "onderzoekmetmensen.nl/en/trial/52854"),
+        ("NTR 2224", "NTR2224", "onderzoekmetmensen.nl/en/search?trial_id=NTR2224"),
+        ("EudraCT 2018-002510-13", "2018-002510-13", "www.clinicaltrialsregister.eu/ctr-search/search?query=eudract_"),
+        ("ACTRN12624000655549p", "ACTRN12624000655549", "www.anzctr.org.au/ACTRN12624000655549.aspx"),
+        ("NTR6373", "NTR6373", "onderzoekmetmensen.nl/en/search?trial_id=NTR6373"),
+        ("IRCT20230212057393N3", "IRCT20230212057393N3", "trialsearch.who.int/"),
+        ("PACTR202205775486864", "PACTR202205775486864", "trialsearch.who.int/"),
+        ("TCTR-20231106004", "TCTR20231106004", "trialsearch.who.int/"),
+        ("KCT0009790", "KCT0009790", "trialsearch.who.int/"),
+        ("EU-CT 2023-505254-17-00", "2023-505254-17-00", "euclinicaltrials.eu/ctis-public/view/2023-505254-17-00"),
+        ("EU CT ID: 2024-517196-20-00", "2024-517196-20-00", "euclinicaltrials.eu/ctis-public/view/2024-517196-20-00"),
+        ("EudraCT ID: EUCTR2020-005045-17-NL", "2020-005045-17", "www.clinicaltrialsregister.eu/"),
+        ("CTIS, EU Trial number: 2023-507348-35-00", "2023-507348-35-00", "euclinicaltrials.eu/ctis-public/view/2023-"),
+        ("jRCTs2051190027", "jRCT2051190027", "jrct.mhlw.go.jp/en-latest-detail/jRCT2051190027"),
+        ("jRCTa030220741", "jRCTa030220741", "jrct.mhlw.go.jp/en-latest-detail/jRCTa030220741"),
+        ("jRCT031200128", "jRCTs031200128", "jrct.mhlw.go.jp/en-latest-detail/jRCTs031200128"),
+        ("UMIN-CTR C000000233", "UMINC000000233", "trialsearch.who.int/Trial2.aspx?TrialID=JPRN-C000000233"),
+        ("RBR - 87ndrv", "RBR-87ndrv", "ensaiosclinicos.gov.br/rg/RBR-87ndrv"),
+        # PMIDs 38361839, 36703681 and 29609704.
+        ("CTRI-2021-07-035182", "CTRI/2021/07/035182", "trialsearch.who.int/Trial2.aspx?TrialID=CTRI/2021/07/035182"),
+        ("CTRI/2020/ 03/024296", "CTRI/2020/03/024296", "trialsearch.who.int/Trial2.aspx?TrialID=CTRI/2020/03/024296"),
+        ("CTRI/2016/07.007104", "CTRI/2016/07/007104", "trialsearch.who.int/Trial2.aspx?TrialID=CTRI/2016/07/007104"),
+        ("12612000906853", "ACTRN12612000906853", "www.anzctr.org.au/ACTRN12612000906853.aspx"),
+        ("ACTRN012606000274572", "ACTRN12606000274572", "www.anzctr.org.au/ACTRN12606000274572.aspx"),
+        ("C000000166", "UMINC000000166", "trialsearch.who.int/Trial2.aspx?TrialID=JPRN-C000000166"),
+    ],
+)
+def test_registration_numbers_are_read_as_authors_write_them(given: str, value: str, address: str) -> None:
+    number = parse_trial_number(given)
+    assert number is not None and number.value == value
+    assert trial_address(value).startswith(f"https://{address}")
+    assert value in {found.value for found in trial_numbers(f"registered (number {given}). On 3 May 2020")}
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        # As PMIDs 33743237, 32621263, 41570882, 41348454, 40313942 and 26604914 have them.
+        ("registered with the Netherlands Trial Register, NTR 2224/NL2107.", "NTR2224"),
+        ("Netherlands Trial Register (NTR 2256), registered on 23-3-2010.", "NTR2256"),
+        ("Clinicaltrialsregister.eu; EUCTR2018-000005-23-NL.", "2018-000005-23"),
+        ("Clinical Trials Register ACTRN12624000655549p; https://", "ACTRN12624000655549"),
+        ("JPRN-UMIN000003984", "UMIN000003984"),
+        ("Netherlands Trial Register (NTR; 4302 ).", "NTR4302"),
+        ("trial (CTRI/ 2013/08/003897)", "CTRI/2013/08/003897"),
+        ("www.clinicaltrialsregister.eu/ctr-search/trial/2008-000793-20/NL.", "2008-000793-20"),
+        ("NCT 01920867.", "NCT01920867"),
+        ("Nederlands Trial Register (NTR): 2224.", "NTR2224"),
+        ("EUDRA-CT-2014-001968-35", "2014-001968-35"),
+        ("Netherlands trial register (NTR37) and Current Controlled Trials", "NTR37"),
+        # PMIDs 32014119, 42199818, 30341665, 29659413, 36403020, 34910264, 32640132, 38769814, 33232472, 33765967.
+        ("This trial is registered with ISRCTN, number 22944367.", "ISRCTN22944367"),
+        ("(UMIN Clinical Trial Registry ID: 000038334).", "UMIN000038334"),
+        ("Network (UMIN) Clinical Trials Registry as 000029630 on 20 June", "UMIN000029630"),
+        ("arrest scene (UMIN-Clinical Trials Registry 000016506).", "UMIN000016506"),
+        ("registry (TCTR) no. 20220101003.", "TCTR20220101003"),
+        ("(DRKS No. 00012713), Date", "DRKS00012713"),
+        ("(Funded by Maruho; JapicCTI number, 173740.).", "JapicCTI-173740"),
+        ("In the present study (jRCT no. 061180025), a", "jRCTs061180025"),
+        ("registered at http://www.isrctn.com as #49407852.", "ISRCTN49407852"),
+        ("Trial NL7293 (old NTR ID: 7502)", "NTR7502"),
+        # PMIDs 31701267, 22872770, 19765497, 24951468, 30081863, 26511879, 30367435, 29371262, 29344351 and 25608876: the
+        # Dutch register by its name or address, and "TC" for the number.
+        ("TRIAL REGISTRATION: NTR - Dutch Trial Register number: 5589.", "NTR5589"),
+        ("Netherlands Trial Register registration no. 1295 (www.trialregister.nl/trialreg/index.asp).", "NTR1295"),
+        ("Netherlands Trial Register (NTR), www.trialregister.nl, study no. TC 1365.", "NTR1365"),
+        ("Dutch Trial Register identifier: NTR TC1563).", "NTR1563"),
+        ("Dutch Trial Register ( NTR, TC = 6340 ). Retrospectively registered 14-04-2017.", "NTR6340"),
+        ("http://www.trialregister.nl/trialreg/admin/rctview.asp?TC=2018 .", "NTR2018"),
+        ("registered in The Netherlands National Trial Register (Trial Code 5860).", "NTR5860"),
+        ("registered at The Netherlands Trial Registry (number 1530).", "NTR1530"),
+        ("registered at www.trialregister.nl (No:5541)", "NTR5541"),
+        ("The Netherlands National Trial Register (NTR). TRIAL NUMBER: 2160 .", "NTR2160"),
+        # PMIDs 36550522, 33054780 and 41905472: the later sites use the later letters.
+        ("Dutch trial register, trial 6998 (NTR 7188), https://www.trialregister.nl/trial/6998", "NL6998"),
+        ("Netherlands Trial Register, 4888 , registered; https://www.trialregister.nl/trial/4888.", "NL4888"),
+        ("is available at https://onderzoekmetmensen.nl/nl/trial/27884.", "NL-OMON27884"),
+        # PMIDs 19775469, 21708057, 27561357 and 28409736.
+        ("the Australian Clinical Trials Registry; number: ACTRN012606000274572.", "ACTRN12606000274572"),
+        ("REGISTRY ANZCTR.ORG.AU IDENTIFIER: 012607000192482.", "ACTRN12607000192482"),
+        ("Australian New Zealand Clinical Trial Registry ( ACTRNO12607000168459 ).", "ACTRN12607000168459"),
+        ("(clinical trial registration no.: C000000166 [ www.umin.ac.jp/ctr/index.htm ])", "UMINC000000166"),
+        # PMIDs 39996522, 29303905, 24175980, 36972114, 28935843, 34167763 and 25740807.
+        ("The UMIN registration number for this study is 000033348.", "UMIN000033348"),
+        ("University Hospital Medical Information Network in Japan 000014004.", "UMIN000014004"),
+        ("in meat processing workers. 12613000087752.", "ACTRN12613000087752"),
+        ("New Zealand Clinical Trials Registry ACTR 12620000409976; https:", "ACTRN12620000409976"),
+        ("MabEase (clinicaltrials.gov Identifier: 01649856) examined", "NCT01649856"),
+        ("Pan African Clinical Trials Registry, number 201807329096632.", "PACTR201807329096632"),
+        ("Chinese Clinical Trial Registry (TRC-13003122).", "ChiCTR-TRC-13003122"),
+    ],
+)
+def test_a_number_is_read_through_what_authors_put_around_it(text: str, value: str) -> None:
+    assert value in {number.value for number in trial_numbers(text)}
+
+
+def test_digits_of_the_dutch_register_are_not_given_letters_they_may_not_have() -> None:
+    def read(text: str) -> set[str]:
+        return {number.value for number in trial_numbers(text)}
+
+    # The later site's address says NL (PMIDs 36550522 and 33054780).
+    assert read("Dutch trial register, trial 6998 (NTR 7188), https://www.trialregister.nl/trial/6998") == {
+        *("NL6998", "NTR7188")
+    }
+    assert read("Netherlands Trial Register, 4888; https://www.trialregister.nl/trial/4888.") == {"NL4888"}
+    assert read("http://www.trialregister.nl/NTR4576, registered") == {"NTR4576"}
+    # Dates (PMIDs 27852283, 27957725 and 27836979), and numbers above the last with NTR (PMIDs 30963779 and 34476648).
+    assert not read("Dutch Trial Register, www.trialregister.nl . Registered 16 August 2007")
+    assert not read("Dutch Trial Register 26 January 2010. Trialregister.nl). TRIAL REGISTER DATE: 01 March 2011.")
+    assert not read("Netherlands Trial Register 2012")
+    assert not read("Netherlands Trial Register number 8610. Netherlands Trial Registry, Trial 7686 . Registered")
+
+
+@pytest.mark.parametrize(
+    ("entry", "value"),
+    [
+        # PMIDs 37269068, 38500445, 36892305, 39304079, 29773602, 26888208, 24951468, 25142189, 27009620, 24279841.
+        ("ClinicalTrials.gov NCT 04315948", "NCT04315948"),
+        ("ClinicalTrials.gov 05485948", "NCT05485948"),
+        ("ISRCTN 13787486", "ISRCTN13787486"),
+        ("ChiCTR 2100048935", "ChiCTR2100048935"),
+        ("NTR 1880", "NTR1880"),
+        ("NTR TC-4342", "NTR4342"),
+        ("NTR NTRTC1563", "NTR1563"),
+        ("ANZCTR ACTRN012605000095662", "ACTRN12605000095662"),
+        ("JPRN C000000137", "UMINC000000137"),
+        ("DRKS 00004708", "DRKS00004708"),
+    ],
+)
+def test_an_entry_of_the_databank_list_is_read_with_the_name_of_its_databank(
+    papers: Library, registry: Registry, shell: Any, entry: str, value: str
+) -> None:
+    study = copy.deepcopy(TOPS["study"])
+    study["protocolSection"]["identificationModule"]["nctId"] = value
+    registry.studies = [study]
+    papers.add("5", "Drug for coma: a randomized trial", "Randomized Controlled Trial", year=2024)
+    papers.records["5"]["databank_entries"] = [entry]
+    code, out, _ = shell("trials", value, "--papers")
+    assert code == 0
+    row = next(row for row in _rows(out) if row["pmid"] == "5")
+    assert (row["link"], row["role"], row["registrations"]) == ("pubmed:databank", "trial_report", "1")
+
+
+def test_other_numbers_are_no_registration() -> None:
+    assert not trial_numbers("PRJNA1289705, U1111-1255-2364, protocol NL63386.078.17, ISRCTN1, 10.34973/c7cr-0z09")
+    # Receipt and application numbers, as PMIDs 26433717 and 29796913 give them.
+    assert not trial_numbers("(UMIN-CTR) R000014000. CTRI: REF/2014/06/007146. RBR-binding, RBR domain 123")
+    # As PMIDs 31092278, 35798526, 40602691, 38226890, 42553580 and 42134836 give them: numbers of a sponsor, of the
+    # Chinese drug agency's registry, of a registry whose site is named, and of an ethics committee.
+    assert not trial_numbers("Clinicaltrials.gov, 90075552, sponsored. The electrical function of 12345678 cells")
+    assert not trial_numbers("randomized controlled trials with 12345678 patients")
+    assert not trial_numbers("Chinese Clinical Trial Registry (CTR20230092; identifier: CTR202000268-01)")
+    assert not trial_numbers("https://www.chictr.org.cn/searchprojEN.html, identifier [ITMCTR2025002518].")
+    assert not trial_numbers("(Approval No.: PTR-JUST/IRB/2025/09/192404)")
+    # Of nine digits without the letter, these would be jRCTa, jRCTb or jRCTc.
+    assert parse_trial_number("jRCT030220741") is None
+    # A coronavirus, a strain of HIV and a receptor.
+    assert not trial_numbers("HCoV-NL63, NL-63, HIV-1 NL4-3 and NL4 - 3, and neurotensin receptor 1 (NTR1)")
 
 
 @pytest.mark.parametrize(
@@ -433,8 +1050,59 @@ def test_a_background_reference_keeps_what_the_paper_says(papers: Library, regis
         (["Meta-Analysis"], "Drugs for delirium", "", "review"),
         ([], "Drug library", "", None),
         *(
+            (["Clinical Trial, Phase III"], "A phase 3 trial to evaluate a drug.", abstract, "protocol?")
+            for abstract in (
+                "Here, we describe the design and objectives of SOURCE, a phase 3 OCS-sparing study.",
+                "We describe the methods of the Intravenous Magnesium in Sickle Vaso-occlusive Crisis trial.",
+                "Patients with metastatic disease will be randomized (1:1) to receive docetaxel.",
+                "This phase III, open-label, two-arm study aims to recruit 812 patients.",
+                # PMIDs 24456698 and 38044460.
+                "DISCUSSION: Steps to Growing Up Healthy will provide important information about whether it works.",
+                "DISCUSSION: The trial will provide evidence on the route of administration.",
+                # PMIDs 36208720, 39610971, 34645704, 23171536, 28993286 and 33318079: a part with results that has none.
+                "RESULTS: Expected 2023. CONCLUSION: The patients will be randomized.",
+                "152 patients will be recruited. The sample size was calculated considering 90% power and a between-group "
+                "difference of 1/2 MET.",
+                "This study will assess the efficacy. RESULTS: Up to 1000 subjects may be enrolled. Clots will be collected.",
+                "Outcome will be assessed, and costs will be evaluated. RESULTS: The methodology has been detailed.",
+                "We will recruit 400 dyads of patients. RESULTS: Study procedures are ongoing.",
+                "Patients will be randomized. ESTIMATED DATES FOR COMPLETING ACCRUAL AND PRESENTING RESULTS: The trial was "
+                "launched in 2018.",
+            )
+        ),
+        *(
+            (["Clinical Trial, Phase III"], "Survival with a drug.", abstract, "trial_report")
+            for abstract in (
+                "Here we report the results of a protocol-specified interim analysis of overall survival.",
+                "Efficacy of both strategies will be evaluated after longer follow-up.",
+                "This paper describes a pharmacological conditioning design, optimized for effects of cortisol.",
+                "Here we describe the design and main results of the trial.",
+                # PMIDs 23608562 and 25326163.
+                "CONCLUSION: The results of this study will help to inform policy.",
+                "The dissemination of the results of this underpowered study will inform future reviews.",
+                # PMIDs 39919447, 40961127, 40025641 and 26815247.
+                "Here we report findings on the primary and secondary objectives for efficacy. RESULTS: Noninferior.",
+                "Power calculations suggest we will need to recruit 230 participants for a definitive RCT.",
+                "Interpret with care, considering that they will likely rapidly enroll a large overrun population.",
+                "One year follow-up will be conducted, and data will be collected. More responded (P < 0.001).",
+                # PMIDs 39779455, 26490434, 30554184, 32894238, 37704229 and 21178977: findings without a P value.
+                "RESULTS: A statistically significant improvement was observed in the 1st and 3rd months. CONCLUSIONS: "
+                "Exercise should be included. SIGNIFICANCE: It is a valuable study. Our study will help clinicians.",
+                "RESULTS: 5 out of 32 eligible patients consented to be randomised. CONCLUSIONS: It is unlikely that a "
+                "prospective study will successfully recruit.",
+                "METHODS: This trial will enroll 2632 patients over 5 years. RESULTS: The vancomycin group comprised 257 "
+                "patients, of whom 2 exhibited weakly positive serum levels.",
+                "This study will determine the effects. RESULTS: The patients demonstrated significant improvement in pain.",
+                "RESULTS: PP achieved 89.7% blood flow reduction. CONCLUSION: This pilot study will inform a larger trial.",
+                "This report describes the initial study design, baseline characteristics, and quality of life of patients. "
+                "Overall, the quality of life of the patients with FSGS was lower than healthy controls.",
+            )
+        ),
+        *(
             (["Randomized Controlled Trial"], title, "", "protocol?")
             for title in (
+                "The pediatric hydroxyurea phase III clinical trial (BABY HUG): challenges of study design.",
+                "Magnesium for sickle cell crisis: methodological issues of a randomized controlled trial.",
                 "Decision support in a general hospital: the CODES study protocol for a randomized controlled trial.",
                 "Prevention of exacerbations through vitamin D supplementation (PRECOVID): a study protocol.",
                 "SGLT2 inhibition in heart failure (RECEDE-CHF): protocol for a randomised cross-over trial.",
@@ -443,7 +1111,89 @@ def test_a_background_reference_keeps_what_the_paper_says(papers: Library, regis
                 "Rationale and design of the EXenatide Study of Cardiovascular Event Lowering (EXSCEL) trial.",
                 "Design and baseline characteristics of the CARdiovascular Outcome Trial of LINAgliptin (CAROLINA).",
                 "Titrated disease management for hypertension: Study design and baseline sample characteristics.",
+                "Study protocol for improving asthma outcomes: a randomized trial of physician training.",
+                "Design, statistical analysis and sample size calculation of dose response study of telmisartan.",
+                "Systematic care for caregivers: designing a multicentre, cluster, randomized, controlled trial.",
+                "Treatment of nonalcoholic fatty liver disease in children: TONIC trial design.",
+                "Clinical pathway for hospital treatment of heart failure: study design and population.",
+                "SPIRIT IV trial design: a large-scale randomized comparison of everolimus-eluting stents.",
+                "Rationale for an early aldosterone blockade and design of the ALBATROSS trial.",
+                "Exercise adherence and weight control: rationale and intervention description.",
             )
+        ),
+        # PMID 27405353, 19761606 and 22980306: the title does not say it, the abstract does.
+        (
+            ["Randomized Controlled Trial"],
+            "Effectiveness of a cervical pessary after threatened preterm labor (Apostel VI trial).",
+            "METHODS/DESIGN: Women will be allocated to a pessary or no intervention. "
+            "DISCUSSION: The trial will provide evidence whether a pessary is effective.",
+            "protocol?",
+        ),
+        (
+            ["Randomized Controlled Trial"],
+            "Pessaries in multiple pregnancy: the ProTwin Trial.",
+            "Eligible women will be randomly allocated. RESULTS: Preterm birth fell (p = 0.03).",
+            "trial_report",
+        ),
+        (
+            ["Randomized Controlled Trial"],
+            "Vitamin D levels do not predict cardiovascular events.",
+            "This post hoc nested case-control analysis of the TNT study was designed to investigate vitamin D.",
+            "secondary_analysis?",
+        ),
+        *(
+            (["Randomized Controlled Trial"], title, "", "trial_report")
+            for title in (
+                "Metacognitive Therapy on OCD Severity: A Three-Wave Multisite RCT With Panel Mediation Analysis.",
+                "Preoperative docetaxel in breast cancer: exploratory analyses identify Ki67 as a biomarker.",
+                "Prevention of Cardiotoxicity of Cancer Survivors (POSTHOC): a randomized controlled trial.",
+                "Mixed tree pollen extract: a clinical trial and responder analysis.",
+            )
+        ),
+        # Main reports whose abstract mentions the analyses that led to the trial, or pools its own two trials: PMID
+        # 19066370, 19903918, 11289345, 42208560, 18757089, 22417254 and 33306989.
+        *(
+            (
+                ["Randomized Controlled Trial"],
+                "Effect of a drug: a randomised controlled trial.",
+                abstract,
+                "trial_report",
+            )
+            for abstract in (
+                "CONTEXT: Secondary analyses of 2 randomized controlled trials indicated the potential of selenium.",
+                "CONTEXT: Post hoc analysis of a previous trial has suggested that prone positioning may help.",
+                "Post-hoc analyses of diabetic subpopulations in lipid intervention trials suggest a benefit.",
+                "In a post-hoc analysis of phase 3 trials using a 600 mg dose, higher exposure lowered the risk.",
+                "BACKGROUND: Small prospective studies and post-hoc analyses of randomised clinical trials have "
+                "suggested that statins could be beneficial.",
+                "RESULTS: In a pooled analysis of the two trials involving the face, clearance was higher.",
+                "We evaluated the safety and efficacy of the vaccine in a pooled interim analysis of four trials.",
+            )
+        ),
+        # PMID 20558628, 40605757, 38592722 and 25071111: the paper says of itself that it is one.
+        *(
+            (["Randomized Controlled Trial"], "Blood pressure and outcome.", abstract, "secondary_analysis?")
+            for abstract in (
+                "METHODS: Secondary analysis of the Fluid and Catheter Treatment Trial. A total of 501 patients",
+                "METHODS: We conducted an exploratory secondary analysis of the OPTIMAL-BP trial.",
+                "This cohort study was a secondary analysis of the PAOLA-1 randomized clinical trial.",
+                "This is a secondary analysis of a multicenter quasi-experimental study.",
+            )
+        ),
+        # PMID 41449147, 40009494 and 37127047: the trial's own final report, and a randomisation of its own.
+        *(
+            (["Randomized Controlled Trial"], title, "", "trial_report")
+            for title in (
+                "Temozolomide for glioma (CATNON): final and exploratory analyses of a randomised, phase 3 trial.",
+                "The MURANO study: final analysis and retreatment/crossover substudy results of VenR.",
+                "Yellow fever vaccine (YEFE): a randomised, double-blind, non-inferiority substudy of a phase 4 trial.",
+            )
+        ),
+        (
+            ["Randomized Controlled Trial"],
+            "Blood Pressure Management: A POP-HT Randomized Clinical Trial Imaging Substudy.",
+            "",
+            "secondary_analysis?",
         ),
         (["Preprint"], "How? Protocol For a Multimethod Ambulatory Assessment Study.", "", "protocol?"),
         *(
@@ -453,6 +1203,29 @@ def test_a_background_reference_keeps_what_the_paper_says(papers: Library, regis
                 "A sedation protocol for ventilated patients: a randomized trial.",
                 "Protocol-based care for early septic shock.",
                 "Effect of trial design on the placebo response.",
+                "Implant design affects walking after total knee arthroplasty: a randomised controlled trial.",
+                "Lisdexamfetamine in children: randomized-withdrawal study design.",
+                "Baseline characteristics predicting return rates of questionnaires.",
+                "Designing warnings for sugary drinks: A randomized experiment.",
+                # PMID 39916293.
+                "Designing a meditation module to affect etiological and preventive factors in patients-A pilot study.",
+            )
+        ),
+        *(
+            (["Randomized Controlled Trial"], title, "Data will be collected and will be analysed.", role)
+            for title, role in (
+                ("A drug for stenosis: trial report of 6-month results.", "trial_report"),
+                # PMID 24486636.
+                ("Protocol and recruitment results from a randomized trial of phone calls.", "protocol?"),
+            )
+        ),
+        *(
+            (["Randomized Controlled Trial"], title, "", "secondary_analysis?")
+            for title in (
+                "Baseline characteristics in the Trial to Reduce Cardiovascular Events With Aranesp Therapy (TREAT).",
+                "Baseline characteristics of the Nateglinide and Valsartan (NAVIGATOR) trial population.",
+                "Dual-chamber defibrillators and atrial fibrillation: a subanalysis of the DAPPAR trial.",
+                "Carotid intima-media thickness in low-risk individuals: baseline data from the METEOR study.",
             )
         ),
     ],
@@ -461,6 +1234,20 @@ def test_a_role_is_what_the_paper_states(types: list[str], title: str, abstract:
     design = classify_study_design(["Journal Article", *types], [], title=title, abstract=abstract)
     stated, from_text = stated_role(design, title=title, abstract=abstract)
     assert (f"{stated}?" if stated and from_text else stated) == role
+
+
+def test_the_type_of_a_trial_says_beside_it_what_the_text_states() -> None:
+    record = {
+        "title": "Sedation: a post hoc analysis",
+        "abstract": "",
+        "publication_types": ["Randomized Controlled Trial"],
+    }
+    assert record_values(record)["type"] == "rct|secondary_analysis?"
+    assert record_values(record | {"title": "Sedation in delirium"})["type"] == "rct"
+    # Read from the text alone, or tagged so by PubMed: nothing stands beside it.
+    assert record_values(record | {"publication_types": ["Clinical Trial Protocol"]})["type"] == "trial_protocol"
+    stated = {"title": "Sedation: a randomized controlled trial", "publication_types": ["Journal Article"]}
+    assert record_values(record | stated)["type"] == "rct?"
 
 
 # --- mesh --------------------------------------------------------------------------------------
@@ -595,6 +1382,17 @@ def test_count_names_the_heading_of_a_clause_pubmed_did_not_find(
     assert any(
         f'line 1: {wrong} is not a heading; MeSH has it as "Clostridium Infections"[Mesh]' in line for line in err
     )
+
+
+def test_the_clause_to_write_instead_is_one_pubmed_reads(library: Library, vocabulary: None, shell: Any) -> None:
+    """Live 2026-12-25: PubMed finds nothing for "Myocardial Infarction/pc"[mh] or "prevention & control"[Subheading]."""
+    clauses = ['"Clostridioides difficile Infections/pc"[mh]', '"Clostridium Infections/pc"[mh]']
+    for wrong in (*clauses, '"prevention & control"[mh]'):
+        library.diagnostics[wrong] = {"provider_warnings": {"quoted_phrases_not_found": [wrong]}}
+    said = "\n".join(shell("count", *clauses, '"prevention & control"[mh]')[2])
+    for wrong in clauses:
+        assert f'{wrong} is not a heading; MeSH has it as "Clostridium Infections/prevention and control"[mh]' in said
+    assert '"prevention & control"[mh] is a subheading, not a heading: "prevention and control"[Subheading]' in said
 
 
 def test_count_keeps_its_answer_when_mesh_cannot_be_asked(

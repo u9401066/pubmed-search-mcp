@@ -378,7 +378,7 @@ class TestReferenceVerificationService:
 
     @pytest.mark.asyncio
     async def test_single_reference_timeout_returns_not_checked(self, monkeypatch: pytest.MonkeyPatch):
-        async def slow_verify(_parsed: object) -> dict[str, object]:
+        async def slow_verify(_parsed: object, **_: object) -> dict[str, object]:
             await asyncio.sleep(1)
             return {}
 
@@ -425,7 +425,10 @@ class TestReferenceVerificationService:
         )
 
         title_call = self.searcher.search_page.await_args_list[0]
-        assert title_call.args[0] == "alpha[ti] AND beta[ti] AND gamma[ti] AND trial[ti] AND results[ti]"
+        # The original title of a paper in another language is searched under a tag of its own.
+        words = ("alpha", "beta", "gamma", "trial", "results")
+        both = (" AND ".join(f"{word}[{tag}]" for word in words) for tag in ("ti", "tt"))
+        assert title_call.args[0] == "(({}) OR ({}))".format(*both)
         assert "min_year" not in title_call.kwargs
         assert "max_year" not in title_call.kwargs
 

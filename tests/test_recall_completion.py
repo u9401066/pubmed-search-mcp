@@ -43,6 +43,9 @@ class Neighbours:
         hits = [pmid for pmid in re.findall(r"(\d+)\[pmid\]", query) if low <= self.years.get(pmid, -1) <= high]
         return {"count": len(hits), "pmids": hits[:retmax]}
 
+    async def get_pubmed_links(self, pmids: Sequence[str], relation: str) -> dict[str, tuple[str, ...]]:
+        return dict.fromkeys(pmids, ())
+
     async def get_similar_article_scores(self, pmids: Sequence[str], *, per_article: int = 100) -> dict[str, Any]:
         if self.on_scores:
             await self.on_scores()

@@ -512,6 +512,35 @@ def test_stdio_main_has_no_auxiliary_http_bridge(monkeypatch, tmp_path):
     mcp.run.assert_called_once_with()
 
 
+@pytest.mark.parametrize(
+    ("option", "code", "says"),
+    [("--version", 0, "pubmed-search-mcp "), ("--help", 0, "pubmed-search --help"), ("--bogus", 2, "--bogus")],
+)
+def test_an_option_of_the_stdio_command_never_starts_a_server(monkeypatch, capsys, option, code, says):
+    from pubmed_search.presentation.mcp_server import server as server_module
+
+    create = MagicMock()
+    monkeypatch.setattr(server_module, "create_server", create)
+    monkeypatch.setattr(sys, "argv", ["pubmed-search-mcp", option])
+    with pytest.raises(SystemExit) as ended:
+        server_module.main()
+    printed = capsys.readouterr()
+    assert ended.value.code == code and says in (printed.err if code else printed.out)
+    create.assert_not_called()
+
+
+def test_the_stdio_command_still_takes_an_address_and_a_key(monkeypatch, tmp_path):
+    from pubmed_search.presentation.mcp_server import server as server_module
+
+    create = MagicMock(return_value=MagicMock())
+    settings = AppSettings.model_validate({"PUBMED_DATA_DIR": str(tmp_path), "NCBI_EMAIL": "other@example.invalid"})
+    monkeypatch.setattr(server_module, "load_settings", lambda: settings)
+    monkeypatch.setattr(server_module, "create_server", create)
+    monkeypatch.setattr(sys, "argv", ["pubmed-search-mcp", "test@example.invalid", "a-key"])
+    server_module.main()
+    assert (create.call_args.kwargs["email"], create.call_args.kwargs["api_key"]) == ("test@example.invalid", "a-key")
+
+
 def _http_main_with_settings(monkeypatch, settings: AppSettings, argv: list[str]) -> MagicMock:
     server = MagicMock()
     create = MagicMock(return_value=server)

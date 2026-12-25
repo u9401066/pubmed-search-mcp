@@ -215,7 +215,7 @@ class TestGetPMCLinks:
 
         downloader = FulltextDownloader()
 
-        links = await downloader._discovery_phase.get_pmc_links(None, "PMC1234567")
+        links = await downloader._discovery_phase.get_pmc_links("PMC1234567")
 
         assert len(links) == 2
         assert any(lnk.source == PDFSource.EUROPE_PMC for lnk in links)

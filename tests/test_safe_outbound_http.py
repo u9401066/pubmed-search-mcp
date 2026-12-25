@@ -347,6 +347,40 @@ async def test_only_a_trusted_proxy_is_given_the_hostname(trusted: bool, monkeyp
         assert safe_outbound.untrusted_proxy_in_use() is not trusted
 
 
+@pytest.mark.parametrize(
+    ("url", "connects_to"),
+    [
+        ("https://pmc.ncbi.nlm.nih.gov/articles/PMC1/", "pmc.ncbi.nlm.nih.gov"),
+        ("https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/PMC1.1.pdf", "pmc-oa-opendata.s3.amazonaws.com"),
+        ("https://api.crossref.org/works/10.1/x", "api.crossref.org"),
+        # The same names without TLS, their neighbours and look-alikes get no exception.
+        ("http://pmc.ncbi.nlm.nih.gov/articles/PMC1/", "93.184.216.34"),
+        ("https://other.s3.amazonaws.com/a.pdf", "93.184.216.34"),
+        ("https://pmc.ncbi.nlm.nih.gov.example.org/a", "93.184.216.34"),
+    ],
+)
+async def test_only_fixed_hosts_are_named_to_a_proxy_that_is_not_trusted(
+    url: str, connects_to: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:3128")
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.host)
+        if len(asked) == 1:
+            return httpx.Response(302, headers={"Location": "https://papers.example/elsewhere"}, request=request)
+        return httpx.Response(200, content=b"text", request=request)
+
+    policy = SafeFetchPolicy(max_bytes=64)
+    async with _client_of_the_environment(monkeypatch, handler) as client:
+        await fetch_public_url(url, policy=policy, resolver=_public_resolver, client=client)
+    # A redirect to another host is on its own: the proxy is given the checked address, not the name.
+    assert asked == [connects_to, "93.184.216.34"]
+
+
 @pytest.mark.parametrize("exempt", ["papers.example", ".example", "https://papers.example"])
 async def test_a_trusted_proxy_is_not_asked_for_internal_or_exempt_hosts(
     exempt: str, monkeypatch: pytest.MonkeyPatch

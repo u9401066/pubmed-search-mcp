@@ -183,6 +183,8 @@ def test_fetch_article_details_markdown_names_the_remaining_pmids(monkeypatch: p
     assert "fetch_article_details(" in text.splitlines()[0]
     rest = text.rsplit('fetch_article_details(pmids="', 1)[1].split('")', 1)[0].split(",")
     assert rest[-1] == rows[-1]["pmid"] and rows[0]["pmid"] not in rest
+    assert 'fields="title,year,abstract"' in text.split("\n\n")[1]
+    assert "fields=" not in _format_fetch_article_details_markdown([rows[0]["pmid"]], rows[:1])
 
 
 def test_record_detail_follows_the_options_and_the_scan_size() -> None:
@@ -230,10 +232,25 @@ async def test_fetch_article_details_of_1000_pmids_keeps_records_not_hints() -> 
     assert len(raw) <= BUDGET
     assert len(payload["articles"]) > 1
     assert payload["response_budget"]["omitted"] == 1_000 - len(payload["articles"])
+    assert 'fields="title,year,abstract"' in payload["response_budget"]["shorter"]
     for command in payload["next_commands"]:
         assert pmids[20] not in command  # at most the first 20 PMIDs are spelled out
     metrics_hint = next(tool for tool in payload["next_tools"] if tool["tool"] == "get_citation_metrics")
     assert "first 20 of 1000 PMIDs" in metrics_hint["reason"] and "pmids_requested" in metrics_hint["reason"]
+
+
+async def test_article_fields_have_entry_dates_and_the_dates_of_notices() -> None:
+    retraction = {"ref_type": "RetractionIn", "pmid": "23977712", "ref_source": ""}
+    trial = {"pmid": "22980306", "title": "A trial", "comments_corrections": [retraction], "crdt": "2012-09-18"}
+    records = {"22980306": trial, "23977712": {"pmid": "23977712", "title": "Notice", "crdt": "2013-08-28"}}
+    searcher = AsyncMock()
+    searcher.fetch_details = AsyncMock(side_effect=lambda ids, **_: [records[pmid] for pmid in ids if pmid in records])
+    fetch = _discovery_tools(searcher)["fetch_article_details"]
+
+    text = await fetch(pmids="22980306", fields="crdt,notice_dates")
+    assert "| 22980306 | 2012-09-18 | 23977712:2013-08-28 |" in text
+    del records["23977712"]
+    assert "23977712:unknown" in await fetch(pmids="22980306", fields="crdt,notice_dates")
 
 
 @pytest.mark.parametrize("output_format", ["json", "markdown"])

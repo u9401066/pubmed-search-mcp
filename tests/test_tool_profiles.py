@@ -156,9 +156,10 @@ def _names_without_the_profile(reply: str) -> list[str]:
     ],
 )
 async def test_core_error_replies_say_which_profile_an_unpublished_tool_needs(
-    core_profile: None, tool: str, arguments: dict[str, object]
+    core_profile: None, tmp_path: Path, tool: str, arguments: dict[str, object]
 ) -> None:
-    async with Client(create_server()) as client:
+    # "last" must find no search that another test has saved.
+    async with Client(create_server(data_dir=str(tmp_path))) as client:
         result = await client.call_tool(tool, arguments=arguments)
     reply = "\n".join(block.text for block in result.content if block.type == "text")
     assert result.is_error is True, reply
