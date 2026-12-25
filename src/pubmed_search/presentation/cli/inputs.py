@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pubmed_search.domain.value_objects.article_identifiers import parse_article_identifier
+from pubmed_search.domain.value_objects.trial_numbers import not_a_registration, parse_trial_number
 from pubmed_search.shared.exceptions import PublicRequestError
 
 if TYPE_CHECKING:
@@ -26,12 +27,14 @@ class Kind:
         parse: The identifier in its canonical form; raises ``ValueError`` for anything else.
         columns: Columns it is read from, the first one present.
         listing: Columns of ``|``-joined lists that hold other things too, which are passed over.
+        why_not: What to add when an entry is refused; empty for most.
     """
 
     name: str
     parse: Callable[[str], str]
     columns: tuple[str, ...]
     listing: tuple[str, ...] = ()
+    why_not: Callable[[str], str] = lambda _text: ""
 
     def matches(self, text: str) -> bool:
         try:
@@ -40,31 +43,51 @@ class Kind:
             return False
         return True
 
+    def refusal(self, text: str, also: str = "") -> str:
+        reason = self.why_not(text)
+        return f"{text[:80]!r} is not a {self.name}{f': {reason}' if reason else also}"
 
-def _nct_number(text: str) -> str:
-    number = text.strip().upper()
-    if not re.fullmatch(r"NCT[0-9]{8}", number):
+    def parts(self, text: str) -> list[str]:
+        """The entries of a list with commas or blanks; an entry this kind knows may itself have blanks."""
+        chunks = [text] if self.matches(text) else text.split(",")
+        return [part for chunk in chunks for part in ([chunk] if self.matches(chunk) else chunk.split())]
+
+
+def _trial_number(text: str) -> str:
+    number = parse_trial_number(text)
+    if number is None:
         raise ValueError(text)
-    return number
+    return number.value
 
 
 ARTICLES = Kind("PMID, PMCID or DOI", lambda text: parse_article_identifier(text).value, ("pmid", "pmcid", "doi"))
-TRIALS = Kind("NCT number", _nct_number, ("nct", "nct_id", "registry"), listing=("registry",))
+TRIALS = Kind(
+    "trial registration number",
+    _trial_number,
+    ("nct", "nct_id", "registry"),
+    listing=("registry",),
+    why_not=not_a_registration,
+)
 
 
 @dataclass
 class Identifiers:
-    """Distinct identifiers in the order given, and how many input rows named none."""
+    """Distinct identifiers in the order given, how many input rows named none, and which stood in one cell."""
 
     kind: Kind = ARTICLES
     values: list[str] = field(default_factory=list)
     without: int = 0
+    together: list[list[str]] = field(default_factory=list)
 
     def add(self, text: str, where: str) -> None:
+        self.together.append([self._parsed(text, where)])
+        self.values += self.together[-1]
+
+    def _parsed(self, text: str, where: str) -> str:
         try:
-            self.values.append(self.kind.parse(text))
+            return self.kind.parse(text)
         except ValueError:
-            raise PublicRequestError(f"{where}: {text[:80]!r} is not a {self.kind.name}") from None
+            raise PublicRequestError(f"{where}: {self.kind.refusal(text)}") from None
 
     def add_cell(self, value: str, where: str, column: str) -> None:
         """One cell of a table; an empty one is counted."""
@@ -73,9 +96,10 @@ class Identifiers:
             text = "|".join(part for part in text.split("|") if self.kind.matches(part))
         if not text:
             self.without += 1
-        for part in text.split("|") if column in self.kind.listing else [text]:
-            if part:
-                self.add(part, where)
+            return
+        parts = text.split("|") if column in self.kind.listing else [text]
+        self.together.append([self._parsed(part, where) for part in parts if part])
+        self.values += self.together[-1]
 
 
 def read_text(source: str) -> str:
@@ -90,11 +114,11 @@ def read_text(source: str) -> str:
 
 
 def read_identifiers(arguments: Sequence[str], *, may_be_empty: bool = False, kind: Kind = ARTICLES) -> Identifiers:
-    """PMIDs, PMCIDs and DOIs, or NCT numbers, from arguments, files and ``-``.
+    """PMIDs, PMCIDs and DOIs, or trial registration numbers, from arguments, files and ``-``.
 
     A file or standard input may be this command's own TSV or JSON Lines, any
     TSV or CSV with a ``pmid`` column (or else ``pmcid`` or ``doi``), or a plain list.
-    NCT numbers are read from ``nct``, or else from the ``registry`` column of articles.
+    Registration numbers are read from ``nct``, or else from the ``registry`` column of articles.
 
     Raises:
         PublicRequestError: An entry is no identifier, or the input is empty.
@@ -109,11 +133,11 @@ def read_identifiers(arguments: Sequence[str], *, may_be_empty: bool = False, ki
             if not text.strip() and not may_be_empty:
                 raise PublicRequestError(f"{source} is empty: no identifiers given")
             _read_list(text, source, found)
-        elif len(parts := argument.replace(",", " ").split()) > 1:
+        elif len(parts := kind.parts(argument)) > 1:
             for part in parts:
-                found.add(part, "argument")
+                found.add(part, f"argument {argument[:80]!r}")
         else:
-            raise PublicRequestError(f"{argument!r} is not a {kind.name}, and no file has that name")
+            raise PublicRequestError(kind.refusal(argument, ", and no file has that name"))
     found.values = list(dict.fromkeys(found.values))
     return found
 
@@ -141,8 +165,7 @@ def _read_list(text: str, source: str, found: Identifiers) -> None:
     for number, line in enumerate(lines, start=1):
         # Without a header the first column of a TSV is taken, as `cut -f1` would.
         entry = line.split("\t")[0] if "\t" in line else line
-        parts = [entry] if found.kind.matches(entry) else entry.replace(",", " ").split()
-        for part in filter(str.strip, parts):
+        for part in found.kind.parts(entry):
             found.add(part, f"{source} line {number}")
 
 

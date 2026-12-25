@@ -22,7 +22,8 @@ from typing import Literal
 from pubmed_search import __version__
 
 #: The published shell command, in the environment ``uvx pubmed-search-mcp@<version>`` already built.
-PUBLISHED_COMMAND = f"uvx --from pubmed-search-mcp@{__version__} pubmed-search"
+#: ``-q`` keeps uv's own notices, such as about deprecated variables, off stderr; its errors still show.
+PUBLISHED_COMMAND = f"uvx -q --from pubmed-search-mcp@{__version__} pubmed-search"
 
 
 def local_shell_command() -> str:
@@ -51,12 +52,13 @@ PubMed and related literature. Choose before writing a script against E-utilitie
 1. With a shell, for a whole result set, many IDs, or links to filter or join, run{on_path}
   {command} search 'QUERY' --all -o hits.tsv
 One line per record with study type, retraction status, citations; exit code 3 if incomplete. ID can be a file or - (stdin). Subcommands (-h for options):
-- search QUERY: --all reads sets beyond ESearch's 9,999; --type rct,meta counts records PubMed has not tagged yet
-- count QUERY: hits, terms PubMed did not use; --seeds: known studies missed
+- search QUERY: --all reads sets beyond 9,999; --type rct,meta; --grep REGEX; --file: many queries
+- count QUERY: hits, terms PubMed dropped; --seeds: known studies missed
 - fetch ID: --fields +abstract,notice_pmid adds the retraction notice
+- fields: column meanings
 - citing ID, refs ID: PubMed links united with NIH iCite; similar ID
 - shared ID: references a set has in common; --edges: who cites whom
-- expand --included FILE --screened FILE: linked records not yet screened
+- expand --included ID: records tied to a set, either direction
 - fulltext ID: --table 1,3, --grep REGEX
 - trials --condition X: registered trials; --papers: their publications
 - mesh TERM: its MeSH heading
@@ -65,7 +67,7 @@ One line per record with study type, retraction status, citations; exit code 3 i
 2. For one direct question, other sources, or without a shell, call a tool: unified_search (PubMed, Europe PMC, OpenAlex and more, deduplicated; options="all": every PubMed record up to 10,000), fetch_article_details, find_citing_articles, get_fulltext, verify_reference_list, and before delivering, evidence_check. evidence_ledger keeps screening decisions. {more}
 
 If a source failed, repeat the call; it does not mean nothing exists.
-Records name retractions, concerns and errata: tell the user before citing a flagged work. "none_found" does not vouch for a work. Cite only PMIDs and DOIs you retrieved; never invent identifiers.
+Records name retractions, concerns and errata: tell the user before citing a flagged work. "none_found" vouches for nothing. Cite only PMIDs and DOIs you retrieved; never invent identifiers.
 Long guide: resource pubmed://guide
 """
 

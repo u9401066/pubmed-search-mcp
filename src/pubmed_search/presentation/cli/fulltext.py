@@ -8,8 +8,15 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.fulltext import FulltextRequest
-from pubmed_search.application.fulltext.explain import version_note, why_no_text
+from pubmed_search.application.fulltext.explain import (
+    best_links,
+    table_gap_notes,
+    text_notes,
+    version_note,
+    why_no_text,
+)
 from pubmed_search.application.fulltext.sections import (
+    FulltextSection,
     find_sections,
     find_tables,
     reference_section,
@@ -18,7 +25,8 @@ from pubmed_search.application.fulltext.sections import (
 )
 from pubmed_search.application.fulltext.service import DEFAULT_STRUCTURED_HEDGE_SECONDS
 from pubmed_search.application.integrity_report import integrity_text, pubmed_integrity
-from pubmed_search.application.records import failure_reason, read_articles, resolve_pmids
+from pubmed_search.application.record_filter import text_pattern
+from pubmed_search.application.records import failure_reason, read_abstract, read_articles, resolve_pmids
 from pubmed_search.infrastructure.http.safe_outbound import untrusted_proxy_in_use
 from pubmed_search.infrastructure.sources import get_core_client, get_europe_pmc_client, get_unpaywall_client
 from pubmed_search.infrastructure.sources.fulltext_builder import build_fulltext_service
@@ -26,14 +34,14 @@ from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchErro
 from pubmed_search.shared.settings import load_settings
 
 from .inputs import read_identifiers
-from .output import EXIT_INCOMPLETE, Output, table, tsv_line
+from .output import EXIT_INCOMPLETE, HeaderLine, Output, table, tsv_line
 
 if TYPE_CHECKING:
     import argparse
     from collections.abc import AsyncGenerator, Sequence
 
     from pubmed_search.application.fulltext import FulltextService, FulltextServiceResult
-    from pubmed_search.application.fulltext.sections import FulltextSection, SectionSelection
+    from pubmed_search.application.fulltext.sections import SectionSelection
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
 #: Articles read at once; the clients keep their own rate limits.
@@ -70,6 +78,7 @@ async def fulltext(args: argparse.Namespace, searcher: LiteratureSearcher) -> Ou
         unpaywall_client_factory=get_unpaywall_client,
         core_client_factory=get_core_client,
         hedge_seconds=_BATCH_HEDGE_SECONDS if batch else DEFAULT_STRUCTURED_HEDGE_SECONDS,
+        abstract_reader=lambda pmid: read_abstract(searcher, pmid),
     )
     output = Output((), "")
     if given.without:
@@ -93,20 +102,34 @@ async def _printed(
     batch = len(identifiers) > 1
     slots = asyncio.Semaphore(_CONCURRENCY)
 
+    form = "grep" if pattern else "toc" if args.toc else "table" if args.table and not args.section else "sections"
+    figure_images = form == "sections" and (
+        not (args.section or args.table) or any(name.lower().startswith("fig") for name in args.section or ())
+    )
+
     async def read(identifier: str) -> _Article:
         async with slots:
-            # The public PMC page may be read for one requested article, never for a batch.
-            return await _read(searcher, service, identifier, explicit=not batch)
+            request = FulltextRequest(
+                identifier=identifier,
+                # The public PMC page may be read for one requested article, never for a batch.
+                explicit_article_read=not batch,
+                # Links are printed only for an article without text, which gets them anyway.
+                include_pdf_links=False,
+                figure_images=figure_images,
+            )
+            return await _read(searcher, service, request)
 
-    form = "grep" if pattern else "toc" if args.toc else "table" if args.table and not args.section else "sections"
-    as_rows = args.format == "jsonl" or form in {"grep", "toc"} or args.format == "tsv"
-    done = matches = 0
-    output.done = f"0 of {len(identifiers)} articles read"
-    if form in {"grep", "toc"} and args.format != "jsonl":
-        yield tsv_line(_COLUMNS[form])
+    several_files = args.out is not None and args.out.is_dir()
+    suffix = _SUFFIXES["tsv" if args.format == "text" and form in {"grep", "toc"} else args.format]
+    header = HeaderLine(tsv_line(_COLUMNS[form])) if form in {"grep", "toc"} and args.format != "jsonl" else None
+    done = matches = abstracts = printed = 0
+    output.done = _progress(0, 0, len(identifiers))
+    if header and not several_files:
+        yield header
     tasks = [asyncio.create_task(read(identifier)) for identifier in identifiers]
     try:
         for identifier, task in zip(identifiers, tasks, strict=True):
+            output.part = re.sub(r"[^\w.-]+", "_", identifier) + suffix
             problems: list[str] = []
             try:
                 article = await task
@@ -119,17 +142,27 @@ async def _printed(
                 output.code = EXIT_INCOMPLETE
                 continue
             selection = article.result.section_selection
+            references = reference_section(article.result.references)
+            missing: list[str] = []
+            incomplete = table_gap_notes(article.result)
+            kind = text_notes(article.result)
             if selection is None or not selection.body_available:
                 output.problems.append(f"{identifier}: {_why_not(article.result)}")
                 output.code = EXIT_INCOMPLETE
-                continue
-            done += 1
-            output.problems += [f"{identifier}: {note}" for note in (article.version, article.notice) if note]
-            names = dict(zip(selection.outline, selection.available, strict=True))
-            if references := reference_section(article.result.references):
-                names[references] = references.title
-            sections, missing = _asked_for(args, selection, list(names))
-            problems += missing
+                output.done = _progress(done, abstracts, len(identifiers))
+                sections = _without_text(args, article.result, references)
+                if not sections:
+                    continue
+                abstracts += sections[0] is not references
+                names = {section: section.title for section in sections}
+            else:
+                done += 1
+                names = dict(zip(selection.outline, selection.available, strict=True))
+                if references:
+                    names[references] = references.title
+                sections, missing = _asked_for(args, selection, list(names))
+            output.problems += [f"{identifier}: {note}" for note in (article.version, *kind, article.notice) if note]
+            problems += [*missing, *incomplete]
             if form == "table" and not sections and not missing:
                 output.problems.append(f"{identifier}: the article has no tables")
             rows: list[dict[str, Any]] = []
@@ -170,40 +203,35 @@ async def _printed(
                 output.code = EXIT_INCOMPLETE
             output.done = " | ".join(
                 [
-                    f"{done} of {len(identifiers)} articles read",
+                    _progress(done, abstracts, len(identifiers)),
                     *([f"{matches} matches"] if pattern else []),
                     *(["a part asked for is not in the article"] if missing else []),
+                    *(["a table is INCOMPLETE"] if incomplete else []),
                     *([] if batch else _provenance(article.result)),
                 ]
             )
             if pattern:
                 output.summary = [f"matches\t{matches}"]
             else:
-                size = sum(len(section.content) for section in sections)
-                output.summary.append(tsv_line((identifier, f"{size} characters")))
-            if as_rows:
-                rows = [{"id": identifier, **row} for row in rows]
-                if args.format == "jsonl":
-                    printed = table(_COLUMNS[form], rows, "jsonl")
-                elif form == "table":
-                    # Tables differ in their columns, so rows of several say which one they belong to.
-                    several = _names_several_tables(args.table)
-                    printed = [tsv_line([row["table"], *row["cells"]] if several else row["cells"]) for row in rows]
-                else:
-                    printed = [tsv_line(row[name] for name in _COLUMNS[form]) for row in rows]
-                for line in printed:
-                    yield line
-            elif sections:
-                if done > 1:
+                size = f"{sum(len(section.content) for section in sections)} characters"
+                kinds = "" if article.result.has_retrieved_text else f"{_lone_part(sections, references)} only, "
+                output.summary.append(tsv_line((identifier, kinds + size)))
+            if header and several_files:
+                yield header
+            if args.format == "text" and form in {"sections", "table"} and sections:
+                if printed and not several_files:
                     yield ""
+                printed += 1
                 if batch or not (args.section or args.table):
-                    yield f"{_heading(identifier, article)}\n"
-                yield render_sections(sections)
+                    yield f"{_heading(identifier, article, _lone_part(sections, references))}\n"
+            for line in _rendered(args, form, identifier, rows, sections):
+                yield line
     finally:
         for task in tasks:
             task.cancel()
 
 
+_SUFFIXES = {"text": ".md", "tsv": ".tsv", "jsonl": ".jsonl"}
 _COLUMNS = {
     "grep": ("id", "where", "text"),
     "toc": ("id", "section", "chars", "table_rows"),
@@ -212,15 +240,48 @@ _COLUMNS = {
 }
 
 
+def _progress(done: int, abstracts: int, asked: int) -> str:
+    return f"{done} of {asked} articles read" + (f" | abstract only for {abstracts}" if abstracts else "")
+
+
+def _rendered(
+    args: argparse.Namespace,
+    form: str,
+    identifier: str,
+    rows: Sequence[dict[str, Any]],
+    sections: Sequence[FulltextSection],
+) -> list[str]:
+    """What one article prints in the form asked for."""
+    if args.format == "jsonl":
+        return table(_COLUMNS[form], [{"id": identifier, **row} for row in rows], "jsonl")
+    if form == "table" and args.format == "tsv":
+        # Tables differ in their columns, so rows of several say which one they belong to.
+        several = _names_several_tables(args.table)
+        return [tsv_line([row["table"], *row["cells"]] if several else row["cells"]) for row in rows]
+    if form in {"grep", "toc"}:
+        return [tsv_line({"id": identifier, **row}.get(name) for name in _COLUMNS[form]) for row in rows]
+    return [render_sections(sections)] if sections else []
+
+
+def _without_text(
+    args: argparse.Namespace, result: FulltextServiceResult, references: FulltextSection | None
+) -> list[FulltextSection]:
+    """The abstract and the reference list of an article without a body, unless another part was asked for."""
+    abstract = FulltextSection(("Abstract only",), result.abstract) if result.abstract else None
+    known = [section for section in (abstract, references) if section]
+    if args.section:
+        named = {section for name in args.section for section in find_sections(name, known)}
+        return [section for section in known if section in named]
+    return [] if args.table else known
+
+
+def _lone_part(sections: Sequence[FulltextSection], references: FulltextSection | None) -> str:
+    """What is printed of an article without a body, whose reference list may follow its abstract."""
+    return "reference list" if sections and sections[0] is references else "abstract"
+
+
 def _pattern(regex: str | None) -> re.Pattern[str] | None:
-    if regex is None:
-        return None
-    try:
-        # As in ripgrep's smart case; the letter of an escape such as \\S is not a capital.
-        exact = any(char.isupper() for char in re.sub(r"\\.", "", regex))
-        return re.compile(regex, 0 if exact else re.IGNORECASE)
-    except re.error as exc:
-        raise PublicRequestError(f"--grep {regex!r} is not a regular expression: {exc}") from None
+    return None if regex is None else text_pattern(regex)
 
 
 def _names_several_tables(requests: Sequence[str]) -> bool:
@@ -260,16 +321,14 @@ def _asked_for(
     return [section for section in outline if section in chosen], missing
 
 
-async def _read(searcher: LiteratureSearcher, service: FulltextService, identifier: str, *, explicit: bool) -> _Article:
-    # Links are printed only for an article without text, which gets them anyway.
-    request = FulltextRequest(identifier=identifier, explicit_article_read=explicit, include_pdf_links=False)
+async def _read(searcher: LiteratureSearcher, service: FulltextService, request: FulltextRequest) -> _Article:
     result = await service.retrieve(request)
-    if not result.has_retrieved_text:
+    if not (result.has_retrieved_text or result.abstract):
         return _Article(result)
     try:
         if result.pmid is None:
             # A PMCID or DOI was read without its PMID, under which PubMed lists retractions.
-            result.pmid = next(iter((await resolve_pmids(searcher, [identifier])).pmids), None)
+            result.pmid = next(iter((await resolve_pmids(searcher, [str(request.identifier)])).pmids), None)
         if result.pmid is None:
             return _Article(result, "retraction status unknown: no PubMed record found")
         reading = await read_articles(searcher, [result.pmid])
@@ -298,9 +357,10 @@ def _provenance(result: FulltextServiceResult) -> list[str]:
     return [fact for fact in facts if fact]
 
 
-def _heading(identifier: str, article: _Article) -> str:
+def _heading(identifier: str, article: _Article, part: str) -> str:
     result = article.result
     facts = [
+        *([] if result.has_retrieved_text else [f"{part.upper()} ONLY, no readable full text"]),
         *_provenance(result),
         article.version,
         article.notice or "no retraction or correction notice in PubMed",
@@ -310,13 +370,9 @@ def _heading(identifier: str, article: _Article) -> str:
 
 def _why_not(result: FulltextServiceResult) -> str:
     """What stands between the reader and this article."""
-    parts = ["no readable full text", *why_no_text(result)]
-    if untrusted_proxy_in_use():
-        parts.append(
-            "a proxy is set, and web pages and PDFs are not read through it unless PUBMED_TRUST_OUTBOUND_PROXY=true"
-        )
+    parts = ["no readable full text", *why_no_text(result, behind_proxy=untrusted_proxy_in_use())]
     if result.pdf_links:
-        parts.append("links: " + " ".join(dict.fromkeys(str(link.get("url")) for link in result.pdf_links)))
+        parts.append("links: " + " ".join(str(link.get("url")) for link in best_links(result)[:3]))
     return "; ".join(parts)
 
 

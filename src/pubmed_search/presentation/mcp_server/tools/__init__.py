@@ -115,7 +115,7 @@ def register_all_tools(
     _load_registrar("register_evidence_ledger_tools")(mcp, searcher, pipeline_runtime=pipeline_runtime)
     _load_registrar("register_research_workspace_tools")(mcp)
     _load_registrar("register_export_tools")(mcp, searcher, pipeline_runtime=pipeline_runtime)
-    _load_registrar("register_europe_pmc_tools")(mcp)
+    _load_registrar("register_europe_pmc_tools")(mcp, searcher)
     _load_registrar("register_fulltext_intake_tools")(mcp)
     _load_registrar("register_figure_tools")(mcp)
     _load_registrar("register_ncbi_extended_tools")(mcp)

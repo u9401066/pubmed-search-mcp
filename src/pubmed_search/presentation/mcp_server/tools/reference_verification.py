@@ -111,9 +111,11 @@ def register_reference_verification_tools(mcp: MCPServer, searcher: LiteratureSe
         - ``partial_match``: fields differ or PubMed cannot confirm them. The
           search does not trust the cited year, volume, page, PMID or DOI;
           "confirm the match" marks one too weakly corroborated to correct.
+          A title may be cited in English or in the paper's language.
         - ``unresolved``: no PubMed record. The line says what occupies the
-          cited pages, whether Crossref has the title, and searches that
-          return records. This is not proof of fabrication, least of all
+          cited pages, whether Crossref has the title or chapter, and the
+          closest records; compare them, for one may be the cited work under
+          another translation. This is not proof of fabrication, least of all
           when it says that no title, journal or year could be read.
         - ``source_unavailable`` / ``not_checked``: retry these rows, but
           check one by hand that names an error in this program.

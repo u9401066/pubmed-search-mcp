@@ -30,19 +30,20 @@ if TYPE_CHECKING:
     from .output import Output
 
 _COMMANDS = {
-    "search": ("records", "search"),
+    "search": ("search", "search"),
     "fetch": ("records", "fetch"),
     "citing": ("records", "links"),
     "refs": ("records", "links"),
     "similar": ("records", "links"),
-    "shared": ("records", "shared"),
-    "expand": ("records", "expand"),
+    "shared": ("linked", "shared"),
+    "expand": ("linked", "expand"),
     "count": ("strategy", "count"),
     "fulltext": ("fulltext", "fulltext"),
     "trials": ("trials", "trials"),
     "mesh": ("mesh", "mesh"),
     "check-refs": ("references", "check_refs"),
     "check-quotes": ("references", "check_quotes"),
+    "fields": ("fields", "fields"),
 }
 
 
@@ -76,19 +77,29 @@ async def _run(args: argparse.Namespace) -> Output:
         try:
             output = cast("Output", await command(args, searcher))
             if isinstance(output.lines, AsyncGenerator):
-                output.lines = await _streamed(output.lines, to_stdout=args.out is None)
+                output.lines = await _streamed(output, output.lines, to_stdout=args.out is None, headed=_headed(args))
             return output
         finally:
             await runtime.close()
 
 
-async def _streamed(lines: AsyncGenerator[str], *, to_stdout: bool) -> list[str]:
+def _headed(args: argparse.Namespace) -> bool:
+    """Whether the column names are written: always into a file, which has to stand for itself."""
+    return args.out is not None or not args.quiet
+
+
+async def _streamed(output: Output, lines: AsyncGenerator[str], *, to_stdout: bool, headed: bool) -> list[str]:
     """Print each line as it comes, so an interrupted command leaves what it had; or collect them."""
+    from .output import HeaderLine
+
     collected: list[str] = []
     async with aclosing(lines):
         async for line in lines:
+            if not headed and isinstance(line, HeaderLine):
+                continue
             if not to_stdout:
                 collected.append(line)
+                output.files.setdefault(output.part, []).append(line)
             elif not _write(sys.stdout, [line]):
                 break
     return collected
@@ -143,17 +154,31 @@ def _execute(args: argparse.Namespace) -> int:
     from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
     from pubmed_search.shared.proxy_env import sanitize_no_proxy_env
 
-    from .output import EXIT_INCOMPLETE, EXIT_USAGE, SourceFailedError, WriteError, check_writable, write_file
+    from .output import (
+        EXIT_INCOMPLETE,
+        EXIT_USAGE,
+        HeaderLine,
+        SourceFailedError,
+        WriteError,
+        check_writable,
+        write_file,
+    )
 
     sanitize_no_proxy_env(os.environ)
     try:
         _check_years(args)
         if args.out is not None:
-            check_writable(args.out)
+            check_writable(args.out, directory=args.command == "fulltext")
         output = asyncio.run(_run(args))
+        lines = cast("Iterable[str]", output.lines)
         if args.out is not None:
-            write_file(args.out, cast("Iterable[str]", output.lines))
-        _write(sys.stdout, output.lines if args.out is None else [f"file\t{args.out}", *output.summary])
+            files = {args.out: lines}
+            if args.out.is_dir():
+                files = {args.out / name: part for name, part in output.files.items()}
+            for path, part in files.items():
+                write_file(path, part)
+            lines = [] if args.quiet else [*(f"file\t{path}" for path in files), *output.summary]
+        _write(sys.stdout, lines if _headed(args) else (line for line in lines if not isinstance(line, HeaderLine)))
     except PublicRequestError as exc:
         _say(f"error: {exc}")
         return EXIT_USAGE
@@ -171,7 +196,8 @@ def _execute(args: argparse.Namespace) -> int:
         return EXIT_INCOMPLETE
     for problem in output.problems:
         _say(problem)
-    _say(("INCOMPLETE: " if output.code == EXIT_INCOMPLETE else "") + output.done)
+    if output.code == EXIT_INCOMPLETE or output.cut or not args.quiet:
+        _say(("INCOMPLETE: " if output.code == EXIT_INCOMPLETE else "") + output.done)
     return output.code
 
 

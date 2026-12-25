@@ -24,6 +24,7 @@ from pydantic import Field
 
 from pubmed_search.application.chronicle.citation_source import SearcherCitationSource
 from pubmed_search.application.citation_network.listing import LinkSelection, list_linked, shared_references
+from pubmed_search.application.records import Reading, fetch_with, notice_dates
 from pubmed_search.domain.services.publication_integrity import STATUS_NONE_FOUND, assess_integrity
 from pubmed_search.domain.value_objects import MAX_PMIDS_PER_REQUEST, IdentifierValidationError
 from pubmed_search.domain.value_objects.publication_types import book_label, publication_type_terms
@@ -171,9 +172,21 @@ ARTICLE_FIELDS = (
     "publication_types",
     "mesh_terms",
     "keywords",
+    "crdt",
+    "edat",
     "integrity",
     "marks",
+    "notice_dates",
     "design",
+)
+
+
+#: Dates of the records themselves; one cached by an earlier version lacks them.
+_DATE_FIELDS = frozenset({"crdt", "edat", "notice_dates"})
+#: What to ask for when complete records of many papers do not fit into one answer.
+_SHORTER = (
+    'Records of many papers are shorter with fields="title,year,abstract", and with '
+    'fields="title,design,integrity" where the abstract is not needed'
 )
 
 
@@ -204,16 +217,14 @@ def _project_article(article: dict[str, Any], fields: tuple[str, ...]) -> dict[s
             row["journal"] = _journal(article)
         elif field == "design":
             from pubmed_search.domain.services.study_design import classify_study_design
+            from pubmed_search.domain.services.trial_report import beside_type
 
-            row["design"] = classify_study_design(
-                article.get("publication_types"),
-                article.get("mesh_terms"),
-                title=article.get("title"),
-                abstract=article.get("abstract"),
-            ).family
+            text = {"title": str(article.get("title") or ""), "abstract": str(article.get("abstract") or "")}
+            design = classify_study_design(article.get("publication_types"), article.get("mesh_terms"), **text)
+            row["design"] = beside_type(design.family, design, **text)
         elif field == "year":
             row["year"] = str(article.get("year") or "")
-        elif field in {"authors", "publication_types", "mesh_terms", "keywords"}:
+        elif field in {"authors", "publication_types", "mesh_terms", "keywords", "notice_dates"}:
             row[field] = [str(value) for value in article.get(field) or []]
         else:
             row[field] = article.get(field) or ""
@@ -374,6 +385,10 @@ def _format_fetch_article_details_json(
         remainder_call=lambda rest: (
             'fetch_article_details(pmids="' + ",".join(str(row.get("pmid")) for row in rest if row.get("pmid")) + '")'
         ),
+        adjust=lambda candidate, _shown: {
+            **candidate,
+            "response_budget": {**candidate["response_budget"], "shorter": _SHORTER},
+        },
     )
 
 
@@ -387,6 +402,8 @@ def _format_fetch_article_details_markdown(requested_pmids: list[str], results: 
         heading, footer = _shown_records(shown, len(results), budget, f'fetch_article_details(pmids="{rest}")')
         if missing:
             heading += f"\n\nPubMed returned no record for: {', '.join(missing)}"
+        if shown < len(results):
+            heading += f"\n\n{_SHORTER}."
         return format_search_results(results[:shown], heading=heading, full_abstracts=True).rstrip() + footer
 
     return fit_markdown_records_to_budget(len(results), render, budget_chars=budget)
@@ -758,7 +775,9 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                 max_length=300,
                 description=(
                     "Comma-separated fields to return instead of full records, e.g. "
-                    '"publication_types,integrity" or "title,year,abstract". One of: ' + ", ".join(ARTICLE_FIELDS)
+                    '"publication_types,integrity" or "title,year,abstract". crdt: day the record entered PubMed '
+                    "(of a book or chapter: last revised or published); notice_dates: that of each notice about it. One of: "
+                    + ", ".join(ARTICLE_FIELDS)
                 ),
             ),
         ] = None,
@@ -814,7 +833,14 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
 
         logger.info("Fetching details for %s PMID values", len(normalized_pmids))
         try:
-            results = await searcher.fetch_details(normalized_pmids)
+            if projection is not None and (dated := _DATE_FIELDS.intersection(projection)):
+                rows = await fetch_with(searcher, normalized_pmids, ["crdt", "edat"])
+                if "notice_dates" in dated:
+                    dates, _notices = await notice_dates(searcher, Reading(rows))
+                    rows = {pmid: {**row, "notice_dates": dates[pmid]} for pmid, row in rows.items()}
+                results = list(rows.values())
+            else:
+                results = await searcher.fetch_details(normalized_pmids)
             if projection is not None and results:
                 return _format_projection(normalized_pmids, results, projection, normalized_output_format)
 

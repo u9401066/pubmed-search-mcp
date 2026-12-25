@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.domain.services.publication_integrity import CAUTION_STATUSES
+from pubmed_search.domain.value_objects.publication_types import count_publication_types
 from pubmed_search.shared.exceptions import PublicRequestError
 
 if TYPE_CHECKING:
@@ -24,7 +25,13 @@ EXIT_OK, EXIT_FOUND, EXIT_USAGE, EXIT_INCOMPLETE = 0, 1, 2, 3
 NO_TYPE = "no type (empty cell)"
 
 #: Publication types a reader counts studies by.
-_COUNTED_TAGS = ("Randomized Controlled Trial", "Meta-Analysis", "Systematic Review")
+_COUNTED_TAGS = (
+    "Randomized Controlled Trial",
+    "Systematic Review",
+    "Meta-Analysis",
+    "Review",
+    "Case Reports",
+)
 
 #: Tabs and everything a reader may take for the end of a line.
 _BREAKS_RE = re.compile(r"[\t\n\r\v\f\x1c-\x1e\x85\u2028\u2029]+")
@@ -50,14 +57,26 @@ class Output:
         done: How complete the data is and what was run.
         summary: Printed instead of the data when it goes to a file.
         problems: One line each: what is missing, ignored or wrong.
+        part: The file that the line just given belongs to when ``--out`` is a directory.
+        files: The lines of each such file.
         code: The exit code.
+        cut: More was found than is written, which ``--quiet`` says too.
     """
 
     lines: Iterable[str] | AsyncGenerator[str]
     done: str
     summary: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    part: str = ""
+    files: dict[str, list[str]] = field(default_factory=dict)
     code: int = EXIT_OK
+    cut: bool = False
+
+
+class HeaderLine(str):
+    """The line that names the columns, which ``--quiet`` leaves out of stdout."""
+
+    __slots__ = ()
 
 
 def cell(value: Any) -> str:
@@ -73,9 +92,12 @@ def shortened(text: str, limit: int = 200) -> str:
     return text if len(text) <= limit else f"{text[:limit].rstrip()} ... ({len(text):,} characters)"
 
 
-def some(items: Sequence[str], limit: int = 5) -> str:
-    """The first few of a list that belongs on one line of stderr; the count stands before it."""
-    return ", ".join(items[:limit]) + (", ..." if len(items) > limit else "")
+def some(items: Sequence[str], limit: int | None = None) -> str:
+    """A list on one line of stderr; the count stands before it.
+
+    With *limit* only its start, for a list the same line says how to get in full.
+    """
+    return ", ".join(items[:limit]) + (", ..." if limit is not None and len(items) > limit else "")
 
 
 def tsv_line(values: Iterable[Any]) -> str:
@@ -93,7 +115,7 @@ def table(columns: Sequence[str], rows: Iterable[Mapping[str, Any]], form: str) 
             .replace("\x85", "\\u0085")
             for row in rows
         ]
-    return ["\t".join(columns), *(tsv_line(row.get(name) for name in columns) for row in rows)]
+    return [HeaderLine("\t".join(columns)), *(tsv_line(row.get(name) for name in columns) for row in rows)]
 
 
 def chosen_columns(
@@ -123,32 +145,49 @@ def chosen_columns(
 
 def record_summary(rows: Sequence[Mapping[str, Any]], columns: Sequence[str] = ("type",)) -> list[str]:
     """Counts by type when that column is written, and every retraction or concern, with its notice."""
-    lines = [tsv_line(("records", len(rows)))]
+    lines = [tsv_line(("records", len({row["pmid"] for row in rows if row.get("pmid")})))]
     if "type" in columns and any("type" in row for row in rows):
         # A row without the key belongs to a record that could not be read.
-        kinds = Counter(row["type"] or NO_TYPE for row in rows if "type" in row)
-        lines += [tsv_line(("type", kind, count)) for kind, count in kinds.most_common()]
-        if unread := sum("type" not in row for row in rows):
-            lines.append(tsv_line(("type", "not read", unread)))
-        # A record has one type here but several tags, so PubMed's own [pt] counts differ.
-        tags = Counter(tag for row in rows for tag in row.get("pubtypes") or () if tag in _COUNTED_TAGS)
-        lines += [tsv_line(("PubMed tag", tag, tags[tag])) for tag in _COUNTED_TAGS if tags[tag]]
-    for row in rows:
-        if row.get("integrity") in CAUTION_STATUSES:
-            # Without a notice in PubMed the marks say what it has, such as where the article was republished.
-            notice = "|".join(row.get("notice_pmid") or ())
-            known = f"notice {notice}" if notice else "|".join(row.get("marks") or ())
-            lines.append(tsv_line((row["integrity"], row["pmid"], known)))
+        read = {row["pmid"]: row for row in rows if "type" in row}
+        kinds = Counter(row["type"] or NO_TYPE for row in read.values())
+        if unread := len({row["pmid"] for row in rows if row.get("pmid") and "type" not in row}):
+            kinds["not read"] = unread
+        lines.append(tsv_line(("type", _counts(kinds.most_common()))))
+        # A record has one type here but several tags, and PubMed counts a narrower tag under the broader one too.
+        # Only types that some row has are counted, so one more row, taken off again, names them all.
+        found, _includes = count_publication_types(
+            [_COUNTED_TAGS, *(row.get("pubtypes") or () for row in read.values())]
+        )
+        if tags := [(tag, found[tag] - 1) for tag in _COUNTED_TAGS if found[tag] > 1]:
+            lines.append(tsv_line(("PubMed [pt] count", _counts(tags))))
+    noted = {row["pmid"]: row for row in rows if row.get("integrity") in CAUTION_STATUSES}
+    for row in noted.values():
+        # Without a notice in PubMed the marks say what it has, such as where the article was republished.
+        notice = "|".join(row.get("notice_pmid") or ())
+        known = f"notice {notice}" if notice else "|".join(row.get("marks") or ())
+        lines.append(tsv_line((row["integrity"], row["pmid"], known)))
     return lines
 
 
-def check_writable(path: Path) -> None:
+def _counts(items: Iterable[tuple[str, int]]) -> str:
+    return " | ".join(f"{name} {count}" for name, count in items)
+
+
+def check_writable(path: Path, *, directory: bool = False) -> None:
     """Refuse an output path before any request is made.
+
+    Args:
+        path: Where the data goes.
+        directory: Whether the command writes several files, so that *path* may be a directory.
 
     Raises:
         PublicRequestError: *path* cannot be written.
     """
     if path.is_dir():
+        if directory:
+            if os.access(path, os.W_OK | os.X_OK):
+                return
+            raise PublicRequestError(f"--out {path} is not writable")
         raise PublicRequestError(f"--out {path} is a directory")
     if not path.parent.is_dir():
         raise PublicRequestError(f"--out {path}: no such directory")
@@ -200,6 +239,7 @@ __all__ = [
     "EXIT_INCOMPLETE",
     "EXIT_OK",
     "EXIT_USAGE",
+    "HeaderLine",
     "Output",
     "SourceFailedError",
     "WriteError",

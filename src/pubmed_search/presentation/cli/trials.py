@@ -6,7 +6,7 @@ from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.records import METRIC_FIELDS, citation_count, failure_reason, read_metrics, record_values
-from pubmed_search.application.trials.papers import trial_papers
+from pubmed_search.application.trials.papers import ReportedResults, reported_results, trial_papers
 from pubmed_search.application.trials.registry import (
     ALLOCATIONS,
     PHASES,
@@ -17,17 +17,20 @@ from pubmed_search.application.trials.registry import (
     reference_pmids,
     registry_values,
     result_pmids,
+    result_sources,
     search_trials,
     trial_values,
 )
+from pubmed_search.domain.value_objects.trial_numbers import is_ambiguous, trial_address
 from pubmed_search.infrastructure.sources.base_client import APIRequestError
 from pubmed_search.infrastructure.sources.clinical_trials import get_clinical_trials_client
 from pubmed_search.shared.async_utils import RetryableOperationError
 from pubmed_search.shared.exceptions import PublicRequestError
 
 from .inputs import TRIALS, read_identifiers
-from .options import DEFAULT_FIELDS, DEFAULT_PAGE, FIELDS, PAIR_FIELDS, TRIAL_DEFAULT_FIELDS, TRIAL_FIELDS
+from .options import DEFAULT_FIELDS, DEFAULT_PAGE, FIELDS
 from .output import EXIT_INCOMPLETE, EXIT_OK, Output, SourceFailedError, chosen_columns, some, table, tsv_line
+from .trial_options import PAIR_FIELDS, TRIAL_DEFAULT_FIELDS, TRIAL_FIELDS
 
 if TYPE_CHECKING:
     import argparse
@@ -57,9 +60,9 @@ async def _trials(args: argparse.Namespace) -> tuple[TrialSet, list[str], list[s
     query = _query(args)
     if args.ids:
         if query.restricted or args.all or args.limit:
-            raise PublicRequestError("give NCT numbers or a search, not both")
+            raise PublicRequestError("give registration numbers or a search, not both")
         given = read_identifiers(args.ids, kind=TRIALS)
-        found = await read_trials(registry, given.values)
+        found = await read_trials(registry, given.values, together=given.together)
         problems = []
         if found.unknown:
             problems.append(f"ClinicalTrials.gov has no record of {len(found.unknown)}: {some(found.unknown)}")
@@ -67,8 +70,32 @@ async def _trials(args: argparse.Namespace) -> tuple[TrialSet, list[str], list[s
             moved = [f"{old} is now {new}" for old, new in found.renamed.items()]
             problems.append(f"{len(moved)} earlier numbers: {some(moved)}")
         if given.without:
-            problems.append(f"{given.without} input rows without an NCT number were skipped")
-        return found, [f"{len(found.trials)} of {found.total} trials"], problems, bool(found.unknown)
+            problems.append(f"{given.without} input rows without a registration number were skipped")
+        if found.folded:
+            same = [f"{number} is {nct}" for number, nct in found.folded.items()]
+            problems.append(f"{len(same)} numbers of other registries belong to a trial listed here: {some(same)}")
+        if found.passed_over:
+            problems.append(
+                f"{len(found.passed_over)} numbers of other registries were passed over, because the same paper names "
+                f"a ClinicalTrials.gov number too: {some(found.passed_over)} (give one as an argument for its papers)"
+            )
+        if doubted := [number for number in found.elsewhere if is_ambiguous(number)]:
+            problems.append(
+                f"{some(doubted)}: NL or NTR and a few digits is also the name of other things, such as a postal code, "
+                "so a paper counts only where PubMed lists the number as a registration or title or abstract show it "
+                "as one, such as by the word 'register'"
+            )
+        if found.elsewhere:
+            named = [f"{number} ({name}) {trial_address(number)}" for number, name in found.elsewhere.items()]
+            problems.append(
+                f"{len(named)} belong to registries this command does not read; only their number and papers are "
+                f"known here, so no paper can be called older than its trial. Their records: "
+                f"{some(named)} (--fields nct,url lists every one)"
+            )
+        read = len(found.trials) - len(found.elsewhere)
+        # The papers of a trial do not depend on its record; every other column does.
+        missing = bool(found.unknown or (found.elsewhere and not args.papers))
+        return found, [f"{read} of {found.total} trials"], problems, missing
     limit = None if args.all else args.limit or DEFAULT_PAGE
     found = await search_trials(registry, query, limit=limit)
     total = "an unknown number of" if found.total is None else found.total
@@ -85,8 +112,20 @@ async def _trials(args: argparse.Namespace) -> tuple[TrialSet, list[str], list[s
     return found, facts, problems, missing
 
 
+def _digits_only(pairs: list[tuple[str, str]]) -> list[str]:
+    if not pairs:
+        return []
+    return [
+        f"{len({pmid for _, pmid in pairs})} papers have the digits of a number asked for in title or abstract without "
+        "its registry's name before them (for a Dutch number, without its letters), and are not counted: "
+        f"{some([f'{pmid} ({nct})' for nct, pmid in pairs])}"
+    ]
+
+
 async def trials(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
     """One line per registration; with ``--papers`` one per trial and paper."""
+    if args.background and not args.papers:
+        raise PublicRequestError("--background goes with --papers; the column background_pmids has them per trial")
     if args.papers:
         columns = chosen_columns(args.fields, DEFAULT_FIELDS[1:], [f for f in FIELDS if f != "pmid"])
         columns = [*PAIR_FIELDS, *columns]
@@ -109,19 +148,50 @@ async def trials(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
     if doubtful := [trial["nct"] for trial in found.trials if result_pmids(trial)[1]]:
         problems.append(
             f"{len(doubtful)} have papers entered as results that are older than the trial, or whose citation does "
-            f"not show the order, which are in doubtful_pmids and not in result_pmids: {some(doubtful)}"
+            f"not show the order: they are in doubtful_pmids, and in result_pmids only if PubMed supports them: "
+            f"{some(doubtful, 5)}"
         )
-    unsupported = [
-        trial["nct"] for trial in found.trials if reference_pmids(trial, "DERIVED") and not result_pmids(trial)[0]
+    results = ReportedResults()
+    if {"result_pmids", "result_sources"} & {*columns}:
+        results = await reported_results(searcher, found.trials)
+        incomplete = incomplete or bool(results.unread)
+        if results.unread:
+            problems.append(
+                f"PubMed did not answer for all papers of {len(results.unread)} trials ({results.reason}): "
+                f"result_sources says 'pubmed incomplete', and result_pmids may lack papers there"
+            )
+        problems += _digits_only(results.digits_only)
+    unread = {*results.unread}
+    sources = {
+        trial["nct"]: result_sources(trial, results.pmids.get(trial["nct"], ()), results.qualifiers.get(trial["nct"]))
+        for trial in found.trials
+    }
+    rows = [
+        trial_values(trial, sources[trial["nct"]], pubmed_read=trial["nct"] not in unread) for trial in found.trials
     ]
-    if unsupported:
+    # The first part of each names the source.
+    weak = [nct for nct, papers in sources.items() if papers and all(len(said) > 1 for said in papers.values())]
+    if weak and {"result_pmids", "result_sources"} & {*columns}:
         problems.append(
-            f"{len(unsupported)} have no supported result paper, only some the registry linked by machine, which are not in result_pmids: "
-            f"{some(unsupported)} (--papers lists and types them)"
+            f"{len(weak)} have only result papers that may not report the trial's outcome, because they are from "
+            f"before its primary completion, name other trials or are no trial report (result_sources says which "
+            f"of these): {some(weak, 5)}"
         )
+    if "result_pmids" in columns:
+        empty = [(trial, row) for trial, row in zip(found.trials, rows, strict=True) if not row["result_pmids"]]
+        if empty:
+            facts.append(
+                f"{len(empty)} without a result paper: none is linked to the registration, which does not mean that "
+                "none is published"
+            )
+        if unsupported := [trial["nct"] for trial, _row in empty if reference_pmids(trial, "DERIVED")]:
+            problems.append(
+                f"{len(unsupported)} have no supported result paper, only some the registry linked by machine, which "
+                f"are not in result_pmids: {some(unsupported)} (--papers lists and types them)"
+            )
     statuses = Counter(trial["status"] or "not stated" for trial in found.trials)
     return Output(
-        table(columns, [trial_values(trial) for trial in found.trials], args.format),
+        table(columns, rows, args.format),
         " | ".join(facts),
         summary=[
             tsv_line(("trials", len(found.trials))),
@@ -129,6 +199,7 @@ async def trials(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
         ],
         problems=problems,
         code=EXIT_INCOMPLETE if incomplete else EXIT_OK,
+        cut=found.total is None or len(found.trials) < found.total,
     )
 
 
@@ -141,7 +212,7 @@ async def _papers(
     problems: list[str],
     incomplete: bool,
 ) -> Output:
-    papers = await trial_papers(searcher, found.trials)
+    papers = await trial_papers(searcher, found.trials, background=args.background)
     articles = papers.articles
     if papers.unsearched:
         incomplete = True
@@ -158,7 +229,16 @@ async def _papers(
         problems.append(
             f"the registry refers to {len(articles.absent)} PMIDs PubMed has no record of: {some(articles.absent)}"
         )
-    if unordered := [f"{pair.pmid} ({pair.nct})" for pair in papers.pairs if not pair.order_known]:
+    problems += _digits_only(papers.digits_only)
+    if papers.background:
+        problems.append(
+            f"{sum(papers.background.values())} references of {len(papers.background)} trials that the sponsor entered "
+            f"as background only were left out, {papers.later_background} of them not shown to be older than the trial "
+            "(--background lists them)"
+        )
+    if unordered := [
+        f"{pair.pmid} ({pair.nct})" for pair in papers.pairs if not pair.order_known and pair.nct not in found.elsewhere
+    ]:
         problems.append(
             f"{len(unordered)} links are to papers that may be older than the trial: PubMed or the registry gives too "
             f"little of a date to tell: {some(unordered)}"
@@ -195,7 +275,9 @@ async def _papers(
     rows += [
         {
             "nct": nct,
-            "link": ["not_searched" if nct in unsearched else "none_found"],
+            "link": [
+                "not_searched" if nct in unsearched else "background_only" if nct in papers.background else "none_found"
+            ],
             "primary_completion": completion[nct],
         }
         for nct in alone
@@ -206,7 +288,8 @@ async def _papers(
     distinct = len({pair.pmid for pair in papers.pairs if pair.pmid})
     facts.append(f"{len(papers.pairs)} links to {distinct} papers, {len(alone)} trials without one")
     facts.append(
-        "a paper that names its trial only in the full text is not found, and none is called the primary report"
+        "a paper that names its trial only in the full text or misspells its number is not found, so a trial without "
+        "one may still be published; none is called the primary report"
     )
     roles = Counter(pair.role or "not stated" for pair in papers.pairs)
     return Output(
@@ -220,6 +303,7 @@ async def _papers(
         ],
         problems=problems,
         code=EXIT_INCOMPLETE if incomplete else EXIT_OK,
+        cut=found.total is None or len(found.trials) < found.total,
     )
 
 
