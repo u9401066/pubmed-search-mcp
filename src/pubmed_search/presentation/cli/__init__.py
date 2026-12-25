@@ -39,6 +39,8 @@ _COMMANDS = {
     "expand": ("records", "expand"),
     "count": ("strategy", "count"),
     "fulltext": ("fulltext", "fulltext"),
+    "trials": ("trials", "trials"),
+    "mesh": ("mesh", "mesh"),
     "check-refs": ("references", "check_refs"),
     "check-quotes": ("references", "check_quotes"),
 }
@@ -137,10 +139,11 @@ def _check_years(args: argparse.Namespace) -> None:
 
 
 def _execute(args: argparse.Namespace) -> int:
+    from pubmed_search.application.records import failure_reason
     from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
     from pubmed_search.shared.proxy_env import sanitize_no_proxy_env
 
-    from .output import EXIT_INCOMPLETE, EXIT_USAGE, WriteError, check_writable, write_file
+    from .output import EXIT_INCOMPLETE, EXIT_USAGE, SourceFailedError, WriteError, check_writable, write_file
 
     sanitize_no_proxy_env(os.environ)
     try:
@@ -157,9 +160,10 @@ def _execute(args: argparse.Namespace) -> int:
     except WriteError as exc:
         _say(f"INCOMPLETE: {exc}")
         return EXIT_INCOMPLETE
+    except SourceFailedError as exc:
+        _say(f"INCOMPLETE: nothing written, {exc}")
+        return EXIT_INCOMPLETE
     except (PubMedSearchError, OSError) as exc:
-        from pubmed_search.application.records import failure_reason
-
         _say(f"INCOMPLETE: nothing written, a source failed ({failure_reason(exc)})")
         return EXIT_INCOMPLETE
     except Exception as exc:

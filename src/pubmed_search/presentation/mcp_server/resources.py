@@ -2,6 +2,7 @@
 MCP Resources - 提供過濾條件說明和工具文檔
 
 Resources:
+- pubmed://guide
 - pubmed://filters/age_group
 - pubmed://filters/clinical_query
 - pubmed://filters/all
@@ -15,6 +16,7 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any, cast
 
+from .agent_guide import AGENT_GUIDE
 from .tool_registry import TOOL_CATEGORIES as TOOL_REGISTRY_CATEGORIES
 from .tools.agent_output import tools_published
 
@@ -364,6 +366,23 @@ def register_resources(mcp: MCPServer):
             indent=2,
             ensure_ascii=False,
         )
+
+    @mcp.resource(
+        "pubmed://guide",
+        **cast(
+            "Any",
+            _resource_kwargs(
+                name="pubmed_guide",
+                title="Agent Guide",
+                description="Long guide: search strategies, research history, full text, sessions, with example calls.",
+                category="tools",
+                mime_type="text/markdown",
+            ),
+        ),
+    )
+    def get_agent_guide() -> str:
+        """The long guide that the short server instructions name."""
+        return AGENT_GUIDE
 
     @mcp.resource(
         "pubmed://tools/reference",

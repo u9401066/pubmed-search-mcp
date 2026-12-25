@@ -6,6 +6,7 @@ import itertools
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.records import failure_reason, resolve_pmids
+from pubmed_search.application.search.mesh_lookup import advice_terms, heading_advice
 from pubmed_search.application.search.pubmed_query import pubmed_query
 from pubmed_search.application.search.strategy_lines import (
     found_seeds,
@@ -14,7 +15,10 @@ from pubmed_search.application.search.strategy_lines import (
     parse_strategy,
     resolve_strategy,
 )
+from pubmed_search.domain.services.mesh_correction import unresolved_mesh_terms
 from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
+from pubmed_search.infrastructure.mesh.dictionary import LOCAL_ONLY, get_mesh_dictionary
+from pubmed_search.infrastructure.mesh.vocabulary import LocalMeshUnavailableError
 from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
 
 from .inputs import read_identifiers, read_text
@@ -24,6 +28,7 @@ if TYPE_CHECKING:
     import argparse
     from collections.abc import Mapping
 
+    from pubmed_search.domain.services.mesh_correction import TaggedMeshTerm
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
 
@@ -41,13 +46,29 @@ def checked_query(query: str, name: str = "") -> str:
 
 
 def interpretation(snapshot: Mapping[str, Any]) -> list[str]:
-    """The start of the query that was run, and of PubMed's reading of it when it mapped a term itself."""
+    """The start of the query that was run, and how many words PubMed expanded itself."""
     facts = [f"ran: {shortened(str(snapshot.get('physical_query') or snapshot.get('logical_query')))}"]
     if snapshot.get("translation_set") and snapshot.get("query_translation"):
-        read = str(snapshot["query_translation"])
-        cut = " (whole: pubmed-search count)" if shortened(read) != read else ""
-        facts.append(f"PubMed read it as: {shortened(read)}{cut}")
+        mapped = [str(step.get("from")) for step in snapshot["translation_set"] if isinstance(step, dict)]
+        facts.append(f"PubMed expanded untagged words itself: {some(mapped)} (how: pubmed-search count)")
     return facts
+
+
+async def _headings_instead(missing: Mapping[str, list[TaggedMeshTerm]]) -> list[str]:
+    """One line per MeSH clause PubMed did not find: what to write instead."""
+    clauses = {clause.clause: clause for found in missing.values() for clause in found}
+    if not clauses:
+        return []
+    lines = {text: [name for name, found in missing.items() if text in {c.clause for c in found}] for text in clauses}
+    terms = list(dict.fromkeys(term for clause in clauses.values() for term in advice_terms(clause)))
+    try:
+        answer = await get_mesh_dictionary().look_up(terms, candidates=5)
+    except LocalMeshUnavailableError:
+        return [f"the headings PubMed did not find could not be looked up in MeSH: {LOCAL_ONLY}"]
+    except PubMedSearchError as exc:
+        return [f"the headings PubMed did not find could not be looked up in MeSH ({failure_reason(exc)})"]
+    entries = dict(zip(terms, answer.entries, strict=True))
+    return [f"line {', '.join(lines[text])}: {heading_advice(clause, entries)}" for text, clause in clauses.items()]
 
 
 async def count(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
@@ -76,6 +97,7 @@ async def count(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
         if unknown_seeds:
             problems.append(f"no PubMed record found for {len(unknown_seeds)} seeds: {some(unknown_seeds)}")
     rows: list[dict[str, Any]] = []
+    no_heading: dict[str, list[TaggedMeshTerm]] = {}
     for name, query in queries.items():
         row: dict[str, Any] = {"line": name, "query": query}
         rows.append(row)
@@ -93,6 +115,7 @@ async def count(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
                 *(f"[{name}]" for name in diagnostics.fields_not_found),
                 *diagnostics.phrases_ignored,
             ] or None
+            no_heading[name] = unresolved_mesh_terms(run, diagnostics)
             if seeds:
                 hits = await found_seeds(searcher, run, seeds)
                 row["seeds_found"] = sum(1 for seed in seeds if seed in hits)
@@ -107,6 +130,7 @@ async def count(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
     dropped = [row["line"] for row in rows if row.get("not_found")]
     if dropped:
         problems.append(f"PubMed did not use every term of line {', '.join(dropped)}: see not_found")
+        problems += await _headings_instead(no_heading)
     facts = [f"{len(rows) - len(failed)} of {len(rows)} queries counted"]
     if seeds:
         facts.append(f"{len(seeds)} seeds")

@@ -235,7 +235,7 @@ TOOL_CATEGORIES: dict[str, dict[str, Any]] = {
 #: Tool profiles. ``full`` publishes every registered tool. ``core`` keeps the
 #: tools an agent needs for search, complete result sets, screening, appraisal,
 #: citation graph, full text and reference checking, so each session starts with
-#: a smaller tool list and shorter server instructions. Hidden tools are not registered in ``core``.
+#: a smaller tool list. Hidden tools are not registered in ``core``.
 TOOL_PROFILES: dict[str, tuple[str, ...] | None] = {
     "full": None,
     "core": (

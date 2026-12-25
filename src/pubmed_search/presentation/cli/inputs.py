@@ -10,25 +10,72 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pubmed_search.domain.value_objects.article_identifiers import IdentifierValidationError, parse_article_identifier
+from pubmed_search.domain.value_objects.article_identifiers import parse_article_identifier
 from pubmed_search.shared.exceptions import PublicRequestError
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
+
+
+@dataclass(frozen=True)
+class Kind:
+    """What a command's identifiers are.
+
+    Attributes:
+        name: How a message names one.
+        parse: The identifier in its canonical form; raises ``ValueError`` for anything else.
+        columns: Columns it is read from, the first one present.
+        listing: Columns of ``|``-joined lists that hold other things too, which are passed over.
+    """
+
+    name: str
+    parse: Callable[[str], str]
+    columns: tuple[str, ...]
+    listing: tuple[str, ...] = ()
+
+    def matches(self, text: str) -> bool:
+        try:
+            self.parse(text)
+        except ValueError:
+            return False
+        return True
+
+
+def _nct_number(text: str) -> str:
+    number = text.strip().upper()
+    if not re.fullmatch(r"NCT[0-9]{8}", number):
+        raise ValueError(text)
+    return number
+
+
+ARTICLES = Kind("PMID, PMCID or DOI", lambda text: parse_article_identifier(text).value, ("pmid", "pmcid", "doi"))
+TRIALS = Kind("NCT number", _nct_number, ("nct", "nct_id", "registry"), listing=("registry",))
 
 
 @dataclass
 class Identifiers:
     """Distinct identifiers in the order given, and how many input rows named none."""
 
+    kind: Kind = ARTICLES
     values: list[str] = field(default_factory=list)
     without: int = 0
 
     def add(self, text: str, where: str) -> None:
         try:
-            self.values.append(parse_article_identifier(text).value)
-        except IdentifierValidationError:
-            raise PublicRequestError(f"{where}: {text[:80]!r} is not a PMID, PMCID or DOI") from None
+            self.values.append(self.kind.parse(text))
+        except ValueError:
+            raise PublicRequestError(f"{where}: {text[:80]!r} is not a {self.kind.name}") from None
+
+    def add_cell(self, value: str, where: str, column: str) -> None:
+        """One cell of a table; an empty one is counted."""
+        text = value.strip().strip('"')
+        if column in self.kind.listing:
+            text = "|".join(part for part in text.split("|") if self.kind.matches(part))
+        if not text:
+            self.without += 1
+        for part in text.split("|") if column in self.kind.listing else [text]:
+            if part:
+                self.add(part, where)
 
 
 def read_text(source: str) -> str:
@@ -42,18 +89,19 @@ def read_text(source: str) -> str:
         raise PublicRequestError(f"{'stdin' if source == '-' else source}: {reason}") from None
 
 
-def read_identifiers(arguments: Sequence[str], *, may_be_empty: bool = False) -> Identifiers:
-    """PMIDs, PMCIDs and DOIs from arguments, files and ``-``.
+def read_identifiers(arguments: Sequence[str], *, may_be_empty: bool = False, kind: Kind = ARTICLES) -> Identifiers:
+    """PMIDs, PMCIDs and DOIs, or NCT numbers, from arguments, files and ``-``.
 
     A file or standard input may be this command's own TSV or JSON Lines, any
     TSV or CSV with a ``pmid`` column (or else ``pmcid`` or ``doi``), or a plain list.
+    NCT numbers are read from ``nct``, or else from the ``registry`` column of articles.
 
     Raises:
         PublicRequestError: An entry is no identifier, or the input is empty.
     """
-    found = Identifiers()
+    found = Identifiers(kind)
     for argument in arguments:
-        if argument != "-" and _is_identifier(argument):
+        if argument != "-" and kind.matches(argument):
             found.add(argument, "argument")
         elif argument == "-" or (Path(argument).exists() and not Path(argument).is_dir()):
             text = read_text(argument)
@@ -65,17 +113,9 @@ def read_identifiers(arguments: Sequence[str], *, may_be_empty: bool = False) ->
             for part in parts:
                 found.add(part, "argument")
         else:
-            raise PublicRequestError(f"{argument!r} is not a PMID, PMCID or DOI, and no file has that name")
+            raise PublicRequestError(f"{argument!r} is not a {kind.name}, and no file has that name")
     found.values = list(dict.fromkeys(found.values))
     return found
-
-
-def _is_identifier(text: str) -> bool:
-    try:
-        parse_article_identifier(text)
-    except IdentifierValidationError:
-        return False
-    return True
 
 
 def _read_list(text: str, source: str, found: Identifiers) -> None:
@@ -84,11 +124,11 @@ def _read_list(text: str, source: str, found: Identifiers) -> None:
     if first.lstrip().startswith("{"):
         for number, line in enumerate(lines, start=1):
             if line.strip():
-                _add_cell(_json_pmid(line, f"{source} line {number}"), f"{source} line {number}", found)
+                _read_object(line, f"{source} line {number}", found)
         return
     delimiter = "\t" if "\t" in first else ","
     header = [name.strip().strip('"').lower() for name in first.split(delimiter)]
-    if column_name := next((name for name in ("pmid", "pmcid", "doi") if name in header), None):
+    if column_name := next((name for name in found.kind.columns if name in header), None):
         # A quoted CSV cell may hold a line break; this command's TSV has neither quotes nor breaks.
         csv.field_size_limit(sys.maxsize)
         body = lines[lines.index(first) + 1 :]
@@ -96,31 +136,30 @@ def _read_list(text: str, source: str, found: Identifiers) -> None:
         column = header.index(column_name)
         for number, row in enumerate(reader, start=lines.index(first) + 2):
             if row:
-                _add_cell(row[column] if column < len(row) else "", f"{source} line {number}", found)
+                found.add_cell(row[column] if column < len(row) else "", f"{source} line {number}", column_name)
         return
     for number, line in enumerate(lines, start=1):
         # Without a header the first column of a TSV is taken, as `cut -f1` would.
         entry = line.split("\t")[0] if "\t" in line else line
-        parts = [entry] if _is_identifier(entry) else entry.replace(",", " ").split()
+        parts = [entry] if found.kind.matches(entry) else entry.replace(",", " ").split()
         for part in filter(str.strip, parts):
             found.add(part, f"{source} line {number}")
 
 
-def _json_pmid(line: str, where: str) -> str:
+def _read_object(line: str, where: str, found: Identifiers) -> None:
+    # Articles are only read by PMID here: every command writes it, null when unknown.
+    names = found.kind.columns[:1] if found.kind is ARTICLES else found.kind.columns
     try:
         row = json.loads(line)
     except ValueError:
         raise PublicRequestError(f"{where}: not a JSON object") from None
-    if not isinstance(row, dict) or "pmid" not in row:
-        raise PublicRequestError(f'{where}: no "pmid"')
-    return "" if row["pmid"] is None else str(row["pmid"])
+    name = next((name for name in names if isinstance(row, dict) and name in row), None)
+    if name is None:
+        raise PublicRequestError(f'{where}: no "{names[0]}"')
+    value = row[name]
+    found.add_cell(
+        "" if value is None else "|".join(map(str, value)) if isinstance(value, list) else str(value), where, name
+    )
 
 
-def _add_cell(value: str, where: str, found: Identifiers) -> None:
-    if value.strip().strip('"'):
-        found.add(value.strip().strip('"'), where)
-    else:
-        found.without += 1
-
-
-__all__ = ["Identifiers", "read_identifiers", "read_text"]
+__all__ = ["ARTICLES", "TRIALS", "Identifiers", "Kind", "read_identifiers", "read_text"]

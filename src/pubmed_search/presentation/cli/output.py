@@ -23,6 +23,9 @@ EXIT_OK, EXIT_FOUND, EXIT_USAGE, EXIT_INCOMPLETE = 0, 1, 2, 3
 #: How a summary names records whose ``type`` cell is empty.
 NO_TYPE = "no type (empty cell)"
 
+#: Publication types a reader counts studies by.
+_COUNTED_TAGS = ("Randomized Controlled Trial", "Meta-Analysis", "Systematic Review")
+
 #: Tabs and everything a reader may take for the end of a line.
 _BREAKS_RE = re.compile(r"[\t\n\r\v\f\x1c-\x1e\x85\u2028\u2029]+")
 #: Names of this process's own open streams; no descriptor number is longer.
@@ -31,6 +34,10 @@ _OWN_STREAM_RE = re.compile(r"/dev/(?:(stdout|stderr)|fd/(\d{1,9}))")
 
 class WriteError(Exception):
     """The data could not be written to stdout or to ``--out``."""
+
+
+class SourceFailedError(Exception):
+    """The one source a command needs did not answer. The text names it, the reason and what to do about it."""
 
 
 @dataclass
@@ -89,19 +96,49 @@ def table(columns: Sequence[str], rows: Iterable[Mapping[str, Any]], form: str) 
     return ["\t".join(columns), *(tsv_line(row.get(name) for name in columns) for row in rows)]
 
 
-def record_summary(rows: Sequence[Mapping[str, Any]]) -> list[str]:
-    """Counts by type and every retraction or concern, with its notice."""
+def chosen_columns(
+    requested: str | None, default: Sequence[str], known: Sequence[str], extra: Sequence[str] = ()
+) -> list[str]:
+    """The columns ``--fields`` names, ``+a,b`` in addition to the default ones.
+
+    The *extra* ones say how a record is tied to what was asked about, which is what the command
+    was run for, so they are always there.
+    """
+    default, known = [*default, *extra], [*known, *extra]
+    if requested is None:
+        return default
+    names = [name.strip().lower() for name in requested.removeprefix("+").split(",") if name.strip()]
+    if names == ["all"]:
+        return known
+    # "types" for "type", "author" for "authors".
+    names = [
+        next((form for form in (name, f"{name}s", name.removesuffix("s")) if form in known), name) for name in names
+    ]
+    if unknown := [name for name in names if name not in known]:
+        raise PublicRequestError(f"unknown field {', '.join(unknown)}; choose from {', '.join(known)}, or all")
+    if not names:
+        raise PublicRequestError("--fields names no field")
+    return list(dict.fromkeys([*default, *names] if requested.startswith("+") else [*names, *extra]))
+
+
+def record_summary(rows: Sequence[Mapping[str, Any]], columns: Sequence[str] = ("type",)) -> list[str]:
+    """Counts by type when that column is written, and every retraction or concern, with its notice."""
     lines = [tsv_line(("records", len(rows)))]
-    if any("type" in row for row in rows):
+    if "type" in columns and any("type" in row for row in rows):
         # A row without the key belongs to a record that could not be read.
         kinds = Counter(row["type"] or NO_TYPE for row in rows if "type" in row)
         lines += [tsv_line(("type", kind, count)) for kind, count in kinds.most_common()]
         if unread := sum("type" not in row for row in rows):
             lines.append(tsv_line(("type", "not read", unread)))
+        # A record has one type here but several tags, so PubMed's own [pt] counts differ.
+        tags = Counter(tag for row in rows for tag in row.get("pubtypes") or () if tag in _COUNTED_TAGS)
+        lines += [tsv_line(("PubMed tag", tag, tags[tag])) for tag in _COUNTED_TAGS if tags[tag]]
     for row in rows:
         if row.get("integrity") in CAUTION_STATUSES:
-            notice = "|".join(row.get("notice_pmid") or ()) or "unknown"
-            lines.append(tsv_line((row["integrity"], row["pmid"], f"notice {notice}")))
+            # Without a notice in PubMed the marks say what it has, such as where the article was republished.
+            notice = "|".join(row.get("notice_pmid") or ())
+            known = f"notice {notice}" if notice else "|".join(row.get("marks") or ())
+            lines.append(tsv_line((row["integrity"], row["pmid"], known)))
     return lines
 
 
@@ -164,9 +201,11 @@ __all__ = [
     "EXIT_OK",
     "EXIT_USAGE",
     "Output",
+    "SourceFailedError",
     "WriteError",
     "cell",
     "check_writable",
+    "chosen_columns",
     "record_summary",
     "shortened",
     "some",

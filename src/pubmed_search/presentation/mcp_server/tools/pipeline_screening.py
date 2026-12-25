@@ -25,6 +25,7 @@ from pubmed_search.application.pipeline.screening import (
 from pubmed_search.application.pipeline.store import PipelineHistoryError
 from pubmed_search.application.pipeline.validator import PIPELINE_NAME_PATTERN
 from pubmed_search.domain.entities.pipeline import PipelineScope
+from pubmed_search.domain.value_objects.publication_types import book_label
 from pubmed_search.infrastructure.pipeline_screening import SQLiteScreeningStore
 from pubmed_search.presentation.mcp_server.tenancy import durable_storage_denied
 
@@ -157,7 +158,7 @@ def _enrich_queue(store: PipelineStore, name: str, page: dict[str, Any], *, incl
         row = cache[run_id].get(item["pmid"]) or {}
         item["title"] = str(row.get("title") or "")
         item["year"] = str(row.get("year") or "")
-        item["journal"] = str(row.get("journal") or "")
+        item["journal"] = book_label(row) or str(row.get("journal") or "")
         item["doi"] = str(row.get("doi") or "")
         if include_abstract:
             abstract = str(row.get("abstract") or "")

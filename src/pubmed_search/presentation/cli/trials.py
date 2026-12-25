@@ -1,0 +1,226 @@
+"""``trials``: registrations of ClinicalTrials.gov, and the papers tied to them with the source of each tie."""
+
+from __future__ import annotations
+
+from collections import Counter
+from typing import TYPE_CHECKING, Any
+
+from pubmed_search.application.records import METRIC_FIELDS, citation_count, failure_reason, read_metrics, record_values
+from pubmed_search.application.trials.papers import trial_papers
+from pubmed_search.application.trials.registry import (
+    ALLOCATIONS,
+    PHASES,
+    STATUSES,
+    TrialQuery,
+    TrialSet,
+    read_trials,
+    reference_pmids,
+    registry_values,
+    result_pmids,
+    search_trials,
+    trial_values,
+)
+from pubmed_search.infrastructure.sources.base_client import APIRequestError
+from pubmed_search.infrastructure.sources.clinical_trials import get_clinical_trials_client
+from pubmed_search.shared.async_utils import RetryableOperationError
+from pubmed_search.shared.exceptions import PublicRequestError
+
+from .inputs import TRIALS, read_identifiers
+from .options import DEFAULT_FIELDS, DEFAULT_PAGE, FIELDS, PAIR_FIELDS, TRIAL_DEFAULT_FIELDS, TRIAL_FIELDS
+from .output import EXIT_INCOMPLETE, EXIT_OK, Output, SourceFailedError, chosen_columns, some, table, tsv_line
+
+if TYPE_CHECKING:
+    import argparse
+
+    from pubmed_search.infrastructure.ncbi import LiteratureSearcher
+
+
+def _query(args: argparse.Namespace) -> TrialQuery:
+    return TrialQuery(
+        condition=(args.condition or "").strip(),
+        intervention=(args.intervention or "").strip(),
+        term=(args.term or "").strip(),
+        sponsor=(args.sponsor or "").strip(),
+        status=registry_values("--status", args.status or (), STATUSES),
+        allocation=registry_values("--allocation", args.allocation or (), ALLOCATIONS),
+        phase=registry_values("--phase", args.phase or (), PHASES),
+        results=None if args.results is None else args.results == "yes",
+        date=args.date,
+        since=args.since,
+        until=args.until,
+    )
+
+
+async def _trials(args: argparse.Namespace) -> tuple[TrialSet, list[str], list[str], bool]:
+    """The registrations asked for, what was run, one line per problem, and whether any is missing."""
+    registry = get_clinical_trials_client()
+    query = _query(args)
+    if args.ids:
+        if query.restricted or args.all or args.limit:
+            raise PublicRequestError("give NCT numbers or a search, not both")
+        given = read_identifiers(args.ids, kind=TRIALS)
+        found = await read_trials(registry, given.values)
+        problems = []
+        if found.unknown:
+            problems.append(f"ClinicalTrials.gov has no record of {len(found.unknown)}: {some(found.unknown)}")
+        if found.renamed:
+            moved = [f"{old} is now {new}" for old, new in found.renamed.items()]
+            problems.append(f"{len(moved)} earlier numbers: {some(moved)}")
+        if given.without:
+            problems.append(f"{given.without} input rows without an NCT number were skipped")
+        return found, [f"{len(found.trials)} of {found.total} trials"], problems, bool(found.unknown)
+    limit = None if args.all else args.limit or DEFAULT_PAGE
+    found = await search_trials(registry, query, limit=limit)
+    total = "an unknown number of" if found.total is None else found.total
+    facts = [f"{len(found.trials)} of {total} trials", f"searched ClinicalTrials.gov: {query.described()}"]
+    problems = []
+    if found.undated is None:
+        problems.append(f"how many trials have no {query.date} date is unknown; the years leave them out")
+    elif found.undated:
+        problems.append(f"{found.undated} more match but have no {query.date} date, so the years leave them out")
+    expected = found.total if limit is None or found.total is None else min(limit, found.total)
+    missing = len(found.trials) != expected
+    if missing:
+        problems.append(f"the registry listed {len(found.trials)} trials of the {expected} it counted")
+    return found, facts, problems, missing
+
+
+async def trials(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
+    """One line per registration; with ``--papers`` one per trial and paper."""
+    if args.papers:
+        columns = chosen_columns(args.fields, DEFAULT_FIELDS[1:], [f for f in FIELDS if f != "pmid"])
+        columns = [*PAIR_FIELDS, *columns]
+    else:
+        columns = chosen_columns(args.fields, TRIAL_DEFAULT_FIELDS, TRIAL_FIELDS)
+    try:
+        found, facts, problems, incomplete = await _trials(args)
+    except (APIRequestError, RetryableOperationError) as exc:
+        advice = "try again later"
+        if getattr(exc, "status_code", None) == 429:
+            advice = (
+                "it takes about 50 requests a minute from one address; wait a minute with nothing else asking it, "
+                "or narrow the search, such as with --since and --until"
+            )
+        raise SourceFailedError(f"ClinicalTrials.gov failed ({failure_reason(exc)}): {advice}") from exc
+    if args.papers:
+        return await _papers(args, searcher, found, columns, facts, problems, incomplete)
+    if estimated := sum(1 for trial in found.trials if trial["completion_date_type"] == "ESTIMATED"):
+        facts.append(f"the completion date of {estimated} is an estimate")
+    if doubtful := [trial["nct"] for trial in found.trials if result_pmids(trial)[1]]:
+        problems.append(
+            f"{len(doubtful)} have papers entered as results that are older than the trial, or whose citation does "
+            f"not show the order, which are in doubtful_pmids and not in result_pmids: {some(doubtful)}"
+        )
+    unsupported = [
+        trial["nct"] for trial in found.trials if reference_pmids(trial, "DERIVED") and not result_pmids(trial)[0]
+    ]
+    if unsupported:
+        problems.append(
+            f"{len(unsupported)} have no supported result paper, only some the registry linked by machine, which are not in result_pmids: "
+            f"{some(unsupported)} (--papers lists and types them)"
+        )
+    statuses = Counter(trial["status"] or "not stated" for trial in found.trials)
+    return Output(
+        table(columns, [trial_values(trial) for trial in found.trials], args.format),
+        " | ".join(facts),
+        summary=[
+            tsv_line(("trials", len(found.trials))),
+            *(tsv_line(("status", status, count)) for status, count in statuses.most_common()),
+        ],
+        problems=problems,
+        code=EXIT_INCOMPLETE if incomplete else EXIT_OK,
+    )
+
+
+async def _papers(
+    args: argparse.Namespace,
+    searcher: LiteratureSearcher,
+    found: TrialSet,
+    columns: list[str],
+    facts: list[str],
+    problems: list[str],
+    incomplete: bool,
+) -> Output:
+    papers = await trial_papers(searcher, found.trials)
+    articles = papers.articles
+    if papers.unsearched:
+        incomplete = True
+        problems.append(
+            f"PubMed was not searched for {len(papers.unsearched)} trials ({papers.reason}); "
+            f"only the registry's references are listed: {some(papers.unsearched)}"
+        )
+    if articles.failed:
+        incomplete = True
+        problems.append(
+            f"PubMed did not return {len(articles.failed)} records ({articles.reason}): {some(articles.failed)}"
+        )
+    if articles.absent:
+        problems.append(
+            f"the registry refers to {len(articles.absent)} PMIDs PubMed has no record of: {some(articles.absent)}"
+        )
+    if unordered := [f"{pair.pmid} ({pair.nct})" for pair in papers.pairs if not pair.order_known]:
+        problems.append(
+            f"{len(unordered)} links are to papers that may be older than the trial: PubMed or the registry gives too "
+            f"little of a date to tell: {some(unordered)}"
+        )
+    metrics = None
+    if METRIC_FIELDS & {*columns}:
+        metrics = await read_metrics(searcher, list(articles.rows))
+        if metrics.failed:
+            incomplete = True
+            problems.append(f"NIH iCite did not answer for {len(metrics.failed)} records ({metrics.reason})")
+        elif without := sum(1 for pmid in articles.rows if citation_count(metrics.rows.get(pmid)) is None):
+            facts.append(f"{without} without an iCite citation count")
+
+    completion = {trial["nct"]: trial["primary_completion_date"] for trial in found.trials}
+    rows: list[dict[str, Any]] = []
+    for pair in papers.pairs:
+        values: dict[str, Any] = {"title": pair.citation}
+        if pair.pmid:
+            values = record_values(articles.rows.get(pair.pmid), metrics.rows.get(pair.pmid) if metrics else None)
+        rows.append(
+            {
+                **values,
+                "nct": pair.nct,
+                "pmid": pair.pmid,
+                "link": list(pair.links),
+                "role": pair.role,
+                "registrations": pair.registrations,
+                "primary_completion": completion[pair.nct],
+            }
+        )
+    tied = {pair.nct for pair in papers.pairs}
+    alone = [nct for nct in completion if nct not in tied]
+    unsearched = set(papers.unsearched)
+    rows += [
+        {
+            "nct": nct,
+            "link": ["not_searched" if nct in unsearched else "none_found"],
+            "primary_completion": completion[nct],
+        }
+        for nct in alone
+    ]
+    # Every trial keeps its place, also one without a paper.
+    order = {nct: index for index, nct in enumerate(completion)}
+    rows.sort(key=lambda row: order[row["nct"]])
+    distinct = len({pair.pmid for pair in papers.pairs if pair.pmid})
+    facts.append(f"{len(papers.pairs)} links to {distinct} papers, {len(alone)} trials without one")
+    facts.append(
+        "a paper that names its trial only in the full text is not found, and none is called the primary report"
+    )
+    roles = Counter(pair.role or "not stated" for pair in papers.pairs)
+    return Output(
+        table(columns, rows, args.format),
+        " | ".join(facts),
+        summary=[
+            tsv_line(("trials", len(found.trials))),
+            tsv_line(("papers", distinct)),
+            tsv_line(("without a paper", len(alone))),
+            *(tsv_line(("role", role, count)) for role, count in roles.most_common()),
+        ],
+        problems=problems,
+        code=EXIT_INCOMPLETE if incomplete else EXIT_OK,
+    )
+
+
+__all__ = ["trials"]

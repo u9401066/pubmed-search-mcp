@@ -182,6 +182,7 @@ mcp_server/
 ├── TOOLS_INDEX.md
 ├── __init__.py
 ├── __main__.py
+├── agent_guide.py
 ├── auth.py
 ├── http_cli.py
 ├── http_compat.py

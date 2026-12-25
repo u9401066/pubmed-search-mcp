@@ -989,8 +989,8 @@ async def _format_unified_results(
             }
             facts.append(type_badges.get(article.article_type, article.article_type.value))
         facts.append(_escape_markdown_text(article.author_string))
-        if article.journal:
-            journal_str = article.journal
+        if article.container:
+            journal_str = article.container
             if article.year:
                 journal_str += f" ({article.year})"
             if article.volume:
@@ -1130,7 +1130,7 @@ def _compact_article_payload(article: UnifiedArticle, *, include_rank_scores: bo
         "pmid": article.pmid,
         "doi": article.doi,
         "pmc": article.pmc,
-        "journal": article.journal,
+        "journal": article.container,
         "year": article.year,
         "publication_date": publication_date,
         "article_type": article.article_type.value,
@@ -1165,7 +1165,7 @@ def _list_article_payload(article: UnifiedArticle, *, rank: int) -> dict[str, An
         "year": article.year,
         "title": (article.title or "")[:200],
         "first_author": first_author,
-        "journal": article.journal,
+        "journal": article.container,
         "article_type": None if article_type in {"journal-article", "unknown", "other"} else article_type,
         **_citation_fields(article),
     }
@@ -1446,7 +1446,7 @@ def _summary_article_payload(article: UnifiedArticle, *, rank: int, include_rank
         {
             "title": article.title,
             "year": article.year,
-            "journal": article.journal,
+            "journal": article.container,
             "first_author": article.authors[0].citation_name if article.authors else None,
             "author_count": len(article.authors),
             "publication_types": article.publication_types,
