@@ -380,7 +380,7 @@ def build_comparison(parsed: ParsedReference, article: dict[str, Any] | None) ->
 def _is_earlier_edition(parsed: ParsedReference, article: dict[str, Any]) -> bool:
     """Whether a chapter is cited with a year before its last revision, the only date that PubMed has for it."""
     gap = _year_gap(parsed.year, article.get("year", ""))
-    return bool(article.get("book_accession") and gap and parsed.year < str(article["year"]))
+    return bool(article.get("year_of_revision") and gap and parsed.year < str(article["year"]))
 
 
 def _field_matches(parsed: ParsedReference, article: dict[str, Any], field: str) -> bool:

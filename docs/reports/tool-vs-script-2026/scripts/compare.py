@@ -2,7 +2,7 @@
 
     python3 -I compare.py [--root FOLDER]     FOLDER holds probes/ and out/ (default: the folder of this file)
 
-Reads probes/<family>.jsonl, out/ref/<family>.jsonl, out/tool/<family>.jsonl; for refcheck and quotes also ref/expected.
+Reads probes/<family>.jsonl, out/ref/<family>.jsonl, out/tool/<family>.jsonl; for refcheck and quotes also ref/expected (or expected/).
 Writes out/diffs.jsonl, one line per difference, and out/summary.json. Neither side is assumed right.
 
 Normalisation (SPEC.md): text after NFKC, whitespace collapsing and lower case; ids and lists that are sets as sets; an empty
@@ -33,6 +33,7 @@ import collections, json, math, re, sys, unicodedata
 from pathlib import Path
 
 FAMILIES = "count set types records status metrics citing refs shared refcheck quotes fulltext strategy trials mesh".split()
+PLANTED = ("refcheck", "quotes")  # families whose answers were planted; without them two equal mistakes look like agreement
 CAP = 200
 SAID_INCOMPLETE = re.compile(r"\bINCOMPLETE\b")
 
@@ -248,9 +249,16 @@ def load(path):
     return {row["id"]: row for row in map(json.loads, filter(str.strip, path.open(encoding="utf-8")))}  # a repeated id: the last line counts
 
 
+def planted_answers(root, name):
+    """The answers known when the questions were made: beside the reference programs after a run, in expected/ in the repository."""
+    for folder in (root / "ref" / "expected", root / "expected"):
+        if (folder / f"{name}.jsonl").exists(): return load(folder / f"{name}.jsonl")
+    sys.exit(f"no planted answers for {name}: expected {root}/ref/expected/{name}.jsonl or {root}/expected/{name}.jsonl")
+
+
 def family(root, name):
     probes, sides = load(root / "probes" / f"{name}.jsonl"), {side: load(root / "out" / side / f"{name}.jsonl") for side in ("ref", "tool")}
-    planted = load(Path(__file__).resolve().parent / "ref" / "expected" / f"{name}.jsonl")
+    planted = planted_answers(root, name) if name in PLANTED and probes else {}
     count, silent, differences = collections.Counter(), collections.Counter(), []
     expected = {side: collections.Counter() for side in ("ref", "tool")}
     for key, probe in probes.items():

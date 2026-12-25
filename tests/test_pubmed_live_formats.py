@@ -423,3 +423,8 @@ def test_a_book_chapter_has_its_page_range() -> None:
     chapter, whole = _rows(CHAPTER, WHOLE_BOOK, pmids=["36315677", "20301295"])
     assert (chapter["pages"], chapter["year"]) == ("85-102", "2021")
     assert whole["pages"] == ""
+
+
+def test_only_a_chapter_with_a_date_of_its_own_is_dated_by_its_revision() -> None:
+    rows = _rows(GENEREVIEWS, STATPEARLS, CHAPTER, WHOLE_BOOK, pmids=["25577942", "30137847", "36315677", "20301295"])
+    assert [row["year_of_revision"] for row in rows] == [True, True, False, False]

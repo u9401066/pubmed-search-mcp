@@ -227,6 +227,12 @@ async def test_a_chapter_of_a_book_that_is_revised(place: str, verdict: str) -> 
         assert findings == "not checked: year"
 
 
+async def test_an_earlier_year_is_an_error_when_the_record_has_a_date_of_publication() -> None:
+    """A whole book, or a chapter that PubMed dates by its book, has a real year to compare with."""
+    text = "Singh H, Goldin J. SOAP Notes. In: StatPearls. Treasure Island (FL): StatPearls Publishing; 1900."
+    assert "year 1900 -> 2026" in (await _check(text, "29489268", year_of_revision=False))[1]
+
+
 @pytest.mark.parametrize(
     ("pmid", "style"), [("18317635", "ama"), ("18317635", "apa"), ("17058987", "ama"), ("17058987", "apa")]
 )

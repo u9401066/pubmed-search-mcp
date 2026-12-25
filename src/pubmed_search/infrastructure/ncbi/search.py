@@ -681,7 +681,8 @@ class SearchMixin:
 
         The book title stands in for the journal. The date is the chapter's
         ``ContributionDate``: ``Book/PubDate`` is when the book started (1993
-        for every GeneReviews chapter). ``book_accession`` marks these rows.
+        for every GeneReviews chapter). ``book_accession`` marks these rows, and
+        ``year_of_revision`` those whose year is a chapter's last revision.
         """
         if not isinstance(record, dict) or not isinstance(record["BookDocument"], dict):
             raise TypeError("NCBI returned an invalid PubMed book record")
@@ -737,6 +738,7 @@ class SearchMixin:
             "comments_corrections": [],
             "accession_numbers": [],
             "book_accession": accession,
+            "year_of_revision": bool(document.get("ContributionDate") and document.get("ArticleTitle")),
             "publisher": str((book.get("Publisher") or {}).get("PublisherName", "")),
             "epub_date": "",
             **journal_info,
