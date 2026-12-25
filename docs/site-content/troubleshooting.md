@@ -348,7 +348,7 @@ warnings. This bounded mode is not an exhaustive systematic-review claim.
 | `PUBMED_ALLOWED_HOSTS` | **Service: yes** | Comma-separated public Host allowlist | Safe loopback defaults in local mode |
 | `PUBMED_ALLOWED_ORIGINS` | **Service: yes** | Comma-separated HTTPS Origin allowlist | Safe loopback defaults in local mode |
 | `PUBMED_TRUSTED_PROXY_IPS` | No | Exact reverse-proxy IP allowlist; empty means forwarded headers are not trusted | — |
-| `PUBMED_TRUST_OUTBOUND_PROXY` | No | Read publisher pages, repository pages and PDFs through the proxy in `HTTPS_PROXY`. Off, the server connects to the address it has checked, which most forward proxies refuse, so these full-text routes fail behind one. On, addresses are still checked first, but the proxy resolves the name and decides where the connection ends: set it only for a proxy that itself blocks internal hosts. Hosts in `NO_PROXY` are still reached directly, at the checked address. Reading PDFs also needs the [`pdf` extra](#advanced-proxy--network) | `false` |
+| `PUBMED_TRUST_OUTBOUND_PROXY` | No | Read publisher pages, repository pages and PDFs through the proxy in `HTTPS_PROXY`. Off, the server connects to the address it has checked, which most forward proxies refuse, so these full-text routes fail behind one. The hosts this package calls by a fixed address (PMC pages and Open Access files, Crossref, DOAJ, Zenodo, NCBI) are read through the proxy either way. On, addresses are still checked first, but the proxy resolves the name and decides where the connection ends: set it only for a proxy that itself blocks internal hosts. Hosts in `NO_PROXY` are still reached directly, at the checked address. Reading PDFs also needs the [`pdf` extra](#advanced-proxy--network) | `false` |
 | `PUBMED_TENANT_ISOLATION` | Service forces `true` | Keep authenticated principals in separate state/storage scopes | `true` |
 | `PUBMED_TENANT_MAX_CONCURRENCY` | No | Maximum in-flight requests per authenticated principal | `8` |
 | `PUBMED_NOTES_DIR` | No | Local wiki/Foam-compatible/Markdown/MedPaper-style note export directory used by `save_literature_notes` | `PUBMED_WORKSPACE_DIR/references`, `PUBMED_DATA_DIR/references`, then `~/.pubmed-search-mcp/references` |
@@ -1078,8 +1078,8 @@ If you're behind a corporate proxy:
 }
 ```
 
-Publisher pages and PDFs are read through the proxy only with
-`PUBMED_TRUST_OUTBOUND_PROXY=true`. PDFs also need a PDF reader, behind a proxy or
+PMC article pages and the PMC Open Access files are read through the proxy;
+publisher pages and other PDFs only with `PUBMED_TRUST_OUTBOUND_PROXY=true`. PDFs also need a PDF reader, behind a proxy or
 not: the standard installation has none. Install the `pdf` extra, with
 `"args": ["--from", "pubmed-search-mcp[pdf]", "pubmed-search-mcp"]` in the
 configuration above or `uv tool install "pubmed-search-mcp[pdf]"`. It adds

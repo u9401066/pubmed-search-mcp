@@ -1,6 +1,6 @@
 # Publication and citation workspace / 論文與引用
 
-**Status: working manuscript, not submitted.** The manuscript, revised December 24, 2026, describes v0.21.0; most experiments ran on earlier versions, as stated there. It has no arXiv identifier, publication DOI, or acceptance. Cite the version used for a software result using [CITATION.cff](../../CITATION.cff).
+**Status: working manuscript, not submitted.** The manuscript, revised December 25, 2026, describes v0.22.0; most experiments ran on earlier versions, as stated there. It has no arXiv identifier, publication DOI, or acceptance. Cite the version used for a software result using [CITATION.cff](../../CITATION.cff).
 Author and affiliation, confirmed September 21, 2026: **Tz-Ping Gau,
 Kaohsiung Medical University Hospital**.
 

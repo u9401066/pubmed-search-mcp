@@ -12,6 +12,7 @@ those bytes, then generates the tables, the figure and the main numbers in the t
 | No measurable gain once every arm had a shell (R6) | [Report](../reports/recall_completion_2026-12-23.md), [runs](../reports/recall-completion-2026/data/r6_runs.json), [protocol](../reports/recall-completion-2026/r6-protocol.md) | Six reviews, one complete pass of two planned; only large effects would show. "Shown" means the PMID appeared in tool output, not that the agent read the record |
 | Agents with a shell chose the shell command first (blind ratings) | [Report](../reports/tool_preference_2026-12-24.md), [baseline](../reports/tool-preference-2026/data/baseline.json), [re-test](../reports/tool-preference-2026/data/retest.json) | Preference, not outcome. One evaluator per task, same model family as the developers' agents; servers called through a wrapper; some reported problems were fixed after the re-test and not measured again |
 | Unprompted use of the command rose from 0 to 10 of 10 tasks when the session-start text was shortened | [Pilot report](../reports/noninferiority_pilot_2026-12-24.md), [first run](../reports/noninferiority-pilot-2026/runs.json) | Numbers copied from the report. One run per task and arm, the same ten tasks twice, nearly all scored perfect |
+| Unprompted use in 19 of 20 new tasks, all scored perfect (gate 1) | [Gate-1 report](../reports/noninferiority_gate1_2026-12-25.md), [runs](../reports/noninferiority-gate1-2026/runs.json), [ratings](../reports/noninferiority-gate1-2026/satisfaction.json) | Numbers copied from the report. One run per task, no control arm; ratings by the same model family, five ratings for the MCP tools |
 | Recall completion recovers missed studies in a replay | [Results](../reports/recall-completion-2026/results.json) | Assumes the review's own decisions and one unrevised query; SYNERGY gains are concentrated in three reviews |
 | R1 to R5 had no shell in any arm, and skills could not be opened | [R6 report](../reports/recall_completion_2026-12-23.md), checked in 51 retained R3 and R5 transcripts | R1 transcripts were not retained; its arm definition lists the tools |
 | No detectable difference on S10 and S11 (R3) | [Report](../reports/local_deciders_and_r3_2026-12-09.md), [summary](../reports/local-deciders-2026/r3/summary.json) | Both tasks fit in Opus's context |
@@ -33,7 +34,7 @@ need a manual check when those reports change.
 ## Revision identity
 
 R1 pins its server commits in the report. R3 ran on 0.17.0, R4 on 0.18.0, R5 on
-0.19.0, and R6 and the blind ratings on 0.20.0, each before release. The pilot ran on the released 0.20.0 and on 0.21.0 before release. The lexical report's baseline commit starts `dbcf0c8`, and the
+0.19.0, and R6 and the blind ratings on 0.20.0, each before release. The pilot ran on the released 0.20.0 and on 0.21.0 before release; gate 1 ran on the released 0.21.0. The lexical report's baseline commit starts `dbcf0c8`, and the
 scheduling reports contain executor and script hashes. On December 22, 2026 the
 model label in the R3 files was shortened to the family name before they were
 pinned; no measurement changed.

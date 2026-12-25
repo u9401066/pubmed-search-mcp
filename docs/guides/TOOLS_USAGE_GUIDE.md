@@ -143,40 +143,46 @@ Zotero Keeper should remain an external integration boundary. PubMed Search MCP 
 
 ## The `pubmed-search` shell command
 
-An agent with a shell can take whole result sets to files instead of reading them page by page. `pubmed-search` calls the same services as the tools above. Run it as `uvx --from pubmed-search-mcp pubmed-search ...`, or plainly as `pubmed-search` where the package is installed. The server's instructions name the running version (`pubmed-search-mcp@<version>`), so uvx reuses the environment the server was started from. A stdio server installed from a checkout, a local file or git names its own `pubmed-search` by path instead, because the published version may lack its changes. Over HTTP the server always names the published version: the client may be on another machine.
+An agent with a shell can take whole result sets to files instead of reading them page by page. `pubmed-search` calls the same services as the tools above. Run it as `uvx -q --from pubmed-search-mcp pubmed-search ...`, or plainly as `pubmed-search` where the package is installed. The server's instructions name the running version (`pubmed-search-mcp@<version>`), so uvx reuses the environment the server was started from. A stdio server installed from a checkout, a local file or git names its own `pubmed-search` by path instead, because the published version may lack its changes. Over HTTP the server always names the published version: the client may be on another machine.
 
 Prefer the command to save, filter, count or join many records, to read chosen parts of a full text, or to check a reference list in a script. Prefer the MCP tools for a few results to read now, for literature sources other than PubMed, and for anything that must be remembered (pipelines, PRISMA-S records, the evidence ledger, chronicles): the command stores no research state.
 
 | Command | Output |
 | --- | --- |
-| `search QUERY` | The PubMed query exactly as written. 50 records by default, `-n N`, or `--all` (up to 100,000). `--type rct,meta`, `--since`, `--until`, `--sort relevance\|date\|citations` (citations order the whole set; a cut among equally cited records is named on stderr) |
-| `count QUERY...` | One line per query: hits, PubMed's translation, terms it did not find; for a MeSH heading that does not exist stderr names the right one. `--file` takes lines of `name: query` that may use `#name`; `--seeds IDS` (a file or `a,b,c`) shows which known studies each line misses |
-| `fetch ID...` | Records by PMID, PMCID or DOI |
+| `search QUERY` | The PubMed query exactly as written. 50 records by default, `-n N`, or `--all` (up to 100,000). `--type rct,meta`, `--since`, `--until`, `--sort relevance\|date\|citations` (citations order the whole set; a cut among equally cited records is named on stderr). `--file` runs one query per line and gives one table with the columns `query` and `hits`; a line that finds nothing, or nothing the filters keep, has a row without `pmid`, and a line that cannot be used does not stop the others (exit 3). Lines are read as in `count`: one word and a colon are the name of the line, also in a title (`3: TITLE`, with the number of the line, searches a title whole), and stderr names those that may have been meant as words. Lines that share a name are listed as `NAME (line 1)`, `NAME (line 2)`, and `#NAME` then means none of them. `--grep REGEX` keeps the records with a match in the title, in one section of the abstract (in all of it when it has none), or in one MeSH heading, publication type or keyword, shows the text around it in `match` and says how many it left out, also with `--file`. Known citations and titles go to `check-refs` |
+| `count QUERY...` | One line per query: hits, PubMed's translation, terms it did not find; for a MeSH heading that does not exist stderr names the right one. `--file` takes lines of `name: query` that may use `#name`; `--seeds IDS` (a file or `a,b,c`) shows which known studies each line misses, and the fewest lines that together find them all. `--compare A B` also counts `A AND B`, `A NOT B` and `B NOT A`. `--fields line,count` leaves the query and its translation out |
+| `fetch ID...` | Records by PMID, PMCID or DOI; `--grep` as for `search` |
+| `fields` | What each column means |
 | `citing`, `refs`, `similar ID...` | Every linked record, with the input paper it belongs to in an added column. `--match QUERY` keeps the linked records a PubMed query also finds. `--fields +listed_by` says whether PubMed, NIH iCite or both list a citing or cited paper |
-| `shared ID...` | References several papers have in common (`--min`), and which of the papers cite each other; `--edges` lists the citation pairs. Versions of one work published in several journals count once and are named in `co_published`; `--by-pmid` counts each PMID on its own |
-| `expand --included F --screened F` | The candidates `evidence_ledger` action `expand` would propose, ranked, without a ledger; the total is counted after `--since`/`--until`, and what they left out is said |
-| `fulltext ID...` | The article as Markdown with its supplement legends and reference list; `--toc`, `--section NAME`, `--table 1,3` (numbers or labels, or `all`; with `--format tsv` each line then starts with the label of its table, while a single table prints its cells alone), `--grep REGEX` (matching sentences and table rows with their place; case-sensitive when the pattern has a capital letter; matches in the reference list are only counted on stderr, unless `--section references` is given). In the heading rows of a table `←` marks a column covered by the heading to its left. A text that is an earlier version than the PubMed record, such as a preliminary report, is named on stderr. Never cut; several articles are printed as they are read. An article nobody hands out is refused after about 15 seconds, with the reasons, what was not waited for and the links; only a copy that a source lists as open, or a file that is arriving, is waited for longer, up to 60 seconds. PDFs are read only [with a PDF reader installed](#publisher-pages-and-pdfs) |
-| `trials` | Registrations of ClinicalTrials.gov: a search by `--condition`, `--intervention`, `--term`, `--sponsor`, `--status`, `--allocation`, `--phase`, `--results yes\|no`, `--since`/`--until` (years of `--date`: `start` by default, `primary-completion`, `completion`, `registered` or `results`), 50 by default, `-n N` or `--all`, with the registry's total; or `trials NCT...` for given numbers (arguments, a file or `-`; also read from the `registry` column of articles). `--papers` gives one row per trial and paper, see below |
+| `shared ID...` | References several papers have in common (`--min`), and which of the papers cite each other; `--edges` lists the citation pairs. Versions of one work published in several journals count once, see below; `--by-pmid` counts each PMID on its own |
+| `expand --included ID...` | What the given papers cite, are cited by and resemble, in one ranked list: the candidates `evidence_ledger` action `expand` would propose, without a ledger. `--screened F` leaves records out. `--min-links 2` keeps every record linked by citation to two or more of the papers, in either direction, each paper counted once; `--no-similar` leaves out PubMed's similar articles. `links` is the number of papers, `linked_to` names each with the direction (`cites:PMID`, `cited_by:PMID`, `similar_to:PMID`). 50 by default, `-n N` or `--all`; with `--min-links` the whole set. The total is counted after `--since`/`--until`, and what they left out is said |
+| `fulltext ID...` | The article as Markdown with its supplement legends and reference list; `--toc` (with `--section NAME`: only the parts of that section, with their sizes), `--section NAME`, `--table 1,3` (numbers or labels, or `all`; with `--format tsv` each line then starts with the label of its table, while a single table prints its cells alone), `--grep REGEX` (matching sentences, also those in the notes of a table, and table rows, with their place; case-sensitive when the pattern has a capital letter; matches in the reference list are only counted on stderr, unless `--section references` is given). In the heading rows of a table `←` marks a column covered by the heading to its left. A text that is an earlier version than the PubMed record, such as a preliminary report, is named on stderr. Under each figure caption stands the address of its image, or that none was found, or that the lookup did not finish. Never cut; every ID may be one of several, printed as they are read; `-o DIR` with an existing directory writes one file per article. If rows of a table in the source are not in the text, stderr says which table is incomplete and the exit code is 3. An article nobody hands out is refused after about 15 seconds, with the reasons, what was not waited for and the best links, and gives its abstract marked ABSTRACT ONLY, with its reference list when a source has that (exit code 3); only a copy that a source lists as open, or a file that is arriving, is waited for longer, up to 60 seconds. PDFs are read only [with a PDF reader installed](#publisher-pages-and-pdfs) |
+| `trials` | Registrations of ClinicalTrials.gov: a search by `--condition`, `--intervention`, `--term`, `--sponsor`, `--status`, `--allocation`, `--phase`, `--results yes\|no`, `--since`/`--until` (years of `--date`: `start` by default, `primary-completion`, `completion`, `registered` or `results`), 50 by default, `-n N` or `--all`, with the registry's total; or `trials NCT...` for given numbers (arguments, a file or `-`; also read from the `registry` column of articles; numbers of other registries too, see below). `--papers` gives one row per trial and paper, see below |
 | `mesh TERM...` | The MeSH heading of each term or `none`, whether the term is the `heading`, an `entry_term` or only a `partial` match with candidates, the clause to search with, unique ID, tree numbers, broader and narrower headings and entry terms. The spelling as given decides first, then the one PubMed reads (`TNF-α` as `TNF-alpha`, without diacritics), then another plural or hyphen; `matched_term` shows which. `--file` takes one term per line. The installed vocabulary answers, which has no year introduced; without one NCBI's MeSH database does, and stderr says so |
-| `check-refs FILE` | References one per line, numbered (`1.`, `1)`, `(1)` or `[1]`), or separated by blank lines with indented continuation lines, in Vancouver, AMA, APA, Harvard, MLA, Chicago, Nature or Elsevier style; one verdict each: `OK`, `FIX`, `RETRACTED`, `CONCERN`, `CORRECTED`, `NOT_FOUND`, `UNSURE`, `NOT_CHECKED`. `wrong_fields` names the fields to correct, also for a retracted or corrected paper, whose verdict is the notice. `--format jsonl` adds `corrections`, `notices` and the matched `record` with its DOI; for `UNSURE`, where the record may be another paper, `wrong_fields` stays empty, what differs is in `differences` and `corrections` is empty. `UNSURE` without a record means that the title, journal or year could not be read in the text, so that finding nothing says little. An entry that seems to hold two references is `UNSURE` too: put each on a line of its own |
-| `check-quotes FILE` | One quote per line (PMID, tab, quote), checked verbatim against the PubMed title and abstract as `evidence_check` does: `OK`, `FAIL`, `NOT_FOUND`, `RETRACTED` and other notices, whose `detail` also says whether the quote is verbatim. Super- and subscripts match in any spelling (see [check an answer](#check-an-answer-before-delivering-it)); a quote that lost one so that a number changed (`105` for `10^5`) is a `FAIL` that says so, and so is one that begins or ends inside a word or a number (`significant` from `nonsignificant`, `900` from `900 000`). A `FAIL` shows the passage of the record closest to the quote, or the part of the quote that is there and the part that is not, or says that nothing there is like it. The parts around an ellipsis are judged one by one |
+| `check-refs FILE` | References one per line, numbered (`1.`, `1)`, `(1)` or `[1]`), or separated by blank lines with indented continuation lines, in Vancouver, AMA, APA, Harvard, MLA, Chicago, Nature or Elsevier style; one verdict each: `OK`, `FIX`, `RETRACTED`, `CONCERN`, `CORRECTED`, `NOT_FOUND`, `UNSURE`, `NOT_CHECKED`. `wrong_fields` names the fields to correct, also for a retracted or corrected paper, whose verdict is the notice. `--format jsonl` adds `corrections`, `notices` and the matched `record` with its DOI; for `UNSURE`, where the record may be another paper, `wrong_fields` stays empty, what differs is in `differences` and `corrections` is empty. `UNSURE` without a record means that the title, journal or year could not be read in the text, so that finding nothing says little. An entry that seems to hold two references is `UNSURE` too: put each on a line of its own. The table shows how each reference starts; `--fields +reference` prints it whole |
+| `check-quotes FILE` | One quote per line (PMID, tab, quote; to find the PMID, search a few words that stand together in the quote with `search '"..."[tiab:~0]'`), checked verbatim against the PubMed title and abstract as `evidence_check` does: `OK`, `FAIL`, `NOT_FOUND`, `RETRACTED` and other notices, whose `detail` also says whether the quote is verbatim. Super- and subscripts match in any spelling (see [check an answer](#check-an-answer-before-delivering-it)); a quote that lost one so that a number changed (`105` for `10^5`) is a `FAIL` that says so, and so is one that begins or ends inside a word or a number (`significant` from `nonsignificant`, `900` from `900 000`). A `FAIL` shows the passage of the record closest to the quote, or the part of the quote that is there and the part that is not, or says that nothing there is like it. The parts around an ellipsis are judged one by one |
 
 - **Input:** identifiers as arguments, a file, or `-` for stdin. A TSV, CSV or JSONL with a `pmid` column (or else `pmcid` or `doi`) works as it is, so the output of every command that prints a `pmid` column can be the input of the next; `count`, `fulltext` and `shared --edges` print none.
-- **Output:** TSV with the same first columns everywhere (`pmid year journal type integrity citations title`). `--fields abstract,doi` picks columns, `--fields +doi` adds them; the columns that say how a record is tied to the papers asked about are always kept. `registry` lists the trial registrations and databank numbers PubMed has. `journal` says `book: TITLE` for a chapter in a book (GeneReviews, StatPearls) and `book` for a whole book, so a count by journal does not take a book for one; `type` stays the study design. Tabs and line breaks in a value become one space; an unknown value is empty, never a guess. Special spaces in titles stay as PubMed has them. Several values in one cell are joined with `|`. `--format jsonl` keeps line breaks and uses `null`. `-o FILE` writes there and prints counts by type, how many records carry PubMed's tag for randomized trials, meta-analyses and systematic reviews, and the retracted PMIDs.
+- **Output:** TSV with the same first columns everywhere (`pmid year journal type integrity citations title`). `--fields abstract,doi` picks columns, `--fields +doi` adds them; `pubmed-search fields` explains every column; the columns that say how a record is tied to the papers asked about are always kept. `registry` lists the trial registrations and databank numbers PubMed has. `journal` says `book: TITLE` for a chapter in a book (GeneReviews, StatPearls) and `book` for a whole book, so a count by journal does not take a book for one; `type` stays the study design. Tabs and line breaks in a value become one space; an unknown value is empty, never a guess. Special spaces in titles stay as PubMed has them. Several values in one cell are joined with `|`. `--format jsonl` keeps line breaks and uses `null`. `-o FILE` writes there and prints one line with the counts by type, one with what PubMed's `[pt]` counts in the set for randomized trials, systematic reviews, meta-analyses, reviews and case reports, and the retracted PMIDs. The two differ because `type` puts each record in one class while a record can carry several tags. `-q` leaves out column names, summary and closing line, but never a problem or that more records were found than written.
+- **`year`:** the year of the issue as PubMed prints it. An issue over two years has its first year, an article without an issue the year it appeared online, and a book chapter its own year when PubMed has one. `--since` and `--until` ask PubMed for the publication date in print or online, so they can return a record with a neighbouring `year`; `--date issue` keeps only records whose `year` is in the range. `crdt` is the day the record entered PubMed: a search on an earlier day could not find it. For a book or chapter it is the day of the last revision (StatPearls, GeneReviews) or the date of publication, so it does not show when PubMed first had it. `edat` can be the publication date when an older article was added late. `notice_dates` gives the `crdt` of each linked notice.
 - **`integrity`:** one word, the most serious that applies, in this order: `retracted`; `partially_retracted`; `expression_of_concern`; `corrected` (an erratum exists); `updated` (no notice, but PubMed links another version: a newer one, or the article was republished in or from another record, also when PubMed types the corrected and republished article as an erratum too); then `notice_record` (the record is itself a retraction notice, an erratum or an expression of concern, not a study) or `none_found`. A corrected paper is still valid evidence, so leave out `retracted` and `notice_record` instead of keeping only `none_found`. PubMed gives some withdrawn articles in press only the type "Retraction Notice"; they are `notice_record` too.
-- **`marks` and `notice_pmid`** (with `--fields +marks,notice_pmid`): `marks` lists every mark with the PMID behind it when PubMed has one, for example `retracted:38552648|replaced_by:38548406` or `expression_of_concern:N|corrected:N`. Links to another version have their own words, because that PMID is not a notice: `replaced_by`, `newer_version`, `republished_in`, `republished_from` (PubMed also uses this link to name the notice) and `retracted_and_republished_in` (on a record without a retraction link, PubMed does not say whether it is the notice or the replacement; without a PMID the link leads to the record's own DOI). On a notice, `republished_article` names the new version of the article it is about. `notice_pmid` lists only the notices behind the word in `integrity`. `notices` cites every notice with journal, date and PMID, or `no PMID` when PubMed gives none.
-- **`type`:** `rct`, `clinical_trial`, `non_randomized_trial`, `meta_analysis`, `systematic_review`, `systematic_review_meta_analysis`, `review`, `guideline`, `observational`, `trial_protocol`, `review_protocol`, `case_report`, `editorial`, `comment` and others; empty (`null` in JSONL) when nothing names a design. A trailing `?` means the design was read from the title or abstract because PubMed has not tagged it; a comment or reply that repeats the title of a trial is `comment?`, and a study whose title or abstract only announces it is a protocol. `--type` uses PubMed's tag, which new records lack, and some have only another one (a meta-analysis tagged Systematic Review); stderr says how many records found by the same query and dates state the type in title or abstract without its tag, and `--untagged` includes them with the stated type and a `?` (for `rct`, `trial`, `meta` and `systematic review`). Match several forms with a pattern: `awk -F'\t' '$4 ~ /meta_analysis/'`.
-- **Trials:** `primary_outcomes` and `secondary_outcomes` (with `--fields`) list the registered measures with their time frame. Values are the registry's codes (`NA` is its own "not applicable"), and `enrollment_type` says whether the number is `ACTUAL` or `ESTIMATED`. `result_pmids` holds only references the sponsor entered as results and whose citation, by month, is not older than the trial's start; older ones and those with too little of a date to tell (only the year the trial started) are in `doubtful_pmids`, and those the registry links by machine, which can be about something else, in `derived_pmids` (`--fields +derived_pmids`). ClinicalTrials.gov takes about 50 requests a minute from one address, so large sets are read at that pace, 1,000 trials a request.
-- **Papers of a trial (`--papers`):** `link` says where a tie comes from: `registry:RESULT` and `registry:BACKGROUND` (entered by the sponsor; a background reference may be another study or the trial's own report), `registry:DERIVED` (made by machine from PubMed's databank list, so together with `pubmed:databank` it is one source), `pubmed:abstract` (the number is in title or abstract), `pubmed:other` (it is elsewhere in PubMed's record, such as an author's competing interests or a second abstract). A trial without a paper has `none_found`, or `not_searched` when PubMed could not be searched. `role` is what the paper states about itself, not which trial it reports: `protocol` (also design papers), `secondary_analysis`, `review`, `comment`, `notice`, or `trial_report` for a paper typed as a trial that states none of these; `?` means read from title or abstract, empty not stated. Two roles are about the tie: `before_start` is older than the trial, so it cannot report it, and `mentioned` has no link but `pubmed:other`, so it usually reports another study. stderr names papers whose date does not show whether they are older. No paper is called the primary report: compare `registrations` (with several, a paper may only mention the trial), `year` and `primary_completion`. A paper that gives the number only in its full text is not found.
-- **stderr:** one line with the number of records and the query that ran, and one line per problem. Long queries are cut there; `count` prints PubMed's whole translation.
+- **`marks` and `notice_pmid`** (with `--fields +marks,notice_pmid`): `marks` lists every mark with the PMID behind it when PubMed has one, for example `retracted:38552648|replaced_by:38548406` or `expression_of_concern:N|corrected:N`. Links to another version have their own words, because that PMID is not a notice: `replaced_by`, `newer_version`, `republished_in`, `republished_from` (PubMed also uses this link to name the notice) and `retracted_and_republished_in` (on a record without a retraction link, PubMed does not say whether it is the notice or the replacement; without a PMID the link leads to the record's own DOI). A notice PubMed cites without a PMID is marked with that citation, `corrected (no PMID: Lancet. 2011 Jan 29;377(9763):382)`, and `(PubMed names no notice)` means that the record is only typed so. On a notice, `republished_article` names the new version of the article it is about. `notice_pmid` lists only the notices behind the word in `integrity`. `notices` cites every notice with journal, date and PMID, or `no PMID` when PubMed gives none.
+- **`type`:** `rct`, `clinical_trial`, `non_randomized_trial`, `meta_analysis`, `systematic_review`, `systematic_review_meta_analysis`, `review`, `guideline`, `observational`, `trial_protocol`, `review_protocol`, `case_report`, `editorial`, `comment` and others; empty (`null` in JSONL) when nothing names a design. A trailing `?` means the design was read from the title or abstract because PubMed has not tagged it; a comment or reply that repeats the title of a trial is `comment?`, and a study whose title or abstract only announces it is a protocol. PubMed also tags protocols and later analyses of a trial as trials: `rct|protocol?` and `rct|secondary_analysis?` keep the tag and say beside it what title or abstract states, so leave them out with `$4 == "rct"`. `--type` uses PubMed's tag with the narrower types PubMed files under it (`meta` finds Network Meta-Analysis), which new records lack, and some have only another one (a meta-analysis tagged Systematic Review); stderr says how many records found by the same query and dates state the type in title or abstract without its tag, and `--untagged` includes them with the stated type and a `?` (for `rct`, `trial`, `meta` and `systematic review`). Match several forms with a pattern: `awk -F'\t' '$4 ~ /meta_analysis/'`.
+- **Merged versions (`shared`):** references count as one work when they have the same title (spelling and punctuation aside) and year, different journals and a leading author in common. The row shows the version most of the given papers cite, and among equals the lowest PMID; `co_published` names the others, `versions` lists for each its journal and the papers that cite it, `merged_on` the year and the shared authors. `near_identical` names references with nearly the same title that count apart, with the reason (another year, the same journal, other authors, or a title that differs); titles that differ in a number are parts or editions and are not named. Pairs that reach `--min` only together are named on stderr.
+- **Trials:** `--fields` has every column of a registry extraction, and `--fields all` prints them: `arms` (type, label, interventions) with `arm_descriptions` and `intervention_descriptions`, `masking` with who is masked, `primary_outcomes` and `secondary_outcomes` with their time frames, start, primary completion and completion dates each with a `_type`, `registered_date` and `results_date` (first posted), `sponsor`, `countries`, `secondary_ids`; `trials -h` lists all. Values are the registry's codes (`NA` is its own "not applicable"), and `enrollment_type` says whether the number is `ACTUAL` or `ESTIMATED`. `result_pmids` holds the references the sponsor entered as results and whose citation, by month, is not older than the trial's start, and the papers in PubMed that carry the number in databank list, title or abstract, are typed as a trial and do not say, in title or abstract, that they are a protocol or design paper, secondary analysis or review; a secondary analysis that does not say so is among them. `result_sources` says for each `registry`, `pubmed` or both, or `pubmed incomplete` when PubMed did not answer, and after it what speaks against the paper as the report of this trial: `25058217:pubmed:before_completion` is from before the primary completion, so an interim or baseline report at best; `3_trials` names so many registrations, so it may pool them or be about another one; `another_trial` was entered by the sponsor and names another registration but not this one; `protocol`, `review`, `comment` and the like are what a paper the sponsor entered says it is; `not_in_pubmed` is a PMID PubMed has no record of. No mark means that none of this was found, not that the paper reports the outcome. stderr names the trials that have only papers with such a mark. These two columns read PubMed for every trial: for a fast listing of a large set choose `--fields` without them. An empty cell means that no paper is linked to the registration, not that none is published. References that are older or have too little of a date to tell (only the year the trial started) are in `doubtful_pmids`, and those the registry links by machine, which can be about something else, in `derived_pmids` (`--fields +derived_pmids`). ClinicalTrials.gov takes about 50 requests a minute from one address, so large sets are read at that pace, 1,000 trials a request.
+- **Numbers of other registries:** jRCT, UMIN, JapicCTI, ISRCTN, the Dutch registers (NTR, NL, NL-OMON), ACTRN, ChiCTR, CTRI, EudraCT, CTIS, DRKS, IRCT, PACTR, TCTR, KCT, SLCTR and RBR are recognized. The digits identify the trial, and they belong to the registry named nearest before them, by acronym, full name or web address, up to 60 characters away without another digit: "ISRCTN, number 01027104", "www.umin.ac.jp/ctr/. Unique identifier: C000000137" and `CTRI-2021-07-035182` are found, and so are a `JPRN-` or `EUCTR` prefix and the country that WHO adds. ANZCTR, CTRI, Iranian, EU and old UMIN numbers (`C000000137`) have a shape of their own and need no name; the older form `ACTRN012606000274572` is the same trial as `ACTRN12606000274572`. A number in PubMed's databank list is read with the name of its databank, also when it is only digits. Papers that have the digits of another number without its registry are not counted; stderr names them. A misspelt acronym joined to the digits (`ACTRB126...`) is not found. A Dutch number after NL, or of up to three digits after NTR, is also a postal code, a coronavirus (NL63) or a pedometer (NL-1000); it counts only where PubMed lists it as a registration or title or abstract show it as one, such as by the word "register". Papers often give Dutch digits without letters. The later sites' addresses mean NL (`trialregister.nl/trial/6570`) and NL-OMON; `TC 1563`, `?TC=2018` and three or four digits after the register's name ("Dutch Trial Register number: 5589") are read as NTR up to 7600. Papers with higher digits, which can be either, are not counted; stderr names them. Digits that can be a year are read only after a word such as "number", and otherwise taken as a date. In the `registry` column of articles, a number that the ClinicalTrials.gov record lists as its own stands for that trial, and any other beside an NCT number is passed over; stderr names both. The records of these registries are not read: `url` has the address of the record at the registry, or at WHO's ICTRP where the registry has none that can be built from the number, and `--papers` lists the papers in PubMed that carry the number. Without the record the start of the trial is unknown, so no paper is marked `before_start`.
+- **Papers of a trial (`--papers`):** `link` says where a tie comes from: `registry:RESULT` and `registry:BACKGROUND` (entered by the sponsor; a background reference may be another study or the trial's own report), `registry:DERIVED` (made by machine from PubMed's databank list, so together with `pubmed:databank` it is one source), `pubmed:abstract` (the number is in title or abstract), `pubmed:other` (it is elsewhere in PubMed's record, such as an author's competing interests or a second abstract). References that are only `registry:BACKGROUND` are left out and counted on stderr; `--background` lists them. A trial without a paper has `none_found`, `background_only` when only such references were left out, or `not_searched` when PubMed could not be searched. `role` is what the paper states about itself, not which trial it reports: `protocol` (also design papers), `secondary_analysis` (also of baseline data), `review`, `comment`, `notice`, or `trial_report` for a paper typed as a trial that states none of these; `?` means read from title or abstract, empty not stated. A trial whose abstract tells what was found in its participants is not called a protocol for words about its design or plans. Two roles are about the tie: `before_start` is older than the trial, so it cannot report it, and `mentioned` has no link but `pubmed:other`, so it usually reports another study. stderr names papers whose date does not show whether they are older. No paper is called the primary report: compare `registrations` (with several, a paper may only mention the trial), `year` and `primary_completion`. A paper that gives the number only in its full text is not found.
+- **stderr:** one line with the number of records, with the query that ran when it differs from yours, and one line per problem. Lists of terms and PMIDs are complete there unless the line says where the rest is. A tag that PubMed applied only to the last words before it is named, and so is a MeSH clause it cannot read (`&` in a subheading, which has to be `and`, or two subheadings on one heading). A search without hits is taken apart: the hits of each part, and which part has no record in common with the others; of an OR, the first four alternatives; of a proximity search (`"a b"[tiab:~3]`), whether its words occur together at all. `count` prints PubMed's whole translation.
 - **Exit code:** `0` complete, `1` a check found problems, `2` wrong arguments, `3` incomplete or a source failed.
 
 ```bash
 pubmed-search count --file strategy.txt --seeds known.txt
 pubmed-search search "$QUERY" --all --type rct -o trials.tsv
 awk -F'\t' 'NR==1 || $5!="retracted"' trials.tsv | pubmed-search shared - --min 5
+pubmed-search search --file topics.txt -n 5 --fields pmid,year,title
 pubmed-search fulltext PMC9531607 --grep 'delirium.*%'
 pubmed-search mesh 'Clostridioides difficile Infections'      # Clostridium Infections
+pubmed-search expand --included 37490086 26981934 22475493 --min-links 2 --no-similar   # linked to two or more, either way
 pubmed-search trials --condition depression --intervention psilocybin --allocation randomized --all --papers -o papers.tsv
 ```
 
@@ -381,8 +387,11 @@ Zero-result auto-relaxation reports through the same object with
 `mechanisms=["auto_relax"]` and `tier="relaxed"`.
 
 The **PubMed query** line (`pubmed_query` in JSON/TOON) shows what PubMed ran when
-that differs from your input and names field tags PubMed ignored; when nothing
-matched it adds PubMed's translation. A malformed query is refused with its reason.
+that differs from your input. The **PubMed note** line (`pubmed_reading`) names field
+tags PubMed ignored or gave to fewer words than it looks like; when nothing matched
+it adds PubMed's translation, and **Why nothing matched** (`no_hits`) gives the hits
+of each part and names the one that empties the search. A malformed query is refused
+with its reason.
 
 `ranking="impact"` orders by citation count. For PubMed it compares the iCite
 counts of the 5,000 most relevant matches (all of them when there are fewer) and
@@ -411,7 +420,10 @@ lowest-ranked records. JSON reports every step in `response_budget`
 line under a **Response budget** note. An explicit `options="full_records"`
 keeps full records and omits the tail instead. `fetch_article_details` keeps
 records and abstracts whole; when some do not fit, its first line says how many
-are shown and gives the call that returns the rest.
+are shown and gives the call that returns the rest, and the next names shorter
+`fields`. `fields` also takes `crdt` (the day the record entered PubMed; of a book or
+chapter the day it was last revised or published), `edat`
+and `notice_dates`, as in the [shell command](#the-pubmed-search-shell-command).
 
 Asking for more than 20 records is treated as a scan: each record is one line
 (PMID, year, title, journal, type, integrity) and the structured response
@@ -560,7 +572,9 @@ With several PMIDs, `pmids="last"` or a PubMed `query`, `get_article_references`
 answers what a set of papers builds on: the references most cited within the set
 as `n/N`, their total citations, and which of the first 25 cite each other.
 Versions of one paper published in several journals (same normalized title and
-year, different journals, a shared leading author) count as one and are named;
+year, different journals, a shared leading author) count as one, shown by the version most of the papers cite
+(the lowest PMID among equals); the others are named, and JSON says which papers cite which version and lists
+references with nearly the same title that were not merged, with the reason;
 reviews by other authors, letters and replies stay separate. `"last"` covers the
 PMIDs the search returned, and the reply states how many it matched. Reference
 lists are the union of NIH iCite and PubMed's links; papers without a list in either source are
@@ -577,13 +591,13 @@ the ranking, and PMIDs without iCite data are listed.
 Use `verify_reference_list` when a manuscript, bibliography, or generated answer needs PubMed-backed citation checking. Treat matches and mismatches as an audit trail, not as prose-only summary.
 
 The default reply is one line per reference: status, PMID, each wrong field as
-cited -> PubMed, and the title and year of every integrity notice, so a partial
-retraction reads differently from a full one. `output_format="json"` returns the
+cited -> PubMed, and the title and year of every integrity notice and the day it
+entered PubMed, so a partial retraction reads differently from a full one. `output_format="json"` returns the
 full report with parsed fields, matched records and per-field evidence.
 
 ```text
 4. partial_match PMID 11794169 (Rivers 2003) | year 2003 -> 2001
-6. unresolved (Smithson 2023) | not found in PubMed | Anesthesiology 138 p 401 is inside 388-402 (issue 4, PMID 36637480); the next article is 403-419 (issue 4, PMID 36716430) | no matching work in Crossref | try `remimazolam[ti] AND (mortality[ti] OR fracture[ti] OR reduces[ti])` (17 hits)
+6. unresolved (Smithson 2023) | not found in PubMed | Anesthesiology 138 p 401 is inside 388-402 (issue 4, PMID 36637480); the next article is 403-419 (issue 4, PMID 36716430) | no matching work in Crossref | searched by place, title words, author, all words, main title words
 ```
 
 `verified` means every field the reference gives matches the PubMed record,
@@ -618,9 +632,14 @@ words there are quoted as not read (`text_not_read` in JSON). Five or more of
 them could be the title of another paper, so the entry counts as one that seems
 to hold two references.
 
-For a paper in another language PubMed often has only the English title, in
-brackets. A reference may give the original title in front of it
-(`Apport de ... [Value of ...]`); the row lists "original title" as not checked.
+A paper in another language may be cited by its English title, by its original
+title, or by both (`Apport de ... [Value of ...]`). PubMed has the original title
+of many such papers, and then either one matches. Where it has only the English
+title, in brackets, an original title behind or in front of it is listed as not
+checked.
+
+The name of a study group that ends a title on one side only is no difference; the
+row mentions it (`title_group`). Two different groups are a wrong title.
 
 A matching DOI or PMID does not override conflicting or unconfirmed supplied
 fields. When a cited PMID/DOI disagrees with the other cited fields, or points to
@@ -638,9 +657,14 @@ so a year inside a title such as `...surgery-2018.` does not break parsing. When
 ECitMatch finds nothing, a title-word search and a first-author + journal +
 volume/first-page search run **without the cited year**, because a wrong year is
 the most common citation error. No punctuation says for certain where a title
-ends, so three more searches follow that do not depend on it: the longest
+ends, so five more searches follow that do not depend on it: the longest
 clauses of the entry as title words, then the first author, each with any two of
-year, volume and first page, and the words of the entry without field tags. A record is compared with the
+year, volume and first page; year, volume and first page alone, for a wrong
+journal; the clauses with the first author; and the words of the entry without field tags. When the record at the
+cited place or identifier has another title, the cited title is searched for: papers
+of one study often stand side by side, and a record with exactly that title, whose
+authors, journal and year do not disagree, is the cited one. The row then corrects
+the page and names the paper at the cited place (`at_cited_place`). A record is compared with the
 cited text by its own title, authors, journal and numbers, so the style and the
 marks between the parts do not matter. Each name and number counts once, and
 volume, issue and pages must keep their order. A part that stands in the place of
@@ -668,14 +692,43 @@ journal that joined a yearly collection, that of its publication: PubMed's own
 citations use the latter. For a chapter of a book that is revised, PubMed has only the year of
 the last revision, so an earlier cited year is listed as not checked.
 
+For most chapters PubMed names the series, such as `Adv Exp Med Biol`, and not the
+book. The book is then checked in Crossref by the DOI of the record. A wrong one is
+a correction with the Crossref title (`{"field": "book", "cited": ..., "crossref": ...}`),
+and an article of a journal cited as a chapter has a wrong `journal`. When no source confirms
+the book, it is listed as not checked, and the row is `verified` only when the text
+gives the series that PubMed has. When Crossref did not answer, the row says so and is never
+`verified`: check that reference again. A Crossref title that shares most words with the
+cited one, or that the cited one abbreviates (`ICCV`, `Proc. IEEE Int. Conf. ...`), is neither,
+as conferences are named in several ways: the book is not checked.
+
+The marks of a book in the text are editors (`(Eds.)`, `Book, edited by`), an edition, or
+`In` in front of a name with pages. None of them says for certain that the entry cites a
+book: German styles put `In:` before a journal (`In: Pain 159 (2018), Nr. 11, S. 2414-2416`),
+journals have `ed.` in their name, and titles have the word (`Work during COVID-19, in Italy`).
+They therefore only decide what is said about the cited name. A journal that PubMed has for the
+record stays confirmed; year, volume, issue and pages are compared as for any article; and a
+record that agrees in title, first author and year is always given, with `UNSURE` when only the
+name is open. A name after `In` without editors or an edition that no source has for the record
+is looked up in PubMed: a journal that PubMed knows is a wrong `journal`, and a short name that
+PubMed reads as the journal of the record (`CVPR`, `MICCAI`) is right. When nothing is
+found, `possible_book` names the book that the text may mean.
+
 An `unresolved` row means PubMed returned no acceptable record, not that the
 reference is fabricated. When the text did not show a title, journal or year,
 `parsed_reference.unread_fields` names them, the row says so, and `check-refs`
 answers `UNSURE` instead of `NOT_FOUND`. An unresolved row carries three further lookups: `cited_place` (the
 PubMed articles that start at, contain, precede or follow the cited page of the
 cited volume), `crossref` (a title and author search for works PubMed does not
-index, with the fields that differ) and `retry_queries` (broader searches that
-return records, with their hit counts). These lookups share a 15-second limit. One
+index, with the fields that differ) and `closest_records` (up to three records
+that come nearest, from all searches and from broader ones by the main title words
+or by the first author, which are counted in `retry_queries`). When Crossref has the work,
+its DOI is looked up in PubMed too, so a record of a common title is still found. None of the closest
+records was confirmed as the cited work, yet one may be it, for example under
+another translation of the title: compare the authors, journal and year. A Crossref work of the same title with
+another first author, first page, year or book is `similar`, not `found`. The chapter of
+a book (`In: Editor (ed.) Book`) is looked up in Crossref by its title together
+with that of the book. These lookups share a 15-second limit. One
 that failed, was rate limited or ran out of time says so instead of reading as
 absence, and so does a cited journal name or volume PubMed has no records for.
 
@@ -779,7 +832,7 @@ search that seeded it.
   do not count toward the stopping rules.
 - **Find what the searches missed** with `expand`. The seeds are the ledger's
   includes. The server collects their references, the papers citing them
-  (iCite, and PubMed's links where iCite lists no references yet) and PubMed's similar articles, ranks the candidates by how closely
+  (iCite and PubMed's links) and PubMed's similar articles, ranks the candidates by how closely
   they are tied to the includes, and adds the best 50 (`limit`, up to 200) that
   the ledger does not hold. The reply lists them, best first, one line each: PMID,
   year, score, tie (`cites 2, similar to 1` counts your includes) and title.
@@ -861,6 +914,25 @@ repeats its caption and heading rows. `Results (own text)` is the text directly
 under a heading, without its subsections and tables. JSON carries the text once,
 in `content_sections`. Follow-up calls read the same cached copy of the article.
 
+To look something up, pass `find="mortality|death"` instead of reading everything: the
+reply holds only the sentences, table rows and references with that text, each with its
+place, and their number. It is plain text, not a pattern; `|` separates alternatives, and
+a capital letter makes the case count. A non-breaking hyphen, a dash, a curly apostrophe or
+a ligature in the article matches the plain character, and the other way round, here and with
+the command's `--grep`. In a text without headings, such as one read from a PDF, a sentence of
+the abstract that is printed there again is given once.
+`sections` narrows where it looks. `source` also takes a list of up to 10 articles, which
+share the size limit of one reply in equal parts, so combine a list with `find` or
+`sections`; the PMC article page is not read for a list. In JSON each article of a list is a
+short entry (`warnings`, `why_no_text`, `sections_not_found`, `links`) without
+the plan and the next tools, and an article that does not fit its part has the call that
+reads the rest in `read_omitted`. A long requested part starts with the sizes of its own
+parts. With `include_figures` a list keeps the labels and image addresses of figures whose
+captions are too long for it, and says so in `figure_captions`. All articles of a list share
+the time of one request. Each figure caption is followed by the address of its image, or by the
+statement that none was found or that the lookup did not finish; a figure without a caption is listed as `[no caption]`. For one article the
+PMC page is asked for images that the PMC Open Access files lack.
+
 `sections` takes a comma-separated list of `abstract`, `introduction`, `methods`,
 `results`, `discussion` or `conclusion` (with their subsections), `tables`,
 `Table 3`, `figures`, `Figure 2`, or any title or path. `methods` and `results`
@@ -873,8 +945,20 @@ available and unmatched titles. Missing titles return no substitute abstract
 and do not trigger another PDF download. Use an available title or omit `sections`
 in one corrected read; cached XML is reused. Empty filter entries are ignored,
 empty sections are excluded, and untitled body text is named `Body`. Text without
-headings (extracted PDF, CORE) is returned whole and says so. Abstract-only
-XML cannot establish fulltext availability; normal fallbacks still apply.
+headings (extracted PDF, CORE) is returned whole and says so; the abstract stands beside
+it as a section of its own when the record has one. Abstract-only XML cannot establish
+fulltext availability; normal fallbacks still apply. The exception is a record that PMC
+itself types as a conference abstract: its abstract is the whole text, returned as
+`Abstract > Methods` and so on, with its figures and the notice `conference_abstract`, and no
+PDF is read. When such a record, or another one without a text of its own, consists of nested
+articles (the abstracts of a meeting, the letters of an exchange, the chapters of a report), each
+is read below its title, after its authors and their institutions: `sections="methods"` returns
+that part of every abstract, and `find` is the short way into hundreds of them. Translations,
+peer reviews and replies beside an article stay out of its text; the notice `texts_left_out`
+names them. When a source declares that it has the text only as a PDF or as pictures of the
+pages, its record is no text: the notice is `pdf_only`, the other sources and the PDF are tried,
+and without them the reply is the abstract, with the number of references that `find` also
+searches.
 Extended-source initialization or cleanup failures preserve successful content.
 
 #### When the server cannot read the body: `fulltext_plan` and `register_fulltext`
@@ -882,7 +966,7 @@ Extended-source initialization or cleanup failures preserve successful content.
 `get_fulltext` serves text in this order: text previously registered for the
 article, Europe PMC JATS, NCBI PMC JATS, then the public PMC article page
 (`pmc_html`), then OA and institutional routes. The PMC article page is read
-only for an explicit single-article `get_fulltext` request and only after an XML
+only for a `get_fulltext` request for one article and only after an XML
 source failed, had no body or reported `front_matter_only` (never just because XML
 is slow); if another XML source is still running, the first body wins and the other
 is reported as `superseded`. Search prefetch and batch paths never read it. It needs
@@ -910,19 +994,23 @@ command ends with exit code 3.
 
 PDFs need a PDF reader, which the standard installation does not have. Install the
 `pdf` extra: `pubmed-search-mcp[pdf]`, for example
-`uvx --from "pubmed-search-mcp[pdf]" pubmed-search fulltext ...`. An installed PyMuPDF
+`uvx -q --from "pubmed-search-mcp[pdf]" pubmed-search fulltext ...`. An installed PyMuPDF
 is used too. Without a reader the reply says `no_pdf_reader`; `pdf_without_text` means
 that the PDF holds no text, as a scan does. Text from a PDF is labelled as extracted
 (`fulltext_provenance: derived`, on stderr "text extracted from the PDF") and has no
-sections or tables. A PDF that a page only links to is taken only when its text has the
+sections or tables. The notice `text_from_pdf` warns that a page can also hold parts of
+other articles. A PDF that a page only links to is taken only when its text has the
 DOI or the title of the article, because pages also link to supplements, reports and
 instructions for authors. A PDF found on a page that has fewer pages than the article has
 in its journal is reported as `pdf_preview` and not used. The word "preview" in an address
 proves nothing, because file names hold the title of the article: such a file is read, and
 refused only when it has fewer pages than the article.
 
-When no usable body is returned, `fulltext_plan` lists ordered, applicable next
-steps with `why` and `legal` notes. Only steps that fit the record appear:
+When no usable body is returned, the text reply is a few lines: the main reasons, the
+sources that did not answer, the two best links, the names of the next steps, and the
+abstract under "Abstract only". `output_format="json"` has what every source answered,
+and `fulltext_plan` with the ordered, applicable next steps and their `why` and `legal`
+notes. Only steps that fit the record appear:
 
 | `step` | Applies when | Agent action |
 | --- | --- | --- |

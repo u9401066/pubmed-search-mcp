@@ -10,6 +10,132 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-25
+
+The changes come from the deductions an agent gave in the first gate of the
+non-inferiority benchmark
+([report](docs/reports/noninferiority_gate1_2026-12-25.md)), each reproduced on
+real records first.
+
+### Added
+
+- **Many articles or one sentence with `get_fulltext`.** `source` accepts a list
+  of up to 10 articles, and `find` returns only the sentences, table rows and
+  references that contain a text, with their place. `pubmed-search fulltext
+  ID... -o DIR` writes one file per article.
+- **The address of each image** stands below its figure caption, or a note that
+  none was found or that the lookup did not finish.
+- **`pubmed-search search --file`** runs one query per line into one table with
+  the columns `query` and `hits`. A query that finds nothing keeps its row.
+- **`--grep REGEX`** for `search` and `fetch` keeps the records with a match in
+  title, abstract, MeSH, publication type or keyword, shows the text in `match`
+  and says how many were left out.
+- **A search without hits is taken apart**, in the command and in
+  `unified_search` (`no_hits`): the hits of each part, and the part that has no
+  record in common with the others.
+- **Tags PubMed reads otherwise are named**: a field tag that covers only the
+  last words before it, and a MeSH clause it cannot read (`&` in a subheading,
+  or two subheadings on one heading).
+- `search --date issue` filters by the year of the issue. New columns: `crdt`
+  (the day a record entered PubMed), `edat` and `notice_dates`, also in
+  `fetch_article_details`. `pubmed-search fields` explains every column, and
+  `-q` leaves out everything but data and problems.
+- `count --compare A B` counts what two lines share and what each has alone;
+  `count --seeds` names the fewest lines that find all seeds; `count --fields`.
+- **References in their original language** are found by that title, where
+  PubMed has it. **Book chapters** are recognised, matched under the name of
+  their series, and their book is checked in Crossref. A book no source confirms
+  is listed as not checked.
+- A reference that is not found lists the closest PubMed records.
+  `check-refs --fields` chooses the columns. Notices say since when PubMed has
+  them.
+- **`expand --min-links K`** lists every record linked by citation to at least K
+  of the given papers, in either direction; `links` and `linked_to` say to how
+  many and which. `--screened` is optional, `--no-similar` leaves out similar
+  articles.
+- `shared` shows which paper cites which version of a merged work (`versions`),
+  what the merge rests on (`merged_on`), and look-alikes that count apart with
+  the reason (`near_identical`). `get_article_references` reports the same.
+- **`trials`** has arms, masking, date types, registration date, countries and
+  more with `--fields`, and accepts numbers of 17 other registries, among them
+  jRCT, UMIN, ISRCTN, ANZCTR, ChiCTR, EudraCT, CTIS and the Dutch ones. With
+  `--papers` it finds the papers that carry the number; the foreign record
+  itself is not read.
+
+### Changed
+
+- **Fixed public hosts are read through an outbound proxy by default.** PMC
+  article pages, the PMC Open Access files, Crossref, DOAJ, Zenodo and NCBI
+  E-utilities are on an exact list, over HTTPS only, and redirects elsewhere are
+  still checked. Publisher and repository hosts still need
+  `PUBMED_TRUST_OUTBOUND_PROXY`, which stays off.
+- **An article without readable text is answered in a few lines**: the main
+  reasons, the best links and the abstract marked "Abstract only". JSON keeps
+  every source's answer. `pubmed-search fulltext` prints the abstract and still
+  exits with 3.
+- A record PubMed tags as a trial that says it is a protocol or a secondary
+  analysis is typed `rct|protocol?` or `rct|secondary_analysis?`
+  (`trial|protocol?` in `fetch_article_details`).
+- `marks` shows PubMed's citation for a notice without a PMID.
+- `trials`: `result_pmids` also has the papers in PubMed that carry the number,
+  are typed as a trial and are no protocol, design paper or secondary analysis.
+  `result_sources` says who names a paper and what speaks against it.
+  `--papers` leaves out background references and counts them (`--background`
+  lists them).
+- `shared` shows a merged work by the version most of the given papers cite.
+- In `unified_search`, `pubmed_query` holds only the query that ran; how PubMed
+  read it is in the new field `pubmed_reading`.
+- The `check-refs` table shows only how each reference starts; JSON Lines has
+  the whole text. Up to 100 citations share one PubMed request.
+- The summary of `-o` has one line of types and one line `PubMed [pt] count`.
+  Scripts that read the former `type` and `PubMed tag` lines need a change.
+- Instructions, skills and guides call the command with `uvx -q`, so that
+  installation messages do not mix with the data.
+
+### Fixed
+
+- **Tables made of several panels** were printed with only the first one. If
+  rows or cells of the source are missing from the text, the output names the
+  table and the command exits with 3.
+- **Boxes, section footnotes, and equations or cells that exist only as images**
+  were dropped without a word.
+- **A placeholder is no longer called full text.** A PMC record that only says
+  its text is in the PDF, or shows pictures of its pages, gives the abstract, the
+  reference list and exit code 3.
+- **Records that hold several articles** (meeting abstracts, letters, report
+  chapters) are read whole, each part below its title; before, no text was found
+  or it came from a PDF page that also holds other studies.
+- `get_article_figures` could time out after 60 seconds with nothing; it asks
+  the next source after 3 seconds and names what it did not wait for. It no
+  longer reports 0 figures for an article it could not read.
+- `find` and `--grep` match words written with typographic hyphens, dashes,
+  quotes, ligatures or a micro sign, in full texts and in records.
+- A match in a table footnote prints its sentence, not the whole footnote.
+- When the paper on the cited page has another title, the paper with exactly the
+  cited title is reported, with the page as the error. A reference with a wrong
+  journal is found by year, volume and first page. A study-group name at the end
+  of a title is no longer a wrong title.
+- A Crossref work with another first author, first page, year or book is no
+  longer presented as the cited one.
+- Tagged terms were reported as untagged words that PubMed expanded. Lists of
+  terms PubMed did not find and of PMIDs in messages were cut without a way to
+  see the rest.
+- `trials` missed papers that write the number with a blank or other text
+  between registry and digits (`NCT 01920867`, `ISRCTN, number 01027104`).
+- An article asked for by PMID or DOI was said to have no readable full text
+  while Europe PMC's record lacked its PMCID. NCBI is now asked for it, also for
+  figures. `no copy at pmc` is said only when PubMed's record names no PMCID, an
+  article under embargo is named with the date PMC will show it, and PMC's notice
+  that a preprint's licence allows no copy there is not taken for its text.
+- The volume of *Lecture Notes in Computer Science* and a number in the title of a
+  book (`COVID-19`) are no longer compared with the volume PubMed has for the
+  record.
+- `expand`, also in the evidence ledger, reads PubMed's citation links for every
+  seed, not only for those without references in NIH iCite. `shared` names every
+  paper whose reference list is missing or comes from one source only.
+- `pubmed-search-mcp --help` and `--version` started the server; they now print
+  and exit.
+
 ## [0.21.0] - 2026-12-25
 
 ### Changed

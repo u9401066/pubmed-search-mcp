@@ -5,6 +5,7 @@ test suite is not a measured improvement on a public retrieval benchmark.
 
 | Evidence | Start here |
 | --- | --- |
+| R8 gate 1 (2026-12-25) | [Twenty new tasks on 0.21.0 without mentioning the plugin: all perfect, tools used in 19; the command rated 84 of 100, own API calls 82, MCP tools 68; the deductions and what was fixed (繁中)](noninferiority_gate1_2026-12-25.md), [data](noninferiority-gate1-2026/runs.json) |
 | Tool versus script (2026-12-24) | [Does the `pubmed-search` command return what an independent program gets from the raw APIs? 600 questions in 15 families, the defects found, and a check on fresh questions after the fixes (繁中)](tool_vs_script_2026-12-24.md), [programs and questions](tool-vs-script-2026/README.md) |
 | R8 pilot (2026-12-24) | [Does an agent with a shell do as well with the plugin? Ten tasks, nearly all perfect; the command went from 0 to 10 of 10 tasks after the session-start text was cut, and the plugin arm still costs somewhat more (繁中)](noninferiority_pilot_2026-12-24.md), [data](noninferiority-pilot-2026/runs.json) |
 | Tool preference (2026-12-24) | [Would an agent that can write scripts choose these tools? Blind ratings on 8 baseline tasks and 10 new ones, with the `pubmed-search` command (繁中)](tool_preference_2026-12-24.md), [data](tool-preference-2026/) |
