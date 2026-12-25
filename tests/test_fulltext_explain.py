@@ -9,6 +9,7 @@ import pytest
 
 from pubmed_search.application.fulltext import FulltextRequest, FulltextService
 from pubmed_search.application.fulltext.coverage import (
+    LINK_NOT_OPENED,
     PDF_PREVIEW,
     PDF_READER_MISSING,
     PDF_WITHOUT_TEXT,
@@ -16,7 +17,7 @@ from pubmed_search.application.fulltext.coverage import (
     FulltextSourceError,
     make_notice,
 )
-from pubmed_search.application.fulltext.explain import version_note, why_no_text
+from pubmed_search.application.fulltext.explain import best_links, version_note, why_no_text
 from pubmed_search.application.fulltext.service import FulltextServiceResult
 from pubmed_search.infrastructure.sources.europe_pmc import EuropePMCClient
 from pubmed_search.infrastructure.sources.table_text import TableCell, table_row_lines
@@ -47,13 +48,37 @@ def test_absent_refused_failed_and_unasked_are_told_apart() -> None:
     )
     assert why_no_text(result) == [
         "the publisher does not allow text download from PMC",
-        "no copy at core, doaj, europe_pmc, unpaywall",
         "refused by a.example (HTTP 403), pmc_html (HTTP 403)",
-        "rate limited, retry later: semantic_scholar",
         "request failed: b.example, c.example (Download timeout)",
         "no answer within 60 s, not waited for: crossref, d.example, zenodo",
+        "rate limited, retry later: semantic_scholar",
+        "no copy at core, doaj, europe_pmc, unpaywall",
     ]
     assert why_no_text(FulltextServiceResult()) == []
+
+
+def test_a_proxy_that_keeps_the_links_unread_is_named_first_and_only_with_links() -> None:
+    result = FulltextServiceResult(
+        sources_without_copy=["core"],
+        failed_links=[("https://a.example/x.pdf", LINK_NOT_OPENED), ("https://b.example/x.pdf", "HTTP 403")],
+    )
+    first, second, third = why_no_text(result, behind_proxy=True)
+    assert "PUBMED_TRUST_OUTBOUND_PROXY=true: a.example" in first
+    assert (second, third) == ("refused by b.example (HTTP 403)", "no copy at core")
+    assert "PROXY" not in "".join(why_no_text(result))
+    assert why_no_text(FulltextServiceResult(sources_without_copy=["core"]), behind_proxy=True) == ["no copy at core"]
+
+
+def test_the_links_most_likely_to_open_come_first() -> None:
+    def link(name: str, access: str = "unknown", kind: str = "pdf") -> dict[str, str]:
+        return {"url": f"https://{name}.example/x", "access": access, "type": kind}
+
+    result = FulltextServiceResult(
+        pdf_links=[link("refused", "gold"), link("page", kind="landing_page"), link("pdf"), link("free", "green")],
+        # The connection failed here; that says nothing about the reader's browser.
+        failed_links=[("https://refused.example/x", "HTTP 403"), ("https://free.example/x", LINK_NOT_OPENED)],
+    )
+    assert [item["url"][8:].partition(".")[0] for item in best_links(result)] == ["free", "pdf", "page", "refused"]
 
 
 def test_an_abstract_page_and_an_unread_pdf_are_named_with_what_to_do() -> None:
@@ -143,16 +168,9 @@ def test_the_mark_for_a_covered_column_is_explained_only_where_it_stands() -> No
     assert "covered by" not in _format_body_header_markdown(result, [], [])
 
 
-def test_sources_that_failed_alike_share_a_line_and_legal_notes_are_said_once() -> None:
+def test_the_legal_note_of_a_plan_is_said_once() -> None:
     from pubmed_search.presentation.mcp_server.tools import europe_pmc
 
-    down = {"code": "source_unavailable", "message": "The upstream source was unavailable during this request."}
-    text = europe_pmc._outcomes_markdown(
-        [{"source": "crossref", **down}, {"source": "zenodo", **down}, {**down, "source": "doaj", "status_code": 503}],
-        "code",
-    )
-    assert text == f"- `source_unavailable`: crossref, zenodo, doaj (HTTP 503). {down['message']}"
-
     plan = [{"order": order, "step": "read", "why": "why", "legal": "Own copies only."} for order in (1, 2)]
-    text = europe_pmc._format_fulltext_plan_markdown(plan, None)
+    text = europe_pmc._format_fulltext_plan_markdown(plan)
     assert text.count("Own copies only.") == 1 and "- Step 1, 2: Own copies only." in text

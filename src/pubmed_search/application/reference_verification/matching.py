@@ -36,11 +36,13 @@ from pubmed_search.shared.script_marks import fold_title_scripts
 from .authors import (
     article_surnames,
     check_co_authors,
+    fold_letters,
     fold_name,
     fold_text,
     is_full_name,
     listed_authors,
     parse_author_surnames,
+    trailing_group,
 )
 from .locators import first_page_token, issue_key, last_page_token, page_parts, split_supplement
 
@@ -67,6 +69,11 @@ NOT_IN_CITATION = "not found in the cited text"
 NOT_JUDGED = "a cited name fits no author of the record, but the names or the list of the record are incomplete"
 LAST_REVISION_ONLY = "the record has only the year of the last revision"
 TRANSLATION_ONLY = "the record has only the translated title"
+OTHER_ORIGINAL = "PubMed has another original title"
+SERIES_ONLY = "the record and the text name the series; no source confirms the book"
+BOOK_UNKNOWN = "the record names a journal or series; no source confirms the book"
+BOOK_NEARLY_NAMED = "Crossref names a book whose title is nearly the cited one"
+BOOK_LOOKUP_FAILED = "Crossref, which names the book, did not answer"
 NEAR_YEAR_TOLERANCE = 1
 AMBIGUITY_SCORE_MARGIN = 5.0
 
@@ -94,6 +101,8 @@ _LOOKUP_KEY_FIELDS: dict[str, frozenset[str]] = {
     "ecitmatch": frozenset({"journal", "year"}),
     "title_search": frozenset({"title"}),
     "metadata_search": frozenset({"first_author", "journal"}),
+    "place_search": frozenset({"year", "volume", "first_page"}),
+    "broad_search": frozenset({"title"}),
     "clause_search": frozenset({"title"}),
     "locator_search": frozenset({"first_author"}),
     "text_search": frozenset({"title"}),
@@ -145,6 +154,12 @@ _BARE_DECIMAL_RE = re.compile(r"(?<![\w.,·])[.·](?=\d)")
 # A letter, so that it stays inside a word: the Khoisan click "ǀ", which stands in no title.
 _NUMBER_BREAK = "\u01c0"
 _SECTION_HEADING_RE = re.compile(r"[A-Z][A-Z\s&,/'-]{3,60}\.\s+(?=\S)")
+_LEAD_TO_GROUP_RE = re.compile(r"^(?:for |by |on behalf of |from )?(?:the )?", re.IGNORECASE)
+_MIN_BOOK_WORDS = 2
+# ``Proceedings of the IEEE conference on ...`` and ``2018 IEEE/CVF Conference on ... (CVPR)`` share so much.
+_NEAR_BOOK_THRESHOLD = 0.7
+# ``2018 Annual International Conference``, ``40th Annual ...``, ``Proceedings of the 2018 IEEE ...``
+_MEETING_COUNT_RE = re.compile(r"\b(?:(?:19|20)\d{2}|\d{1,3}(?:st|nd|rd|th))\s+")
 _JOURNAL_PLACE_RE = re.compile(r"\s*\([^()]*\)\s*$")
 
 
@@ -224,9 +239,16 @@ def _journal_keys(title: str, abbreviation: str) -> tuple[tuple[str, ...], froze
     """The normalized names of a journal, the abbreviation first; the full title and these without spaces; their initials.
 
     The names are the abbreviation, also up to the letter of a section (``Acta Crystallogr D Struct Biol``), and the
-    title without its subtitle or ending, in each of its languages.
+    title without its subtitle or ending, in each of its languages. The marks in ``Medical image computing ... : MICCAI
+    ... International Conference on Medical Image Computing ...`` stand for the number of a meeting in front of its name.
     """
-    found = [abbreviation, *_SECTION_LETTER_RE.findall(abbreviation), *title.split(" = "), title]
+    found = [
+        abbreviation,
+        *_SECTION_LETTER_RE.findall(abbreviation),
+        *title.split(" = "),
+        *(name for name in title.split(" ... ")[1:] if len(_telling_words(name)) > _MIN_ACRONYM_LENGTH),
+        title,
+    ]
     found = [_JOURNAL_SUBTITLE_RE.split(name)[0] for name in found] + [title.split(" : ")[0]]
     found += [_JOURNAL_ENDING_RE.sub("", name) for name in found]
     keys = [name_key(_SUPPLEMENT_WORD_RE.sub("suppl", name)) for name in (*found, title)]
@@ -245,11 +267,63 @@ def _bare_title(title: object) -> str:
 
 
 def record_titles(article: dict[str, Any]) -> list[str]:
-    """The title of a record, and without the heading of its section: ``DRUG DEVELOPMENT. Phthalimide ...``."""
-    title = plain_title(article.get("title"))
-    bare = _bare_title(title)
-    heading = _SECTION_HEADING_RE.match(bare)
-    return list(dict.fromkeys((title, bare, bare[heading.end() :] if heading and not bare.isupper() else bare)))
+    """Every form in which a reference may give the title of a record.
+
+    PubMed's title, and the one in the language of the article; each also without the heading of its section
+    (``DRUG DEVELOPMENT. Phthalimide ...``) and without the group that some old records name at its end
+    (``... of preterm labour. The Worldwide Atosiban versus Beta-agonists Study Group.``).
+    """
+    found = _whole_titles(article)
+    found += [title[: -len(group)].rstrip() for title in found if (group := trailing_group(title, article))]
+    return list(dict.fromkeys(found)) or [""]
+
+
+def _whole_titles(article: dict[str, Any]) -> list[str]:
+    """:func:`record_titles` with the group that ends them."""
+    found: list[str] = []
+    for title in (plain_title(article.get("title")), str(article.get("original_title") or "").strip("[]")):
+        bare = _bare_title(title)
+        heading = _SECTION_HEADING_RE.match(bare)
+        found += (title, bare, bare[heading.end() :] if heading and not bare.isupper() else bare)
+    return list(dict.fromkeys(title for title in found if title))
+
+
+def group_only_in_one_title(cited: str, article: dict[str, Any]) -> tuple[str, str]:
+    """The group that PubMed's title or only the cited one names at its end: ``("pubmed", "The ABC Study Group.")``."""
+    title = _bare_title(article.get("title"))
+    here, there = trailing_group(cited, article), trailing_group(title, article)
+    if bool(here) == bool(there) or same_words(cited, title):
+        return "", ""
+    return ("cited", here) if here else ("pubmed", there)
+
+
+def _is_cited_title(cited: str, article: dict[str, Any]) -> bool:
+    """Whether a cited title has the words of one of the record's, but for a group that only one of them names."""
+    if any(same_words(cited, title) for title in record_titles(article)):
+        return True
+    if not (group := trailing_group(cited, article)):
+        return False
+    bare = cited[: -len(group)].rstrip()
+    return any(
+        same_words(bare, title if not (other := trailing_group(title, article)) else title[: -len(other)])
+        and (not other or same_words(_LEAD_TO_GROUP_RE.sub("", group), _LEAD_TO_GROUP_RE.sub("", other)))
+        for title in _whole_titles(article)
+    )
+
+
+def nearest_title(cited: str, article: dict[str, Any]) -> str:
+    """The one of a record's titles that a cited title is nearest to, as PubMed has it."""
+    titles = [record_value(article, "title"), str(article.get("original_title") or "")]
+    return max(filter(None, titles), key=lambda title: title_similarity(cited, title), default="")
+
+
+def article_title_similarity(cited: str, article: dict[str, Any]) -> float:
+    return max(title_similarity(cited, title) for title in record_titles(article))
+
+
+def fits_title(cited: str, article: dict[str, Any]) -> bool:
+    """Whether a cited title is at least nearly one of the record's (:func:`is_strong_title_match`)."""
+    return any(is_strong_title_match(cited, title) for title in record_titles(article))
 
 
 def is_translated(article: dict[str, Any]) -> bool:
@@ -264,7 +338,7 @@ def title_tokens(title: object) -> list[str]:
     different Chinese or Cyrillic titles no longer both reduce to ``[]``.
     """
     # "CO(2)" and "CO2" are one word.
-    words = _TITLE_WORD_RE.findall(fold_text(fold_title_scripts(_bare_title(title))))
+    words = _TITLE_WORD_RE.findall(fold_letters(fold_title_scripts(_bare_title(title))))
     return [_folded_spelling(word) for word in words]
 
 
@@ -275,7 +349,7 @@ def _folded_spelling(word: str) -> str:
 
 def folded_word(word: str) -> str:
     """One word or sign of a text in the spelling that :func:`title_tokens` has."""
-    return _folded_spelling(fold_text(word.translate(_SPELLED_SIGNS).strip()))
+    return _folded_spelling(fold_letters(word.translate(_SPELLED_SIGNS).strip()))
 
 
 def same_words(cited: object, candidate: object) -> bool:
@@ -338,6 +412,11 @@ def is_strong_title_match(cited: object, candidate: object) -> bool:
     return cited_count >= MIN_CONTAINMENT_TOKENS and containment >= TITLE_CONTAINMENT_THRESHOLD
 
 
+def is_common_title(cited: str) -> bool:
+    """Whether a title has so few words, as ``Editorial Comment``, that works of many authors have it."""
+    return len(title_tokens(cited)) < MIN_CONTAINMENT_TOKENS
+
+
 def article_first_author(article: dict[str, Any]) -> str:
     """Return the first author surname from a fetched article payload."""
     surnames = article_surnames(article)
@@ -374,12 +453,72 @@ def build_comparison(parsed: ParsedReference, article: dict[str, Any] | None) ->
             comparisons[field] = True
         elif getattr(parsed, field) and record_value(article, field):
             comparisons[field] = _field_matches(parsed, article, field)
+    if parsed.book:
+        comparisons["journal"] = _is_in_book(parsed.book, article)
     return comparisons
+
+
+def _is_in_book(cited: str, article: dict[str, Any]) -> bool | None:
+    """Whether a record is a part of the cited book; ``None`` while no source has named its book.
+
+    PubMed has the series of a book as the journal: a chapter of ``Hypoxia: Translation in Progress`` stands in
+    ``Adv Exp Med Biol`` 903. What the book is, or that the work is an article after all, ``container`` says, which
+    comes from Crossref. The year or the number of a meeting is no part of the name of its proceedings. A book whose
+    title shares most words with the cited one may be that book or not, so it decides nothing.
+    """
+    if is_journal_name(cited, article) or is_journal_name(_MEETING_COUNT_RE.sub("", cited), article):
+        return True
+    container = article.get("container") or {}
+    books = container.get("books") or ()
+    if any(is_same_book(cited, title) for title in books):
+        return True
+    # Crossref may name only the series (``Lecture Notes in Computer Science``), and PubMed the meeting.
+    names = _journal_keys(str(article.get("journal") or ""), str(article.get("journal_abbrev") or ""))[0]
+    if books and any(_is_nearly_named(cited, title) for title in (*books, *names)):
+        return None
+    return False if books or container.get("is_article") else None
+
+
+def _is_nearly_named(cited: str, title: str) -> bool:
+    """Whether two titles share most words, or the cited one is a short form.
+
+    ``2023 IEEE EMBC``, ``CVPR``, ``Proc. IEEE Int. Conf. Robot. Autom.``
+    """
+    small = _JOURNAL_SMALL_WORDS | {"proceedings", "proc"}
+    words, others = ([word for word in _book_words(name) if word not in small] for name in (cited, title))
+    initials = "".join(word[0] for word in others)
+    if words and all(
+        word.isdecimal()
+        or word in others
+        or (len(word) >= _MIN_ACRONYM_LENGTH and (word in initials or any(other.startswith(word) for other in others)))
+        for word in words
+    ):
+        return True
+    shared = (Counter(words) & Counter(others)).total()
+    return 2 * shared >= _NEAR_BOOK_THRESHOLD * (len(words) + len(others)) > 0
+
+
+def is_same_book(cited: str, title: str) -> bool:
+    """Whether two titles of a book are the same but for an edition, a subtitle or another ending that one leaves out.
+
+    Crossref often has the main title only: ``Hypoxia`` for ``Hypoxia: Translation in Progress``.
+    """
+    names = [_book_words(name) for name in (cited, title)]
+    main = [_book_words(name.split(":")[0]) for name in (cited, title)]
+    if names[0] in (names[1], main[1]) or names[1] == main[0]:
+        return bool(names[0])
+    shorter, longer = sorted(names, key=len)
+    within = len(shorter) >= _MIN_BOOK_WORDS and f" {' '.join(shorter)} " in f" {' '.join(longer)} "
+    return within or is_journal_name(cited, {"journal": title})
+
+
+def _book_words(title: str) -> list[str]:
+    return [word for word in title_tokens(title) if word != "and"]
 
 
 def _is_earlier_edition(parsed: ParsedReference, article: dict[str, Any]) -> bool:
     """Whether a chapter is cited with a year before its last revision, the only date that PubMed has for it."""
-    gap = _year_gap(parsed.year, article.get("year", ""))
+    gap = year_gap(parsed.year, article.get("year", ""))
     return bool(article.get("year_of_revision") and gap and parsed.year < str(article["year"]))
 
 
@@ -393,7 +532,8 @@ def _field_matches(parsed: ParsedReference, article: dict[str, Any], field: str)
     if field == "year" and cited == article.get("electronic_year"):
         return True
     if field == "journal":
-        return is_journal_name(cited, article)
+        # PubMed also knows names that share no wording with its own: ``CVPR``.
+        return is_journal_name(cited, article) or bool((article.get("container") or {}).get("journal"))
     if field == "first_author":
         # PubMed may list a study group before the first person ("CRASH-2 trial collaborators, Shakur H").
         people = (author.get("last_name") for author in article.get("authors_full") or () if isinstance(author, dict))
@@ -407,7 +547,7 @@ def _field_matches(parsed: ParsedReference, article: dict[str, Any], field: str)
     if field == "title":
         # Same words in the same order; punctuation, hyphenation, diacritics and
         # British/American spelling are not citation errors.
-        return any(same_words(cited, title) for title in record_titles(article))
+        return _is_cited_title(cited, article)
     return normalize_field(cited) == normalize_field(record_value(article, field))
 
 
@@ -424,13 +564,24 @@ def fields_not_checked(
                 reasons[field] = NOT_JUDGED
         elif field == "year" and _is_earlier_edition(parsed, article):
             reasons[field] = LAST_REVISION_ONLY
+        elif field == "journal" and parsed.book:
+            container = article.get("container") or {}
+            if any(_is_nearly_named(parsed.book, title) for title in container.get("books", ())):
+                reasons[field] = BOOK_NEARLY_NAMED
+            else:
+                unnamed = SERIES_ONLY if parsed.series else BOOK_UNKNOWN
+                reasons[field] = BOOK_LOOKUP_FAILED if container.get("failed") else unnamed
         elif getattr(parsed, field):
             is_label = field == "first_page" and parsed.first_page[:3].isalpha()
             reasons[field] = NO_PAGES if is_label else NOT_IN_RECORD
         elif field in BIBLIOGRAPHIC_FIELDS and record_value(article, field):
             reasons[field] = NOT_IN_CITATION
     if parsed.original_title:
-        reasons["original_title"] = TRANSLATION_ONLY
+        original = str(article.get("original_title") or "").strip("[]")
+        if not original:
+            reasons["original_title"] = TRANSLATION_ONLY
+        elif not same_words(parsed.original_title, original):
+            reasons["original_title"] = OTHER_ORIGINAL
     return reasons
 
 
@@ -438,19 +589,30 @@ def score_candidate(parsed: ParsedReference, article: dict[str, Any], comparison
     """Rank one candidate; a mis-cited year still earns credit for being close."""
     score = sum(weight for field, weight in _FIELD_WEIGHTS.items() if comparison.get(field) is True)
     if parsed.title:
-        score += _TITLE_SIMILARITY_WEIGHT * title_similarity(parsed.title, article.get("title", ""))
+        score += _TITLE_SIMILARITY_WEIGHT * article_title_similarity(parsed.title, article)
         if comparison.get("title") is True:
             score += _EXACT_TITLE_WEIGHT
-    year_gap = _year_gap(parsed.year, article.get("year", ""))
-    if year_gap == 0:
+    gap = year_gap(parsed.year, article.get("year", ""))
+    if gap == 0:
         score += _EXACT_YEAR_WEIGHT
-    elif year_gap is not None:
-        score += max(0.0, _NEAR_YEAR_WEIGHT - _NEAR_YEAR_PENALTY_PER_YEAR * year_gap)
+    elif gap is not None:
+        score += max(0.0, _NEAR_YEAR_WEIGHT - _NEAR_YEAR_PENALTY_PER_YEAR * gap)
     if len(parsed.authors) > 1:
         score += _AUTHOR_ORDER_WEIGHT * author_order_agreement(parsed.authors, article)
     if comparison.get("issue") is True:
         score += _ISSUE_WEIGHT
     return score
+
+
+def has_cited_title(parsed: ParsedReference, article: dict[str, Any], comparison: dict[str, bool | None]) -> bool:
+    """Whether a record has exactly the cited title and nothing about its authors, journal and year speaks against it."""
+    gap = year_gap(parsed.year, article.get("year", ""))
+    return (
+        comparison["title"] is True
+        and comparison["first_author"] is not False
+        and comparison["journal"] is not False
+        and (gap is None or gap <= NEAR_YEAR_TOLERANCE)
+    )
 
 
 def search_candidate_rejection(
@@ -460,11 +622,15 @@ def search_candidate_rejection(
 ) -> str | None:
     """Return why a year-tolerant search hit is not the cited work, or ``None`` to accept it."""
     if parsed.title:
-        if not is_strong_title_match(parsed.title, article.get("title", "")):
+        if not fits_title(parsed.title, article):
             return "its title does not match the cited title"
+        if parsed.book and comparison.get("journal") is not True:
+            return _not_the_chapter(parsed, article, comparison)
         # A record without an author or journal cannot vouch for the cited one either.
         if all(getattr(parsed, field) and comparison.get(field) is not True for field in ("first_author", "journal")):
             return "its title is close, but neither its first author nor its journal agrees"
+        if not any(comparison.values()):
+            return "its title is close, but no field agrees"
         return None
     # ``Georgian Med News. 2013;(222):69-72.``: the issue stands for the volume that the journal does not count.
     if all(comparison.get(field) is True for field in _LOCATOR_FIELDS if field != "volume") and (
@@ -472,6 +638,35 @@ def search_candidate_rejection(
     ):
         return None
     return "the cited first author, journal, volume and first page do not all agree"
+
+
+def _not_the_chapter(
+    parsed: ParsedReference, article: dict[str, Any], comparison: dict[str, bool | None]
+) -> str | None:
+    """Why a record that is not known to be in the cited book is not the cited chapter, or ``None``.
+
+    Many books have a chapter of the same title, and an author writes several. A text that names no editors may cite
+    an article, and the first author vouches for that one as in any other reference.
+    """
+    if comparison["first_author"] and not (parsed.chapter and parsed.chapter.named):
+        return None
+    gap = year_gap(parsed.year, article.get("year", ""))
+    dated = comparison["title"] is True and gap is not None and gap <= NEAR_YEAR_TOLERANCE
+    if comparison["first_author"] and (comparison["first_page"] or comparison["volume"] or dated):
+        return None
+    if dated and comparison["first_page"]:
+        # The book, when it is known, tells whether only the author is cited wrongly: many have a preface on page vii.
+        return None
+    return f"{where_it_is(article)}, and too little else agrees"
+
+
+def where_it_is(article: dict[str, Any]) -> str:
+    """Where a record stands that is not known to be in the cited book, in words."""
+    container = article.get("container") or {}
+    if container.get("books"):
+        return f'Crossref has it in "{container["books"][0]}"'
+    journal = record_value(article, "journal")
+    return f"it is an article in {journal}" if container.get("is_article") else f"PubMed has it in {journal}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -569,7 +764,7 @@ def correction_blocker(
     evidence: IdentityEvidence,
 ) -> CorrectionBlocker | None:
     """Return why the record is not anchored strongly enough to correct the citation, or ``None``."""
-    if parsed.title and not is_strong_title_match(parsed.title, article.get("title", "")):
+    if parsed.title and not fits_title(parsed.title, article):
         return "title_conflict"
     anchored_by_identifier = comparison.get("doi") is True or comparison.get("pmid") is True
     if (
@@ -592,7 +787,7 @@ def build_corrections(
 ) -> list[dict[str, str]]:
     """List the cited value and the ``source`` value of every mismatched field.
 
-    A cited title that only stops early also names the ``omitted`` words.
+    A cited title that only stops early also names the ``omitted`` words. The title of a book is always Crossref's.
     """
     corrections: list[dict[str, str]] = []
     for field in CORRECTABLE_FIELDS:
@@ -600,7 +795,11 @@ def build_corrections(
             if field == "authors":
                 corrections.append(_co_author_correction(parsed, article, source))
                 continue
-            cited, value = str(getattr(parsed, field)), record_value(article, field)
+            if field == "journal" and parsed.book and (books := (article.get("container") or {}).get("books")):
+                corrections.append({"field": "book", "cited": parsed.book, "crossref": books[0]})
+                continue
+            cited = str(getattr(parsed, field))
+            value = nearest_title(cited, article) if field == "title" else record_value(article, field)
             correction = {"field": field, "cited": cited, source: value}
             if field == "title" and (omitted := _omitted_title_words(cited, value)):
                 correction["omitted"] = omitted
@@ -635,15 +834,15 @@ def _field_agreement(
 ) -> bool | None:
     """Whether one cited field agrees with the record; ``None`` when it was not cited."""
     if field == "title":
-        return is_strong_title_match(parsed.title, article.get("title", "")) if parsed.title else None
+        return fits_title(parsed.title, article) if parsed.title else None
     if field == "year":
-        year_gap = _year_gap(parsed.year, article.get("year", ""))
-        if year_gap is not None:
-            return year_gap <= NEAR_YEAR_TOLERANCE
+        gap = year_gap(parsed.year, article.get("year", ""))
+        if gap is not None:
+            return gap <= NEAR_YEAR_TOLERANCE
     return comparison.get(field)
 
 
-def _year_gap(cited: str, record: object) -> int | None:
+def year_gap(cited: str, record: object) -> int | None:
     """Absolute year difference, or ``None`` when either side is not a year."""
     record_text = str(record or "")
     if not (cited.isdigit() and record_text.isdigit()):

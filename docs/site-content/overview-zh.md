@@ -16,7 +16,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.21.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.21.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.22.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.22.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -27,17 +27,16 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 
 四個回顧主題的盲測記錄了 agent 看過 MeSH 預查後的選擇、找回的已知納入篇目與新增待篩筆數。[方法與逐題結果](#/mesh-preflight)
 
-## v0.21.0 更新
+## v0.22.0 更新
 
-v0.21.0 讓有 shell 的 agent 不必提醒就會用 `pubmed-search` 指令，並修正與獨立程式比對時找到的錯誤。
+有 shell 的 agent 用 v0.21.0 做了 20 題新題目，提示詞不提外掛。它在 19 題主動使用這些工具，20 題全部滿分，做完後替用過的工具評分：指令 84 分、自己呼叫原始 API 82 分、MCP 工具 68 分。v0.22.0 修正它扣分的地方。[報告](reports/noninferiority_gate1_2026-12-25.md)
 
-- **不提示也會用**：agent 開場讀到的說明由 24,257 字元縮到 1,900 字元以內，第一段就寫什麼時候該用指令。同樣 10 題、提示詞不提外掛，使用指令的題數由 0 變成 10。兩組幾乎都拿滿分，加外掛仍約貴 13%（95% 信賴區間：便宜 6% 到貴 34%）。[報告](reports/noninferiority_pilot_2026-12-24.md)
-- **指令新增試驗與 MeSH**：`trials` 搜尋 ClinicalTrials.gov、讀取指定的註冊紀錄並連到論文；`mesh` 列出詞的標題、同義詞與查詢子句。
-- **與獨立程式比對**：600 個問題分別由指令和另外寫成、直接呼叫原始 API 的程式回答。15 類中有 10 類完全一致，其餘的差異促成下列修正。[報告](reports/tool_vs_script_2026-12-24.md)
-- **書目查核能讀更多格式**：Harvard、MLA、APA、Chicago 與 Nature 格式過去常被說成查無此文；論文已撤稿時，寫錯的年份或頁碼也會列出。
-- **全文回覆更快**：沒有來源提供的文章約 15 秒就回覆，過去最久要一分鐘；一次可以讀多張表。
-- **在代理伺服器後面**：設定 `PUBMED_TRUST_OUTBOUND_PROXY=true` 後，全文來源可經由信任的代理伺服器讀取；預設關閉。
-- **PDF 文字**：請安裝 `pubmed-search-mcp[pdf]`；標準安裝不讀 PDF。
+- **全文會說明缺了什麼**：表格的每個子表都會印出，不再只有第一個；只寫「請見 PDF」的頁面不再算成全文；同一筆紀錄中的多篇會議摘要或來信會完整讀出。`get_fulltext` 一次可讀 10 篇，`find` 只回傳要找的句子。
+- **一次查多個題目**：`search --file` 每行執行一個查詢，`--grep` 只留下內文符合的紀錄；查不到時，會指名是哪個條件造成的。
+- **雙向引用**：`expand --min-links 2` 列出與兩篇以上論文有引用關係的紀錄，並指名是哪幾篇。
+- **其他語言的書目與書的章節**：可以比對與查核；找不到的書目會列出最接近的紀錄。
+- **臨床試驗**：新增組別、遮蔽與日期，找出寫有註冊號的論文，並接受 jRCT、ISRCTN、ChiCTR 等 17 個其他註冊庫的編號。
+- **在代理伺服器後面**：固定的公開主機（PMC、Crossref、DOAJ、Zenodo、NCBI）現在預設可讀；出版社網站仍需設定 `PUBMED_TRUST_OUTBOUND_PROXY=true`。
 
 v0.20.0 新增 shell 指令，並把 stdio 預設改為 14 個核心工具（設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 46 個）。各版本的完整變更見 [CHANGELOG](https://github.com/u9401066/pubmed-search-mcp/blob/master/CHANGELOG.md)。
 
@@ -61,8 +60,8 @@ v0.20.0 新增 shell 指令，並把 stdio 預設改為 14 個核心工具（設
 套件同時安裝 `pubmed-search` 指令，給習慣自己存檔、過濾與合併資料的 agent 與使用者。它呼叫與 MCP 工具相同的服務，每筆一行、不截斷；結果不完整時結束碼為 3。
 
 ```bash
-uvx --from pubmed-search-mcp pubmed-search search 'remimazolam AND delirium' --all --type rct,meta -o hits.tsv
-cut -f1 hits.tsv | uvx --from pubmed-search-mcp pubmed-search fetch - --fields pmid,title,abstract --format jsonl
+uvx -q --from pubmed-search-mcp pubmed-search search 'remimazolam AND delirium' --all --type rct,meta -o hits.tsv
+cut -f1 hits.tsv | uvx -q --from pubmed-search-mcp pubmed-search fetch - --fields pmid,title,abstract --format jsonl
 ```
 
 其他指令：`count`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`trials`、`mesh`、`check-refs`、`check-quotes`。[指令說明](#/tools-usage-guide-zh#shell-%E6%8C%87%E4%BB%A4-pubmed-search)

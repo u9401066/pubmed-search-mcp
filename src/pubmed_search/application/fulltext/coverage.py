@@ -54,7 +54,12 @@ FulltextSourceNoticeCode = Literal[
     "supplied_not_verified",
     "supplied_no_body",
     "pdf_only",
+    "licence_notice",
     "other_version",
+    "table_incomplete",
+    "conference_abstract",
+    "texts_left_out",
+    "text_from_pdf",
     "abstract_page_only",
     "publisher_page_undecided",
     "no_pdf_reader",
@@ -65,6 +70,8 @@ FulltextSkipReason = Literal["deadline", "not_configured"]
 
 #: Why a download link gave no text when it was not waited for; every other reason is an answer or a failure.
 LINK_NOT_REACHED = "not reached in time"
+#: Why a download link gave no text when the connection itself failed.
+LINK_NOT_OPENED = "PDF request failed"
 #: Why a PDF that was there gave no text. Only the second says something about the PDF's contents.
 PDF_READER_MISSING = "no PDF reader is installed"
 PDF_WITHOUT_TEXT = "no text in the PDF"
@@ -162,8 +169,18 @@ NOTICE_MESSAGES: dict[FulltextSourceNoticeCode, str] = {
         "A registration exists for this article but has no body text (for example only an abstract), so it "
         "was not served; providers were queried as usual. See supplied_fulltext for its origin."
     ),
-    "pdf_only": "The PMC article page shows no body text, only a PDF (for example a scanned article).",
+    "pdf_only": "This source has the text of the article only as a PDF or as pictures of its pages (for example a scan).",
+    "licence_notice": (
+        "The licence of this preprint does not allow a copy in PMC; the full text is on the preprint server."
+    ),
     "other_version": "This text is not the version the PubMed record describes.",
+    "table_incomplete": "Not every row of a table in the source is in this text.",
+    "conference_abstract": "This record in PMC is a conference abstract; the abstract is all of its text.",
+    "texts_left_out": "This record also holds texts about the article, which are not part of this one.",
+    "text_from_pdf": (
+        "This text was extracted from a PDF, whose pages can also hold parts of other articles; "
+        "check that a passage belongs to this one."
+    ),
     "abstract_page_only": (
         "The publisher's page was read, but it shows only an abstract or a preview, not the article."
     ),

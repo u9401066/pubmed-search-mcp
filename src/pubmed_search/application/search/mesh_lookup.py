@@ -14,7 +14,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, Protocol
 
-from pubmed_search.domain.services.mesh_correction import find_mesh_terms, subheading
+from pubmed_search.domain.services.mesh_correction import (
+    find_mesh_terms,
+    qualifier_allowed,
+    qualifier_spelling,
+    subheading,
+)
 from pubmed_search.domain.services.mesh_phrase_matching import (
     is_literal,
     matches_for,
@@ -199,7 +204,14 @@ def heading_advice(clause: TaggedMeshTerm, entries: Mapping[str, MeshEntry]) -> 
     if entry.record is not None:
         heading = entry.record.preferred
         if entry.record.record_type == "descriptor":
-            if heading.casefold() == clause.descriptor.casefold():
+            readable = clause.qualifier is None or qualifier_spelling(clause.qualifier) == clause.qualifier
+            same = heading.casefold() == clause.descriptor.casefold()
+            if clause.qualifier and qualifier_allowed(clause.qualifier, entry.record.allowed_qualifiers) is False:
+                named = (
+                    "the heading exists" if same else f"the heading is {clause.render(heading, keep_qualifier=False)}"
+                )
+                return f"{clause.clause}: {named}, but MeSH does not allow the qualifier {clause.qualifier!r} with it"
+            if same and readable:
                 return f"{clause.clause}: the heading exists, so PubMed may not allow its qualifier or spelling"
             return f"{clause.clause} is not a heading; MeSH has it as {clause.render(heading)}"
         return f"{clause.clause} is not a heading; MeSH has it as {entry.clause}"
@@ -219,7 +231,7 @@ def heading_advice(clause: TaggedMeshTerm, entries: Mapping[str, MeshEntry]) -> 
 
 def subheading_clause(name: str) -> str:
     """The PubMed clause for a subheading with any heading."""
-    return f'"{name}"[Subheading]'
+    return f'"{qualifier_spelling(name)}"[Subheading]'
 
 
 __all__ = [

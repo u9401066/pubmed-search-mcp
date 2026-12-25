@@ -1,32 +1,49 @@
 """Follow-up evidence for a reference no PubMed record was accepted for.
 
-"Not found" alone leaves the reader to look up what stands at the cited place
-and whether the work exists outside PubMed. Three independent lookups answer
-that: the PubMed articles around the cited page of the cited volume, a Crossref
-title search, and broader PubMed searches that do return records. None of them
-is a verdict: an unavailable lookup is reported as such, and an occupied page
+"Not found" alone leaves the reader to look up what stands at the cited place,
+whether the work exists outside PubMed and what comes nearest to it. Three
+independent lookups answer that: the PubMed articles around the cited page of
+the cited volume, a Crossref title search, and broader PubMed searches, whose
+records are ranked with those already read. None of them is a verdict: an unavailable lookup is reported as such, and an occupied page
 or a missing Crossref title is evidence, not proof of fabrication.
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import re
+from collections.abc import Awaitable, Callable, Collection
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pubmed_search.domain.services.article_mapper import article_from_crossref
 from pubmed_search.domain.services.publication_integrity import assess_integrity
+from pubmed_search.shared.article_identity import plain_title
 from pubmed_search.shared.async_utils import RetryableOperationError
 
 from .locators import first_page_token, last_page_token
 from .matching import (
+    NEAR_YEAR_TOLERANCE,
+    article_first_author,
     build_comparison,
     build_corrections,
+    fits_title,
+    is_journal_name,
     normalize_field,
     score_candidate,
     search_candidate_rejection,
+    title_similarity,
+    year_gap,
 )
-from .queries import author_journal_query, broader_title_queries, cited_volume_queries, first_page_clause
+from .parsing import as_chapter
+from .queries import (
+    author_journal_query,
+    author_year_query,
+    broader_title_queries,
+    cited_volume_queries,
+    first_page_clause,
+    journal_queries,
+    topic_words,
+)
 from .readings import read_against
 
 if TYPE_CHECKING:
@@ -35,15 +52,28 @@ if TYPE_CHECKING:
     from .parsing import ParsedReference
 
 PLACE_LIMIT = 60
+_CLOSING_YEAR_RE = re.compile(r"\W+(?:1[89]|20)\d\d\W*$")
+# ``"spine phila pa 1976"[Journal] OR "j spine"[Journal]``
+_JOURNAL_READ_RE = re.compile(r'"([^"]*)"\[Journal\]')
 CROSSREF_CANDIDATES = 5
+BROAD_SEARCH_LIMIT = 10
+MAX_CLOSEST_RECORDS = 3
+_MIN_SHARED_WORDS = 2
+_MIN_SHARED_PART = 0.4
+#: What tells one work from another of the same title.
+_IDENTIFYING_FIELDS = frozenset({"first_author", "first_page"})
 
 PubMedSearch = Callable[[str, int], Awaitable["SourceSearchPage[dict[str, Any]]"]]
 
 
 class CrossrefTitleSearch(Protocol):
-    """Crossref works ranked by title and author relevance."""
+    """Crossref works ranked by title and author relevance, and the one of a DOI."""
 
-    async def search_by_title(self, title: str, limit: int = 5, *, author: str = "") -> list[dict[str, Any]]: ...
+    async def get_work(self, doi: str) -> dict[str, Any] | None: ...
+
+    async def search_by_title(
+        self, title: str, limit: int = 5, *, author: str = "", book: str = "", year: str = ""
+    ) -> list[dict[str, Any]]: ...
 
 
 def pending_follow_up(reason: str) -> dict[str, Any]:
@@ -60,6 +90,8 @@ async def cited_place(parsed: ParsedReference, search: PubMedSearch) -> dict[str
 
     An empty answer means something only when PubMed has the cited journal and volume under that name.
     """
+    if parsed.book:
+        return {"status": "not_checked", "reason": "a chapter of a book"}
     volume_queries = cited_volume_queries(parsed)
     if not volume_queries or not parsed.first_page:
         return {"status": "not_checked", "reason": "needs a journal, a first page, and a volume or year"}
@@ -96,9 +128,23 @@ def _journals_read(page: SourceSearchPage[dict[str, Any]]) -> int | None:
 
     It takes part of an unknown name for text words, and drops a name it has no letters for (``中华内科杂志``).
     """
-    translation = str((page.metadata.get("query_diagnostics") or {}).get("query_translation") or "")
-    journals = translation.count("[Journal]")
+    translation = _translation(page)
+    journals = len(_JOURNAL_READ_RE.findall(translation))
     return None if "[All Fields]" in translation or (translation and not journals) else journals
+
+
+def _translation(page: SourceSearchPage[dict[str, Any]]) -> str:
+    return str((page.metadata.get("query_diagnostics") or {}).get("query_translation") or "")
+
+
+async def journals_named(name: str, search: PubMedSearch) -> list[str]:
+    """The journals that PubMed knows by a cited name, as it is listed or else by PubMed's own mapping; mostly none."""
+    # ``In: Acta Neuropathologica 1999, pp. 45-50``
+    for query in journal_queries(_CLOSING_YEAR_RE.sub("", name)):
+        page = await search(query, 1)
+        if page.total and _journals_read(page):
+            return _JOURNAL_READ_RE.findall(_translation(page))
+    return []
 
 
 def place_neighbours(cited_page: str, items: list[dict[str, Any]], *, complete: bool) -> dict[str, Any]:
@@ -134,38 +180,100 @@ def _place(item: dict[str, Any]) -> dict[str, str]:
 
 
 async def crossref_work(parsed: ParsedReference, crossref: CrossrefTitleSearch | None) -> dict[str, Any]:
-    if crossref is None or not parsed.title:
+    """Look the cited title up in Crossref; an entry that may cite a chapter also as one, which ``as_chapter`` says."""
+    evidence = await _crossref_answer(parsed, crossref)
+    found = evidence["status"] == "found"
+    if not parsed.chapter or parsed.book or (found and {"journal", "book"}.intersection(evidence["agreeing"])):
+        return evidence
+    chapter = await _crossref_answer(as_chapter(parsed), crossref)
+    if chapter["status"] == "found" and (not found or "book" in chapter["agreeing"]):
+        return chapter | {"as_chapter": True}
+    return evidence if found else min(evidence, chapter, key=_evidence_rank)
+
+
+def _evidence_rank(evidence: dict[str, Any]) -> int:
+    # A work comes first, and a search that failed before one that found nothing.
+    return ("similar", "unavailable", "no_match", "not_checked").index(evidence["status"])
+
+
+async def _crossref_answer(parsed: ParsedReference, crossref: CrossrefTitleSearch | None) -> dict[str, Any]:
+    """Look one reading up in Crossref, a chapter together with its book.
+
+    ``found`` is a work whose year, first author and first page do not speak against the cited ones;
+    ``similar`` one that has the title and differs there, so that it may be another work.
+    """
+    if crossref is None or not (parsed.title or parsed.book):
         reason = "no title was found in the cited text" if crossref is not None else "Crossref is not configured"
         return {"status": "not_checked", "reason": reason}
+    # The author, and the year of a chapter, tell a work from its namesakes. When they are cited wrongly they hide it.
+    book = {"book": parsed.book} if parsed.book else {}
+    author = {"author": parsed.first_author} if parsed.first_author else {}
+    year = {"year": parsed.year} if parsed.book and parsed.year else {}
+    attempts = [author | year, author, {}]
+    matches: list[tuple[bool, float, dict[str, Any]]] = []
     try:
-        works = await crossref.search_by_title(parsed.title, limit=CROSSREF_CANDIDATES, author=parsed.first_author)
-        candidates = [(work, _crossref_record(work)) for work in works]
+        for position, options in enumerate(attempts):
+            if options in attempts[:position]:
+                continue
+            works = await crossref.search_by_title(parsed.title, limit=CROSSREF_CANDIDATES, **book, **options)
+            matches += [match for work in works if (match := _crossref_match(parsed, work)) is not None]
+            if any(is_same for is_same, _, _ in matches):
+                break
     except Exception as exc:
         rate_limited = isinstance(exc, RetryableOperationError) and exc.status_code == HTTPStatus.TOO_MANY_REQUESTS
         return {"status": "unavailable", "reason": "rate limited" if rate_limited else "lookup failed"}
-    matches = [
-        (score_candidate(reading, record, comparison), work, record, reading, comparison)
-        for work, record in candidates
-        for reading in [read_against(parsed, record)]
-        for comparison in [build_comparison(reading, record)]
-        if search_candidate_rejection(reading, record, comparison) is None
-    ]
     if not matches:
         return {"status": "no_match"}
-    _score, work, record, reading, comparison = max(matches, key=lambda match: match[0])
-    return {
-        "status": "found",
-        "work": {key: value for key, value in record.items() if key != "authors_full"},
-        "agreeing": [field for field, matched in comparison.items() if matched],
-        "differences": build_corrections(reading, record, comparison, source="crossref"),
-        "integrity": assess_integrity([("crossref", work)]).to_dict(),
-    }
+    return max(matches, key=lambda match: match[:2])[2]
 
 
-def _crossref_record(work: dict[str, Any]) -> dict[str, Any]:
-    """Shape one Crossref work like the PubMed rows the comparison rules read."""
+def _crossref_match(parsed: ParsedReference, work: dict[str, Any]) -> tuple[bool, float, dict[str, Any]] | None:
+    """Compare one Crossref work: whether it is the cited one, its rank and the evidence; ``None`` for another work."""
+    record = _crossref_record(work, parsed.book)
+    # The parts of a chapter are known by the words between them, not by the record.
+    reading = parsed if parsed.book else read_against(parsed, record)
+    book = reading.book
+    comparison = build_comparison(reading, record)
+    gap = year_gap(reading.year, record["year"])
+    if book and not reading.title:
+        # Without a title only the book and the place say which chapter it is.
+        if not (comparison["journal"] and comparison["first_page"] and comparison["first_author"]):
+            return None
+    elif search_candidate_rejection(reading, record, comparison) is not None:
+        return None
+    differs = {field for field in _IDENTIFYING_FIELDS if comparison[field] is False}
+    is_same = not differs and (gap is None or gap <= NEAR_YEAR_TOLERANCE)
+    if book and not comparison["journal"]:
+        is_same = is_same and comparison["journal"] is None and comparison["first_page"] is True
+    integrity = assess_integrity([("crossref", work)]).to_dict() if is_same else None
+    return (
+        is_same,
+        score_candidate(reading, record, comparison),
+        {
+            "status": "found" if is_same else "similar",
+            "work": {key: value for key, value in record.items() if key not in {"authors_full", "container"}},
+            "agreeing": [
+                "book" if book and field == "journal" else field for field, matched in comparison.items() if matched
+            ],
+            **({"as_chapter": True} if book and not parsed.book else {}),
+            "differences": build_corrections(reading, record, comparison, source="crossref"),
+            **({"not_in_record": ["first_author"]} if parsed.first_author and not record["authors_full"] else {}),
+            **({"integrity": integrity} if integrity else {}),
+        },
+    )
+
+
+def _crossref_record(work: dict[str, Any], book: str = "") -> dict[str, Any]:
+    """Shape one Crossref work like the PubMed rows the comparison rules read.
+
+    A chapter names its series beside its book: the one that is nearest to the cited *book* stands for the journal.
+    """
+    container = crossref_container(work, book)
+    if book and container["books"]:
+        work = work | {"container-title": container["books"][:1], "short-container-title": []}
     article = article_from_crossref(work)
     return {
+        "container": container,
         "doi": article.doi or "",
         "title": article.title or "",
         "journal": article.journal or "",
@@ -180,31 +288,100 @@ def _crossref_record(work: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def retry_queries(parsed: ParsedReference, search: PubMedSearch) -> list[dict[str, Any]]:
-    """Broader searches that return records, each with its hit count; ones without hits are not offered."""
+def crossref_container(work: dict[str, Any], book: str, article: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The books that Crossref names for a work, the one nearest to the cited *book* first, and whether it is an article.
 
-    async def first_with_hits(queries: list[str]) -> list[dict[str, Any]]:
-        for query in queries:
+    The name that PubMed has as the journal of the *article* is the series and no book.
+    """
+    titles = [plain_title(name) for name in work.get("container-title") or [] if isinstance(name, str)]
+    books = [title for title in titles if title and not (article and is_journal_name(title, article))]
+    is_article = work.get("type") == "journal-article"
+    books.sort(key=lambda title: title_similarity(book, title), reverse=True)
+    return {"books": [] if article and is_article else books, "is_article": is_article}
+
+
+async def broader_search(parsed: ParsedReference, search: PubMedSearch) -> dict[str, Any]:
+    """Broader searches that return records, each with its hit count, and the records they return.
+
+    By the title of what the work is about, narrowest first, and by the first author around the cited year or in the
+    cited journal. Searches without hits are not offered. ``searched`` says whether there was anything to search by,
+    and ``few`` names the records of a search by the title that has no more than can be listed.
+    """
+    queries: list[dict[str, Any]] = []
+    records: list[dict[str, Any]] = []
+    few: list[str] = []
+    searched = failed = False
+
+    async def first_with_hits(candidates: list[str | None]) -> None:
+        nonlocal searched, failed
+        for query in filter(None, candidates):
+            searched = True
             try:
-                total = (await search(query, 1)).total
+                page = await search(query, BROAD_SEARCH_LIMIT)
             except Exception:
-                return []
-            if total:
-                return [{"query": query, "hits": total}]
-        return []
+                failed = True
+                return
+            if page.total:
+                queries.append({"query": query, "hits": page.total})
+                records.extend(page.items)
+                return
 
-    by_author = author_journal_query(parsed)
-    return [
-        *await first_with_hits(broader_title_queries(parsed.title)),
-        *await first_with_hits([by_author] if by_author else []),
-    ]
+    await first_with_hits([*broader_title_queries(parsed.title)])
+    if queries and queries[0]["hits"] <= MAX_CLOSEST_RECORDS:
+        few = [str(record.get("pmid")) for record in records]
+    await first_with_hits([author_year_query(parsed), None if parsed.book else author_journal_query(parsed)])
+    return {"queries": queries, "records": records, "few": few, "searched": searched, "failed": failed}
+
+
+def closest_records(
+    parsed: ParsedReference, articles: list[dict[str, Any]], few: Collection[str] = ()
+) -> list[dict[str, Any]]:
+    """The few records that come nearest to a reference nothing was accepted for, each with what it shares.
+
+    Only one that shares the topic, or the first author with two more things, says anything about the reference: many
+    articles have the same surname or the same volume and page. Without such a one the *few* that a search by the main
+    title words found are named, so that the reader sees what they are.
+    """
+    wanted = set(topic_words(parsed.title))
+    ranked = []
+    for article in {str(article.get("pmid")): article for article in articles}.values():
+        reading = read_against(parsed, article)
+        comparison = build_comparison(reading, article)
+        same = [field for field in ("first_author", "journal", "year", "volume", "first_page") if comparison[field]]
+        shared = len(wanted & set(topic_words(f"{article.get('title')} {article.get('original_title', '')}")))
+        on_topic = shared >= _MIN_SHARED_WORDS and shared >= _MIN_SHARED_PART * len(wanted)
+        place = {"journal", "volume", "first_page"}.intersection(same)
+        by_author = "first_author" in same and (("year" in same and (place or shared)) or len(place) > 1)
+        is_near = bool(on_topic or by_author)
+        if not (is_near or str(article.get("pmid")) in few):
+            continue
+        ranked.append(
+            (
+                (is_near, score_candidate(reading, article, comparison)),
+                {
+                    "pmid": str(article.get("pmid") or ""),
+                    "year": str(article.get("year") or ""),
+                    "first_author": article_first_author(article),
+                    "title": str(article.get("title") or ""),
+                    "agrees_on": ["title", *same] if fits_title(parsed.title, article) else same,
+                    "title_words": f"{shared} of {len(wanted)}",
+                },
+            )
+        )
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    if ranked and ranked[0][0][0]:
+        ranked = [item for item in ranked if item[0][0]]
+    return [record for _, record in ranked[:MAX_CLOSEST_RECORDS]]
 
 
 __all__ = [
     "CrossrefTitleSearch",
+    "broader_search",
     "cited_place",
+    "closest_records",
+    "crossref_container",
     "crossref_work",
+    "journals_named",
     "pending_follow_up",
     "place_neighbours",
-    "retry_queries",
 ]

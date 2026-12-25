@@ -5,17 +5,19 @@ description: "Read articles, tables, figures: 全文, PDF, PMC, open access, ful
 
 # 全文取得指南
 
-有 shell，而且要讀多篇、特定表格，或在全文中找數字時（已安裝套件時省略 `uvx --from pubmed-search-mcp@0.21.0`）：
+有 shell，而且要讀多篇、特定表格，或在全文中找數字時（已安裝套件時省略 `uvx -q --from pubmed-search-mcp@0.22.0`）：
 
 ```bash
-uvx --from pubmed-search-mcp@0.21.0 pubmed-search fulltext PMC9531607 --toc
-uvx --from pubmed-search-mcp@0.21.0 pubmed-search fulltext PMC9531607 --table 1,2 --format tsv
-uvx --from pubmed-search-mcp@0.21.0 pubmed-search fulltext pmids.txt --grep 'delirium.*%'
+uvx -q --from pubmed-search-mcp@0.22.0 pubmed-search fulltext PMC9531607 --toc
+uvx -q --from pubmed-search-mcp@0.22.0 pubmed-search fulltext PMC9531607 --table 1,2 --format tsv
+uvx -q --from pubmed-search-mcp@0.22.0 pubmed-search fulltext pmids.txt --grep 'delirium.*%'
 ```
 
 要多個表格時一次列出或用 `--table all`，不要每個表格呼叫一次，TSV 每行會先列出表格標籤；文章沒有的編號會在 stderr 列出，其他照常輸出。
 
-不截斷；讀不到的文章約 15 秒內在 stderr 說明原因（來源標為開放的副本可等到 60 秒）、沒有等到的來源與連結，結束碼是 3，這時改用 `get_fulltext`，照它的 `fulltext_plan` 進行。
+多篇時一次列出所有 ID；`-o DIR`（既有資料夾）每篇寫成一個檔案。圖說之下有圖片網址。
+
+不截斷；stderr 說某個表格不完整（INCOMPLETE）時，到原文核對該表。讀不到的文章約 15 秒內在 stderr 說明原因（來源標為開放的副本可等到 60 秒）、沒有等到的來源與連結，並印出標為 ABSTRACT ONLY 的摘要（來源有參考文獻時一併印出），結束碼是 3；引用時不要把摘要當全文，需要正文時改用 `get_fulltext`，照它的 `fulltext_plan` 進行。
 
 ## 描述
 已知文章識別碼時，用 `get_fulltext` 取回可讀正文、來源與連結。伺服器拿不到正文時，回應的 `fulltext_plan` 會列出適用於這篇的下一步，由 host agent 用自己的 WebFetch、使用者的瀏覽器、asset-aware-mcp 或 Zotero Keeper 完成，最後以 `register_fulltext` 登錄，之後的 `get_fulltext`、筆記與 Chronicle 都會重用。若要找出「哪些文章的方法或結果提過某個詞」，先用 Europe PMC 的章節索引找候選，再回到原文核對。
@@ -37,11 +39,13 @@ uvx --from pubmed-search-mcp@0.21.0 pubmed-search fulltext pmids.txt --grep 'del
 get_fulltext(source={"kind":"pmcid","value":"PMC7096777"})
 get_fulltext(source={"kind":"pmid","value":"12345678"})
 get_fulltext(source={"kind":"doi","value":"10.1038/s41586-021-03819-2"})
+get_fulltext(source=[{"kind":"pmcid","value":"PMC7096777"}, {"kind":"pmid","value":"12345678"}], find="mortality|death")
 ```
 
 ### 參數重點
 
-- `source`: 必填的 discriminated object；`kind` 明確指定 `pmid`、`pmcid` 或 `doi`，`value` 放對應識別碼
+- `source`: 必填的 discriminated object；`kind` 明確指定 `pmid`、`pmcid` 或 `doi`，`value` 放對應識別碼；也可給最多 10 篇的清單，平分一次回應的長度上限，請搭配 `find` 或 `sections`；放不下的部分看各篇的 `read_omitted`
+- `find`: 只回傳含這段純文字的句子、表格列與參考文獻，附位置；`|` 分隔不同說法，有大寫字母時區分大小寫；連字號與引號的各種寫法視為相同
 - `sections`: 只抓特定段落，例如 `"introduction,methods,results"`
 - `include_pdf_links`: 是否回傳 PDF 連結
 - `include_figures`: 是否一起帶 figure metadata
@@ -50,10 +54,10 @@ get_fulltext(source={"kind":"doi","value":"10.1038/s41586-021-03819-2"})
 
 ### 來源順序
 
-1. 只有 PMID 時先解析 PMCID／DOI：Europe PMC metadata（`europe_pmc_metadata`）優先，失敗或過慢時改用 NCBI ESummary（`ncbi_metadata`）。
+1. 只有 PMID 或 DOI 時先解析 PMCID：Europe PMC metadata（`europe_pmc_metadata`）優先；失敗、過慢或紀錄沒有 PMCID 時再問 NCBI（`ncbi_metadata`）。`not known whether PMC has it` 表示 NCBI 沒有回答，不是 PMC 沒有這篇，請稍後重試。
 0. 這篇若已用 `register_fulltext` 登錄過且有正文，直接回傳該段文字（`registered_fulltext`，`fulltext_provenance: supplied`，標示 `agent_supplied`／`user_supplied` 與 `supplied_not_verified`），不再查 provider。只有摘要、沒有正文的登錄不會擋住 provider：照常查詢，並以 `supplied_no_body` 與 `supplied_fulltext` 註明。
 2. 有 PMCID 時取結構化 JATS：Europe PMC（`europe_pmc`）優先；它失敗、沒有正文或數秒內未回應時，改向 PMC 正式主機 NCBI E-utilities `efetch db=pmc`（`ncbi_pmc`）。先取得正文者勝出，另一路標為 `superseded`。
-3. 有 XML 來源失敗、沒有正文或回報 `front_matter_only` 後，才讀公開的 PMC 文章頁（`pmc_html`）；不會只因 XML 慢而啟動。此時若另一個 XML 來源（例如較慢的 Europe PMC）仍在進行，先取得正文者勝出，另一路標為 `superseded`。只在明確單篇的 `get_fulltext` 進行，搜尋預取與批次流程永遠不會讀；需要操作者的 `NCBI_EMAIL`（未設定時列為 `sources_skipped` 的 `not_configured`，絕不送出預設佔位信箱）；每秒 1 次、每程序與每 tenant 每小時有上限（`PUBMED_FULLTEXT_PMC_HTML_HOURLY_LIMIT`、`PUBMED_FULLTEXT_PMC_HTML_TENANT_HOURLY_LIMIT`），用完回報 `rate_limited`；有快取，可用 `PUBMED_FULLTEXT_PMC_HTML=false` 關閉。回應的 `fulltext_retrieval` 記錄網址、`retrieved_at` 與頁面顯示的授權文字。
+3. 有 XML 來源失敗、沒有正文或回報 `front_matter_only` 後，才讀公開的 PMC 文章頁（`pmc_html`）；不會只因 XML 慢而啟動。此時若另一個 XML 來源（例如較慢的 Europe PMC）仍在進行，先取得正文者勝出，另一路標為 `superseded`。只在讀單篇的 `get_fulltext` 進行，清單、搜尋預取與批次流程永遠不會讀；需要操作者的 `NCBI_EMAIL`（未設定時列為 `sources_skipped` 的 `not_configured`，絕不送出預設佔位信箱）；每秒 1 次、每程序與每 tenant 每小時有上限（`PUBMED_FULLTEXT_PMC_HTML_HOURLY_LIMIT`、`PUBMED_FULLTEXT_PMC_HTML_TENANT_HOURLY_LIMIT`），用完回報 `rate_limited`；有快取，可用 `PUBMED_FULLTEXT_PMC_HTML=false` 關閉。回應的 `fulltext_retrieval` 記錄網址、`retrieved_at` 與頁面顯示的授權文字。
 4. 之後才是 Unpaywall、institutional、CORE 與 PDF fallback；已取得正文時不再下載 PDF。
 5. 沒有來源顯示有全文時，最多約 15 秒就回覆，沒有等到的來源標為 `deadline_exceeded`，不是「沒有全文」；Europe PMC 紀錄標為開放取用的文章、來源標為開放的 PDF 與正在下載的 PDF 可用到總時限（預設 60 秒）。沒有等到的下載主機列在 `unanswered_hosts`。沒有章節結構的文字只在沒有結構化版本仍在讀取時才採用。時限內未開始的來源列在 `sources_skipped`，不是「上游不可用」。
 
@@ -72,12 +76,15 @@ get_fulltext(source={"kind":"doi","value":"10.1038/s41586-021-03819-2"})
 | `source_notices[].code = supplied_not_verified` | 回傳的是 `register_fulltext` 登錄的文字，伺服器沒有比對 provider 版本 | 引用時註明來源與取得方式；要重查 provider 用 `use_registered_fulltext=false` |
 | `source_errors[]` 的 `pmc_html` = `rate_limited` | PMC 網站限速、出現機器人驗證，或每小時頁面額度用完，伺服器已退避 | 不要重試迴圈；照 plan 用 host 端讀單篇頁面 |
 | `source_notices[].code = supplied_no_body` | 有登錄但沒有正文（例如只有摘要），所以照常查了 provider | 看 `supplied_fulltext` 的來源；需要時補登逐字正文 |
-| `source_notices[].code = pdf_only` | PMC 頁面只有 PDF、沒有正文（例如掃描檔） | 照 plan 的 `download_pdf` 取 PDF，再交 asset-aware-mcp |
+| `source_notices[].code = pdf_only` | 這個來源只有 PDF 或頁面影像、沒有正文（例如掃描檔） | 照 plan 的 `download_pdf` 取 PDF，再交 asset-aware-mcp |
 | `source_notices[].code = abstract_page_only` | 出版社頁面只有摘要或預覽，不是全文 | 看 PDF 與其他來源；引用前要有正文 |
 | `source_notices[].code = publisher_page_undecided` | 出版社頁面有文字，但無法判斷是不是整篇（例如沒有參考文獻的短信） | 打開連結確認；完整時用 `register_fulltext` 登錄 |
 | `source_notices[].code = no_pdf_reader` | 找到 PDF，但沒有安裝 PDF 讀取套件 | 請操作者安裝 `pubmed-search-mcp[pdf]`，或照 plan 下載 PDF 交 asset-aware-mcp |
 | `source_notices[].code = pdf_without_text` | PDF 沒有文字（例如掃描檔） | 交 asset-aware-mcp，或請使用者提供文字 |
 | `source_notices[].code = pdf_preview` | PDF 只有文章的前幾頁 | 不要當作全文；看其他來源 |
+| `source_notices[].code = conference_abstract` | PMC 的這筆紀錄是會議摘要，摘要就是全部內容 | 以摘要引用，不要再找章節 |
+| `source_notices[].code = texts_left_out` | 紀錄另附譯文、同儕審查、回覆或病例解答，沒有放進正文 | 需要那些內容時開 PMC 頁面；不要說全文裡沒有 |
+| `source_notices[].code = text_from_pdf` | 文字抽取自 PDF，同一頁可能有其他文章的內容 | 引用前確認該段屬於這篇；乾淨的摘要在 `abstract` 章節 |
 | `source_notices[].code = other_version` | 取得的文字不是 PubMed 紀錄描述的版本（例如 preliminary report） | 數字可能與最終版不同；引用最終版的數字前先核對 |
 | `sources_skipped[]` 的 `pmc_html` = `not_configured` | 未設定 `NCBI_EMAIL`，伺服器不讀 PMC 頁面 | 照 plan 的 `host_fetch`；或請操作者設定 `NCBI_EMAIL` |
 
@@ -85,7 +92,7 @@ get_fulltext(source={"kind":"doi","value":"10.1038/s41586-021-03819-2"})
 
 ## 拿不到正文時：`fulltext_plan` 決策流程
 
-`get_fulltext` 沒有可用正文（或只有無結構的 PDF 抽取文字）時，JSON 會帶 `fulltext_plan`（Markdown 會出現「🧭 Fulltext plan」）。每一步都附 `why`、`legal`，只列出適用於這篇的步驟，依 `order` 執行，取得文字就停：
+`get_fulltext` 沒有可用正文時，文字回應只有幾行：主要原因、沒有回答的來源、最合適的連結、下一步的名稱，以及標為「Abstract only」的摘要。細節在 `output_format="json"` 的 `fulltext_plan`（只有無結構的 PDF 抽取文字時也有，文字回應則列在「🧭 Fulltext plan」）。每一步都附 `why`、`legal`，只列出適用於這篇的步驟，依 `order` 執行，取得文字就停：
 
 | `step` | 何時出現 | Agent 用什麼做 |
 | --- | --- | --- |

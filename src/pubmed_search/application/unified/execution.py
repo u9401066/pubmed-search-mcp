@@ -55,7 +55,14 @@ from .policies import (
     is_seen_article,
     mark_published_preprints,
 )
-from .search_notes import FEW_MATCHES, citation_ranking_note, executed_query_note, narrow_question_note
+from .search_notes import (
+    FEW_MATCHES,
+    citation_ranking_note,
+    executed_query_note,
+    first_executed_query,
+    narrow_question_note,
+    query_reading_note,
+)
 from .tiering import (
     UNADMITTED_PHASES,
     build_broadening_disclosure,
@@ -1007,10 +1014,14 @@ async def execute_unified_search(
                 source_errors.append(error_payload)
 
         _scope_retry_advice(source_errors, source_statuses)
+        pubmed_metadata = source_metadata.get("pubmed")
+        emptied: list[str] = []
+        if exact_pubmed_total == 0 and not analysis.identifiers and (ran := first_executed_query(pubmed_metadata)):
+            emptied = await source_broker.why_nothing(ran)
         notes = {
-            "pubmed_query": executed_query_note(
-                request.query, source_metadata.get("pubmed"), zero_hits=not exact_pubmed_returned
-            ),
+            "pubmed_query": executed_query_note(request.query, pubmed_metadata),
+            "pubmed_reading": query_reading_note(request.query, pubmed_metadata, zero_hits=not exact_pubmed_returned),
+            "no_hits": "; ".join(emptied),
             "ranking": citation_ranking_note(source_metadata, source_api_counts)
             if plan.ranking_config.by_citations
             else None,

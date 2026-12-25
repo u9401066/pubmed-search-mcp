@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from typing import Any
@@ -12,8 +13,11 @@ import pytest
 from pubmed_search.application.pipeline.config_parser import parse_pipeline_config_text
 from pubmed_search.application.pipeline.full_set import full_set_handoff
 from pubmed_search.application.pipeline.validator import parse_and_validate_config
+from pubmed_search.application.search.empty_result import why_nothing
 from pubmed_search.application.search.query_analyzer import AnalyzedQuery, QueryComplexity, QueryIntent
 from pubmed_search.domain.entities.article import UnifiedArticle
+from pubmed_search.domain.value_objects.publication_types import count_publication_types
+from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
 from pubmed_search.presentation.mcp_server.tools.unified_runner import run_unified_search
 from pubmed_search.shared.source_contracts import SourceAdapterResult
 
@@ -326,4 +330,92 @@ def test_publication_types_are_counted_as_pubmeds_pt_search_counts_them() -> Non
 
     assert summary["publication_types"] == {"Meta-Analysis": 3, "Network Meta-Analysis": 2, "Letter": 1}
     assert summary["publication_types_include"] == {"Meta-Analysis": ["Network Meta-Analysis"]}
+    # PubMed's review[pt] does not find a record tagged Network Meta-Analysis alone.
+    assert count_publication_types([["Network Meta-Analysis"], ["Meta-Analysis"], ["Review"]])[0]["Review"] == 2
     assert "Meta-Analysis 3 (with Network Meta-Analysis)" in "\n".join(_summary_lines(summary, len(records)))
+
+
+class _Counts:
+    """PubMed's counts for one query without hits (tirzepatide AND osteopetrosis[mh], 2026-12-25)."""
+
+    hits = {"tirzepatide": 3010, "osteopetrosis[mh]": 2883}
+
+    async def esearch_snapshot(self, query: str, **_: Any) -> dict[str, Any]:
+        return {"count": self.hits.get(query, 0), "query_translation": query}
+
+
+async def test_a_search_without_hits_says_which_part_empties_it() -> None:
+    query = "tirzepatide AND osteopetrosis[mh]"
+
+    async def nothing(*_: Any) -> SourceAdapterResult[UnifiedArticle]:
+        metadata = {"total_available": 0, "physical_query": query, "query_executed": True}
+        return SourceAdapterResult.empty(source="pubmed", operation="search", metadata=metadata)
+
+    async def search(output_format: str) -> str:
+        return await run_unified_search(
+            searcher=_Counts(),
+            query=query,
+            sources="pubmed",
+            output_format=output_format,
+            options="shallow,no_relax",
+            analyzer_factory=_Analyzer,
+        )
+
+    why = (
+        "hits of each part: tirzepatide 3,010; osteopetrosis[mh] 2,883; "
+        "no record has osteopetrosis[mh] together with tirzepatide"
+    )
+    with patch(
+        "pubmed_search.infrastructure.sources.unified_broker.build_default_search_functions",
+        return_value={"pubmed": nothing},
+    ):
+        assert json.loads(await search("json"))["no_hits"] == why
+        assert f"**Why nothing matched**: {why}" in await search("markdown")
+
+
+async def test_a_failing_explanation_leaves_the_empty_search_as_it_is() -> None:
+    async def never(*_: Any, **__: Any) -> dict[str, Any]:
+        await asyncio.Event().wait()
+        return {}
+
+    lines = await why_nothing(AsyncMock(esearch_snapshot=never), "a AND b", budget_seconds=0.01)
+    assert lines == ["which part of the query has no hits could not be counted in time"]
+    broken = AsyncMock()
+    broken.esearch_snapshot.side_effect = KeyError("count")
+    assert await why_nothing(broken, "a AND b") == [
+        "which part of the query has no hits could not be counted (KeyError)"
+    ]
+
+
+async def test_a_short_tag_is_said_once_and_not_as_the_query() -> None:
+    query = "kangaroo care fathers cortisol[ti]"
+    short = '[ti] applies only to "cortisol"; PubMed searched "kangaroo care fathers" without a field. Tag every term'
+
+    async def one(*_: Any) -> SourceAdapterResult[UnifiedArticle]:
+        diagnostics = PubMedQueryDiagnostics(
+            query_translation='"kangaroo"[All Fields] AND "care"[All Fields] AND "fathers"[MeSH Terms] '
+            'AND "cortisol"[Title]'
+        )
+        metadata = {
+            "total_available": 1,
+            "logical_query": query,
+            "physical_query": query,
+            "query_executed": True,
+            "warnings": diagnostics.issue_messages(query),
+            "provider_metadata": {"query_diagnostics": diagnostics.to_dict()},
+        }
+        article = UnifiedArticle(title="Skin-to-skin contact", primary_source="pubmed", pmid="25545453")
+        return SourceAdapterResult(
+            source="pubmed", operation="search", items=[article], total_count=1, metadata=metadata
+        )
+
+    text = await run_unified_search(
+        searcher=AsyncMock(),
+        query=query,
+        sources="pubmed",
+        options="shallow,no_relax",
+        analyzer_factory=_Analyzer,
+        search_functions={"pubmed": one},
+    )
+    assert text.count("applies only to") == 1 and f"**PubMed note**: {short}" in text
+    assert "**PubMed query**" not in text and "capability notes" not in text

@@ -11,6 +11,11 @@ at an internal host in between. Most forward proxies refuse such a bare address.
 With ``PUBMED_TRUST_OUTBOUND_PROXY`` the operator lets the proxy named in the
 environment resolve the name instead: the URL and the locally resolved addresses
 are still checked, but the proxy decides where the connection ends.
+
+The hosts in ``_FIXED_HOSTS`` go through the proxy without that setting. The package
+calls them by constant URL, as it does the E-utilities, so no foreign text chooses the
+name the proxy resolves. A redirect from them to any other host is treated as every
+other URL is.
 """
 
 from __future__ import annotations
@@ -44,6 +49,17 @@ _FORBIDDEN_DNS_NAMES = {
     "metadata",
     "metadata.google.internal",
 }
+#: Exact names only, reached over HTTPS: a proxy cannot stand in for them without their certificate.
+_FIXED_HOSTS = frozenset(
+    {
+        "api.crossref.org",
+        "doaj.org",
+        "eutils.ncbi.nlm.nih.gov",
+        "pmc-oa-opendata.s3.amazonaws.com",
+        "pmc.ncbi.nlm.nih.gov",
+        "zenodo.org",
+    }
+)
 _MAX_URL_CHARS = 8_192
 _SENSITIVE_FORWARD_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
 _IPV6_TRANSITION_NETWORKS = (
@@ -266,8 +282,12 @@ def _proxied(client: Any, url: httpx.URL) -> bool:
     return choose is not None and choose(url) is not getattr(client, "_transport", None)
 
 
+def _fixed(url: httpx.URL) -> bool:
+    return url.scheme == "https" and url.host.lower() in _FIXED_HOSTS
+
+
 def untrusted_proxy_in_use() -> bool:
-    """Whether a proxy stands before the web that this module may not hand a hostname to."""
+    """Whether a proxy stands before the web that this module may hand only its fixed hosts to."""
     return not load_settings().trust_outbound_proxy and _proxied(
         get_shared_async_client(), httpx.URL("https://example.org/")
     )
@@ -382,7 +402,7 @@ async def _fetch_public_url(
             request_headers["Cookie"] = ""
 
         logger.info("Fetching validated outbound resource (redirect hop %s)", hop)
-        by_proxy = load_settings().trust_outbound_proxy and _proxied(client, target.url)
+        by_proxy = _proxied(client, target.url) and (load_settings().trust_outbound_proxy or _fixed(target.url))
         pinned_url, sni_hostname = _pinned_request_url(target)
         if by_proxy:
             pinned_url = target.url

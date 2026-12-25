@@ -154,6 +154,8 @@ def qualifier_form(text: str) -> str:
     return " ".join(text.casefold().replace("&", " and ").split())
 
 
+_AMPERSAND = re.compile(r"\s*&\s*")
+_AMPERSANDS = "|".join(name.replace(" & ", r"\s*&\s*") for name in MESH_QUALIFIERS if "&" in name)
 _QUALIFIER_BY_FORM = {qualifier_form(name): name for name in MESH_QUALIFIERS} | {
     abbreviation.casefold(): name for name, abbreviation in MESH_QUALIFIERS.items()
 }
@@ -171,16 +173,17 @@ def subheading(text: str) -> str | None:
 
 
 def qualifier_spelling(written: str) -> str:
-    """The qualifier as written, or its full name when written as a two-letter abbreviation.
+    """The qualifier as PubMed reads it in quotes: in full for a two-letter abbreviation, and with "and" for "&".
 
     PubMed resolves abbreviations only in unquoted clauses (live 2026-11-25:
-    ``neoplasms/dh[mh]`` finds records, ``"Neoplasms/dh"[mh]`` is not found).
+    ``neoplasms/dh[mh]`` finds records, ``"Neoplasms/dh"[mh]`` is not found),
+    and "&" in none (see :func:`subheading_problems`).
     """
     stripped = written.strip()
     name = canonical_qualifier(stripped)
     if name is not None and stripped.casefold() == MESH_QUALIFIERS[name].casefold():
-        return name
-    return stripped
+        stripped = name
+    return _AMPERSAND.sub(" and ", stripped)
 
 
 def qualifier_allowed(written: str, allowed: Sequence[str]) -> bool | None:
@@ -313,7 +316,7 @@ class TaggedMeshTerm:
         name instead of an abbreviation); ``keep_qualifier=False`` drops it.
         """
         chosen = (qualifier or self.qualifier) if keep_qualifier else None
-        text = f"{descriptor}/{chosen}" if chosen else descriptor
+        text = f"{descriptor}/{qualifier_spelling(chosen)}" if chosen else descriptor
         return f'"{text}"[{self.tag}]'
 
 
@@ -496,6 +499,35 @@ def find_mesh_terms(query: str) -> tuple[TaggedMeshTerm, ...]:
             )
         )
     return tuple(terms)
+
+
+#: A subheading searched by itself, for which PubMed has to be given "and" as well.
+_AMPERSAND_SUBHEADING = re.compile(
+    rf"""(?:"(?:{_AMPERSANDS})"|(?<![\w/])(?:{_AMPERSANDS}))\s*\[\s*(?:mesh\s+subheading|subheading|sh)\s*\]""",
+    re.IGNORECASE,
+)
+
+
+def subheading_problems(query: str) -> dict[str, str]:
+    """The clauses of *query* whose subheading PubMed cannot read, and what to write instead.
+
+    Live ESearch (2026-12-25): "&" ends a term, so ``Asthma/prevention & control[mh]`` also requires "Control
+    Groups"[MeSH], and the clause in quotes finds nothing. Of ``Asthma/dt/pc[mh]`` PubMed searches "asthma" as
+    text and an empty ``()``.
+    """
+    problems: dict[str, str] = {}
+    clauses = [(term.clause, term) for term in find_mesh_terms(query)]
+    for clause, term in [*clauses, *((match[0], None) for match in _AMPERSAND_SUBHEADING.finditer(query))]:
+        if term and term.qualifier and (first := split_qualifier(term.descriptor))[1]:
+            quote = '"' if term.quoted else ""
+            apart = (f"{quote}{first[0]}/{name}{quote}[{term.tag}]" for name in (first[1], term.qualifier))
+            wrong, written = "reads only one subheading per heading, not", f"{' and '.join(apart)} as two terms"
+        elif "&" in (term.qualifier or "" if term else clause):
+            wrong, written = 'cannot read "&" in', clause
+        else:
+            continue
+        problems[clause] = f"PubMed {wrong} {clause}; write {_AMPERSAND.sub(' and ', written)}"
+    return problems
 
 
 def _folded(text: str) -> str:
@@ -762,6 +794,7 @@ __all__ = [
     "score_descriptor",
     "split_qualifier",
     "subheading",
+    "subheading_problems",
     "text_word_block",
     "text_word_clauses",
     "text_word_variants",

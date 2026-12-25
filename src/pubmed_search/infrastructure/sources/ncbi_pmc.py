@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from defusedxml import ElementTree  # Security: prevent XML attacks
@@ -73,6 +74,32 @@ _RESTRICTED_XML_RE = re.compile(
 _XML_PROLOG_RE = re.compile(r"<\?xml[^>]*\?>|<!DOCTYPE[^>]*>")
 
 
+def parse_pmc_article(xml_content: str, *, source: str) -> dict[str, Any]:
+    """Parse PMC JATS with the shared parser and flag publisher restrictions.
+
+    The returned mapping has the shared JATS shape plus
+    ``access_restricted``. When NCBI states that the publisher does not
+    allow XML download, ``sections`` is emptied: whatever remains is front
+    matter or the notice itself, not article body. Only the main article
+    is consulted; a nested ``<sub-article>`` (decision letter, author
+    reply) neither supplies body text nor hides the restriction.
+    """
+    parsed = parse_jats_article(xml_content, source=source, notice_pattern=_RESTRICTED_XML_RE)
+    if not parsed.pop("notice_found", False):
+        parsed["access_restricted"] = False
+        return parsed
+    body_sections = [
+        section
+        for section in parsed.get("sections", [])
+        if _RESTRICTED_XML_RE.search(str(section.get("content") or "")) is None
+        and str(section.get("content") or "").strip()
+    ]
+    restricted = not body_sections
+    parsed["sections"] = body_sections
+    parsed["access_restricted"] = restricted
+    return parsed
+
+
 def _local_name(tag: object) -> str:
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
 
@@ -93,6 +120,22 @@ def _states_missing_record(payload: str) -> bool:
         return False
     entries = [child for child in root if isinstance(child.tag, str)]
     return bool(entries) and all(_local_name(entry.tag) == "error" and (entry.text or "").strip() for entry in entries)
+
+
+# ``pmc-id: PMC13882910;embargo-date: 2027/09/30;``
+_EMBARGO_RE = re.compile(r"embargo-date:\s*(\d{4})/(\d{1,2})/(\d{1,2})")
+
+
+def _embargo_until(value: object) -> str:
+    """The date from which PMC shows an article, or ``""`` when it does so already or names none."""
+    match = _EMBARGO_RE.search(str(value or ""))
+    if match is None:
+        return ""
+    try:
+        until = date(*map(int, match.groups()))
+    except ValueError:
+        return ""
+    return until.isoformat() if until > datetime.now(timezone.utc).date() else ""
 
 
 class NCBIPMCClient(BaseAPIClient):
@@ -171,29 +214,8 @@ class NCBIPMCClient(BaseAPIClient):
             raise APIRequestError(self._service_name) from None
 
     def parse_article_xml(self, xml_content: str) -> dict[str, Any]:
-        """Parse PMC JATS with the shared parser and flag publisher restrictions.
-
-        The returned mapping has the shared JATS shape plus
-        ``access_restricted``. When NCBI states that the publisher does not
-        allow XML download, ``sections`` is emptied: whatever remains is front
-        matter or the notice itself, not article body. Only the main article
-        is consulted; a nested ``<sub-article>`` (decision letter, author
-        reply) neither supplies body text nor hides the restriction.
-        """
-        parsed = parse_jats_article(xml_content, source=self._service_name, notice_pattern=_RESTRICTED_XML_RE)
-        if not parsed.pop("notice_found", False):
-            parsed["access_restricted"] = False
-            return parsed
-        body_sections = [
-            section
-            for section in parsed.get("sections", [])
-            if _RESTRICTED_XML_RE.search(str(section.get("content") or "")) is None
-            and str(section.get("content") or "").strip()
-        ]
-        restricted = not body_sections
-        parsed["sections"] = body_sections
-        parsed["access_restricted"] = restricted
-        return parsed
+        """:func:`parse_pmc_article` of this service."""
+        return parse_pmc_article(xml_content, source=self._service_name)
 
     @staticmethod
     def article_page_url(pmcid: str) -> str:
@@ -205,7 +227,8 @@ class NCBIPMCClient(BaseAPIClient):
 
         Returns:
             ``{"pmc_id": ..., "doi": ...}`` with only the identifiers NCBI
-            declares, or ``None`` when PubMed has no record for the PMID.
+            declares, and ``embargo_until`` (``YYYY-MM-DD``) while PMC does not
+            show the article yet, or ``None`` when PubMed has no record for the PMID.
         """
         normalized = normalize_pmid(pmid)
         try:
@@ -231,6 +254,8 @@ class NCBIPMCClient(BaseAPIClient):
                     pmcid = try_normalize_pmcid(value)
                     if pmcid:
                         identifiers["pmc_id"] = pmcid
+                elif id_type == "pmcid" and (until := _embargo_until(value)):
+                    identifiers["embargo_until"] = until
                 elif id_type == "doi" and "doi" not in identifiers:
                     doi = try_normalize_doi(value)
                     if doi:

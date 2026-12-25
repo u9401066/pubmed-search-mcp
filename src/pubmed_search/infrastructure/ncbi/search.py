@@ -34,6 +34,7 @@ from .base import (
     SearchStrategy,
     article_title,
     execute_entrez_operation,
+    original_title,
     raise_ncbi_infrastructure_error,
     run_entrez_callable,
 )
@@ -671,7 +672,10 @@ class SearchMixin:
             "publication_types": publication_types,
             "comments_corrections": comments_corrections,
             "accession_numbers": self._extract_accession_numbers(article_data),
+            "databank_entries": self._extract_databank_entries(article_data),
             "epub_date": epub_date,
+            **self._extract_entry_dates(pubmed_data),
+            **({"original_title": original} if (original := original_title(article_data)) else {}),
             **journal_info,
             **({} if self._lists_all_authors(article_data, journal_info["year"]) else {"authors_complete": False}),
         }
@@ -737,11 +741,31 @@ class SearchMixin:
             "publication_types": [str(value) for value in document.get("PublicationType") or []],
             "comments_corrections": [],
             "accession_numbers": [],
+            "databank_entries": [],
             "book_accession": accession,
             "year_of_revision": bool(document.get("ContributionDate") and document.get("ArticleTitle")),
             "publisher": str((book.get("Publisher") or {}).get("PublisherName", "")),
             "epub_date": "",
+            **self._extract_entry_dates(record.get("PubmedBookData") or {}),
             **journal_info,
+        }
+
+    @staticmethod
+    def _extract_entry_dates(pubmed_data: dict) -> dict[str, str]:
+        """``crdt``, the day the record entered PubMed, and ``edat``, PubMed's entry date, as ``2020-12-10``.
+
+        The history of the XML names them ``entrez`` and ``pubmed``. PubMed sets
+        the second to the publication date of an article that was added late, and
+        both of a book or chapter to the day of its last revision or publication.
+        """
+        days = {
+            str(getattr(date, "attributes", {}).get("PubStatus")): date for date in pubmed_data.get("History") or []
+        }
+        return {
+            key: "-".join(str(days[status].get(part) or "").zfill(2) for part in ("Year", "Month", "Day"))
+            if status in days
+            else ""
+            for key, status in (("crdt", "entrez"), ("edat", "pubmed"))
         }
 
     @staticmethod
@@ -905,6 +929,20 @@ class SearchMixin:
         return list(
             dict.fromkeys(
                 str(number)
+                for bank in article_data.get("DataBankList") or []
+                for number in bank.get("AccessionNumberList") or []
+            )
+        )
+
+    @staticmethod
+    def _extract_databank_entries(article_data: dict) -> list[str]:
+        """The same entries, each after the name of its databank: ``NTR 1880``, ``ISRCTN ISRCTN13787486``.
+
+        Some registrations are entered as digits only.
+        """
+        return list(
+            dict.fromkeys(
+                f"{bank.get('DataBankName') or ''} {number}".strip()
                 for bank in article_data.get("DataBankList") or []
                 for number in bank.get("AccessionNumberList") or []
             )

@@ -339,6 +339,7 @@ build_citation_tree(pmid="12345678", depth=2, direction="both")
 # 搜尋後，對感興趣的文章取得全文
 unified_search(query="CRISPR gene therapy", sources="europe_pmc")
 get_fulltext(source={"kind":"pmcid","value":"PMC7096777"}, sections="introduction,results")
+get_fulltext(source={"kind":"pmcid","value":"PMC7096777"}, find="mortality|death")  # 只取含這段文字的句子與表格列；source 也可給最多 10 篇的清單
 
 # 找出文章提到的所有基因
 get_text_mined_terms(source={"kind":"pmid","value":"12345678"}, semantic_type="GENE_PROTEIN")

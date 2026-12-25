@@ -38,7 +38,7 @@ NAME_PARTICLES = frozenset(
     """.split()  # noqa: SIM905 - a word list reads better as text
 )
 _INITIALS_ONLY_RE = re.compile(r"^(?:(?:[A-Z]\.?\s*-?\s*){1,4}|(?:[^\W\d_]\.[\s-]*){0,5}[^\W\d_]\.?)$")
-_ET_AL_RE = re.compile(r"\bet\s*al\b\.?", re.IGNORECASE)
+ET_AL_RE = re.compile(r"\bet\s*al\b\.?", re.IGNORECASE)
 _AUTHOR_SPLIT_RE = re.compile(r"\s*(?:[,;&]|\band\b|\s/\s)\s*")
 # ``Smith JR Jr`` and ``Smith, J. R., III`` are Smith.
 # But ``Hutchinson IV`` has the initials I. V.: only ``Smith J IV`` and ``John Smith IV`` are the fourth.
@@ -70,8 +70,23 @@ _GROUP_WORDS = frozenset(
     """.split()  # noqa: SIM905 - a word list reads better as text
 )
 
+# The last sentence of a title, without what leads to the name of a group.
+_TITLE_GROUP_RE = re.compile(
+    r"(?<=[.?!]) (?P<group>(?:(?i:for|by|on behalf of|from) (?i:the )?|(?i:the ))?(?P<name>[A-Z][^.?!:]{3,150}?)\W*)$"
+)
+_VERSUS_RE = re.compile(r"\b(?:versus|vs)\b")
+_GROUP_ENDINGS = frozenset(
+    "collaboration collaborators consortium group groups investigators network team trialists workgroup".split()  # noqa: SIM905
+)
+# ``Results of the ABC Study Group`` is part of a title.
+_REPORT_WORDS = frozenset(
+    "analysis consensus guideline guidelines position recommendations report results statement update".split()  # noqa: SIM905
+)
+
 # Letters without a diacritic to strip.
 _PLAIN_LETTERS = str.maketrans({"ø": "o", "æ": "a", "œ": "o", "ß": "ss", "ł": "l", "đ": "d", "ı": "i"})
+# The same letters in PubMed's index of title words: ``prædiktor`` is ``praediktor``.
+_INDEXED_LETTERS = _PLAIN_LETTERS | str.maketrans({"æ": "ae", "œ": "oe", "ð": "d", "þ": "th"})
 _UMLAUT_E_RE = re.compile(r"(?<=[aou])e")
 # What one name becomes in another transliteration: Yurov, Jurov, Iurov; Åkesson, Aakesson; Tchekhov, Chekhov.
 _TRANSLITERATIONS = tuple(
@@ -161,6 +176,12 @@ def fold_text(value: object) -> str:
     return "".join(char for char in decomposed if not unicodedata.combining(char)).lower()
 
 
+@lru_cache(maxsize=8192)
+def fold_letters(value: str) -> str:
+    """:func:`fold_text`, and the letters without a diacritic as PubMed's index has them: ``ß``, ``æ``, ``ø``, ``ł``."""
+    return fold_text(value).translate(_INDEXED_LETTERS)
+
+
 def fold_name(name: str) -> str:
     """The letters of a normalized name: ``muller`` for ``mueller``, ``ostergaard`` for ``østergaard``."""
     return _UMLAUT_E_RE.sub("", name.translate(_PLAIN_LETTERS))
@@ -188,7 +209,7 @@ def reads_like_names(text: str) -> bool:
 
 def cited_names(authors_text: str) -> list[CitedName]:
     """The names of an author block in cited order, without initials and ``et al.``."""
-    text = _GENERATION_RE.sub(lambda match: match["name"] or "", _ET_AL_RE.sub(" ", authors_text or ""))
+    text = _GENERATION_RE.sub(lambda match: match["name"] or "", ET_AL_RE.sub(" ", authors_text or ""))
     text = _CAPITAL_SURNAME_RE.sub(lambda surname: surname[0].title(), text)
     chunks = _AUTHOR_SPLIT_RE.split(text)
     # MLA and Chicago write names out: ``Frank, Vibeke A., and Maria Herold``.
@@ -387,6 +408,21 @@ def names_group(text: str, *, alone: bool = False) -> bool:
     return (_BEHALF_RE.match(text) is not None or (alone and reads_like_names(text))) and any(
         fold_text(word) in _GROUP_WORDS for word in NAME_WORD_RE.findall(text)
     )
+
+
+def trailing_group(title: str, article: dict[str, Any]) -> str:
+    """The group that a title names behind its last period, as MEDLINE printed some: ``The ABC Study Group.``, or ``""``.
+
+    Either the record has the group among its authors, or the words end like the name of one.
+    """
+    if (match := _TITLE_GROUP_RE.search(title)) is None:
+        return ""
+    words = fold_text(match["name"]).split()
+    recorded = (fold_text(author.name).removeprefix("the ") for author in _recorded_names(article) if author.is_group)
+    if " ".join(words) in recorded:
+        return match["group"]
+    is_name = len(words) > 1 and words[-1] in _GROUP_ENDINGS and _REPORT_WORDS.isdisjoint(words)
+    return match["group"] if is_name and reads_like_names(_VERSUS_RE.sub("", match["name"])) else ""
 
 
 def read_names(text: str, article: dict[str, Any], *, block: int = 0) -> tuple[tuple[str, ...], int]:

@@ -19,10 +19,10 @@ Architecture:
 
 from __future__ import annotations
 
+import argparse
 import ipaddress
 import logging
 import os
-import sys
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -41,7 +41,7 @@ from .tool_contracts import PubMedMCPServer
 from .tool_registry import apply_tool_profile, build_pipeline_runtime, register_all_mcp_tools
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable
+    from collections.abc import AsyncIterator, Callable, Sequence
 
     from mcp.server import MCPServer
     from starlette.applications import Starlette
@@ -460,8 +460,26 @@ def _detect_git_email() -> str | None:
         return None
 
 
+def _arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """The command line; ``--help``, ``--version`` and an unknown option end the program before a server starts."""
+    parser = argparse.ArgumentParser(
+        prog="pubmed-search-mcp",
+        description="MCP server for PubMed and other literature sources, over stdin and stdout. An MCP client starts "
+        "it; run by hand it waits for messages.",
+        epilog="Settings are environment variables such as NCBI_EMAIL, NCBI_API_KEY and PUBMED_TOOL_PROFILE.\n"
+        "The same searches from a shell: pubmed-search --help",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
+    )
+    parser.add_argument("email", nargs="?", help="contact address for NCBI; default NCBI_EMAIL")
+    parser.add_argument("api_key", nargs="?", help="NCBI API key; default NCBI_API_KEY")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    return parser.parse_args(argv)
+
+
 def main():
     """Run the MCP server."""
+    arguments = _arguments()
 
     from pubmed_search.shared.logging_utils import harden_http_client_logging
     from pubmed_search.shared.proxy_env import sanitize_no_proxy_env
@@ -478,10 +496,8 @@ def main():
     settings = load_settings()
 
     # Get email: CLI arg → settings/env → git config → default
-    email: str | None = None
-    if len(sys.argv) > 1:
-        email = sys.argv[1]
-    else:
+    email: str | None = arguments.email
+    if email is None:
         email = settings.ncbi_email.strip() if "ncbi_email" in settings.model_fields_set else None
         if not email:
             email = _detect_git_email()
@@ -492,7 +508,7 @@ def main():
                 logger.info("No contact email configured; using the packaged default")
 
     # Get API key: CLI arg → settings/env
-    api_key = sys.argv[2] if len(sys.argv) > 2 else (settings.ncbi_api_key or None)
+    api_key = arguments.api_key if arguments.api_key is not None else (settings.ncbi_api_key or None)
 
     # Create server. Workspace precedence: PUBMED_WORKSPACE_DIR, then the
     # CLAUDE_PROJECT_DIR that Claude Code exports to MCP servers it launches.

@@ -220,6 +220,10 @@ class BaseAPIClient:
             )
         )
 
+    def _execution_policy_for(self, url: str) -> RequestExecutionPolicy:
+        """The policy of one request; a client of several hosts can give each its own budget."""
+        return self._build_execution_policy()
+
     def _build_url(self, url: str) -> str:
         """Build full URL from path or full URL."""
         if url.startswith(("http://", "https://")):
@@ -252,7 +256,7 @@ class BaseAPIClient:
         """
         full_url = self._build_url(url)
 
-        policy = self._build_execution_policy()
+        policy = self._execution_policy_for(full_url)
         cooling = self._shared_cooldown_remaining(policy)
         if cooling > _FAIL_FAST_COOLDOWN_SECONDS:
             logger.info("%s is cooling down after upstream rate limiting; failing fast", self._service_name)

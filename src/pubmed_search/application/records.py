@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from pubmed_search.domain.services.publication_integrity import assess_integrity
 from pubmed_search.domain.services.study_design import classify_study_design
+from pubmed_search.domain.services.trial_report import beside_type
 from pubmed_search.domain.value_objects.article_identifiers import ArticleIdentifier, parse_article_identifier
 from pubmed_search.domain.value_objects.publication_types import book_label
 from pubmed_search.shared.article_identity import normalize_article_doi
@@ -152,17 +153,18 @@ async def _read(
     return Reading(rows, failed, reason, [pmid for pmid in unique if pmid not in rows and pmid not in unread])
 
 
+async def fetch_with(source: RecordSource, pmids: list[str], needs: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """Records by PMID; a cached one written before a key in *needs* existed is read again."""
+    rows = {str(row["pmid"]): row for row in await source.fetch_details(pmids)}
+    outdated = [pmid for pmid, row in rows.items() if any(key not in row for key in needs)]
+    if outdated:
+        rows.update({str(row["pmid"]): row for row in await source.fetch_details(outdated, max_age_seconds=0)})
+    return rows
+
+
 async def read_articles(source: RecordSource, pmids: Sequence[str], *, needs: Sequence[str] = ()) -> Reading:
-    """PubMed records by PMID. A cached record written before a key in *needs* existed is read again."""
-
-    async def read(batch: list[str]) -> dict[str, dict[str, Any]]:
-        rows = {str(row["pmid"]): row for row in await source.fetch_details(batch)}
-        outdated = [pmid for pmid, row in rows.items() if any(key not in row for key in needs)]
-        if outdated:
-            rows.update({str(row["pmid"]): row for row in await source.fetch_details(outdated, max_age_seconds=0)})
-        return rows
-
-    return await _read(pmids, read)
+    """PubMed records by PMID, each with the keys in *needs*."""
+    return await _read(pmids, lambda batch: fetch_with(source, batch, needs))
 
 
 async def read_metrics(source: MetricSource, pmids: Iterable[str], *, budget_seconds: float | None = None) -> Reading:
@@ -218,12 +220,18 @@ def _labelled_abstract(article: Mapping[str, Any]) -> str | None:
     return "\n".join(line for line in lines if line) or None
 
 
+async def read_abstract(source: RecordSource, pmid: str) -> str | None:
+    """The abstract PubMed has for one article, or ``None``."""
+    return _labelled_abstract((await read_articles(source, [pmid])).rows.get(pmid, {}))
+
+
 def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Every value a row can show; without a PubMed record only what iCite knows.
 
     ``type`` is the study design from PubMed's publication types and MeSH
     headings; a trailing ``?`` marks one read from the title or abstract
-    because PubMed has not tagged the record.
+    because PubMed has not tagged the record. ``rct|protocol?`` is a trial by
+    PubMed's tag that reads as a protocol.
     """
     values: dict[str, Any] = {
         "citations": citation_count(metrics),
@@ -232,18 +240,15 @@ def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] 
     if article is None:
         return values
     row = dict(article)
-    design = classify_study_design(
-        row.get("publication_types"),
-        row.get("mesh_terms"),
-        title=str(row.get("title") or ""),
-        abstract=str(row.get("abstract") or ""),
-    )
+    title, abstract = str(row.get("title") or ""), str(row.get("abstract") or "")
+    design = classify_study_design(row.get("publication_types"), row.get("mesh_terms"), title=title, abstract=abstract)
+    name = f"{design.key}{'?' if design.heuristic else ''}"
     integrity = assess_integrity([("pubmed", row)])
     return {
         **values,
         "year": _year(row.get("year")),
         "journal": book_label(row) or row.get("journal_abbrev") or row.get("journal") or None,
-        "type": f"{design.key}{'?' if design.heuristic else ''}" if design.classified else None,
+        "type": beside_type(name, design, title=title, abstract=abstract) if design.classified else None,
         "integrity": integrity.label,
         "title": row.get("title") or None,
         "abstract": _labelled_abstract(row),
@@ -257,12 +262,25 @@ def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] 
         "issue": row.get("issue") or None,
         "pages": row.get("pages") or None,
         "epub_year": _year(row.get("epub_date")),
+        "crdt": row.get("crdt") or None,
+        "edat": row.get("edat") or None,
         "notice_pmid": list(integrity.notice_pmids) or None,
         "marks": list(integrity.marks) or None,
         "notices": list(integrity.notice_texts) or None,
         "registry": list(row.get("accession_numbers") or ()) or None,
         "language": list(row["languages"] if "languages" in row else filter(None, [row.get("language")])) or None,
     }
+
+
+async def notice_dates(source: RecordSource, articles: Reading) -> tuple[dict[str, list[str]], Reading]:
+    """The day each notice about *articles* entered PubMed, as ``PMID:DATE``, and what could be read of them."""
+    linked = {pmid: assess_integrity([("pubmed", dict(row))]).linked_notices for pmid, row in articles.rows.items()}
+    notices = await read_articles(source, [notice for found in linked.values() for notice in found], needs=["crdt"])
+    dates = {
+        pmid: [f"{notice}:{notices.rows.get(notice, {}).get('crdt') or 'unknown'}" for notice in found]
+        for pmid, found in linked.items()
+    }
+    return dates, notices
 
 
 async def found_among(
@@ -335,9 +353,12 @@ __all__ = [
     "ResolvedIdentifiers",
     "citation_count",
     "failure_reason",
+    "fetch_with",
     "found_among",
     "metric_value",
     "most_cited_first",
+    "notice_dates",
+    "read_abstract",
     "read_articles",
     "read_metrics",
     "record_values",

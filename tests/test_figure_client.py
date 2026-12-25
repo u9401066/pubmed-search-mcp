@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 
 from pubmed_search.domain.entities.figure import ArticleFigure, ArticleFiguresResult
+from pubmed_search.infrastructure.sources import figure_client
 from pubmed_search.infrastructure.sources.figure_client import (
     ALLOWED_IMAGE_DOMAINS,
     FigureClient,
@@ -15,7 +19,15 @@ from pubmed_search.infrastructure.sources.figure_client import (
     validate_image_url,
 )
 from tests.fixtures.pmc_html import PMC_CHALLENGE_PAGE
-from tests.fixtures.pmc_live_shapes import BIOC_FIGURES, EUROPE_PMC_CONVERTED, pmc_oa_listing
+from tests.fixtures.pmc_live_shapes import (
+    BIOC_FIGURES,
+    EFETCH_ABSTRACT_COLLECTION,
+    EFETCH_CONFERENCE_ABSTRACT,
+    EFETCH_WITHHELD_CONFERENCE_ABSTRACT,
+    EUROPE_PMC_CONVERTED,
+    EUROPE_PMC_PDF_ONLY,
+    pmc_oa_listing,
+)
 
 # =========================================================================
 # Sample fixtures
@@ -260,11 +272,14 @@ class TestFigureClient:
         assert "ParseError" in caplog.text
 
     def test_parse_jats_empty_article(self, client):
-        xml = "<article><body></body></article>"
-        figures, title = client._parse_jats_figures(xml, "PMC123")
-        assert figures is not None
-        assert len(figures) == 0
-        assert title is None
+        xml = "<article><body><p>A short letter.</p></body></article>"
+        assert client._parse_jats_figures(xml, "PMC123") == ([], None)
+
+    @pytest.mark.parametrize(
+        "xml", ["<article><body></body></article>", EUROPE_PMC_PDF_ONLY, EFETCH_WITHHELD_CONFERENCE_ABSTRACT]
+    )
+    def test_an_article_without_text_says_nothing_about_its_figures(self, client, xml):
+        assert client._parse_jats_figures(xml, "PMC5921067") == (None, None)
 
     # ----- BioC JSON Parsing -----
 
@@ -405,6 +420,114 @@ class TestFigureClient:
             assert result.error == "source_unavailable"
             assert result.error_detail is not None
 
+    async def test_a_slow_source_is_not_waited_for_and_is_named(self, client, monkeypatch):
+        """Europe PMC took over 60 s for PMC11146180, while NCBI had the same figures at once."""
+        monkeypatch.setattr(figure_client, "_HEDGE_SECONDS", 0.01)
+
+        async def answer(url, **kwargs):
+            if "europepmc" in url:
+                await asyncio.Event().wait()
+            return SAMPLE_JATS_XML if "efetch" in url else None
+
+        with patch.object(client, "_make_request", side_effect=answer):
+            result = await client.get_article_figures("PMC123")
+
+        assert (result.source, result.total_figures) == ("pmc_efetch", 2)
+        assert result.notes[0] == "not waited for: Europe PMC"
+
+    async def test_captions_are_returned_when_the_image_lookup_does_not_answer(self, monkeypatch):
+        monkeypatch.setattr(figure_client, "_IMAGE_LOOKUP_SECONDS", 0.05)
+
+        async def answer(url, **kwargs):
+            if "europepmc" not in url:
+                await asyncio.Event().wait()
+            return SAMPLE_JATS_XML
+
+        client = FigureClient()
+        with patch.object(client, "_make_request", side_effect=answer):
+            result = await client.get_article_figures("PMC123")
+
+        assert [figure.label for figure in result.figures] == ["Figure 1", "Figure 2"]
+        assert all(figure.image_url_unverified for figure in result.figures)
+        assert "PMC did not answer in time" in result.notes[0]
+
+    async def test_a_failed_image_lookup_is_said(self, client):
+        async def answer(url, **kwargs):
+            if "europepmc" in url:
+                return SAMPLE_JATS_XML
+            raise ConnectionError
+
+        with patch.object(client, "_make_request", side_effect=answer):
+            result = await client.get_article_figures("PMC123")
+        assert result.notes == [
+            "PMC did not answer in time, so image addresses marked unverified were not checked",
+        ]
+
+    async def test_a_host_that_does_not_answer_holds_back_no_other(self, monkeypatch):
+        """Three lists of figures at once took over 30 s while Europe PMC stalled: it held every slot."""
+        monkeypatch.setattr(figure_client, "_HEDGE_SECONDS", 0.05)
+        client = FigureClient(deadline_seconds=20)
+
+        async def execute(url, **kwargs):
+            if "europepmc" in url:
+                await asyncio.Event().wait()
+            text = SAMPLE_JATS_XML if "efetch" in url else "<ListBucketResult/>"
+            return httpx.Response(200, text=text, request=httpx.Request("GET", url))
+
+        monkeypatch.setattr(client, "_execute_request", execute)
+        results = await asyncio.wait_for(
+            asyncio.gather(*(client.get_article_figures(f"PMC{number}") for number in range(1, 5))), 10
+        )
+        assert [result.source for result in results] == ["pmc_efetch"] * 4
+
+    async def test_an_article_that_was_read_is_not_fetched_again_for_its_figures(self, client):
+        with patch.object(client, "_make_request", new_callable=AsyncMock, return_value=None) as request:
+            result = await client.get_article_figures("PMC123", xml=SAMPLE_JATS_XML)
+        assert (result.source, result.total_figures) == ("article_xml", 2)
+        assert not [call for call in request.await_args_list if "XML" in call.args[0] or "efetch" in call.args[0]]
+
+    async def test_nothing_known_at_the_deadline_names_every_slow_source(self, monkeypatch):
+        monkeypatch.setattr(figure_client, "_HEDGE_SECONDS", 0.01)
+        client = FigureClient(deadline_seconds=0.3)
+
+        async def answer(url, **kwargs):
+            await asyncio.Event().wait()
+
+        with patch.object(client, "_make_request", side_effect=answer):
+            result = await client.get_article_figures("PMC123")
+
+        assert result.error == "source_unavailable"
+        assert result.error_detail == "not waited for: Europe PMC, NCBI PMC"
+
+    async def test_front_matter_without_a_body_is_not_an_article_without_figures(self, client):
+        front = "<article><front><article-meta><title-group><article-title>T</article-title></title-group></article-meta></front></article>"
+
+        with patch.object(client, "_make_request", new_callable=AsyncMock, return_value=front):
+            result = await client.get_article_figures("PMC123")
+
+        assert result.error == "source_unavailable"
+
+    async def test_every_image_of_a_figure_is_listed(self, client):
+        """PMC7245049 Figure 2 is one <fig> with two <graphic>s."""
+        xml = (
+            '<article xmlns:xlink="http://www.w3.org/1999/xlink"><body><fig id="dyz099-F2"><label>Figure 2.</label>'
+            '<caption><p>Forest plot.</p></caption><graphic xlink:href="dyz099f2a.jpg"/>'
+            '<graphic xlink:href="dyz099f2b.jpg"/></fig></body></article>'
+        )
+        listing = pmc_oa_listing("PMC123.", "PMC123.1/dyz099f2a.jpg", "PMC123.1/dyz099f2b.jpg")
+
+        async def answer(url, **kwargs):
+            return listing if "s3.amazonaws.com" in url else xml
+
+        with patch.object(client, "_make_request", side_effect=answer):
+            (figure,) = (await client.get_article_figures("PMC123")).figures
+
+        base = "https://pmc-oa-opendata.s3.amazonaws.com/PMC123.1/"
+        assert figure.image_url == f"{base}dyz099f2a.jpg"
+        assert [(part.label, part.image_url) for part in figure.subfigures] == [
+            ("Figure 2. (image 2)", f"{base}dyz099f2b.jpg")
+        ]
+
     async def test_source_exception_log_does_not_expose_upstream_details(self, client, caplog):
         with (
             patch.object(
@@ -449,11 +572,10 @@ class TestFigureClient:
         ]
 
         with patch.object(client, "_make_request", new_callable=AsyncMock, return_value=html):
-            updated = await client.resolve_image_urls_from_html("PMC123", figures)
+            assert await client.resolve_image_urls_from_html("PMC123", figures) is True
 
-            assert updated[0].image_url is not None
-            assert "cdn.ncbi.nlm.nih.gov" in updated[0].image_url
-            assert updated[1].image_url is not None
+            assert "cdn.ncbi.nlm.nih.gov" in figures[0].image_url
+            assert figures[1].image_url is not None
 
     async def test_resolve_image_urls_from_html_failure(self, client, caplog):
         """Test HTML scraping gracefully handles failure."""
@@ -466,12 +588,58 @@ class TestFigureClient:
             side_effect=ConnectionError("password=super-secret https://private.example/path"),
         ):
             with caplog.at_level(logging.WARNING):
-                result = await client.resolve_image_urls_from_html("PMC123", figures)
-            # Should return original figures, not raise
-            assert len(result) == 1
+                assert await client.resolve_image_urls_from_html("PMC123", figures) is False
+            assert figures[0].image_url is None
             assert "super-secret" not in caplog.text
             assert "private.example" not in caplog.text
             assert "ConnectionError" in caplog.text
+
+    @pytest.mark.parametrize("on_page", [True, False])
+    async def test_the_page_is_asked_for_an_image_only_when_one_article_is_read(self, client, on_page):
+        """PMC1435778: no file in the Open Access bucket, both images on the PMC page."""
+        page = '<img src="https://cdn.ncbi.nlm.nih.gov/pmc/blobs/54fb/1468452/d07a/pmed.0030158.g001.jpg" alt=""/>'
+
+        async def answer(url, **kwargs):
+            return page if url.startswith("https://pmc.ncbi.nlm.nih.gov/") else "<ListBucketResult/>"
+
+        with patch.object(client, "_make_request", side_effect=answer):
+            found = await client.image_urls("PMC1435778", ["pmed.0030158.g001"], on_page=on_page)
+
+        assert list(found) == ["pmed.0030158.g001"] and bool(found["pmed.0030158.g001"]) is on_page
+
+    async def test_a_file_of_which_nothing_is_known_is_not_said_to_be_missing(self, client):
+        async def answer(url, **kwargs):
+            raise ConnectionError
+
+        with patch.object(client, "_make_request", side_effect=answer):
+            assert await client.image_urls("PMC1435778", ["pmed.0030158.g001"], on_page=True) == {}
+
+    async def test_a_slow_page_does_not_take_back_what_was_found(self, client, monkeypatch):
+        monkeypatch.setattr("pubmed_search.infrastructure.sources.figure_client._CAPTION_IMAGE_SECONDS", 0.05)
+
+        async def from_storage(pmcid, figures):
+            figures[0].image_url = "https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/a.jpg"
+
+        async def page(pmcid, figures):
+            await asyncio.sleep(5)
+
+        monkeypatch.setattr(client, "_resolve_image_urls_from_oa_storage", from_storage)
+        monkeypatch.setattr(client, "resolve_image_urls_from_html", page)
+        assert list(await client.image_urls("PMC1", ["a", "b"], on_page=True)) == ["a"]
+
+    async def test_the_figures_of_a_conference_abstract_are_listed(self, client):
+        figures, title = client._parse_jats_figures(EFETCH_CONFERENCE_ABSTRACT, "PMC10678386")
+        assert [figure.graphic_href for figure in figures] == ["ofad500_2179_f1.jpg"]
+        assert title.startswith("2179.")
+
+    @pytest.mark.parametrize(
+        "xml", [re.sub(r"<fig .*?</fig>", "", EFETCH_CONFERENCE_ABSTRACT, flags=re.DOTALL), EFETCH_ABSTRACT_COLLECTION]
+    )
+    async def test_a_conference_abstract_that_was_read_and_has_no_figure_has_none(self, client, xml):
+        assert "<fig" not in xml
+        with patch.object(client, "_make_request", return_value=xml):
+            result = await client.get_article_figures("PMC10678386")
+        assert (result.total_figures, result.error) == (0, None)
 
     # ----- Exact image URLs, today's provider shapes -----
 

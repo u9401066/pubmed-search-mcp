@@ -25,6 +25,7 @@ from pubmed_search.application.unified.mesh_correction import (
     compact_mesh_correction,
     correction_summary,
 )
+from pubmed_search.application.unified.search_notes import unsaid_warnings
 from pubmed_search.application.unified.tiering import compact_broadening, source_label
 from pubmed_search.domain.entities.article import CitationMetrics
 from pubmed_search.infrastructure.sources.openurl import (
@@ -830,6 +831,10 @@ async def _format_unified_results(
     if notes:
         if query_note := notes.get("pubmed_query"):
             output_parts.append(f"**PubMed query**: `{_escape_markdown_code(query_note)}`")
+        if reading := notes.get("pubmed_reading"):
+            output_parts.append(f"**PubMed note**: {_escape_markdown_text(reading)}")
+        if no_hits := notes.get("no_hits"):
+            output_parts.append(f"**Why nothing matched**: {_escape_markdown_text(no_hits)}")
         if narrow_note := notes.get("narrow_query"):
             output_parts.append(f"**Few matches**: {_escape_markdown_text(narrow_note)}")
         if ranking_note := notes.get("ranking"):
@@ -859,8 +864,7 @@ async def _format_unified_results(
     capability_warnings = [
         f"- **{_escape_markdown_text(source)}**: {_escape_markdown_text(warning)}"
         for source, metadata in (source_metadata or {}).items()
-        for warning in metadata.get("warnings", [])
-        if isinstance(warning, str) and warning
+        for warning in unsaid_warnings(metadata.get("warnings", []), (notes or {}).get("pubmed_reading"))
     ]
     if capability_warnings:
         output_parts.append("### ⚠️ Retrieval capability notes\n")

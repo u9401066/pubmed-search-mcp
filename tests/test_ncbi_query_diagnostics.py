@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import pytest
 
+from pubmed_search.application.unified.search_notes import misreading_note
 from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
 from pubmed_search.infrastructure.ncbi.batch import _parse_esearch_snapshot
 from pubmed_search.infrastructure.ncbi.diagnostics import parse_esearch_diagnostics
@@ -184,14 +185,220 @@ def test_words_are_said_to_be_searched_only_when_pubmed_did(
     assert says in message
 
 
-def test_missing_terms_are_counted_in_full_and_listed_in_part() -> None:
+def test_missing_terms_are_counted_and_listed_in_full() -> None:
     record = {"Count": "0", "IdList": [], "ErrorList": {"PhraseNotFound": [f"t{i}" for i in range(59)]}}
     snapshot = _parse_esearch_snapshot(record, use_history=False)
     for diagnostics in (parse_esearch_diagnostics(record), PubMedQueryDiagnostics.from_snapshot(snapshot)):
         assert len(diagnostics.phrases_not_found) == 59
-        (message,) = diagnostics.issue_messages(examples=2)
-        assert message == "PubMed did not find 59 terms, whose clauses matched nothing: 't0', 't1', ..."
-        assert "'t49', ..." in diagnostics.issue_messages()[0]
+        (message,) = diagnostics.issue_messages()
+        assert message.startswith("PubMed did not find 59 terms, whose clauses matched nothing: 't0', 't1', ")
+        assert message.endswith("'t57', 't58'")
+
+
+def _read(translation: str | None, **mapped: str) -> PubMedQueryDiagnostics:
+    """A reply as recorded on 2026-12-25; *mapped* has the texts PubMed names in its translation set."""
+    return PubMedQueryDiagnostics.from_snapshot(
+        {"query_translation": translation, "translation_set": [{"from": a, "to": b} for a, b in mapped.items()]}
+    )
+
+
+@pytest.mark.parametrize(
+    ("query", "untagged"),
+    [
+        ("Lancet (London, England) aspirin", ["Lancet (London, England)", "aspirin"]),
+        ("lancet  (London, England)[ta] aspirin", ["aspirin"]),
+        ("Lancet (London, England) [ta] AND aspirin", ["aspirin"]),
+    ],
+)
+def test_a_name_with_a_bracket_is_tagged_only_where_the_query_tags_it(query: str, untagged: list[str]) -> None:
+    diagnostics = _read(
+        "", **{"Lancet (London, England": '"Lancet"[Journal:__jid2985213R]', "aspirin": '"aspirin"[All Fields]'}
+    )
+    assert diagnostics.untagged_expansions(query) == untagged
+
+
+@pytest.mark.parametrize(
+    ("query", "translation", "mapped", "notes"),
+    [
+        (
+            "Diabetes Mellitus, Type 2/prevention & control[mh]",
+            '"diabetes mellitus, type 2/prevention and control"[MeSH Terms] AND "control groups"[MeSH Terms]',
+            {"control[mh]": '"control groups"[MeSH Terms]'},
+            [
+                'PubMed cannot read "&" in Diabetes Mellitus, Type 2/prevention & control[mh]; '
+                "write Diabetes Mellitus, Type 2/prevention and control[mh]"
+            ],
+        ),
+        (
+            'aspirin AND "Asthma/prevention & control"[majr] AND "prevention & control"[sh]',
+            None,
+            {"aspirin": '"aspirin"[All Fields]'},
+            [
+                'PubMed cannot read "&" in "Asthma/prevention & control"[majr]; '
+                'write "Asthma/prevention and control"[majr]',
+                'PubMed cannot read "&" in "prevention & control"[sh]; write "prevention and control"[sh]',
+            ],
+        ),
+        (
+            "aspirin AND Vaccines, Combined/administration & dosage[mh]",
+            None,
+            {
+                "aspirin": '"aspirin"[All Fields]',
+                "Vaccines, Combined": '"vaccines, combined"[All Fields]',
+                "/administration": '"administrate"[All Fields]',
+            },
+            [
+                'PubMed cannot read "&" in Vaccines, Combined/administration & dosage[mh]; '
+                "write Vaccines, Combined/administration and dosage[mh]"
+            ],
+        ),
+        (
+            "HIV Infections/prevention & control/transmission[mh]",
+            '"hiv infections/prevention and control"[MeSH Terms] AND "control groups/transmission"[MeSH Terms]',
+            {},
+            [
+                "PubMed reads only one subheading per heading, not HIV Infections/prevention & control/transmission[mh]; "
+                "write HIV Infections/prevention and control[mh] and HIV Infections/transmission[mh] as two terms"
+            ],
+        ),
+        # Not only in a query without hits: the other half of this OR has some.
+        (
+            "methotrexate/adverse effects/therapeutic use[mh] OR psoriasis[ti]",
+            '(("methotrexate"[All Fields]) AND ()) OR "psoriasis"[Title]',
+            {"methotrexate": '"methotrexate"[All Fields]'},
+            [
+                "PubMed reads only one subheading per heading, not methotrexate/adverse effects/therapeutic use[mh]; "
+                "write methotrexate/adverse effects[mh] and methotrexate/therapeutic use[mh] as two terms"
+            ],
+        ),
+        (
+            "x[ti] AND y[ti]",
+            '"x"[Title] AND ()',
+            {},
+            ["PubMed dropped part of the query and searched an empty () for it, which finds nothing"],
+        ),
+        ("Science & Justice[ta]", None, {}, []),
+        ("Ischemia/Reperfusion Injury[mh]", '"reperfusion injury"[MeSH Terms]', {}, []),
+        ("Asthma/prevention and control[mh]", '"asthma/prevention and control"[MeSH Terms]', {}, []),
+    ],
+)
+def test_a_subheading_pubmed_cannot_read_is_named_with_what_to_write(
+    query: str, translation: str | None, mapped: dict[str, str], notes: list[str]
+) -> None:
+    diagnostics = _read(translation, **mapped)
+    assert diagnostics.tag_notes(query) == notes
+    # unified_search says the same, also with hits.
+    assert misreading_note(diagnostics, zero_hits=False, query=query) == (". ".join(notes) or None)
+    assert diagnostics.untagged_expansions(query) == [word for word in mapped if word == "aspirin"]
+
+
+def test_stopwords_before_a_tagged_word_are_not_said_to_be_searched() -> None:
+    ivermectin = {"query_translation": '"ivermectin"[Title/Abstract]', "translation_set": []}
+    ignored = {"provider_warnings": {"phrases_ignored": ["use", "of"]}}
+    diagnostics = PubMedQueryDiagnostics.from_snapshot({**ivermectin, **ignored})
+    assert diagnostics.issue_messages("Use of ivermectin[tiab]") == ["PubMed ignored 'use', 'of' (stopword)."]
+    (short,) = diagnostics.short_tags("use of kangaroo ivermectin[tiab]")
+    assert short.untagged == "use of kangaroo"
+
+
+def test_a_phrase_pubmed_names_is_the_one_of_the_query_without_html_entities() -> None:
+    # Entrez.read of ESearch for "Asthma/prevention & control"[mh], recorded on 2026-12-25.
+    phrase = '"Asthma/prevention &amp; control"[mh]'
+    record = {"Count": "0", "IdList": [], "WarningList": {"QuotedPhraseNotFound": [phrase]}}
+    clause = '"Asthma/prevention & control"[mh]'
+    assert parse_esearch_diagnostics(record).quoted_phrases_not_found == (clause,)
+    snapshot = _parse_esearch_snapshot(record, use_history=False)
+    assert snapshot["provider_warnings"]["quoted_phrases_not_found"] == [clause]
+
+
+def test_a_tagged_term_is_no_untagged_word_and_is_named_only_under_a_new_name() -> None:
+    diagnostics = _read(
+        "",
+        **{
+            "Singh RB[au]": "Singh, Rb[Full Author Name] OR singh rb[Author]",
+            "BMJ[ta]": '"Br Med J"[Journal:__jid0372673] OR "BMJ"[Journal:__jid8900488]',
+            "ureteral calculi[mh]": '"ureteral calculi"[MeSH Terms]',
+            "renal calculus[mh]": '"renal calculi"[MeSH Terms]',
+            "metamizole[nm]": '"dipyrone"[Supplementary Concept]',
+            "heart attack[mh]": '"myocardial infarction"[MeSH Terms]',
+            "sepsis": '"sepsis"[MeSH Terms] OR "sepsis"[All Fields]',
+            # PubMed cuts the tag off with the bracket of a name.
+            "Lancet (London, England": '"Lancet"[Journal:__jid2985213R]',
+            "Purpura (Thrombocytopenic": '"purpura, thrombocytopenic"[MeSH Terms]',
+        },
+    )
+    query = "Lancet (London, England)[ta] AND Purpura (Thrombocytopenic)[mh] AND sepsis"
+    assert diagnostics.untagged_expansions(query) == ["sepsis"]
+    assert diagnostics.renamed_terms == [
+        ("BMJ[ta]", "Br Med J or BMJ"),
+        ("renal calculus[mh]", "renal calculi"),
+        ("metamizole[nm]", "dipyrone"),
+        ("heart attack[mh]", "myocardial infarction"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("query", "translation", "mapped", "short"),
+    [
+        (
+            "kangaroo mother care stress[ti] 2020[dp]",
+            '(("macropodidae"[MeSH Terms] OR "kangaroo"[All Fields]) AND "mother"[All Fields] AND "care stress"[Title]) '
+            "AND 2020/01/01:2020/12/31[Date - Publication]",
+            {},
+            [("ti", "care stress", "kangaroo mother")],
+        ),
+        (
+            "smith[au] AND Delirium drug therapy[mh]",
+            'smith[Author] AND ("delirium"[MeSH Terms] AND "drug therapy"[MeSH Terms])',
+            {"Delirium": '"delirium"[MeSH Terms]', "drug therapy[mh]": '"drug therapy"[MeSH Terms]'},
+            [("mh", "drug therapy", "Delirium")],
+        ),
+        # A heading with a subheading is not in PubMed's translation set, only in the translation.
+        (
+            "Diabetes Mellitus, Type 2/drug therapy[mh] AND ertugliflozin[ti]",
+            '"diabetes mellitus, type 2/drug therapy"[MeSH Terms] AND "ertugliflozin"[Title]',
+            {},
+            [],
+        ),
+        (
+            "Angioplasty, Balloon, Coronary/genetics[mh]",
+            '"angioplasty, balloon, coronary/genetics"[MeSH Terms]',
+            {},
+            [],
+        ),
+        ("Carcinoma, Hepatocellular/surgery[majr]", '"carcinoma, hepatocellular/surgery"[MeSH Major Topic]', {}, []),
+        (
+            "Lupus Erythematosus, Systemic/genetics[mh:noexp]",
+            '"lupus erythematosus, systemic/genetics"[MeSH Terms:noexp]',
+            {},
+            [],
+        ),
+        (
+            "sepsis, neonatal death[ti]",
+            '("sepsis"[MeSH Terms] OR "sepsis"[All Fields]) AND "neonatal death"[Title]',
+            {},
+            [("ti", "neonatal death", "sepsis,")],
+        ),
+        ("van den berg j[au] sleep[ti]", 'van den berg j[Author] AND "sleep"[Title]', {}, []),
+        ("CRISPR-Cas9 gene editing[tiab]", '"crispr cas9 gene editing"[Title/Abstract]', {}, []),
+        ("post operat* delirium[tiab]", '"post operat* delirium"[Title/Abstract]', {}, []),
+        (
+            "renal failure chronic[mh]",
+            '"kidney failure, chronic"[MeSH Terms]',
+            {"renal failure chronic[mh]": '"kidney failure, chronic"[MeSH Terms]'},
+            [],
+        ),
+        # Words before an operator belong to another term, and an unknown reading is not guessed at.
+        ("sepsis OR heart failure[tiab]", '"sepsis"[All Fields] OR "heart failure"[Title/Abstract]', {}, []),
+        ("foo bar baz[ti]", "", {}, []),
+    ],
+)
+def test_a_tag_that_covers_only_the_last_words_is_found(
+    query: str, translation: str, mapped: dict[str, str], short: list[tuple[str, str, str]]
+) -> None:
+    diagnostics = _read(translation, **mapped)
+    assert [(tag.field, tag.tagged, tag.untagged) for tag in diagnostics.short_tags(query)] == short
+    assert ("applies only to" in " ".join(diagnostics.issue_messages(query))) is bool(short)
 
 
 async def test_search_page_returns_diagnostics_and_warnings_while_ids_still_unpack() -> None:

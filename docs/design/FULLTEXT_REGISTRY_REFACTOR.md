@@ -331,7 +331,8 @@ This lets the tool format once, regardless of how the content was found.
 - source key `ncbi_pmc` (`infrastructure/sources/ncbi_pmc.py`): NCBI E-utilities
   `efetch db=pmc` with the configured `tool`/`email`/`api_key`, drawing from the
   same `ncbi-entrez` rate budget as Bio.Entrez; `esummary db=pubmed` resolves a
-  PMID to PMCID/DOI when Europe PMC metadata fails (`ncbi_metadata`). A DOI
+  PMID to PMCID/DOI when Europe PMC metadata fails, is slow or names no PMCID,
+  which its record can lack for an article that is in PMC (`ncbi_metadata`). A DOI
   request is completed the same way (Europe PMC search, then `esearch` on
   `[AID]`), so an article in PMC is read as structured text from its DOI too
 - Europe PMC and NCBI share one JATS parser (`infrastructure/sources/jats.py`);

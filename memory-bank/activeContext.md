@@ -1,5 +1,15 @@
 # Active Context
 
+## Release record — v0.22.0 gate-1 deductions (2026-12-25)
+
+R8 gate 1 (20 new tasks on 0.21.0) was perfect; its survey gave the fixes. Rules
+that came out of the repairs: compare every parser change row by row with the
+released version, because two regressions passed the authors' own tests; a rule
+that guesses (chapter or article, protocol or report) may lower a claim but not
+replace what PubMed confirms; a reading that was not made is named, never shown
+as "none". Gate tasks are spent: the next gate needs new, harder ones. Evidence:
+`docs/reports/noninferiority_gate1_2026-12-25.md`.
+
 ## Release record — v0.21.0 unprompted use and corrections (2026-12-24)
 
 `presentation/mcp_server/instructions.py` holds the text clients resend with

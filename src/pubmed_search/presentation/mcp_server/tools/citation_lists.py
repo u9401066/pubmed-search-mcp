@@ -94,6 +94,11 @@ def _record_fields(record: LinkedRecord) -> dict[str, Any]:
     }
     if record.versions:
         row["co_published"] = list(record.versions)
+    if merged := record.merged:
+        row["cited_by_version"] = {pmid: list(citing) for pmid, citing in merged.cited_by.items()}
+        row["merged_on"] = {"title": "same", "year": merged.year, "authors": list(merged.authors)}
+    if record.near_identical:
+        row["near_identical_not_merged"] = dict(record.near_identical)
     return row
 
 
@@ -107,7 +112,15 @@ def _line(record: LinkedRecord) -> str:
         badge = "[not in PubMed's reply: retraction status unknown]"
     title = (f"{badge} " if badge else "") + escape_markdown_text(row["title"] or "(no title)")
     if record.versions:
-        title += f" (+ co-published {', '.join(record.versions)})"
+        title += f" (+ co-published {', '.join(record.versions)}"
+        title += (
+            f"; same title and year, authors {escape_markdown_text(', '.join(record.merged.authors))}"
+            if record.merged
+            else ""
+        )
+        title += ")"
+    if record.near_identical:
+        title += f" (not merged: {'; '.join(f'{pmid}, {why}' for pmid, why in record.near_identical.items())})"
     return " | ".join("-" if cell is None else escape_markdown_text(cell) for cell in cells) + f" | {title}"
 
 
@@ -282,7 +295,8 @@ def format_shared_references(result: SharedReferences, set_note: str, call: Page
         head += f": {', '.join(missing)}." if len(missing) <= _MAX_CALL_PMIDS else " and cannot count."
     legend = (
         f"n/{result.papers}: papers of the set citing it (reference lists: {_list_sources(result)}); "
-        f"co-published versions are counted as one. {_LEGEND}"
+        "co-published versions are counted as one, shown by the version most of them cite, the lowest PMID among equals. "
+        f"{_LEGEND}"
     )
     tail = ""
     if result.edges:

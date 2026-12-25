@@ -90,7 +90,12 @@ class TestFulltextService:
             downloader_factory=lambda: downloader,
         )
         result = await service.retrieve(FulltextRequest(pmcid="PMC123", include_pdf_links=False))
-        assert result.content_sections == [{"title": "Extracted PDF Text", "content": "Actual full body"}]
+        # The clean abstract stands beside the text of the PDF, whose pages can hold other articles too.
+        assert result.content_sections == [
+            {"title": "Abstract", "content": "Abstract only"},
+            {"title": "Extracted PDF Text", "content": "Actual full body"},
+        ]
+        assert [notice.code for notice in result.source_notices] == ["no_body", "text_from_pdf"]
         assert result.sources_tried == ["europe_pmc", "pdf_retrieval_fallback"]
         assert downloader.get_fulltext.await_args.kwargs["strategy"] == "extract_text"
         downloader.close.assert_awaited_once()
@@ -590,3 +595,15 @@ class TestFulltextService:
         # No exception and falls back to CORE attempt
         assert result.fulltext_content is None
         mock_core.search.assert_called_once()
+
+
+def test_a_doi_in_two_letter_cases_is_one_link() -> None:
+    """29889974: Crossref and PubMed spell the same DOI differently."""
+    urls = [
+        "https://doi.org/10.55460/rk3e-18oq",
+        "https://doi.org/10.55460/RK3E-18OQ",
+        "https://a.org/B",
+        "https://a.org/b",
+    ]
+    rows = FulltextService._deduplicate_link_rows([{"url": url} for url in urls])
+    assert [row["url"] for row in rows] == [urls[0], *urls[2:]]

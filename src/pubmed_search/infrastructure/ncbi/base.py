@@ -411,6 +411,12 @@ def article_title(article_data: dict[str, Any]) -> str:
     return plain_title(plain_formulas(title))
 
 
+def original_title(article_data: dict[str, Any]) -> str:
+    """The title in the language of the article, or ``""`` when PubMed has none besides its own title."""
+    title = plain_title(plain_formulas(str(article_data.get("VernacularTitle") or "")))
+    return "" if title == article_title(article_data) else title
+
+
 def _derive_total_timeout(timeout: float, max_attempts: int) -> float:
     """Cap end-to-end Entrez waits so retries do not amplify into minutes."""
     if max_attempts <= 1:

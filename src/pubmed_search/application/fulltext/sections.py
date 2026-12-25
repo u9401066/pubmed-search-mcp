@@ -2,22 +2,27 @@
 
 Every structured source yields ``sections`` (``title``, ``content`` and, when
 known, ``path``: the headings above it, ``sec_types``: the JATS section types
-from the outermost heading inwards, and ``tables``: the ``text`` of each table
-in the content with its ``header``, the caption and heading rows it starts
-with, and its ``rows`` of cell texts) and, optionally, ``back_matter`` in the same shape. This module turns
-them into one addressable outline in which each table is an entry below the
-section it belongs to. Every reported title can be asked for.
+from the outermost heading inwards, ``running_text``: true for the text of
+printed pages, ``part_of``: how many titles of articles within the record its
+path starts with, and ``tables``: the ``text`` of each table in the content with
+its ``header``, the caption and heading rows it starts with, its ``rows`` of
+cell texts and, when it has several, its ``panels``, each with a ``text`` and
+``header``) and, optionally, ``back_matter`` in the same
+shape. This module turns them into one addressable outline in which each table
+is an entry below the section it belongs to. Every reported title can be asked for.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Literal
 
 from pubmed_search.domain.services.sentences import sentence_spans
+from pubmed_search.domain.services.typography import as_typed
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -72,6 +77,12 @@ _BACK_MATTER_RE = re.compile(
 # directly under a heading, without its subsections and tables.
 _OWN_TEXT = " (own text)"
 _SUFFIX_RE = re.compile(r"\s*\((?:part (\d+)/(\d+)|own text)\)$", re.IGNORECASE)
+#: A longer sentence in the text around a table is a list, as of abbreviations, and is searched item by item.
+_LONG_SENTENCE = 200
+#: Letters of a sentence that is looked for in printed pages; a heading such as "Results" is anywhere.
+_WHOLE_SENTENCE = 40
+#: Stands for the caption of a figure that has none, such as a graphical abstract.
+_NO_CAPTION = "[no caption]"
 # What a reply that is too long leaves out first (see fit_sections).
 _OMISSION_ORDER = ("introduction", "figures", "conclusion", "discussion", "methods", "other", "results")
 
@@ -88,6 +99,10 @@ class FulltextSection:
     """Position within a section that is too long for one reply."""
     rows: tuple[tuple[str, ...], ...] = ()
     """The cell texts of a table that is in one piece, heading rows first and merged cells repeated."""
+    images: tuple[str, ...] | None = None
+    """The image files the source names for a figure; ``None`` when this is no figure."""
+    is_running_text: bool = False
+    """The text of printed pages, as from a PDF, which holds the abstract once more."""
 
     @property
     def title(self) -> str:
@@ -123,7 +138,8 @@ class SectionSelection:
     @property
     def available(self) -> tuple[str, ...]:
         """For every piece of the article, the request that returns exactly that piece."""
-        return tuple(_request_name(section, self.outline) for section in self.outline)
+        named = _by_name(self.outline)
+        return tuple(_request_name(section, self.outline, named) for section in self.outline)
 
     @property
     def not_selected(self) -> tuple[str, ...]:
@@ -232,14 +248,15 @@ def requests_for(
     Each request is sized for one reply. A heading is named instead of its
     subsections when asking for it returns nothing but omitted text.
     """
+    named = _by_name(outline)
     missing = set(omitted)
     sizes: dict[str, int] = {}
     for section in omitted:
         if section not in missing:
             continue
-        own_name = _request_name(section, outline)
+        own_name = _request_name(section, outline, named)
         for name in (*(_PATH_SEPARATOR.join(section.path[:end]) for end in range(1, len(section.path) + 1)), own_name):
-            found = _matching(name, outline)
+            found = _matching(name, outline, named)
             chars = sum(len(row.content) for row in found)
             if name == own_name or (section in found and missing.issuperset(found) and chars <= max_text_chars):
                 sizes[name] = chars
@@ -302,12 +319,58 @@ def find_tables(requests: Sequence[str], outline: Sequence[FulltextSection]) -> 
     return [section for section in outline if section in chosen], list(missing)
 
 
+def search_pattern(text: str, *, literal: bool = False) -> re.Pattern[str]:
+    """What to look for: a regular expression, or with *literal* plain texts separated by ``|``.
+
+    Letter case counts only when *text* has a capital, as in ripgrep. Only what a keyboard writes
+    counts, so a word copied with a typographic hyphen, or a micro sign, finds the others too.
+
+    Raises:
+        re.error: *text* is not a regular expression.
+    """
+    if literal:
+        wanted = [r"\s+".join(map(re.escape, item.split())) for item in as_typed(text).split("|") if item.strip()]
+        exact = any(char.isupper() for char in text)
+        return re.compile("|".join(wanted) or r"(?!)", 0 if exact else re.IGNORECASE)
+    # The letter of an escape such as \S is not a capital.
+    exact = any(char.isupper() for char in re.sub(r"\\.", "", text))
+    return re.compile(_typed_pattern(text), 0 if exact else re.IGNORECASE)
+
+
+#: One part of a regular expression: a set of characters, an escape or a character outside ASCII.
+_PATTERN_PART_RE = re.compile(r"(\[\^?)(\]?(?:\\.|[^\]\\])*)\]|\\?([^\x00-\x7f])|\\.", re.DOTALL)
+
+
+def _typed_pattern(regex: str) -> str:
+    """*regex* with its typographic characters as a keyboard writes them, each still a literal one."""
+
+    def typed(match: re.Match[str]) -> str:
+        opening, members, char = match.groups()
+        if opening is None:
+            return re.escape(as_typed(char)) if char and as_typed(char) != char else match[0]
+        # Of a set, the members stay, because they can be the ends of a range.
+        plain = {as_typed(member) for member in members if not member.isascii()}
+        added = "".join(re.escape(member) for member in sorted(plain) if len(member) == 1)
+        return f"{opening}{added}{chr(92) if added and members[0] in '-]' else ''}{members}]"
+
+    return _PATTERN_PART_RE.sub(typed, unicodedata.normalize("NFC", regex))
+
+
 def search_sections(pattern: re.Pattern[str], sections: Iterable[FulltextSection]) -> list[tuple[str, str]]:
-    """Every sentence, table line and reference that *pattern* matches, with its place in the article."""
+    """Every sentence, table line and reference that *pattern* matches, with its place in the article.
+
+    A pattern also matches what typesetting only makes look different: "follow-up" finds the word with
+    a non-breaking hyphen. The text is returned as published. What printed pages repeat of an abstract
+    among *sections* is not found twice.
+    """
     found: list[tuple[str, str]] = []
+    sections = list(sections)
+    abstract = next((section.content for section in sections if section.path == ("Abstract",)), "")
     for section in sections:
-        if section.is_table:
-            pieces = ((f"{section.title}, {where}", line) for where, line in _table_lines(section))
+        if section.is_running_text and abstract:
+            pieces: Iterable[tuple[str, str]] = _passages_beside(abstract, pattern, section)
+        elif section.is_table:
+            pieces = _table_passages(pattern, section)
         elif section.path == REFERENCES:
             pieces = ((section.title, line) for line in section.content.splitlines())
         else:
@@ -316,19 +379,73 @@ def search_sections(pattern: re.Pattern[str], sections: Iterable[FulltextSection
                 for paragraph in section.content.splitlines()
                 for start, end in sentence_spans(paragraph)
             )
-        found.extend((where, text) for where, text in pieces if pattern.search(text))
+        found.extend((where, text) for where, text in pieces if _is_match(pattern, text))
     return found
 
 
-def _table_lines(section: FulltextSection) -> Iterator[tuple[str, str]]:
-    """The lines of a rendered table: ``row 1`` (its first heading row) onwards, or ``text`` around the rows."""
+def _passages_beside(abstract: str, pattern: re.Pattern[str], section: FulltextSection) -> Iterator[tuple[str, str]]:
+    """The matching sentences of printed pages, without those that match only in a sentence of the abstract."""
+    text = section.content
+    repeated: list[tuple[int, int]] | None = None
+    line_start = 0
+    for line in text.splitlines(keepends=True):
+        for start, end in sentence_spans(text, line_start, line_start + len(line)):
+            if not _is_match(pattern, text[start:end]):
+                continue
+            if repeated is None:
+                repeated = _repeated_sentences(abstract, text)
+            new = []
+            position = start
+            for first, last in repeated:
+                if last > position and first < end:
+                    new.append(text[position:first])
+                    position = max(position, last)
+            new.append(text[position:end])
+            if any(_is_match(pattern, part) for part in new):
+                yield section.title, text[start:end]
+        line_start += len(line)
+
+
+def _repeated_sentences(abstract: str, text: str) -> list[tuple[int, int]]:
+    """Where *text* first prints each sentence of *abstract*, however lines, hyphens and spaces fall."""
+
+    def letters(value: str) -> tuple[str, list[int]]:
+        found = [(char, at) for at, raw in enumerate(value) for char in as_typed(raw).casefold() if char.isalnum()]
+        return "".join(char for char, _ in found), [at for _, at in found]
+
+    printed, places = letters(text)
+    spans: list[tuple[int, int]] = []
+    for paragraph in abstract.splitlines():
+        for start, end in sentence_spans(paragraph):
+            sentence, _ = letters(paragraph[start:end])
+            if len(sentence) >= _WHOLE_SENTENCE and (at := printed.find(sentence)) >= 0:
+                spans.append((places[at], places[at + len(sentence) - 1] + 1))
+    return sorted(spans)
+
+
+def _is_match(pattern: re.Pattern[str], text: str) -> bool:
+    return bool(pattern.search(text) or pattern.search(as_typed(text)))
+
+
+def _table_passages(pattern: re.Pattern[str], section: FulltextSection) -> Iterator[tuple[str, str]]:
+    """The rows of a rendered table, and of the text around them only the matching sentences or list items."""
     number = 0
     for line in filter(None, map(str.strip, section.content.splitlines())):
         if number < len(section.rows) and line == " ".join(" | ".join(section.rows[number]).split()):
             number += 1
-            yield f"row {number}", line
-        else:
-            yield "text", line
+            yield f"{section.title}, row {number}", line
+            continue
+        pieces = [line]
+        if " | " not in line:
+            sentences = [line[start:end] for start, end in sentence_spans(line)]
+            pieces = [
+                piece
+                for text in sentences
+                for piece in (re.split(r"(?<=;)\s+", text) if len(text) > _LONG_SENTENCE else [text])
+            ]
+        # A match across two pieces is still a match.
+        for piece in [piece for piece in pieces if _is_match(pattern, piece)] or [line]:
+            yield f"{section.title}, text", piece
 
 
 def _normalize(value: str) -> str:
@@ -346,9 +463,22 @@ def _names(path: tuple[str, ...]) -> frozenset[str]:
     )
 
 
-def _request_name(section: FulltextSection, outline: Sequence[FulltextSection]) -> str:
+def _by_name(outline: Sequence[FulltextSection]) -> dict[str, list[FulltextSection]]:
+    """The sections under each heading: a meeting report has thousands, too many to go through for each."""
+    named: dict[str, list[FulltextSection]] = {}
+    for section in outline:
+        for name in _names(section.path):
+            named.setdefault(name, []).append(section)
+    return named
+
+
+def _request_name(
+    section: FulltextSection,
+    outline: Sequence[FulltextSection],
+    named: Mapping[str, list[FulltextSection]] | None = None,
+) -> str:
     """The request that returns this piece and nothing else."""
-    return section.title if _matching(section.title, outline) == [section] else section.title + _OWN_TEXT
+    return section.title if _matching(section.title, outline, named) == [section] else section.title + _OWN_TEXT
 
 
 def _item(value: str) -> tuple[str, str] | None:
@@ -381,7 +511,10 @@ def _split_request(value: str, known: frozenset[str]) -> tuple[str, ...]:
     return tuple(requests.values())
 
 
-def _matching(request: str, outline: Sequence[FulltextSection]) -> list[FulltextSection]:
+def _matching(
+    request: str, outline: Sequence[FulltextSection], named: Mapping[str, list[FulltextSection]] | None = None
+) -> list[FulltextSection]:
+    """What *request* names; *named* has the sections of *outline* by every name of theirs, when that is known."""
     suffix = _SUFFIX_RE.search(request)
     if suffix:
         request = request[: suffix.start()]
@@ -403,7 +536,11 @@ def _matching(request: str, outline: Sequence[FulltextSection]) -> list[Fulltext
     kind = _KIND_BY_REQUEST.get(_NUMBER_RE.sub("", wanted))
     return (
         [section for section in outline if kind in section.kinds]
-        or [section for section in outline if wanted in _names(section.path)]
+        or (
+            [section for section in outline if wanted in _names(section.path)]
+            if named is None
+            else named.get(wanted, [])
+        )
         or [section for section in outline if any(wanted in _normalize(heading) for heading in section.path)]
     )
 
@@ -418,29 +555,40 @@ def _with_path(title: str, outline: Sequence[FulltextSection]) -> list[FulltextS
 
 def _outline(parsed: dict[str, Any], max_section_chars: int) -> tuple[FulltextSection, ...]:
     rows: list[tuple[FulltextSection, Sequence[dict[str, Any]]]] = []
+    own: list[FulltextSection] = []
     numbered: dict[str, str] = {}
     for raw in parsed.get("sections", []):
         heading = " ".join(str(raw.get("title") or "").split())
         number = _NUMBER_RE.match(heading)
         parents = tuple(raw.get("path") or ())
-        if number and not parents:
+        # An abstract of a meeting or a chapter of a report, whose title says nothing about its kind of text.
+        titles = int(raw.get("part_of") or 0)
+        if number and not (parents or titles):
             # A flat document whose numbers still say which heading this belongs to.
             digits = number.group(1).split(".")
             above = [".".join(digits[:length]) for length in range(1, len(digits))]
             parents = tuple(numbered[key] for key in above if key in numbered)
-        if number:
+        if number and not titles:
             numbered[number.group(1)] = heading
         path = (*parents, heading) if heading else parents or ("Body",)
-        kinds = _declared_kinds(path, raw.get("sec_types") or ())
-        rows.append((FulltextSection(path, str(raw.get("content") or "").strip(), kinds), raw.get("tables") or ()))
+        kinds = _declared_kinds(path[titles:], raw.get("sec_types") or ())
+        row = FulltextSection(
+            path, str(raw.get("content") or "").strip(), kinds, is_running_text=bool(raw.get("running_text"))
+        )
+        rows.append((row, raw.get("tables") or ()))
+        if not titles:
+            own.append(row)
     if not any(row.content for row, _ in rows):
         return ()
-    inferred = _infer_kinds([row for row, _ in rows])
+    inferred = _infer_kinds(own) if own else {}
     abstract = str(parsed.get("abstract") or "").strip()
     figures = [
-        FulltextSection(("Figures", str(figure.get("label") or "Figure")), caption)
+        FulltextSection(
+            ("Figures", *(figure.get("path") or ()), str(figure.get("label") or "Figure")),
+            " ".join(filter(None, (figure.get("caption_title"), figure.get("caption_text")))).strip() or _NO_CAPTION,
+            images=tuple(figure.get("graphic_hrefs") or ()),
+        )
         for figure in parsed.get("figures") or ()
-        if (caption := " ".join(filter(None, (figure.get("caption_title"), figure.get("caption_text"))))).strip()
     ]
     back_matter = [
         (
@@ -468,7 +616,13 @@ def _outline(parsed: dict[str, Any], max_section_chars: int) -> tuple[FulltextSe
             if not label:
                 unlabelled += 1
                 label = f"Unnumbered table {unlabelled}"
-            parts = _table_pieces(table["text"], table.get("header", ""), max_section_chars)
+            whole_table = not max_section_chars or len(table["text"]) <= max_section_chars
+            panels = [table] if whole_table else table.get("panels") or [table]
+            parts = [
+                part
+                for panel in panels
+                for part in _table_pieces(panel["text"], panel.get("header", ""), max_section_chars)
+            ]
             cells = tuple(tuple(line) for line in table.get("rows") or ()) if len(parts) == 1 else ()
             pieces.extend(
                 FulltextSection((*row.path, label), part, row.kinds, is_table=True, rows=cells) for part in parts
@@ -516,7 +670,7 @@ def _pieces(text: str, max_chars: int) -> list[str]:
 
 def _declared_kinds(path: Sequence[str], sec_types: Sequence[str]) -> frozenset[str]:
     """The article part named by the outermost heading that names one."""
-    if path[0].lower() == "abstract":
+    if not path or path[0].lower() == "abstract":
         return frozenset()
     for sec_type in sec_types:
         kinds = {_KIND_BY_SEC_TYPE[name] for name in re.split(r"[|\s]+", sec_type.lower()) if name in _KIND_BY_SEC_TYPE}
@@ -582,6 +736,7 @@ __all__ = [
     "reference_section",
     "render_sections",
     "requests_for",
+    "search_pattern",
     "search_sections",
     "select_sections",
     "table_label",

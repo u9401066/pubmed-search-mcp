@@ -332,6 +332,15 @@ async def test_slashed_heading_is_corrected_as_one_concept_not_truncated(fake: F
         # Abbreviations are rejected inside quotes (live: "Neoplasms/dh"[mh]); the full name is not.
         ('"Emergence Delirium/dt"[Mesh]', '"Emergence Delirium/drug therapy"[Mesh]', "high", "abbreviation"),
         ('"Emergence Deliriums/dt"[Mesh]', '"Emergence Delirium/drug therapy"[Mesh]', "high", "abbreviation"),
+        # PubMed cannot read "&" either: "Neoplasms/pc"[mh] was corrected to a clause that finds nothing (live: 0
+        # records with aspirin[ti], and 918 with "and").
+        ('"Emergence Delirium/pc"[Mesh]', '"Emergence Delirium/prevention and control"[Mesh]', "high", "written out"),
+        (
+            '"Emergence Delirium/prevention & control"[Mesh]',
+            '"Emergence Delirium/prevention and control"[Mesh]',
+            "high",
+            "written out",
+        ),
         # Before: kept as "Emergence Delirium/pharmacokinetics"[Mesh] and labeled high confidence.
         ('"Emergence Deliriums/pharmacokinetics"[Mesh]', '"Emergence Delirium"[Mesh]', "medium", "not an allowable"),
         # Before: a case-only difference counted as a new heading, so the rejected clause was

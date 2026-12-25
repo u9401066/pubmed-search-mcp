@@ -276,3 +276,7 @@ def test_databank_numbers_are_read_once_each() -> None:
     ]
     assert SearchMixin._extract_accession_numbers({"DataBankList": banks}) == ["NCT00000001", "NCT00000002", "GSE1"]
     assert SearchMixin._extract_accession_numbers({}) == []
+    # PMID 29773602 has the number of the Dutch register as "1880".
+    banks = [{"DataBankName": "NTR", "AccessionNumberList": ["1880"]}, banks[1]]
+    assert SearchMixin._extract_databank_entries({"DataBankList": banks}) == ["NTR 1880", "GEO NCT00000001", "GEO GSE1"]
+    assert SearchMixin._extract_databank_entries({}) == []

@@ -4,18 +4,38 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
+from pubmed_search.application.fulltext.sections import _names, search_pattern, search_sections, select_sections
 from pubmed_search.infrastructure.sources.jats import parse_jats_article
+from pubmed_search.infrastructure.sources.pmc_html import parse_pmc_article_html
 from pubmed_search.infrastructure.sources.table_text import MERGED_CELLS_NOTICE, TableCell, table_row_lines
 from tests.fixtures.pmc_live_shapes import (
+    EFETCH_ABSTRACT_COLLECTION,
+    EFETCH_CONFERENCE_ABSTRACT,
+    EFETCH_CONFERENCE_ABSTRACT_WITH_FIGURE,
+    EFETCH_FLOATING_BOX,
     EFETCH_FORMULA_ALTERNATIVES,
+    EFETCH_IMAGE_FORMULA,
+    EFETCH_IMAGE_TABLE,
+    EFETCH_LETTERS,
     EFETCH_MERGED_HEADER_TABLE,
+    EFETCH_PANEL_TABLE,
+    EFETCH_PDF_ONLY_ABBREVIATIONS,
+    EFETCH_PDF_TEXT_BODY,
     EFETCH_TABLE_IN_PARAGRAPH,
+    EFETCH_UNMARKED_PDF_NOTICE,
     EUROPE_PMC_CONVERTED,
     EUROPE_PMC_FLOATS_GROUP,
+    EUROPE_PMC_PDF_ONLY,
+    EUROPE_PMC_SCAN_BODY,
     JAMA_ABSTRACTS,
+    NESTED_REVIEW,
+    NESTED_SOLUTION,
+    NESTED_TRANSLATION,
+    PMC_PAGE_PDF_ONLY,
 )
 
 
@@ -300,7 +320,7 @@ def test_a_pmid_the_citation_names_is_not_named_twice(named: str) -> None:
 def test_figures_in_alternatives_use_the_full_image_and_panel_text() -> None:
     figures = _parse(EUROPE_PMC_CONVERTED)["figures"]
 
-    assert [figure["graphic_href"] for figure in figures] == ["ejanet-41-738-g001.jpg", "ejanet-41-738-g002.jpg"]
+    assert [figure["graphic_hrefs"] for figure in figures] == [["ejanet-41-738-g001.jpg"], ["ejanet-41-738-g002.jpg"]]
     assert figures[1]["caption_text"] == (
         "Forest plot and trial sequential analysis for the incidence of hypotension. "
         "(a) Remimazolam significantly decreased the risk of postinduction hypotension."
@@ -308,14 +328,14 @@ def test_figures_in_alternatives_use_the_full_image_and_panel_text() -> None:
 
 
 def test_thumbnail_is_used_only_when_no_other_graphic_exists() -> None:
-    def href(*types: str) -> str:
+    def href(*types: str) -> list[str]:
         graphics = "".join(f'<graphic content-type="{kind}" href="{kind}.file"/>' for kind in types)
         xml = f'<article><body><fig id="f1"><alternatives>{graphics}</alternatives></fig></body></article>'
-        return _parse(xml)["figures"][0]["graphic_href"]
+        return _parse(xml)["figures"][0]["graphic_hrefs"]
 
-    assert href("thumb", "image") == "image.file"
-    assert href("thumb", "web") == "web.file"
-    assert href("thumb") == "thumb.file"
+    assert href("thumb", "image") == ["image.file"]
+    assert href("thumb", "web") == ["web.file"]
+    assert href("thumb") == ["thumb.file"]
 
 
 def test_formulas_are_rendered_once_without_latex_preamble() -> None:
@@ -426,3 +446,398 @@ def test_the_foot_of_a_table_stands_below_its_data_wherever_the_source_puts_it()
     lines = _content(parsed, "Results").split("\n")
     assert lines[1:3] == ["Genotype | OR", "TG | 1.29"]
     assert lines[3].startswith("Adjusted for age.")
+
+
+def _results(content: str) -> dict[str, Any]:
+    return _parse(f"<article><body><sec><title>Results</title>{content}</sec></body></article>")
+
+
+def test_a_row_that_only_starts_a_label_over_two_rows_is_left_out() -> None:
+    """PMC7487005 Table 1: each label spans an empty row and the row with its values."""
+    empty = '<td rowspan="1" colspan="1"/>'
+    parsed = _results(
+        f"""<table-wrap><label>Table 1.</label><table><thead><tr><th>Characteristic</th><th>All</th><th>p-value</th></tr></thead>
+<tbody><tr><td rowspan="2" colspan="1">Age: median years (range)</td>{empty * 2}</tr>
+<tr style="border-top: hidden"><td>36 (18–65)</td><td>NS</td></tr>
+<tr><td>Secondary outcomes</td>{empty * 2}</tr>
+<tr><td rowspan="2">Dose</td><td>5 mg</td>{empty}</tr><tr><td>10 mg</td><td>NS</td></tr></tbody></table></table-wrap>"""
+    )
+    (table,) = parsed["sections"][0]["tables"]
+    assert table["rows"] == [
+        ["Characteristic", "All", "p-value"],
+        ["Age: median years (range)", "36 (18–65)", "NS"],
+        ["Secondary outcomes", "", ""],
+        ["Dose", "5 mg", ""],
+        ["Dose", "10 mg", "NS"],
+    ]
+    assert table["text"].count("Age: median years (range)") == 1
+    assert not parsed.get("table_gaps")
+
+
+def test_every_panel_of_a_table_is_printed_in_order() -> None:
+    parsed = _results(EFETCH_PANEL_TABLE)
+    (table,) = parsed["sections"][0]["tables"]
+
+    lines = table["text"].split("\n")
+    panels = ["C-peptide (nmol/l)", "Glucose (mmol/l)", "FT4 (pmol/l)"]
+    assert [panel for line in lines for panel in panels if line.startswith(f"| {panel} | ")] == panels
+    assert [line.split(" | ")[1] for line in lines if line.startswith("PUQE-24 at inclusion")] == [
+        "–0·00",
+        "–0·02",
+        "–0·05",
+    ]
+    # The text and the cells hold the same rows: three heading rows and two data rows of each panel.
+    assert len(table["rows"]) == 15
+    assert [line for line in lines if " | " in line] == [" | ".join(row).strip() for row in table["rows"]]
+    assert parsed["table_gaps"] == []
+
+
+def test_a_part_of_a_panelled_table_has_the_headings_of_its_own_panel() -> None:
+    selection = select_sections(_results(EFETCH_PANEL_TABLE), "tables", max_section_chars=1500)
+
+    parts = [section.content for section in selection.sections]
+    assert len(parts) == 3
+    assert [part.count("PUQE-24 at inclusion") for part in parts] == [1, 1, 1]
+    for part, panel in zip(parts, ("C-peptide (nmol", "Glucose (mmol", "FT4 (pmol"), strict=True):
+        assert part.startswith("Table 3.\n")
+        assert part.count("| Model 1") == 1
+        assert panel in part
+
+
+def test_the_same_table_in_two_markups_is_printed_once() -> None:
+    row = "<tr><td>Age</td><td>61</td></tr>"
+    same = f"<table><tbody>{row}</tbody></table><table frame='box'>{row.replace('><', '> <')}</table>"
+
+    (section,) = _results(f"<table-wrap><label>Table 1</label><alternatives>{same}</alternatives></table-wrap>")[
+        "sections"
+    ]
+
+    assert section["content"].split("\n") == ["Table 1", "Age | 61"]
+    assert section["tables"][0]["rows"] == [["Age", "61"]]
+
+
+def test_what_exists_only_as_an_image_leaves_a_mark() -> None:
+    cell = (
+        '<table-wrap><table><tr><td>Vaccinated</td><td><inline-graphic href="tick.jpg"/></td></tr></table></table-wrap>'
+    )
+    content = _results(EFETCH_IMAGE_TABLE + EFETCH_IMAGE_FORMULA + cell)["sections"][0]["content"]
+
+    assert content.split("\n") == [
+        "Table 1.",
+        "Incidence of therapy-associated treatment-emergent adverse events of Interest.",
+        "[The source has this table only as an image; its cells are not in this text.]",
+        "",
+        "An energy conversion of 7700 kcal per kg is assumed to convert energy deficit to weight loss as described by "
+        "Equation 1:",
+        "[image]",
+        "",
+        "Vaccinated | [image]",
+    ]
+
+
+def test_an_image_beside_the_text_it_shows_is_not_mentioned() -> None:
+    figure = '<fig id="f1"><label>Figure 1</label><caption><p>Flow.</p></caption><graphic href="f1.jpg"/></fig>'
+    content = _results(f"<p>See {figure}</p>{EFETCH_PANEL_TABLE}")["sections"][0]["content"]
+
+    assert "image" not in content
+
+
+def test_floating_boxes_and_footnotes_of_a_section_are_not_lost() -> None:
+    notes = "<fn-group><fn><p>Ethical approval: No. 20/2.</p></fn></fn-group>"
+    parsed = _parse(
+        f"<article><body><sec><title>Methods</title><p>Text.</p>{notes}</sec></body>"
+        f"<floats-group>{EFETCH_FLOATING_BOX}</floats-group></article>"
+    )
+
+    assert _content(parsed, "Methods") == "Text.\n\nEthical approval: No. 20/2."
+    assert _content(parsed, "Boxes").startswith("Importance:\nThe gut microbiome")
+
+
+def test_rows_that_reach_no_text_are_counted() -> None:
+    table = "<table-wrap><label>Table 4.</label><table><tr><td>Deaths</td><td>12</td></tr></table></table-wrap>"
+
+    parsed = _results(f"<p>Deaths were rare.</p><question-wrap>{table}</question-wrap>")
+
+    assert parsed["table_gaps"] == [{"table": "Table 4", "missing": 1, "rows": 1}]
+
+
+def test_a_table_is_compared_with_its_own_rows_and_not_with_the_rest_of_the_text() -> None:
+    """Short numbers and "No" are somewhere in every article; that does not show that the table is."""
+    rows = "".join(f"<tr><td>{name}</td><td>{n}</td></tr>" for name, n in (("Yes", 1), ("No", 2), ("Yes", 1)))
+    table = f"<table-wrap><label>Table 2</label><table>{rows}</table></table-wrap>"
+
+    parsed = _results(f"<p>No event in 12 patients. Yes | 1</p><question-wrap>{table}</question-wrap>")
+    assert parsed["table_gaps"] == [{"table": "Table 2", "missing": 3, "rows": 3}]
+    assert _results(f"<p>None.</p>{table}")["table_gaps"] == []
+
+
+def test_a_row_lost_from_a_printed_table_is_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = "".join(f"<tr><td>{name}</td><td>{n}</td></tr>" for name, n in (("Yes", 1), ("No", 2), ("Yes", 1)))
+    lines = table_row_lines
+    monkeypatch.setattr("pubmed_search.infrastructure.sources.jats.table_row_lines", lambda rows: lines(rows)[:-1])
+
+    parsed = _results(f"<table-wrap><label>Table 2</label><table>{rows}</table></table-wrap>")
+
+    assert parsed["table_gaps"] == [{"table": "Table 2", "missing": 1, "rows": 3}]
+
+
+def test_a_conference_abstract_is_its_own_text() -> None:
+    parsed = _parse(EFETCH_CONFERENCE_ABSTRACT)
+    assert parsed["abstract_record"] is True
+
+    selection = select_sections(parsed, "abstract")
+    assert [section.title for section in selection.sections] == [
+        "Abstract > Background",
+        "Abstract > Methods",
+        "Abstract > Results",
+    ]
+    (methods,) = select_sections(parsed, "methods").sections
+    assert methods.content.startswith("A retrospective case series")
+    (figure,) = select_sections(parsed, "figures").sections
+    assert (figure.content, figure.images) == ("[no caption]", ("ofad500_2179_f1.jpg",))
+
+    # The same front matter of another kind of article says nothing about a missing body.
+    other = _parse(EFETCH_CONFERENCE_ABSTRACT.replace('article-type="abstract"', 'article-type="research-article"'))
+    assert not other["sections"] and other["abstract"].startswith("Background")
+
+
+def test_a_withheld_conference_abstract_is_not_taken_for_the_whole_text() -> None:
+    from pubmed_search.infrastructure.sources.ncbi_pmc import NCBIPMCClient
+
+    notice = "<!--The publisher of this article does not allow downloading of the full text in XML form.-->"
+    parsed = NCBIPMCClient().parse_article_xml(EFETCH_CONFERENCE_ABSTRACT.replace("</front>", f"</front>{notice}"))
+
+    assert parsed["access_restricted"] is True and not parsed["sections"]
+    assert parsed["abstract"].startswith("Background")
+
+
+def test_a_conference_abstract_with_only_a_figure_as_its_body_is_its_own_text() -> None:
+    parsed = _parse(EFETCH_CONFERENCE_ABSTRACT_WITH_FIGURE)
+    assert parsed["abstract_record"] is True and parsed["pdf_only"] is False
+    outline = select_sections(parsed, None).outline
+    assert [section.title for section in outline] == ["Abstract > Methods:", "Abstract > Results:", "Figures > Figure"]
+    assert outline[-1].images == ("10.1177_2325967126S00113-img1.jpg",)
+    assert len(search_sections(search_pattern("73.5%"), outline)) == 1
+
+    # An abstract of which PMC has the text only as a PDF is not known to be all of it.
+    declared = "<custom-meta><meta-name>pmc-prop-pdf-only</meta-name><meta-value>yes</meta-value></custom-meta>"
+    source = EFETCH_CONFERENCE_ABSTRACT_WITH_FIGURE.replace("</article-meta>", f"{declared}</article-meta>")
+    parsed = _parse(source)
+    assert parsed["pdf_only"] is True and not parsed["sections"] and parsed["abstract"].startswith("Methods:")
+
+
+def test_a_notice_that_there_is_only_a_pdf_is_no_text() -> None:
+    pages = EUROPE_PMC_PDF_ONLY[: EUROPE_PMC_PDF_ONLY.index("<body>")] + EUROPE_PMC_SCAN_BODY + "</article>"
+    for source in (EUROPE_PMC_PDF_ONLY, EFETCH_PDF_ONLY_ABBREVIATIONS, pages):
+        parsed = _parse(source)
+        assert parsed["pdf_only"] is True and parsed["sections"] == [] and parsed["abstract"]
+        assert not select_sections(parsed, None).body_available
+    assert len(_parse(EUROPE_PMC_PDF_ONLY)["references"]) == 1
+
+    page = parse_pmc_article_html(PMC_PAGE_PDF_ONLY, pmcid="PMC5917486")
+    assert page["pdf_only"] is True and page["sections"] == [] and page["abstract"]
+
+
+def test_a_notice_without_a_mark_is_known_by_its_whole_wording() -> None:
+    parsed = _parse(EFETCH_UNMARKED_PDF_NOTICE)
+    assert parsed["pdf_only"] is True and parsed["sections"] == []
+    page = PMC_PAGE_PDF_ONLY.replace(' class="pdf-only-notice"', "")
+    assert parse_pmc_article_html(page, pmcid="PMC5917486")["sections"] == []
+
+
+LICENCE_NOTICE = (
+    "The license terms selected by the author(s) for this preprint version do not permit archiving in PMC. "
+    "The full text is available from the preprint server."
+)
+
+
+def test_the_licence_notice_of_a_preprint_is_not_its_text() -> None:
+    # PMC13618653 on 25 December 2026
+    article = (
+        '<article article-type="preprint"><front><article-meta><abstract><p>We found it.</p></abstract></article-meta>'
+        '</front><body><sec id="sec2"><title>Full Text Availability</title><p>{text}</p></sec></body></article>'
+    )
+    parsed = _parse(article.format(text=LICENCE_NOTICE))
+    assert parsed["licence_notice"] is True and parsed["sections"] == [] and parsed["abstract"] == "We found it."
+    assert _parse(article.format(text=f"{LICENCE_NOTICE} We measured it twice."))["sections"]
+
+
+def test_the_licence_notice_on_a_page_is_not_the_text_of_the_article() -> None:
+    page = re.sub(
+        r'<section[^>]*class="pdf-only-notice".*?</section>',
+        f'<section id="s1"><h2>Full Text Availability</h2><p>{LICENCE_NOTICE}</p></section>',
+        PMC_PAGE_PDF_ONLY,
+        flags=re.DOTALL,
+    )
+    assert LICENCE_NOTICE in page
+    parsed = parse_pmc_article_html(page, pmcid="PMC5917486")
+    assert (parsed["licence_notice"], parsed["pdf_only"], parsed["sections"]) == (True, False, [])
+
+
+def test_the_abstracts_of_a_meeting_are_read_below_their_titles() -> None:
+    parsed = _parse(EFETCH_ABSTRACT_COLLECTION)
+    assert parsed["abstract_record"] is False and parsed["left_out"] == []
+    selection = select_sections(parsed, None)
+    silicone = "Comparison of a novel silicone flexor tendon repair model to a porcine tendon repair model"
+    assert [section.title for section in selection.outline] == [
+        "Abstract",
+        "Development of a Metric Score for a Digital Marker of Head Injury",
+        silicone,
+        f"{silicone} > Background",
+        f"{silicone} > Methods",
+        f"{silicone} > Results",
+    ]
+    first = selection.outline[1].content
+    assert first.splitlines()[0] == "Development of a Metric Score for a Digital Marker of Head Injury"
+    assert first.splitlines()[2].startswith("Groppell Samantha, Soto-Ruiz Karina; BrainCheck Inc., Houston, Texas, USA")
+    assert [where for where, _ in search_sections(search_pattern("mTBI"), selection.outline)] == [
+        "Development of a Metric Score for a Digital Marker of Head Injury"
+    ]
+    assert [section.title for section in select_sections(parsed, "methods").sections] == [f"{silicone} > Methods"]
+    assert select_sections(parsed, silicone).sections == selection.outline[2:]
+
+
+def test_parts_without_a_title_are_named_by_their_kind_and_author() -> None:
+    parsed = _parse(EFETCH_LETTERS)
+    selection = select_sections(parsed, None)
+    assert selection.body_available
+    letter = "Letter (Buonsenso Danilo)"
+    assert [section.title for section in selection.outline] == [letter, f"Back matter > {letter} > Footnotes"]
+    assert "neurocognitive deficits" in selection.outline[0].content
+    assert any("Pfizer and Roche" in section.content for section in selection.outline)
+    assert [reference["pmid"] for reference in parsed["references"]] == ["38416429"]
+
+
+@pytest.mark.parametrize(
+    ("nested", "left_out", "absent"),
+    [
+        (NESTED_REVIEW, ['1 article-commentary "Decision letter"', '1 reply "Author response"'], "other metrics"),
+        (NESTED_TRANSLATION, ["1 translation (es)"], "Estudio"),
+        (NESTED_SOLUTION, ['1 reply "Soluci\u00f3n del caso:"'], "laparosc"),
+    ],
+)
+def test_other_texts_beside_an_article_are_named_and_not_mixed_in(
+    nested: str, left_out: list[str], absent: str
+) -> None:
+    parsed = _parse(f"<article><body><p>The case.</p></body>{nested}</article>")
+    assert parsed["left_out"] == left_out
+    assert [section["content"] for section in parsed["sections"]] == ["The case."]
+    assert absent not in str(parsed)
+
+
+def test_reviews_do_not_stand_in_for_a_text_that_is_missing() -> None:
+    assert _parse(f"<article><front/>{NESTED_REVIEW}{NESTED_TRANSLATION}</article>")["sections"] == []
+    pdf_only = EUROPE_PMC_PDF_ONLY.replace("</article>", f"{NESTED_SOLUTION}</article>")
+    assert _parse(pdf_only)["sections"] == []
+
+
+def test_a_part_that_has_only_a_title_is_reported() -> None:
+    empty = '<sub-article article-type="abstract"><front-stub><title-group><article-title>P 12</article-title>'
+    source = EFETCH_ABSTRACT_COLLECTION.replace(
+        "</article></pmc", f"{empty}</title-group></front-stub></sub-article></article></pmc"
+    )
+    assert _parse(source)["left_out"] == ["the title of a part without text (P 12)"]
+
+
+def test_the_names_of_thousands_of_sections_are_looked_up_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PMC13070663 has 808 abstracts in 4,166 sections; comparing each with all others took minutes."""
+    kinds = ("Background", "Methods", "Results", "Conclusions", "Disclosure")
+    sections = [
+        {"title": kind, "content": "Text.", "path": [f"Abstract {n}"], "part_of": 1}
+        for n in range(800)
+        for kind in kinds
+    ]
+    selection = select_sections({"sections": sections}, "methods")
+    assert len(selection.sections) == 800
+    names = MagicMock(side_effect=_names)
+    monkeypatch.setattr("pubmed_search.application.fulltext.sections._names", names)
+    assert len(set(selection.available)) == 4000
+    assert names.call_count == 4000
+
+
+@pytest.mark.parametrize(
+    ("kind", "body"),
+    [
+        # PMC11398195: the whole article.
+        ("other", "<p>This article has been withdrawn due to a publisher error.</p>"),
+        # Only a body that says nothing else is the notice of PMC.
+        ("correction", "<p>The full text of this article is available as a PDF. Table 2 has been corrected.</p>"),
+        # A list of definitions is the article when the source does not say that its text is elsewhere.
+        ("other", "<def-list><def-item><term>HR</term><def><p>hazard ratio</p></def></def-item></def-list>"),
+        ("abstract", "<p>Powerpoint presentation available at the congress site.</p>"),
+    ],
+)
+def test_a_short_article_is_still_an_article(kind: str, body: str) -> None:
+    parsed = _parse(f'<article article-type="{kind}"><body>{body}</body></article>')
+    assert parsed["sections"] and "pdf_only" not in parsed and "abstract_record" not in parsed
+
+
+def test_text_that_pmc_took_from_the_pdf_is_read_and_its_abstract_is_found_once() -> None:
+    abstract = (
+        "Recent studies indicated that p16 and p14 inactivation owing to promoter methylation was important for "
+        "colorectal tumorigenesis. In this study, we examined the methylation status of these genes in 86 primary "
+        "colorectal cancers."
+    )
+    start = EFETCH_PDF_ONLY_ABBREVIATIONS.index("<abstract>")
+    stop = EFETCH_PDF_ONLY_ABBREVIATIONS.index("</abstract>")
+    source = f"{EFETCH_PDF_ONLY_ABBREVIATIONS[:start]}<abstract><p>{abstract}</p>{EFETCH_PDF_ONLY_ABBREVIATIONS[stop:]}"
+    source = source[: source.index("<body>")] + EFETCH_PDF_TEXT_BODY + "</article></pmc-articleset>"
+    selection = select_sections(_parse(source), None)
+
+    def places(wanted: str, *asked: str) -> list[str]:
+        sections = select_sections(_parse(source), ",".join(asked) or None).sections
+        return [where for where, _ in search_sections(search_pattern(wanted), sections)]
+
+    assert [section.title for section in selection.outline] == ["Abstract", "Body"]
+    assert places("tumorigenesis") == places("86 primary") == ["Abstract"]
+    assert places("methylation") == ["Abstract", "Abstract", "Body"]  # The key words are not in the abstract.
+    assert places("august 2002") == ["Body"]
+    # Alone, the printed pages are searched whole.
+    assert places("tumorigenesis", "body") == ["Body"]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "text"),
+    [
+        ("\u00b5g/mL", "5 \u03bcg/mL"),  # PMC12934426: the keyboard has the micro sign, the article the Greek letter.
+        ("follow\u2010up", "The follow-up"),
+        (r"a\–b", "a-b"),
+        ("\u201cx\u201d", 'an "x"'),
+        ("[\u2010-\u2015]free", "a-free"),
+        ("[-\u2013]free", "a\u2011free"),
+        ("[]\u2013]free", "a-free"),
+        ("(?:\u00b5|m)g", "5 \u03bcg"),
+        ("\ufb01nal", "final"),
+        ("cafe\u0301", "caf\u00e9"),
+    ],
+)
+def test_a_typographic_character_in_a_regular_expression_is_folded_like_the_text(pattern: str, text: str) -> None:
+    assert (
+        len(search_sections(search_pattern(pattern), select_sections(_results(f"<p>{text}</p>"), None).sections)) == 1
+    )
+
+
+def test_folding_a_regular_expression_keeps_what_it_excludes() -> None:
+    selection = select_sections(_results("<p>a-b and a\u2013b.</p>"), None)
+    assert not search_sections(search_pattern("a[^\u2013]b"), selection.sections)
+    assert not search_sections(search_pattern("a\u2014b"), selection.sections)
+    with pytest.raises(re.error):
+        search_pattern("(\u00b5g")
+
+
+def test_words_are_found_however_they_are_typeset() -> None:
+    """PMC9291538 has U+2010 in "recurrence-free", PMC13638008 a soft hyphen in "intermediate"."""
+    text = "The recurrence\u2010free survival was 84%. An inter\u00admediate in Crohn\u2019s disease (\u22122.6)."
+    selection = select_sections(_results(f"<p>{text}</p>"), None)
+
+    def found(wanted: str, *, literal: bool) -> list[str]:
+        return [hit for _, hit in search_sections(search_pattern(wanted, literal=literal), selection.sections)]
+
+    for literal in (True, False):
+        assert found("recurrence-free", literal=literal) == ["The recurrence\u2010free survival was 84%."]
+        assert found("recurrence\u2010free", literal=literal) == ["The recurrence\u2010free survival was 84%."]
+        for wanted in ("intermediate", "crohn's", "-2.6"):
+            assert found(wanted, literal=literal) == ["An intermediate in Crohn\u2019s disease (\u22122.6)."]
+        assert found("recurrence free", literal=literal) == []
+    assert found("[\u2010-\u2015]free", literal=False) == ["The recurrence\u2010free survival was 84%."]
+    assert found("inter\u00admediate", literal=True)

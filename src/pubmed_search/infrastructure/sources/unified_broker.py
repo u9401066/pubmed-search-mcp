@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, cast
 
+from pubmed_search.application.search.empty_result import EMPTY_RESULT_BUDGET_SECONDS, why_nothing
 from pubmed_search.application.search.library_search import library_runner
 from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.application.unified.helpers import (
@@ -345,6 +346,12 @@ class UnifiedSourceBroker:
             max_year,
             advanced_filters,
         )
+
+    async def why_nothing(self, query: str) -> list[str]:
+        """Count the parts of a PubMed query without hits; an override of the PubMed runner has no counts to ask."""
+        if "pubmed" in (self.search_functions_override or {}):
+            return []
+        return await why_nothing(self.searcher, query, budget_seconds=EMPTY_RESULT_BUDGET_SECONDS)
 
     async def search_related_trials(self, query: str, *, limit: int) -> SourceSearchPage[dict[str, Any]]:
         """Run the optional ClinicalTrials.gov adjunct through infrastructure."""

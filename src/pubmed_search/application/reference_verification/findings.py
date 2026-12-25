@@ -18,7 +18,15 @@ from pubmed_search.domain.services.publication_integrity import (
     STATUS_EXPRESSION_OF_CONCERN,
 )
 
-from .matching import BIBLIOGRAPHIC_FIELDS, NO_PAGES, NOT_IN_RECORD
+from .matching import (
+    BIBLIOGRAPHIC_FIELDS,
+    BOOK_LOOKUP_FAILED,
+    BOOK_NEARLY_NAMED,
+    BOOK_UNKNOWN,
+    NO_PAGES,
+    NOT_IN_RECORD,
+    SERIES_ONLY,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -37,6 +45,19 @@ class Markup:
 
 PLAIN = Markup()
 _MAX_QUOTED_CHARS = 120
+#: What each search of PubMed went by.
+_SEARCHED_BY = {
+    "pmid": "PMID",
+    "doi_search": "DOI",
+    "ecitmatch": "place",
+    "title_search": "title words",
+    "metadata_search": "author",
+    "clause_search": "title words",
+    "locator_search": "author",
+    "place_search": "place",
+    "text_search": "all words",
+    "broad_search": "main title words",
+}
 
 
 def reference_verdict(row: dict[str, Any]) -> Verdict:
@@ -85,7 +106,11 @@ def _label(field: str) -> str:
 
 
 def _changes(m: Markup, changes: list[dict[str, str]], source: str = "pubmed") -> str:
-    return "; ".join(_change(m, item, item[source]) for item in changes)
+    # PubMed has no title of a book, so a wrong one is corrected from Crossref.
+    return "; ".join(
+        _change(m, item, item[source]) if source in item else f"{_change(m, item, item['crossref'])} (Crossref)"
+        for item in changes
+    )
 
 
 def _change(m: Markup, item: dict[str, str], value: str) -> str:
@@ -96,9 +121,17 @@ def _change(m: Markup, item: dict[str, str], value: str) -> str:
     return f"{_label(item['field'])} {m.text(item['cited'])} -> {m.text(value)}"
 
 
-def _unchecked(row: dict[str, Any]) -> str:
+def _unchecked(m: Markup, row: dict[str, Any]) -> str:
+    record = row["matched_article"] or {}
+    journal = record.get("journal_abbrev", "")
+    in_books = {
+        SERIES_ONLY: f"book (PubMed names the series, {journal})",
+        BOOK_UNKNOWN: f"book (PubMed names only {journal})",
+        BOOK_LOOKUP_FAILED: f"book (PubMed names only {journal}, and Crossref did not answer: check this one again)",
+        BOOK_NEARLY_NAMED: f'book (nearly the same name in Crossref: "{m.text(record.get("book", ""))}")',
+    }
     fields = [
-        _label(field) + (" (none in PubMed)" if reason in {NOT_IN_RECORD, NO_PAGES} else "")
+        in_books.get(reason) or _label(field) + (" (none in PubMed)" if reason in {NOT_IN_RECORD, NO_PAGES} else "")
         for field, reason in row["fields_not_checked"].items()
     ]
     return f"not checked: {', '.join(fields)}" if fields else ""
@@ -154,14 +187,18 @@ def _cited_place(m: Markup, place: dict[str, Any]) -> str:
 
 
 def _crossref(m: Markup, crossref: dict[str, Any]) -> str:
-    if crossref["status"] == "found":
+    if crossref["status"] in {"found", "similar"}:
         work = crossref["work"]
         where = " ".join(str(part) for part in (work["journal_abbrev"] or work["journal"], work["year"]) if part)
         agreeing = (
             f"agrees on {', '.join(_label(field) for field in crossref['agreeing'])}" if crossref["agreeing"] else ""
         )
-        evidence = "; ".join(part for part in (agreeing, _changes(m, crossref["differences"], "crossref")) if part)
-        return f"Crossref has it: {m.text(where)}, doi {m.inline(work['doi'])} ({evidence})"
+        absent = f"it gives no {', '.join(_label(field) for field in crossref.get('not_in_record', []))}"
+        parts = (agreeing, _changes(m, crossref["differences"], "crossref"), crossref.get("not_in_record") and absent)
+        evidence = "; ".join(part for part in parts if part)
+        lead = "Crossref has it" if crossref["status"] == "found" else "Crossref has a similar work, which differs"
+        record = f", PMID {work['pmid']}" if "pmid" in work else ""
+        return f"{lead}: {m.text(where)}, doi {m.inline(work['doi'])}{record} ({evidence})"
     if crossref["status"] == "no_match":
         return "no matching work in Crossref"
     return f"Crossref not checked: {crossref['reason']}"
@@ -173,11 +210,17 @@ def _matched_parts(m: Markup, row: dict[str, Any]) -> list[str]:
         f"{m.text(item['cited'])} (PubMed {m.text(item['pubmed'])})" for item in row.get("author_initials_differ", [])
     )
     unread = row.get("text_not_read", "")
+    place = row.get("at_cited_place")
     parts = [
         order,
         initials and f"initials differ: {initials}",
-        _unchecked(row),
+        _unchecked(m, row),
+        _book(m, row),
         unread and f'text not read: "{m.text(_shortened(unread))}"',
+        _title_group(m, row.get("title_group")),
+        f'PMID {place["pmid"]} "{m.text(_shortened(place["title"]))}" is what stands at the cited place'
+        if place
+        else "",
         _identifier(m, row),
     ]
     if row["integrity"]["status"] == "not_checked":
@@ -186,24 +229,68 @@ def _matched_parts(m: Markup, row: dict[str, Any]) -> list[str]:
         parts.append(f"confirm the match: {m.text(reason)}")
     if same_title := row.get("same_title_records"):
         others = ", ".join(f"{item['pmid']} ({item['year']})" for item in same_title)
-        parts.append(f"same title: PMID {others}")
+        parts.append(f"same or nearly the same title: PMID {others}")
     return parts
+
+
+def _book(m: Markup, row: dict[str, Any]) -> str:
+    record = row["matched_article"]
+    if "book" not in record or "journal" not in row["matched_fields"]:
+        return ""
+    return f"Crossref has the book; PubMed names the series, {m.text(record['journal_abbrev'])}"
+
+
+def _title_group(m: Markup, group: dict[str, str] | None) -> str:
+    if not group:
+        return ""
+    whose = "PubMed's title" if group["only_in"] == "pubmed" else "the cited title"
+    return f'only {whose} ends with the group: "{m.text(group["group"])}"'
+
+
+def _closest(m: Markup, records: list[dict[str, Any]]) -> str:
+    listed = "; ".join(
+        f'PMID {item["pmid"]} {m.text(item["first_author"])} {item["year"]} "{m.text(_shortened(item["title"]))}"'
+        + (f" (same {', '.join(map(_label, item['agrees_on']))})" if item["agrees_on"] else "")
+        for item in records
+    )
+    return f"closest in PubMed, not confirmed as the cited work: {listed}" if records else ""
 
 
 def _unresolved_parts(m: Markup, row: dict[str, Any]) -> list[str]:
     unread = [_label(field) for field in row["parsed_reference"]["unread_fields"]]
+    cited = row["parsed_reference"]
+    has_place = cited["volume"] or cited["first_page"]
+    # The citation match goes by whatever of the place is cited.
+    names = _SEARCHED_BY if has_place else _SEARCHED_BY | {"ecitmatch": "journal and year"}
+    searched = ", ".join(dict.fromkeys(names[method] for method in row["attempted_strategies"]))
+    # The one record that was weighed and refused is named with the reason.
+    weighed = row.get("closest_candidate")
+    closest = [item for item in row.get("closest_records", []) if not weighed or item["pmid"] != weighed["pmid"]]
+    queries = row["retry_queries"] if not weighed and not closest else []
+    if row["crossref"]["status"] == "found":
+        # The work itself is named, so what lies near it does not matter.
+        closest = queries = []
     parts = [
         _identifier(m, row),
         f"no {' or '.join(unread)} could be read in this text, so finding no PubMed record says little about the work"
         if unread
         else "not found in PubMed",
+        "a chapter of a book, and PubMed has few of them" if cited.get("book") else "",
+        f'an article or a chapter of the book "{m.text(cited["possible_book"])}": the text does not tell which'
+        if "possible_book" in cited and row["crossref"]["status"] != "found"
+        else "",
         _cited_place(m, row["cited_place"]),
         _crossref(m, row["crossref"]),
     ]
-    if closest := row.get("closest_candidate"):
-        parts.append(f'closest PMID {closest["pmid"]} "{m.text(closest["title"])}": {m.text(closest["reason"])}')
-    if queries := row["retry_queries"]:
-        parts.append("try " + ", ".join(f"{m.code(q['query'])} ({q['hits']} hits)" for q in queries))
+    if weighed:
+        parts.append(f'closest PMID {weighed["pmid"]} "{m.text(weighed["title"])}": {m.text(weighed["reason"])}')
+    parts.append(_closest(m, closest))
+    if queries:
+        parts.append(
+            "too few words in common with the title in the first results of "
+            + ", ".join(f"{m.code(q['query'])} ({q['hits']} hit{'s' * (q['hits'] != 1)})" for q in queries)
+        )
+    parts.append(f"searched by {searched}" if searched else "")
     return parts
 
 

@@ -2,17 +2,27 @@
 
 from __future__ import annotations
 
+import itertools
+import math
 import re
+from collections import Counter
 from typing import TYPE_CHECKING, Any, Protocol
 
+from pubmed_search.application.search.query_validator import pubmed_field_tags
 from pubmed_search.shared.exceptions import PublicRequestError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
 _NAMED_RE = re.compile(r"#?([A-Za-z0-9][\w-]*)\s*:\s+(\S.*)")
 _REFERENCE_RE = re.compile(r"#([A-Za-z0-9][\w-]*)")
+#: Where the words a line begins with end: at a field tag, a quoted phrase or an operator.
+_OPENING_END_RE = re.compile(r'[\["]|\b(?:AND|OR|NOT)\b')
+#: So many words in front of one field tag are a title rather than a term of a strategy.
+_TITLE_WORDS = 4
 _BARE_NUMBERS_RE = re.compile(r"(?:[\s()]|\d+|\b(?:AND|OR|NOT)\b)+")
+#: Combinations of lines tried for the smallest one, well under a second.
+_MAX_COMBINATIONS = 100_000
 #: Known records looked up per search.
 _SEED_BATCH = 200
 
@@ -24,21 +34,53 @@ class CountSource(Protocol):
 
 
 def parse_strategy(text: str) -> dict[str, str]:
-    """``name: query`` per line; a line without a name gets its number, and ``# `` starts a comment."""
-    named: dict[str, str] = {}
-    for line in filter(None, map(str.strip, text.splitlines())):
-        if line.startswith("# ") or line == "#":
-            continue
-        match = _NAMED_RE.fullmatch(line)
-        name, query = match.groups() if match else (str(len(named) + 1), line)
-        if name in named:
-            raise PublicRequestError(f"two strategy lines are named {name}")
-        named[name] = query
-    return named
+    """``name: query`` per line; a line without a name gets its number, and ``# `` starts a comment.
+
+    Lines that would have the same name are told apart as ``name (line 2)``, which no ``#name`` can mean.
+    """
+    lines = [line for line in map(str.strip, text.splitlines()) if line and not line.startswith("# ") and line != "#"]
+    matches = [_NAMED_RE.fullmatch(line) for line in lines]
+    names = [match[1] if match else str(number) for number, match in enumerate(matches, start=1)]
+    lines_named = Counter(names)
+    return {
+        name if lines_named[name] == 1 else f"{name} (line {number})": match[2] if match else line
+        for number, (name, match, line) in enumerate(zip(names, matches, lines, strict=True), start=1)
+    }
 
 
-def resolve_strategy(named: Mapping[str, str]) -> dict[str, str]:
-    """Replace every ``#name`` by the query of an earlier or later line."""
+def _of_a_strategy(query: str) -> bool:
+    """Whether a field tag or a reference shows that a line belongs to a strategy and is no title."""
+    if _REFERENCE_RE.search(query):
+        return True
+    return bool(pubmed_field_tags(query)) and len(_OPENING_END_RE.split(query)[0].split()) < _TITLE_WORDS
+
+
+def name_notes(named: Mapping[str, str]) -> list[str]:
+    """What the names of a strategy leave in doubt: whether one is meant as a word of the query, and shared ones."""
+    referred = {name for query in named.values() for name in _REFERENCE_RE.findall(query)}
+    shared = [name for name in named if " (line " in name]
+    # The number of a line is no word of it.
+    doubtful = [
+        name
+        for number, (name, query) in enumerate(named.items(), start=1)
+        if name != str(number) and not (name in referred or _of_a_strategy(query))
+    ]
+    notes = []
+    if shared:
+        notes.append(f"several lines have the same name and are listed as {', '.join(shared)}")
+    if doubtful:
+        notes.append(
+            f"what stands before the colon is the name of the line and was not searched: {', '.join(doubtful)} "
+            "(to search a title with a colon whole, put the number of its line before it: `3: TITLE`)"
+        )
+    return notes
+
+
+def resolve_strategy(named: Mapping[str, str], refused: dict[str, str] | None = None) -> dict[str, str]:
+    """Replace every ``#name`` by the query of an earlier or later line.
+
+    A line that cannot be resolved raises, or with *refused* is left out and named there with the reason.
+    """
     done: dict[str, str] = {}
 
     def resolve(name: str, above: tuple[str, ...]) -> str:
@@ -48,13 +90,23 @@ def resolve_strategy(named: Mapping[str, str]) -> dict[str, str]:
 
             def replacement(match: re.Match[str]) -> str:
                 if match[1] not in named:
-                    raise PublicRequestError(f"strategy line {name} uses #{match[1]}, which no line defines")
+                    shared = any(other.startswith(f"{match[1]} (line ") for other in named)
+                    which = "which names several lines" if shared else "which no line defines"
+                    raise PublicRequestError(f"strategy line {name} uses #{match[1]}, {which}")
                 return f"({resolve(match[1], (*above, name))})"
 
             done[name] = _REFERENCE_RE.sub(replacement, named[name])
         return done[name]
 
-    return {name: resolve(name, ()) for name in named}
+    resolved = {}
+    for name in named:
+        try:
+            resolved[name] = resolve(name, ())
+        except PublicRequestError as exc:
+            if refused is None:
+                raise
+            refused[name] = str(exc)
+    return resolved
 
 
 def line_reference(query: str) -> str | None:
@@ -79,4 +131,57 @@ async def found_seeds(source: CountSource, query: str, seeds: Sequence[str]) -> 
     return found
 
 
-__all__ = ["CountSource", "found_seeds", "is_only_numbers", "line_reference", "parse_strategy", "resolve_strategy"]
+def overlap_queries(first: tuple[str, str], second: tuple[str, str]) -> dict[str, str]:
+    """What two named lines share and what each has alone, as queries of their own."""
+    (name, query), (other_name, other) = first, second
+    return {
+        f"{name} AND {other_name}": f"({query}) AND ({other})",
+        f"{name} NOT {other_name}": f"({query}) NOT ({other})",
+        f"{other_name} NOT {name}": f"({other}) NOT ({query})",
+    }
+
+
+def smallest_cover(found: Mapping[str, Collection[str]]) -> tuple[list[str], bool]:
+    """The fewest lines that together find every seed any line finds, and whether fewer are proven impossible.
+
+    Every combination is tried up to a limit; beyond it each step takes the line that adds most.
+    """
+    wanted = {seed for seeds in found.values() for seed in seeds}
+    if not wanted:
+        return [], True
+    sets = {name: frozenset(seeds) for name, seeds in found.items() if seeds}
+    # A line that finds no more than another one is never needed.
+    distinct = [
+        name
+        for index, name in enumerate(sets)
+        if not any(
+            sets[name] < sets[other] or (sets[name] == sets[other] and earlier < index)
+            for earlier, other in enumerate(sets)
+            if other != name
+        )
+    ]
+    tried = 0
+    for size in range(1, len(distinct) + 1):
+        tried += math.comb(len(distinct), size)
+        if tried > _MAX_COMBINATIONS:
+            break
+        for names in itertools.combinations(distinct, size):
+            if frozenset().union(*(sets[name] for name in names)) == wanted:
+                return list(names), True
+    chosen: list[str] = []
+    while missing := wanted - {seed for name in chosen for seed in sets[name]}:
+        chosen.append(max(distinct, key=lambda name: len(sets[name] & missing)))
+    return chosen, False
+
+
+__all__ = [
+    "CountSource",
+    "found_seeds",
+    "is_only_numbers",
+    "line_reference",
+    "name_notes",
+    "overlap_queries",
+    "parse_strategy",
+    "resolve_strategy",
+    "smallest_cover",
+]

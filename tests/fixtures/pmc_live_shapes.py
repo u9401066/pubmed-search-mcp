@@ -153,6 +153,59 @@ BIOC_FIGURES = [
     }
 ]
 
+# efetch.fcgi?db=pmc&id=9723488, Table 3 with two data rows of each panel: the <alternatives> of one table holds its
+# three panels, which differ in their columns, beside an image of the whole.
+EFETCH_PANEL_TABLE = """<table-wrap id="tbl3"><label>Table 3.</label><caption><p>Univariable and multivariable regression analysis assessing the association between measures of HG severity and endocrine measures in cord blood</p><p>(Coefficient values and 95 % confidence intervals)</p></caption><alternatives>
+<table><thead><tr><th/><th colspan="6">C-peptide (nmol/l)</th></tr>
+<tr><th/><th colspan="3">Model 1 §</th><th colspan="3">Model 2 §</th></tr>
+<tr><th/><th>
+<italic>β</italic>
+</th><th>95 % CI</th><th>
+<italic>n</italic>
+</th><th>
+<italic>β</italic>
+</th><th>95 % CI</th><th>
+<italic>n</italic>
+</th></tr></thead><tbody><tr><td>PUQE-24 at inclusion</td><td>–0·00</td><td>–0·02, 0·01</td><td>58</td><td>–0·01</td><td>–0·02, 0·01</td><td>56</td></tr>
+<tr><td>Average PUQE-24 first 3 weeks after inclusion</td><td>0·01</td><td>–0·01, 0·02</td><td>56</td><td>0·01</td><td>–0·01, 0·02</td><td>54</td></tr></tbody></table>
+<table><thead><tr><th/><th colspan="6">Glucose (mmol/l)</th></tr>
+<tr><th/><th colspan="3">Model 1 §</th><th colspan="3">Model 2 §</th></tr>
+<tr><th/><th>
+<italic>β</italic>
+</th><th>95 % CI</th><th>
+<italic>n</italic>
+</th><th>
+<italic>β</italic>
+</th><th>95 % CI</th><th><italic>n</italic>
+</th></tr></thead><tbody><tr><td>PUQE-24 at inclusion</td><td>–0·02</td><td>–0·12, 0·10</td><td>55</td><td>–0·04</td><td>–0·17, 0·08</td><td>53</td></tr>
+<tr><td>Average PUQE-24 first 3 weeks after inclusion</td><td>0·06</td><td>–0·06, 0·17</td><td>54</td><td>0·06</td><td>–0·06, 0·18</td><td>52</td></tr></tbody></table>
+<table><thead><tr><th/><th colspan="6">FT4 (pmol/l)</th></tr>
+<tr><th/><th colspan="3">Model 1 §</th><th colspan="3">Model 2 §</th></tr>
+<tr><th/><th>
+<italic>β</italic>
+</th><th>95 % CI</th><th>
+<italic>n</italic>
+</th><th>
+<italic>β</italic>
+</th><th>95 % CI</th><th>
+<italic>n</italic>
+</th></tr></thead><tbody><tr><td>PUQE-24 at inclusion</td><td>–0·05</td><td>–0·24, 0·15</td><td>45</td><td>–0·19</td><td>–0·43, 0·06</td><td>31</td></tr>
+<tr><td>Average PUQE-24 first 3 weeks after inclusion</td><td>0·17</td><td>–0·07, 0·41</td><td>43</td><td>0·20</td><td>–0·09, 0·50</td><td>29</td></tr></tbody></table><graphic xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="S0007114522000587_tab3.jpg"/></alternatives><table-wrap-foot><p>HG, hyperemesis gravidarum; FT4, free thyroxine; PUQE-24, 24-hour Pregnancy Unique Quantification of Emesis and nausea score; the PUQE-24 score can range from 3 to 15 with a higher PUQE-24 indicating more severe symptoms.</p><p>* Significant associations with a <italic>P</italic>-value &lt; 0·05 are marked with an asterisk. † Weight change is weight at baseline minus pre-pregnancy weight and can be &lt; 0 if women lost weight and can be &gt; 0 if women gained weight. ‡ Energy intake at inclusion is calculated over 24 h, measured in kilocalories and divided by 100 for regression analysis.</p><p>§ Model 1: Univariable regression analysis. Model 2: Multivariable regression analysis for c-peptide and glucose was adjusted for preterm birth, small for gestational age, maternal age and pre-pregnancy BMI. Multivariable regression analysis for FT4 was adjusted for smoking, highest finished education and maternal FT4 levels at study inclusion.</p></table-wrap-foot></table-wrap>"""
+
+# efetch.fcgi?db=pmc&id=13317837: a table that exists only as an image.
+EFETCH_IMAGE_TABLE = """<table-wrap position="anchor" id="table001"><label>Table 1.</label><caption><p>Incidence of
+therapy-associated treatment-emergent adverse events of Interest.</p></caption><graphic position="float"
+xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="1112266.tab1.jpg"/></table-wrap>"""
+
+# efetch.fcgi?db=pmc&id=11658952: an equation that exists only as an image.
+EFETCH_IMAGE_FORMULA = """<p>An energy conversion of 7700 kcal per kg is assumed to convert energy deficit to weight loss
+as described by Equation 1:<disp-formula> <graphic position="float" xmlns:xlink="http://www.w3.org/1999/xlink"
+xlink:href="S2048679024000855_eqnu1.jpg"/> </disp-formula> </p>"""
+
+# efetch.fcgi?db=pmc&id=13826574: a box in <floats-group> that no paragraph cites.
+EFETCH_FLOATING_BOX = """<boxed-text id="BX1" position="float"><caption><title>Importance:</title></caption><p id="P45">The
+gut microbiome’s influence on metabolic health in PWH in SSA is not well understood.</p></boxed-text>"""
+
 # elink.fcgi?dbfrom=pubmed&id=40322031&cmd=llinks&retmode=json
 LINKOUT = {
     "header": {"type": "elink", "version": "0.3"},
@@ -191,3 +244,74 @@ LINKOUT = {
         }
     ],
 }
+
+# NCBI efetch db=pmc PMC10678386: a conference abstract, which has no <body>.
+EFETCH_CONFERENCE_ABSTRACT = f"""<?xml version="1.0"?><pmc-articleset><article xml:lang="en" article-type="abstract" dtd-version="1.4"><processing-meta base-tagset="archiving" mathml-version="3.0" table-model="xhtml" tagset-family="jats"><restricted-by>pmc</restricted-by></processing-meta><front><article-meta><article-id pub-id-type="pmcid">PMC10678386</article-id><title-group><article-title>2179. Clinical Characteristics And Outcomes of Peritoneal Dialysis-Related Peritonitis</article-title></title-group>
+<abstract><title>Abstract</title><sec id="s1"><title>Background</title><p>Peritonitis is one of the most significant complications in patients undergoing peritoneal dialysis (PD).</p></sec><sec id="s2"><title>Methods</title><p>A retrospective case series in Centro M\u00e9dico Nacional 20 de Noviembre in Mexico from 2020-2022.</p></sec><sec id="s3"><title>Results</title><p>30 episodes of peritonitis associated with PD by AmpC enterobacterales were identified.</p><p>
+<fig position="anchor" fig-type="figure" id="d64e124" orientation="portrait"><graphic {_XLINK} position="float" orientation="portrait" xlink:href="ofad500_2179_f1.jpg"/></fig>
+</p></sec></abstract><custom-meta-group><custom-meta><meta-name>pmc-prop-pdf-only</meta-name><meta-value>no</meta-value></custom-meta></custom-meta-group></article-meta></front></article></pmc-articleset>"""
+
+# Europe PMC fullTextXML PMC5921067 (its NCBI record has no <body>): the text is only in the PDF.
+EUROPE_PMC_PDF_ONLY = f"""<article xml:lang="en" article-type="research-article"><front><article-meta><article-id pub-id-type="pmcid">PMC5921067</article-id><title-group><article-title>A Prospective Randomized Trial of the Preventive Effect of Pre\u2010operative Transcatheter Arterial Embolization against Recurrence of Hepatocellular Carcinoma</article-title></title-group>
+<abstract id="abstract1"><title>Abstract</title><p>To clarify whether pre\u2010operalive transcatheter arterial embolization (TAE) improves survival after hepatectomy, a prospective randomized comparative study was done.</p></abstract></article-meta></front>
+<body><sec id="_pon93_" xml:lang="en" sec-type="pdf-only-notice" disp-level="1"><title>Full Text</title><p>The Full Text of this article is available as a <ext-link {_XLINK} ext-link-type="pmc-pdf" xlink:href="CAS-87-206.pdf">PDF</ext-link> (347.8 KB).</p></sec><sec id="ss1" sec-type="ref-list" disp-level="1"><title>REFERENCES</title><sec id="ss1_sec2" disp-level="2"><ref-list><ref id="b1"><label>1)</label><mixed-citation id="cit1">Yamada, R. Hepatic artery embolization in 32 patients with unresectable hepatoma.</mixed-citation></ref></ref-list></sec></sec></body></article>"""
+
+# efetch.fcgi?db=pmc&id=5917468: the same, but the list of abbreviations is given as the body.
+EFETCH_PDF_ONLY_ABBREVIATIONS = """<pmc-articleset><article article-type="research-article" xml:lang="en" dtd-version="1.4"><front><article-meta><article-id pub-id-type="pmcid">PMC5917468</article-id>
+<abstract><p>Two murine monoclonal antibodies, SK\u2010930 (isotype IgG2a) and SK\u2010117 (isotype IgG1), were produced from spleen cells of mice.</p></abstract><custom-meta-group><custom-meta><meta-name>pmc-prop-pdf-only</meta-name><meta-value>yes</meta-value></custom-meta></custom-meta-group></article-meta></front>
+<body><def-list list-content="abbreviations" id="dlist-1-1" list-type="simple"><title><sup>*4</sup> Abbreviations used are:</title><def-item><term>POA</term><def><p>pancreatic oncofetal antigen</p></def></def-item><def-item><term>TAA</term><def><p>tumor\u2010associated antigen</p></def></def-item></def-list></body></article></pmc-articleset>"""
+
+# Europe PMC fullTextXML PMC9665746: a scan, given as pictures of its pages.
+EUROPE_PMC_SCAN_BODY = f"""<body><sec id="floats-group1" sec-type="scanned-pages" disp-level="1"><graphic {_XLINK} id="sp1" xlink:href="jrcollphyslond146947-0010.jpg"><label>306</label></graphic><graphic {_XLINK} id="sp2" xlink:href="jrcollphyslond146947-0011.jpg"><label>307</label></graphic></sec></body>"""
+
+# efetch.fcgi?db=pmc&id=5927110: "PDF only" too, but with the text that PMC took from the PDF.
+EFETCH_PDF_TEXT_BODY = """<body><preformat preformat-type="pmc-pdf-text" xml:space="preserve" position="float" orientation="portrait">
+Jpn. J. Cancer Res. 93, 883-887, August 2002
+883
+Recent studies indicated that p16 and p14 inactivation owing to promoter methylation was impor-
+tant for colorectal tumorigenesis. In this study, we examined the methylation status of these genes
+in 86 primary colorectal cancers.
+Key words: p16 -- p14 -- Methylation -- Colorectal cancer
+</preformat></body>"""
+
+# efetch.fcgi?db=pmc&id=13283691: a conference abstract whose <body> holds only its figure.
+EFETCH_CONFERENCE_ABSTRACT_WITH_FIGURE = f"""<pmc-articleset><article xml:lang="en" article-type="abstract" dtd-version="1.4"><front><article-meta><article-id pub-id-type="pmcid">PMC13283691</article-id>
+<abstract><sec id="section3-2325967126S00113"><title>Methods:</title><p>This retrospective cohort study included 133 patients (aged 5\u201317) with 147 knees.</p></sec><sec id="section4-2325967126S00113"><title>Results:</title><p>The omen sign was present in 39 knees (26.5%) and absent in 108 (73.5%).</p></sec></abstract></article-meta></front>
+<body><fig position="float" id="fig1-2325967126S00113" orientation="portrait"><graphic {_XLINK} position="float" orientation="portrait" xlink:href="10.1177_2325967126S00113-img1.jpg"/></fig></body></article></pmc-articleset>"""
+
+# https://pmc.ncbi.nlm.nih.gov/articles/PMC5917486/: the page of an article that is only a PDF.
+PMC_PAGE_PDF_ONLY = """<html><head><link rel="canonical" href="https://pmc.ncbi.nlm.nih.gov/articles/PMC5917486/"/>
+<meta name="citation_pdf_url" content="https://pmc.ncbi.nlm.nih.gov/articles/PMC5917486/pdf/CAS-79-359.pdf"/></head><body><article><section aria-label="Article content"><section class="body main-article-body"><section class="abstract" id="abstract1"><h2>Abstract</h2>
+<p>The T\u2010cell receptor \u03b2\u2010chain (T\u03b2) gene expression was examined in 16 children.</p></section><section id="_pon93_" lang="en" class="pdf-only-notice"><h2 class="pmc_sec_title">Full Text</h2>
+<p>The Full Text of this article is available as a <a href="/articles/instance/5917486/pdf/CAS-79-359.pdf" class="usa-link">PDF</a> (340.1 KB).</p></section></section></section></article></body></html>"""
+
+
+# efetch.fcgi?db=pmc&id=6182974: the abstracts of a meeting are nested articles below an introduction. One
+# of eleven, and one of PMC8628843, which has the same shape and sections.
+EFETCH_ABSTRACT_COLLECTION = """<pmc-articleset><article article-type="abstract" xml:lang="en" dtd-version="1.4"><front><article-meta><article-id pub-id-type="pmcid">PMC6182974</article-id>
+<title-group><article-title>Abstracts for the 36<sup>th</sup> Annual Emergencies in Medicine Conference</article-title></title-group><contrib-group><contrib contrib-type="author"><name name-style="western"><surname>Peacock</surname><given-names initials="F">Frank</given-names></name></contrib></contrib-group>
+<abstract><p>The 36<sup>th</sup> Annual Emergencies in Medicine Conference was held at the Hyatt Centric Hotel in Park City, Utah, from February 25 to March 1, 2018.</p></abstract></article-meta></front>
+<sub-article id="SA1" article-type="abstract"><front-stub><title-group><article-title>Development of a Metric Score for a Digital Marker of Head Injury</article-title></title-group><contrib-group><contrib contrib-type="author"><name name-style="western"><surname>Groppell</surname><given-names initials="S">Samantha</given-names></name></contrib><contrib contrib-type="author"><name name-style="western"><surname>Soto-Ruiz</surname><given-names initials="K">Karina</given-names></name></contrib></contrib-group><aff id="aff4">BrainCheck Inc., Houston, Texas, USA</aff></front-stub>
+<body><p><bold>Methods:</bold> Patients completed written informed consent form approved by the IRB before enrollment. <bold>Conclusion:</bold> BrainCheck can be used to aid in the diagnosis of mTBI.</p></body></sub-article>
+<sub-article id="SA8" article-type="abstract"><front><article-meta><title-group><article-title>Comparison of a novel silicone flexor tendon repair model to a porcine tendon repair model</article-title></title-group><contrib-group><contrib contrib-type="author" corresp="yes"><name name-style="western"><surname>Doucet</surname><given-names initials="VM">Veronique M.</given-names></name></contrib><aff id="af8-0640s65">From the University of Manitoba, Winnipeg, Man.</aff></contrib-group></article-meta></front>
+<body><sec><title>Background</title><p>Surgical simulation has become an important component of plastic surgery residency.</p></sec><sec sec-type="methods"><title>Methods</title><p>A pilot study was completed to compare our flexor tendon repair model and a porcine tendon repair model.</p></sec><sec sec-type="results"><title>Results</title><p>Nine plastic surgery residents and 3 plastic surgeons participated in the study.</p></sec></body></sub-article></article></pmc-articleset>"""
+
+# efetch.fcgi?db=pmc&id=11687643: an exchange of letters; the record has no text of its own and its parts no titles.
+EFETCH_LETTERS = """<pmc-articleset><article xml:lang="en" article-type="letter" dtd-version="1.4"><front><article-meta><article-id pub-id-type="pmcid">PMC11687643</article-id><title-group><article-title>Cognition and Memory after Covid-19 in a Large Community Sample</article-title></title-group></article-meta></front>
+<sub-article article-type="letter" id="sa1"><front-stub><contrib-group><contrib contrib-type="author" corresp="yes"><name name-style="western"><surname>Buonsenso</surname><given-names initials="D">Danilo</given-names></name></contrib><aff>Fondazione Policlinico Universitario A. Gemelli IRCCS, Rome, Italy </aff></contrib-group></front-stub>
+<body><p><named-content content-type="salutation">To the Editor:</named-content> Hampshire et al. report that participants with persisting symptoms had more neurocognitive deficits.</p></body>
+<back><fn-group><fn fn-type="COI-statement"><p>Dr. Buonsenso reports receiving grants to study long Covid from Pfizer and Roche.</p></fn></fn-group><ref-list><title>References</title><ref id="sa1r1"><label>1</label><mixed-citation publication-type="journal"><article-title>Cognition and memory after Covid-19 in a large community sample.</article-title><source>N Engl J Med</source><year>2024</year>;<pub-id pub-id-type="pmid">38416429</pub-id></mixed-citation></ref></ref-list></back></sub-article></article></pmc-articleset>"""
+
+# Nested articles beside a text of its own, from efetch.fcgi?db=pmc&id=5441891, 13772995 and 12965153.
+NESTED_REVIEW = """<sub-article id="SA1" article-type="article-commentary"><front-stub><title-group><article-title>Decision letter</article-title></title-group></front-stub><body><p>Thank you for submitting your article.</p></body></sub-article>
+<sub-article id="SA2" article-type="reply"><front-stub><title-group><article-title>Author response</article-title></title-group></front-stub><body><p>2) Isn't a differential measure more in line with your other metrics?</p></body></sub-article>"""
+NESTED_TRANSLATION = """<sub-article article-type="translation" id="s2" xml:lang="es"><front-stub><title-group><article-title>De la investigaci\u00f3n \u00absobre\u00bb los ni\u00f1os</article-title></title-group></front-stub><body><sec><title>M\u00e9todos</title><p>Estudio te\u00f3rico.</p></sec></body></sub-article>"""
+NESTED_SOLUTION = """<sub-article article-type="reply" id="s1"><front-stub><title-group><article-title>Soluci\u00f3n del caso:</article-title></title-group></front-stub><body><p>Se realiz\u00f3 la resecci\u00f3n laparosc\u00f3pica de ambos tumores.</p></body></sub-article>"""
+
+# efetch.fcgi?db=pmc&id=8210907: "PDF only" with neither a typed section nor pmc-prop-pdf-only.
+EFETCH_UNMARKED_PDF_NOTICE = f"""<pmc-articleset><article article-type="abstract" xml:lang="en" dtd-version="1.4"><front><article-meta><article-id pub-id-type="pmcid">PMC8210907</article-id><title-group><article-title>Educational Lecture</article-title></title-group></article-meta></front>
+<body><p>The Full Text of this article is available as a PDF.<fig id="d24e47" position="anchor" orientation="portrait"><media {_XLINK} xlink:href="expanim-70-S1-b.pdf" position="float" orientation="portrait"/></fig></p></body></article></pmc-articleset>"""
+
+# efetch.fcgi?db=pmc&id=12600081: a conference abstract that the publisher does not let PMC hand out as text.
+EFETCH_WITHHELD_CONFERENCE_ABSTRACT = """<pmc-articleset><article xml:lang="en" article-type="abstract" dtd-version="1.4"><!--The publisher of this article does not allow downloading of the full text in XML form.--><front><article-meta><article-id pub-id-type="pmcid">PMC12600081</article-id><title-group><article-title>RADT-50. SAFETY AND FEASIBILITY OF YTTRIUM-90 GLASS MICROSPHERE RADIATION THERAPY</article-title></title-group>
+<abstract><title>Abstract</title><sec id="s1"><title>BACKGROUND</title><p>Glioblastoma (GBM) is highly aggressive with poor prognosis.</p></sec></abstract></article-meta></front></article></pmc-articleset>"""

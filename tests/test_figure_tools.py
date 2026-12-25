@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from unittest.mock import AsyncMock, patch
 
@@ -10,6 +11,7 @@ import toons
 from pydantic import ValidationError
 
 from pubmed_search.domain.entities.figure import ArticleFigure, ArticleFiguresResult
+from pubmed_search.presentation.mcp_server.tools import figure_tools
 from pubmed_search.presentation.mcp_server.tools.article_source import PMCIDSource, PMIDSource
 
 
@@ -281,9 +283,10 @@ class TestResolvePmidToPmcid:
 
         mock_client = AsyncMock()
         mock_client.search.return_value = {"results": []}
-        with patch(
-            "pubmed_search.infrastructure.sources.get_europe_pmc_client",
-            return_value=mock_client,
+        mock_client.resolve_article_ids.return_value = None
+        with (
+            patch("pubmed_search.infrastructure.sources.get_europe_pmc_client", return_value=mock_client),
+            patch("pubmed_search.infrastructure.sources.ncbi_pmc.get_ncbi_pmc_client", return_value=mock_client),
         ):
             result = await _resolve_pmid_to_pmcid("99999")
             assert result is None
@@ -293,9 +296,12 @@ class TestResolvePmidToPmcid:
             _resolve_pmid_to_pmcid,
         )
 
-        with patch(
-            "pubmed_search.infrastructure.sources.get_europe_pmc_client",
-            side_effect=Exception("Connection failed"),
+        with (
+            patch(
+                "pubmed_search.infrastructure.sources.get_europe_pmc_client",
+                side_effect=Exception("Connection failed"),
+            ),
+            patch("pubmed_search.infrastructure.sources.ncbi_pmc.get_ncbi_pmc_client", side_effect=Exception("Down")),
         ):
             with pytest.raises(Exception, match="Connection failed"):
                 await _resolve_pmid_to_pmcid("12345")
@@ -351,6 +357,12 @@ class TestFormatFiguresOutput:
 
         assert "**Image URL** (unverified" in render(unverified=True)
         assert "**Image URL**: https" in render(unverified=False)
+
+    def test_a_source_that_was_not_waited_for_is_named(self):
+        result = ArticleFiguresResult(pmcid="PMC1", source="pmc_efetch", notes=["not waited for: Europe PMC"])
+
+        assert "Note: not waited for: Europe PMC" in figure_tools._format_figures_output(result)
+        assert result.to_dict()["notes"] == ["not waited for: Europe PMC"]
 
     def test_format_empty_figures(self):
         from pubmed_search.presentation.mcp_server.tools.figure_tools import (
@@ -424,6 +436,43 @@ async def test_figure_resolution_rejects_a_different_pubmed_record():
 
     client = AsyncMock()
     client.search.return_value = {"results": [{"pmid": "999", "pmc_id": "PMC12086443"}]}
-    with patch("pubmed_search.infrastructure.sources.get_europe_pmc_client", return_value=client):
+    client.resolve_article_ids.return_value = None
+    with (
+        patch("pubmed_search.infrastructure.sources.get_europe_pmc_client", return_value=client),
+        patch("pubmed_search.infrastructure.sources.ncbi_pmc.get_ncbi_pmc_client", return_value=client),
+    ):
         with pytest.raises(RuntimeError, match="requested PMID"):
             await _resolve_pmid_to_pmcid("40384072")
+
+
+async def test_a_slow_europe_pmc_does_not_hold_up_the_identifier(monkeypatch):
+    async def never(**_: object) -> None:
+        await asyncio.Event().wait()
+
+    europe_pmc, ncbi = AsyncMock(), AsyncMock()
+    europe_pmc.search.side_effect = never
+    ncbi.resolve_article_ids.return_value = {"pmc_id": "PMC11146180"}
+    monkeypatch.setattr(figure_tools, "_RESOLUTION_HEDGE_SECONDS", 0.01)
+    with (
+        patch("pubmed_search.infrastructure.sources.get_europe_pmc_client", return_value=europe_pmc),
+        patch("pubmed_search.infrastructure.sources.ncbi_pmc.get_ncbi_pmc_client", return_value=ncbi),
+    ):
+        assert await figure_tools._resolve_pmid_to_pmcid("38855164") == "PMC11146180"
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [({"pmc_id": "PMC13878565", "doi": "10.1002/x"}, "PMC13878565"), ({"doi": "10.1002/x"}, None)],
+)
+async def test_a_europe_pmc_record_without_a_pmcid_is_checked_with_pubmed(answer, expected):
+    europe_pmc, ncbi = AsyncMock(), AsyncMock()
+    europe_pmc.search.return_value = {"results": [{"pmid": "43208192", "pmc_id": ""}]}
+    ncbi.resolve_article_ids.return_value = answer
+    with (
+        patch("pubmed_search.infrastructure.sources.get_europe_pmc_client", return_value=europe_pmc),
+        patch("pubmed_search.infrastructure.sources.ncbi_pmc.get_ncbi_pmc_client", return_value=ncbi),
+    ):
+        assert await figure_tools._resolve_pmid_to_pmcid("43208192") == expected
+        ncbi.resolve_article_ids.side_effect = RuntimeError("HTTP 503")
+        with pytest.raises(RuntimeError, match="503"):
+            await figure_tools._resolve_pmid_to_pmcid("43208192")

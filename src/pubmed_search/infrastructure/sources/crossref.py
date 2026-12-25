@@ -37,6 +37,7 @@ from pubmed_search.infrastructure.sources.base_client import (
     raise_provider_schema_error,
 )
 from pubmed_search.infrastructure.sources.contact import first_contact_email, get_source_contact_email
+from pubmed_search.shared.async_utils import get_rate_limiter
 
 if TYPE_CHECKING:
     import httpx
@@ -88,7 +89,9 @@ class CrossRefClient(BaseAPIClient):
         self._email = first_contact_email(email, get_source_contact_email(), DEFAULT_EMAIL) or DEFAULT_EMAIL
         super().__init__(
             timeout=timeout,
-            min_interval=0.05,
+            # Crossref gives ten works a second to a client that names a contact, and three searches.
+            # At exactly a tenth of a second any delay puts eleven into one.
+            min_interval=0.12,
             headers={
                 "User-Agent": f"pubmed-search-mcp/1.0 (mailto:{self._email})",
                 "Accept": "application/json",
@@ -127,6 +130,11 @@ class CrossRefClient(BaseAPIClient):
         if not isinstance(message, dict):
             raise_provider_schema_error(self._service_name)
         return message
+
+    async def _search_request(self, url: str) -> Any:
+        """Request a search, for which Crossref has a narrower limit than for the work of a DOI."""
+        await get_rate_limiter(f"{self._rate_limiter_name}:search", rate=1.0, per=0.35, conservative=True).acquire()
+        return await self._make_request(url)
 
     async def get_work(self, doi: str) -> dict[str, Any] | None:
         """
@@ -201,7 +209,7 @@ class CrossRefClient(BaseAPIClient):
             params["filter"] = ",".join(filter_parts)
 
         url = f"{CROSSREF_API_BASE}/works?{urllib.parse.urlencode(params)}"
-        data = await self._make_request(url)
+        data = await self._search_request(url)
 
         if data is None:
             return {"total_results": 0, "items": []}
@@ -225,6 +233,8 @@ class CrossRefClient(BaseAPIClient):
         limit: int = 5,
         *,
         author: str = "",
+        book: str = "",
+        year: str = "",
     ) -> list[dict[str, Any]]:
         """
         Search for candidate works using title relevance.
@@ -236,6 +246,8 @@ class CrossRefClient(BaseAPIClient):
             limit: Maximum results
             author: Optional author name; short titles need it to rank the
                 cited work above its many namesakes
+            book: Optional title of the book that the work is a chapter of
+            year: Optional publication year; works of the years beside it are found too
 
         Returns:
             List of matching works
@@ -244,11 +256,16 @@ class CrossRefClient(BaseAPIClient):
             "query.title": title,
             "rows": str(min(limit, 20)),
         }
+        if book:
+            # Crossref searches the title of the book only among the bibliographic data.
+            params["query.bibliographic"] = f"{params.pop('query.title')} {book}".strip()
         if author:
             params["query.author"] = author
+        if year.isdecimal():
+            params["filter"] = f"from-pub-date:{int(year) - 1},until-pub-date:{int(year) + 1}"
 
         url = f"{CROSSREF_API_BASE}/works?{urllib.parse.urlencode(params)}"
-        data = await self._make_request(url)
+        data = await self._search_request(url)
 
         if data is None:
             return []
@@ -508,10 +525,21 @@ class CrossRefClient(BaseAPIClient):
 
 
 class CrossrefTitles:
-    """Title search on the shared Crossref client, which is created on first use."""
+    """Title search and DOI lookup on the shared Crossref client, which is created on first use."""
 
-    async def search_by_title(self, title: str, limit: int = 5, *, author: str = "") -> list[dict[str, Any]]:
+    async def get_work(self, doi: str) -> dict[str, Any] | None:
         from pubmed_search.infrastructure.sources import get_crossref_client
 
-        works: list[dict[str, Any]] = await get_crossref_client().search_by_title(title, limit=limit, author=author)
+        work: dict[str, Any] | None = await get_crossref_client().get_work(doi)
+        return work
+
+    async def search_by_title(
+        self, title: str, limit: int = 5, *, author: str = "", book: str = "", year: str = ""
+    ) -> list[dict[str, Any]]:
+        from pubmed_search.infrastructure.sources import get_crossref_client
+
+        client = get_crossref_client()
+        works: list[dict[str, Any]] = await client.search_by_title(
+            title, limit=limit, author=author, book=book, year=year
+        )
         return works

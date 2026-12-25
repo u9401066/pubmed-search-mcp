@@ -19,9 +19,13 @@
 
 第 0、1、2、4 項都用 S12 量，可以共用同一組單獨作業的對照。R7（研究缺口的前瞻查核）的結果要靠時間累積，和上表並行。方法與論證見[論文工作稿](docs/publication/README.md)。
 
+## Available in v0.22.0
+
+Gate 1 of the [non-inferiority benchmark](docs/design/SHELL_NONINFERIORITY_BENCHMARK.md): 20 new tasks with v0.21.0, plugin not mentioned, all answered perfectly; the agent used these tools in 19. It rated the command 84 of 100, about the same as its own API calls (82), and the MCP tools 68; the goal is 99. The deductions became v0.22.0: complete tables, honest "no full text" replies, many queries or articles at once, two-way citation links, references in other languages, trial papers by registration number. See the [report](docs/reports/noninferiority_gate1_2026-12-25.md). Next: gate 2, 60 new and harder tasks on v0.22.0.
+
 ## Available in v0.21.0
 
-The text an agent reads at the start of a session is under 1,900 characters and leads with the `pubmed-search` command. On ten pilot tasks an agent that was not told about the plugin went from using the command in none to using it in all of them; results were nearly all perfect with and without it, and it still costs about 13% more. The command searches ClinicalTrials.gov (`trials`) and MeSH (`mesh`), filters citation lists by a query, and reads several tables at once. 600 questions compared with independent programs led to the fixes in reference checking, retraction marks and quotes; ratings by the agents that did the tasks (76 to 94 of 100) led to another set. See the [pilot](docs/reports/noninferiority_pilot_2026-12-24.md) and the [comparison](docs/reports/tool_vs_script_2026-12-24.md). Next: gate 1 of the [non-inferiority benchmark](docs/design/SHELL_NONINFERIORITY_BENCHMARK.md) with new, harder tasks.
+The text an agent reads at the start of a session is under 1,900 characters and leads with the `pubmed-search` command. On ten pilot tasks an agent that was not told about the plugin went from using the command in none to using it in all of them; results were nearly all perfect with and without it, and it still costs about 13% more. The command searches ClinicalTrials.gov (`trials`) and MeSH (`mesh`), filters citation lists by a query, and reads several tables at once. 600 questions compared with independent programs led to the fixes in reference checking, retraction marks and quotes; ratings by the agents that did the tasks (76 to 94 of 100) led to another set. See the [pilot](docs/reports/noninferiority_pilot_2026-12-24.md) and the [comparison](docs/reports/tool_vs_script_2026-12-24.md).
 
 ## Available in v0.20.0
 

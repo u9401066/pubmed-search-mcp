@@ -20,7 +20,7 @@ import contextlib
 import logging
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
 from pubmed_search.application.integrity_report import add_notice_titles, integrity_not_checked, pubmed_integrity
@@ -33,30 +33,58 @@ from pubmed_search.shared.exceptions import PublicRequestError
 from .authors import check_co_authors
 from .matching import (
     AMBIGUITY_SCORE_MARGIN,
+    BOOK_LOOKUP_FAILED,
+    BOOK_NEARLY_NAMED,
+    BOOK_UNKNOWN,
     LAST_REVISION_ONLY,
     MIN_CORROBORATING_FIELDS,
+    NEAR_YEAR_TOLERANCE,
     NOT_IN_CITATION,
     NOT_IN_RECORD,
     NOT_JUDGED,
+    SERIES_ONLY,
     IdentityEvidence,
     article_first_author,
     build_comparison,
     build_corrections,
     correction_blocker,
     fields_not_checked,
+    fits_title,
+    group_only_in_one_title,
+    has_cited_title,
     identity_evidence,
-    is_strong_title_match,
+    is_common_title,
+    is_journal_name,
     score_candidate,
     search_candidate_rejection,
+    where_it_is,
+    year_gap,
 )
-from .parsing import ParsedReference, fold_ascii, parse_reference_text
-from .queries import author_title_query, clause_query, locator_query, metadata_query, raw_text_query, title_word_query
+from .parsing import ParsedReference, as_article, as_chapter, fold_ascii, parse_reference_text
+from .queries import (
+    author_clause_query,
+    author_title_query,
+    clause_query,
+    locator_query,
+    metadata_query,
+    place_query,
+    raw_text_query,
+    title_word_query,
+)
 from .readings import clauses, read_against
 from .reference_list import cites_work, holds_several_works, split_reference_list
-from .unresolved import cited_place, crossref_work, pending_follow_up, retry_queries
+from .unresolved import (
+    broader_search,
+    cited_place,
+    closest_records,
+    crossref_container,
+    crossref_work,
+    journals_named,
+    pending_follow_up,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Collection
 
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
@@ -80,7 +108,9 @@ ResolutionMethod = Literal[
     "metadata_search",
     "clause_search",
     "locator_search",
+    "place_search",
     "text_search",
+    "broad_search",
 ]
 
 MAX_REFERENCE_TEXT_CHARS = 200_000
@@ -98,7 +128,10 @@ PUBMED_FOLLOW_UP_CONCURRENCY = 3
 DEFAULT_TOTAL_TIMEOUT_SECONDS = 60.0
 # The follow-up is optional evidence: a throttled source must not hold back finished verdicts.
 FOLLOW_UP_TIMEOUT_SECONDS = 15.0
+# Crossref names the book of one accepted record; without an answer the book is reported as not checked.
+BOOK_LOOKUP_TIMEOUT_SECONDS = 10.0
 SEARCH_CANDIDATE_LIMIT = 10
+DOI_CANDIDATES = 3
 MAX_ALTERNATIVE_NOTES = 3
 SEVERAL_REFERENCES = "This entry seems to hold more than one reference; put each on a line of its own"
 UNREADABLE = "This entry could not be read because of an error in this program; check it by hand"
@@ -114,9 +147,11 @@ _STRATEGY_LABELS: dict[str, str] = {
     "ecitmatch": "NCBI citation match (ECitMatch)",
     "title_search": "title-word search without a year restriction",
     "metadata_search": "first-author + journal + volume/first-page search without a year restriction",
-    "clause_search": "title-word search with a clause of the text and two of year, volume and first page",
+    "clause_search": "title-word search with a clause of the text and the first author or two of year, volume and first page",
     "locator_search": "first-author search with two of year, volume and first page",
+    "place_search": "search with volume, first page and year alone",
     "text_search": "search with the words of the whole text in any field",
+    "broad_search": "search with the main title words, the first author around the year, or the DOI that Crossref has",
 }
 _STRATEGY_REQUIREMENTS: dict[str, str] = {
     "ecitmatch": "needs a journal and year",
@@ -132,7 +167,9 @@ _LOOKUP_KEY_LABELS: dict[str, str] = {
     "metadata_search": "first author, journal and volume/first page it was found by",
     "clause_search": "title words it was found by",
     "locator_search": "first author and two of year, volume and first page it was found by",
+    "place_search": "year, volume and first page it was found by",
     "text_search": "words it was found by",
+    "broad_search": "title words it was found by",
 }
 
 
@@ -147,6 +184,8 @@ class _SearchSelection:
     article: dict[str, Any] | None = None
     alternatives: tuple[dict[str, Any], ...] = ()
     ambiguous: bool = False
+    #: Whether *article* has a title that many works share, and another first author and first page than the cited one.
+    namesake: bool = False
     rejected_article: dict[str, Any] | None = None
     rejected_reason: str = ""
 
@@ -186,6 +225,21 @@ class _ResolutionOutcome:
     skipped: tuple[ResolutionMethod, ...] = ()
     selection: _SearchSelection | None = None
     identifier_check: _IdentifierCheck | None = None
+    #: The record at the cited place or identifier, when *article* is another one that has the cited title.
+    displaced: dict[str, Any] | None = None
+    #: A record that has the cited title, when too much else speaks for *article*.
+    same_title: dict[str, Any] | None = None
+
+
+def _with_cited_journal(article: dict[str, Any], names: list[str]) -> dict[str, Any]:
+    """Note whether the *names* of the journals that PubMed knows by a cited one are the record's or all another's."""
+    container = article.get("container") or {}
+    same = [is_journal_name(name, article) for name in names]
+    if same == [True]:
+        return article | {"container": {**container, "books": [], "journal": True}}
+    if names and not any(same) and not (container.get("books") or container.get("failed")):
+        return article | {"container": {**container, "journal": False}}
+    return article
 
 
 class ReferenceVerificationService:
@@ -354,6 +408,7 @@ class ReferenceVerificationService:
             timed_out = True
 
         results_by_index: dict[int, dict[str, Any]] = {}
+        seen: dict[int, list[dict[str, Any]]] = {parsed.index: [] for parsed in parsed_entries}
         tasks: dict[asyncio.Future[Any], ParsedReference] = {}
         if not timed_out:
             semaphore = asyncio.Semaphore(self._max_concurrency)
@@ -364,6 +419,7 @@ class ReferenceVerificationService:
                         semaphore=semaphore,
                         prefetched_citation_pmid=prefetched_citation_pmids.get(parsed.index),
                         article_cache=prefetched_articles,
+                        seen=seen[parsed.index],
                     )
                 )
                 if task is None:
@@ -381,7 +437,9 @@ class ReferenceVerificationService:
                 for task in done:
                     parsed = tasks[task]
                     if task.cancelled():
-                        results_by_index[parsed.index] = self._source_unavailable_row(parsed, ("PubMed verification",))
+                        results_by_index[parsed.index] = self._source_unavailable_row(
+                            parsed, _ResolutionOutcome(None, None, ("PubMed verification",))
+                        )
                         continue
                     try:
                         results_by_index[parsed.index] = task.result()
@@ -404,7 +462,7 @@ class ReferenceVerificationService:
                 )
 
         results = [results_by_index[index] for index in sorted(results_by_index)]
-        await self._follow_up(parsed_entries, results, deadline=deadline)
+        await self._follow_up(parsed_entries, results, seen, deadline=deadline)
         summary = {
             status: sum(1 for row in results if row["status"] == status)
             for status in (
@@ -478,12 +536,13 @@ class ReferenceVerificationService:
         self._validate_reference_entry(reference_text, index=index)
         parsed = self.parse_reference(reference_text, index=index)
         deadline = asyncio.get_running_loop().time() + self._total_timeout_seconds
+        seen: list[dict[str, Any]] = []
         try:
             row = await self._await_owned(
-                self._verify_parsed_reference(parsed),
+                self._verify_parsed_reference(parsed, seen=seen),
                 timeout=self._total_timeout_seconds,
             )
-            await self._follow_up([parsed], [row], deadline=deadline)
+            await self._follow_up([parsed], [row], {parsed.index: seen}, deadline=deadline)
             return row
         except asyncio.TimeoutError:
             return self._not_checked_row(
@@ -492,43 +551,88 @@ class ReferenceVerificationService:
             )
 
     async def _follow_up(
-        self, parsed_entries: list[ParsedReference], results: list[dict[str, Any]], *, deadline: float
+        self,
+        parsed_entries: list[ParsedReference],
+        results: list[dict[str, Any]],
+        seen: dict[int, list[dict[str, Any]]],
+        *,
+        deadline: float,
     ) -> None:
-        """Investigate unresolved rows and name integrity notices within the follow-up limit."""
+        """Investigate unresolved rows and name integrity notices within the follow-up limit.
+
+        ``seen`` holds the records that the searches for each reference returned.
+        """
         loop = asyncio.get_running_loop()
         follow_up_deadline = min(deadline, loop.time() + self._follow_up_timeout_seconds)
         pubmed_slots = asyncio.Semaphore(PUBMED_FOLLOW_UP_CONCURRENCY)
         crossref_slots = asyncio.Semaphore(CROSSREF_CONCURRENCY)
 
-        async def limited(slots: asyncio.Semaphore, lookup: Callable[..., Awaitable[Any]], *args: Any) -> Any:
-            async with slots:
-                return await lookup(*args)
+        answers: dict[tuple[int, str], dict[str, Any]] = {}
 
-        tasks: dict[asyncio.Future[Any], tuple[dict[str, Any], str]] = {}
+        async def look_up(
+            key: str,
+            slots: asyncio.Semaphore,
+            lookup: Callable[..., Awaitable[Any]],
+            parsed: ParsedReference,
+            source: Any,
+        ) -> None:
+            async with slots:
+                answers[parsed.index, key] = answer = await lookup(parsed, source)
+            if key == "crossref" and "work" in answer:
+                async with pubmed_slots:
+                    answer["record"] = await self._record_of_doi(answer["work"]["doi"])
+
+        tasks: list[asyncio.Future[Any]] = []
         unresolved = [pair for pair in zip(parsed_entries, results, strict=True) if pair[1]["status"] == "unresolved"]
         for _parsed, row in unresolved:
             row.update(pending_follow_up("no answer within the time limit; verify this reference on its own"))
-        # The slots are first come, first served: every row's cited place goes before any retry query.
+        # The slots are first come, first served: every row's cited place goes before any broader search.
         for key, slots, lookup, source in (
             ("cited_place", pubmed_slots, cited_place, self._search),
             ("crossref", crossref_slots, crossref_work, self._crossref),
-            ("retry_queries", pubmed_slots, retry_queries, self._search),
+            ("broader_search", pubmed_slots, broader_search, self._search),
         ):
-            for parsed, row in unresolved:
-                if (task := self._task_supervisor.schedule(limited(slots, lookup, parsed, source))) is not None:
-                    tasks[task] = (row, key)
+            for parsed, _row in unresolved:
+                if (task := self._task_supervisor.schedule(look_up(key, slots, lookup, parsed, source))) is not None:
+                    tasks.append(task)
         if tasks:
             try:
                 await asyncio.wait(tasks, timeout=max(0.0, follow_up_deadline - loop.time()))
             finally:
-                finished = [task for task in tasks if task.done() and not task.cancelled() and not task.exception()]
                 for task in tasks:
                     if not task.done():
                         task.cancel()
                 await asyncio.sleep(0)
-            for task in finished:
-                row, key = tasks[task]
-                self._add_evidence(row, key, task.result())
+        for parsed, row in unresolved:
+            if crossref := answers.get((parsed.index, "crossref")):
+                record = crossref.pop("record", None)
+                if "work" in crossref and record is None:
+                    self._warn(row, "PubMed DOI search")
+                elif record:
+                    crossref["work"]["pmid"] = str(record["pmid"])
+                    seen[parsed.index].append(record)
+                if crossref.pop("as_chapter", False) and crossref["status"] == "found":
+                    row["parsed_reference"] = as_chapter(parsed).to_dict()
+            if broader := answers.get((parsed.index, "broader_search")):
+                row["retry_queries"] = broader["queries"]
+                seen[parsed.index] += broader["records"]
+                if broader["failed"]:
+                    self._warn(row, "PubMed broader search")
+                elif broader["searched"]:
+                    row["attempted_strategies"].append("broad_search")
+            found = await self._found_by_broader_search(parsed, row, seen[parsed.index], deadline=deadline)
+            if found is not None:
+                warnings = {"source_warnings": row["source_warnings"]} if row.get("source_warnings") else {}
+                row.clear()
+                row.update(found | warnings)
+                continue
+            for key in ("cited_place", "crossref"):
+                if evidence := answers.get((parsed.index, key)):
+                    self._add_evidence(row, key, evidence)
+            at_place = {item["pmid"] for item in row["cited_place"].get("starts_here", [])}
+            others = [article for article in seen[parsed.index] if str(article.get("pmid")) not in at_place]
+            if closest := closest_records(parsed, others, few=broader["few"] if broader else ()):
+                row["closest_records"] = closest
 
         reports = [row["integrity"] for row in results if row["integrity"]["notices"]]
         if reports and deadline > loop.time():
@@ -538,16 +642,48 @@ class ReferenceVerificationService:
                 )
 
     @staticmethod
-    def _add_evidence(row: dict[str, Any], key: str, evidence: Any) -> None:
+    def _warn(row: dict[str, Any], source: str) -> None:
+        row.setdefault("source_warnings", []).append({"source": source, "error": "upstream source unavailable"})
+
+    def _add_evidence(self, row: dict[str, Any], key: str, evidence: Any) -> None:
         """Merge one follow-up lookup into its unresolved row, disclosing a failed one."""
         row[key] = evidence
-        if key == "retry_queries":
-            return
         if evidence["status"] == "unavailable":
-            source = "Crossref title search" if key == "crossref" else "PubMed cited-place search"
-            row.setdefault("source_warnings", []).append({"source": source, "error": "upstream source unavailable"})
+            self._warn(row, "Crossref title search" if key == "crossref" else "PubMed cited-place search")
         elif evidence["status"] == "found":
             row["integrity"] = evidence.pop("integrity")
+
+    async def _found_by_broader_search(
+        self, parsed: ParsedReference, row: dict[str, Any], records: list[dict[str, Any]], *, deadline: float
+    ) -> dict[str, Any] | None:
+        """The row of a reference whose work only a broader search has found, or ``None``."""
+        # Two searches may have returned the same record, which is no rival of itself.
+        distinct = {str(record.get("pmid")): record for record in records}
+        selection = self._select_search_candidate(parsed, list(distinct.values()))
+        if selection.article is None:
+            return None
+        attempted = tuple(row["attempted_strategies"])
+        outcome = _ResolutionOutcome(selection.article, "broad_search", attempted=attempted, selection=selection)
+        outcome = await self._with_container(parsed, outcome, deadline=deadline)
+        if outcome.article is None:
+            return None
+        if (doubted := row.get("identifier_assessment")) is None:
+            return self._assessed_row(parsed, outcome)
+        reading = read_against(parsed, selection.article)
+        comparison = build_comparison(reading, selection.article)
+        evidence = identity_evidence(reading, selection.article, comparison, method="broad_search")
+        if correction_blocker(reading, selection.article, comparison, evidence=evidence) is not None:
+            return None
+        replaced = doubted | {"replaced_by_pmid": str(selection.article.get("pmid") or "")}
+        return self._assessed_row(parsed, outcome) | {"identifier_assessment": replaced}
+
+    async def _record_of_doi(self, doi: str) -> dict[str, Any]:
+        """The PubMed record of the work that Crossref has; empty when there is none."""
+        page = await self._search(f'"{doi}"[AID]', DOI_CANDIDATES) if doi else None
+        wanted = normalize_article_doi(doi)
+        return (
+            next((item for item in page.items if normalize_article_doi(item.get("doi")) == wanted), {}) if page else {}
+        )
 
     async def _search(self, query: str, limit: int) -> SourceSearchPage[dict[str, Any]]:
         """Run one bounded PubMed search and reject malformed pages."""
@@ -576,36 +712,106 @@ class ReferenceVerificationService:
         *,
         prefetched_citation_pmid: str | None = None,
         article_cache: dict[str, dict[str, Any]] | None = None,
+        seen: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Verify one parsed reference, optionally reusing batch-prefetched data.
 
         ``prefetched_citation_pmid`` is ``None`` when the batch ECitMatch did not
         cover this row, ``""`` when it ran without a match, or the matched PMID.
+        The records that its searches return are added to ``seen``.
         """
         if not parsed.cleaned_text:
             return self._recordless_row(
                 parsed, "invalid_input", ["Reference entry is empty after normalization"], review_required=False
             )
 
+        seen = seen if seen is not None else []
         outcome = await self._resolve_reference(
-            parsed,
-            prefetched_citation_pmid=prefetched_citation_pmid,
-            article_cache=article_cache,
+            parsed, prefetched_citation_pmid=prefetched_citation_pmid, article_cache=article_cache, seen=seen
         )
+        outcome = await self._with_container(parsed, outcome)
+        if outcome.article is None and parsed.chapter:
+            # PubMed has no such article, and the text may cite a chapter, or the other way round.
+            other = replace(as_article(parsed), journal="") if parsed.book else as_chapter(parsed)
+            second = await self._resolve_reference(other, article_cache=article_cache, seen=seen)
+            second = await self._with_container(other, second)
+            if second.article is not None:
+                parsed, outcome = parsed if parsed.book else other, second
+            else:
+                outcome = replace(
+                    outcome,
+                    attempted=tuple(dict.fromkeys((*outcome.attempted, *second.attempted))),
+                    unavailable_sources=(*outcome.unavailable_sources, *second.unavailable_sources),
+                )
         if outcome.article is None and outcome.unavailable_sources:
-            row = self._source_unavailable_row(parsed, outcome.unavailable_sources, attempted=outcome.attempted)
+            row = self._source_unavailable_row(parsed, outcome)
             if outcome.identifier_check is not None:
                 row["notes"].insert(0, self._identifier_note(parsed, outcome))
                 row["identifier_assessment"] = self._identifier_assessment(parsed, outcome)
             return row
+        return self._assessed_row(parsed, outcome)
 
+    async def _with_container(
+        self, parsed: ParsedReference, outcome: _ResolutionOutcome, *, deadline: float | None = None
+    ) -> _ResolutionOutcome:
+        """Look up what the record says nothing about: the book that Crossref has for it, and what the cited name is.
+
+        PubMed names a series or a journal only. A name that no source has for the record leaves its journal open,
+        unless PubMed knows it as a journal: then the entry cites an article, and in the right or in another journal.
+        A search hit of another first author is the chapter only when the book is the cited one.
+        Without a ``deadline`` the caller bounds the whole; after it, a lookup counts as failed and is not started.
+        """
+        clock = asyncio.get_running_loop().time
+
+        async def in_time(lookup: Callable[[], Awaitable[_T]], seconds: float = math.inf) -> _T:
+            if deadline is not None:
+                seconds = min(seconds, deadline - clock())
+            if seconds <= 0:
+                raise asyncio.TimeoutError
+            return await (lookup() if seconds == math.inf else self._await_owned(lookup(), timeout=seconds))
+
+        article = outcome.article
+        if article is None or not (book := (reading := read_against(parsed, article)).book):
+            return outcome
+        comparison = build_comparison(reading, article)
+        if comparison["journal"] is not None:
+            return outcome
+        failed: list[str] = []
+        doi = normalize_article_doi(article.get("doi") or "")
+        if doi and (crossref := self._crossref) is not None:
+            try:
+                work = await in_time(lambda: crossref.get_work(doi), BOOK_LOOKUP_TIMEOUT_SECONDS)
+            except Exception:
+                failed.append("Crossref book lookup")
+                article = article | {"container": {"failed": True}}
+            else:
+                article = article | {"container": crossref_container(work or {}, book, article)}
+        in_book = build_comparison(read_against(parsed, article), article)["journal"]
+        if in_book is None and not (parsed.chapter and parsed.chapter.named):
+            try:
+                article = _with_cited_journal(article, await in_time(lambda: journals_named(book, self._search)))
+            except Exception:
+                failed.append("PubMed journal lookup")
+        outcome = replace(outcome, unavailable_sources=(*outcome.unavailable_sources, *failed))
+        by_search = outcome.method not in {"pmid", "doi_search", "ecitmatch"}
+        in_book = build_comparison(read_against(parsed, article), article)["journal"]
+        if in_book or comparison["first_author"] is not False or not by_search:
+            return replace(outcome, article=article)
+        reason = f"{where_it_is(article)}, and the cited first author is another one"
+        rejected = _SearchSelection(rejected_article=article, rejected_reason=reason)
+        return replace(outcome, article=None, method=None, selection=rejected)
+
+    def _assessed_row(self, parsed: ParsedReference, outcome: _ResolutionOutcome) -> dict[str, Any]:
+        """Compare a reference with the record that was found for it and say what follows from it."""
         article = outcome.article
         method = outcome.method
         if article is not None:
             parsed = read_against(parsed, article)
         comparison = build_comparison(parsed, article)
         several_works = holds_several_works(
-            parsed.cleaned_text, title=parsed.title if comparison["title"] is True else ""
+            parsed.cleaned_text,
+            title=parsed.title if comparison["title"] is True else "",
+            books=(parsed.book, parsed.series),
         ) or cites_work(parsed.remark, parsed.cleaned_text)
         matched_fields = [field for field, matched in comparison.items() if matched is True]
         mismatched_fields = [field for field, matched in comparison.items() if matched is False]
@@ -659,6 +865,14 @@ class ReferenceVerificationService:
         if article is not None and withheld_reason:
             result["corrections_withheld_reason"] = withheld_reason
             result["differences"] = build_corrections(parsed, article, comparison)
+        if article is not None:
+            only_in, group = group_only_in_one_title(parsed.title, article) if comparison["title"] is True else ("", "")
+            if group:
+                result["title_group"] = {"only_in": only_in, "group": group}
+        if outcome.displaced is not None:
+            result["at_cited_place"] = self._named(outcome.displaced)
+        if outcome.same_title is not None:
+            result["has_cited_title"] = self._named(outcome.same_title)
         if outcome.selection is not None:
             result |= self._other_candidates(parsed, outcome.selection, matched=article is not None)
         integrity = pubmed_integrity(article) if article is not None else integrity_not_checked()
@@ -689,12 +903,16 @@ class ReferenceVerificationService:
             ]
             return {"same_title_records": others} if others else {}
         nearest = selection.article or selection.rejected_article
-        if nearest is None or (parsed.title and not is_strong_title_match(parsed.title, nearest.get("title", ""))):
+        if nearest is None or (parsed.title and not fits_title(parsed.title, nearest)):
             return {}
         reason = selection.rejected_reason or "too few cited fields agree with it"
         return {
             "closest_candidate": {"pmid": nearest.get("pmid", ""), "title": nearest.get("title", ""), "reason": reason}
         }
+
+    @staticmethod
+    def _named(article: dict[str, Any]) -> dict[str, str]:
+        return {"pmid": str(article.get("pmid") or ""), "title": str(article.get("title") or "")}
 
     async def _verify_with_semaphore(
         self,
@@ -703,6 +921,7 @@ class ReferenceVerificationService:
         semaphore: asyncio.Semaphore,
         prefetched_citation_pmid: str | None,
         article_cache: dict[str, dict[str, Any]],
+        seen: list[dict[str, Any]],
     ) -> dict[str, Any]:
         """Run one reference under the list-level concurrency cap."""
         async with semaphore:
@@ -710,29 +929,27 @@ class ReferenceVerificationService:
                 parsed,
                 prefetched_citation_pmid=prefetched_citation_pmid,
                 article_cache=article_cache,
+                seen=seen,
             )
 
     def _source_unavailable_row(
         self,
         parsed: ParsedReference,
-        sources: tuple[str, ...],
-        *,
-        attempted: tuple[ResolutionMethod, ...] = (),
+        outcome: _ResolutionOutcome,
     ) -> dict[str, Any]:
-        """Build a row that cannot be adjudicated because evidence sources failed."""
-        row = self._recordless_row(
-            parsed,
-            "source_unavailable",
-            [
-                "Verification could not be completed because an upstream evidence source was unavailable",
-                "Retry this row before classifying it as unresolved",
-            ],
-            attempted=attempted,
-        )
-        row["source_errors"] = [
-            {"source": source, "error": "upstream source unavailable"}
-            for source in dict.fromkeys(source for source in sources if source)
+        """Build a row that cannot be adjudicated because evidence sources failed; it names the record found so far."""
+        sources = list(dict.fromkeys(outcome.unavailable_sources))
+        notes = [
+            f"Verification could not be completed because an upstream evidence source was unavailable: {', '.join(sources)}",
+            "Retry this row before classifying it as unresolved",
         ]
+        candidate = self._other_candidates(parsed, outcome.selection, matched=False) if outcome.selection else {}
+        if nearest := candidate.get("closest_candidate"):
+            notes.insert(
+                1, f'PMID {nearest["pmid"]} "{nearest["title"]}" may be the cited work, but {nearest["reason"]}'
+            )
+        row = self._recordless_row(parsed, "source_unavailable", notes, attempted=outcome.attempted) | candidate
+        row["source_errors"] = [{"source": source, "error": "upstream source unavailable"} for source in sources]
         return row
 
     def _not_checked_row(self, parsed: ParsedReference, *, reason: str) -> dict[str, Any]:
@@ -863,6 +1080,7 @@ class ReferenceVerificationService:
         *,
         prefetched_citation_pmid: str | None = None,
         article_cache: dict[str, dict[str, Any]] | None = None,
+        seen: list[dict[str, Any]],
     ) -> _ResolutionOutcome:
         """Resolve one parsed reference to the best PubMed article candidate.
 
@@ -871,7 +1089,7 @@ class ReferenceVerificationService:
         first page). A wrong year is the most common citation error, so the
         year-tolerant searches let a real but mis-cited record be found and
         reported with field-level corrections instead of looking fabricated.
-        Three more searches do not depend on where the parser put the title,
+        Four more searches do not depend on where the parser put the title,
         the journal and the authors. When records match equally, the remaining
         searches are used to tell them apart.
 
@@ -882,6 +1100,10 @@ class ReferenceVerificationService:
         the identifier record is kept for review (one agreeing field) or the
         row is unresolved with the identifier reported as probably wrong (no
         agreeing field).
+
+        A record at the cited identifier or place that has another title is
+        taken only after a search for the cited one: papers of one study stand
+        side by side, and then the page is wrong and not the title.
         """
         unavailable_sources: list[str] = []
         attempted: list[ResolutionMethod] = []
@@ -933,13 +1155,13 @@ class ReferenceVerificationService:
                 continue
             check = self._uncorroborated_identifier(parsed, article, identifier_method)
             if check is None:
-                return outcome(article, identifier_method)
+                return await self._or_paper_with_cited_title(parsed, outcome(article, identifier_method), seen)
             identifier_check = identifier_check or check
 
         # The paper at the cited place when its title is another one: the cited work may stand elsewhere.
         # When its first author is another one too, it is only the occupant of a wrong or invented place.
         at_place: dict[str, Any] | None = None
-        if parsed.journal and parsed.year:
+        if parsed.journal and parsed.year and not parsed.book:
             attempted.append("ecitmatch")
             try:
                 article = await self._resolve_by_citation(
@@ -952,8 +1174,8 @@ class ReferenceVerificationService:
                 article = None
             if article and accepts(article, "ecitmatch"):
                 reading = read_against(parsed, article)
-                if not reading.title or is_strong_title_match(reading.title, article.get("title", "")):
-                    return outcome(article, "ecitmatch")
+                if not reading.title or fits_title(reading.title, article):
+                    return await self._or_paper_with_cited_title(parsed, outcome(article, "ecitmatch"), seen)
                 if not reading.first_author or build_comparison(reading, article)["first_author"] is not False:
                     at_place = article
         else:
@@ -969,6 +1191,8 @@ class ReferenceVerificationService:
             # The parser may have misread the entry: ask again in ways that do not need its boundaries.
             ("clause_search", clause_query(clauses(parsed), parsed), "PubMed title search"),
             ("locator_search", locator_query(parsed), "PubMed metadata search"),
+            ("place_search", place_query(parsed), "PubMed metadata search"),
+            ("clause_search", author_clause_query(clauses(parsed), parsed), "PubMed metadata search"),
             (
                 "text_search",
                 raw_text_query(f"{parsed.first_author} {parsed.title} {parsed.journal}"),
@@ -995,15 +1219,16 @@ class ReferenceVerificationService:
                 if pmid not in found_by:
                     found_by[pmid] = method
                     candidates.append(item)
+                    seen.append(item)
             selection = self._select_search_candidate(parsed, candidates)
             if selection.article is not None:
                 chosen_pmid = str(selection.article.get("pmid") or "").strip()
                 chosen_method = found_by.get(chosen_pmid, method)
                 if accepts(selection.article, chosen_method):
                     chosen = outcome(selection.article, chosen_method, selection)
-                    if not selection.ambiguous:
-                        return chosen
-        # Several records matched equally in every search that could have told them apart.
+                    if not (selection.ambiguous or selection.namesake):
+                        return await self._or_paper_with_cited_title(parsed, chosen, seen, queried)
+        # Several records matched equally in every search that could have told them apart, or only a namesake was found.
         if chosen is not None:
             return chosen
         if at_place is not None:
@@ -1012,6 +1237,47 @@ class ReferenceVerificationService:
         if identifier_check is not None and not identifier_check.probably_wrong:
             return outcome(identifier_check.article, identifier_check.method)
         return outcome(None, None, selection)
+
+    async def _or_paper_with_cited_title(
+        self,
+        parsed: ParsedReference,
+        outcome: _ResolutionOutcome,
+        seen: list[dict[str, Any]],
+        queried: Collection[str] = (),
+    ) -> _ResolutionOutcome:
+        """Keep the record at the cited place unless another one has exactly the cited title.
+
+        One wrong field, the page or the identifier, makes the paper with the title the cited one. When several
+        fields speak for the record at the place, which of the two is meant stays open. A search in ``queried`` found
+        no such paper.
+        """
+        article = outcome.article
+        reading = read_against(parsed, article or {})
+        if article is None or build_comparison(reading, article)["title"] is not False:
+            return outcome
+        # Read against the record, which is nearly the cited one, the title is without what the parser left in it.
+        query = title_word_query(reading.title)
+        if query is None or query in queried:
+            return outcome
+        try:
+            items = await self._search_candidates(query)
+        except Exception:
+            failed = (*outcome.unavailable_sources, "PubMed title search")
+            return replace(outcome, unavailable_sources=failed)
+        seen += items
+        for item in items:
+            other = read_against(parsed, item)
+            comparison = build_comparison(other, item)
+            if str(item.get("pmid")) == str(article.get("pmid")) or not has_cited_title(other, item, comparison):
+                continue
+            wrong = [field for field in ("pmid", "doi", "year", "volume", "first_page") if comparison[field] is False]
+            if len(wrong) > 1:
+                return replace(outcome, same_title=item)
+            attempted = tuple(dict.fromkeys((*outcome.attempted, "title_search")))
+            return replace(
+                outcome, article=item, method="title_search", attempted=attempted, displaced=article if wrong else None
+            )
+        return outcome
 
     @staticmethod
     def _uncorroborated_identifier(
@@ -1028,7 +1294,7 @@ class ReferenceVerificationService:
 
     async def _resolve_by_doi(self, parsed: ParsedReference) -> dict[str, Any] | None:
         """Resolve by DOI using PubMed search results and exact DOI filtering."""
-        page = await self._searcher.search_page(f'"{parsed.doi}"[AID]', limit=3)
+        page = await self._searcher.search_page(f'"{parsed.doi}"[AID]', limit=DOI_CANDIDATES)
         results = self._validated_search_items(page)
         exact_matches = [article for article in results if normalize_article_doi(article.get("doi")) == parsed.doi]
         return self._choose_best_candidate(parsed, exact_matches)
@@ -1105,7 +1371,9 @@ class ReferenceVerificationService:
             return {}
 
         ecitmatch_candidates = [
-            parsed for parsed in parsed_entries if not parsed.pmid and not parsed.doi and parsed.journal and parsed.year
+            parsed
+            for parsed in parsed_entries
+            if not parsed.pmid and not parsed.doi and not parsed.book and parsed.journal and parsed.year
         ]
         if not ecitmatch_candidates:
             return {}
@@ -1179,7 +1447,7 @@ class ReferenceVerificationService:
         version of a review (same title, newer year) beats an older one when
         the cited year is closer to it.
         """
-        accepted: list[tuple[float, int, dict[str, Any]]] = []
+        accepted: list[tuple[bool, float, int, dict[str, Any]]] = []
         rejected: list[tuple[float, int, dict[str, Any], str]] = []
         for position, article in enumerate(candidates):
             reading = read_against(parsed, article)
@@ -1187,7 +1455,7 @@ class ReferenceVerificationService:
             score = score_candidate(reading, article, comparison)
             reason = search_candidate_rejection(reading, article, comparison)
             if reason is None:
-                accepted.append((score, position, article))
+                accepted.append((has_cited_title(reading, article, comparison), score, position, article))
             else:
                 rejected.append((score, position, article, reason))
 
@@ -1197,13 +1465,20 @@ class ReferenceVerificationService:
             _score, _position, closest, reason = min(rejected, key=lambda row: (-row[0], row[1]))
             return _SearchSelection(rejected_article=closest, rejected_reason=reason)
 
-        accepted.sort(key=lambda row: (-row[0], row[1]))
-        best_score, _position, best = accepted[0]
-        ambiguous = len(accepted) > 1 and best_score - accepted[1][0] < AMBIGUITY_SCORE_MARGIN
+        # Of papers of one study the one with exactly the cited title comes first, whatever page is cited.
+        accepted.sort(key=lambda row: (not row[0], -row[1], row[2]))
+        exact, best_score, _position, best = accepted[0]
+        comparison = build_comparison(read_against(parsed, best), best)
+        ambiguous = (
+            len(accepted) > 1 and accepted[1][0] == exact and best_score - accepted[1][1] < AMBIGUITY_SCORE_MARGIN
+        )
         return _SearchSelection(
             article=best,
-            alternatives=tuple(article for _score, _position, article in accepted[1:]),
+            alternatives=tuple(row[-1] for row in accepted[1:]),
             ambiguous=ambiguous,
+            namesake=is_common_title(parsed.title)
+            and comparison["first_author"] is False
+            and comparison["first_page"] is False,
         )
 
     @staticmethod
@@ -1224,7 +1499,8 @@ class ReferenceVerificationService:
 
         # Neither the authors nor a title could be read: a wrong title may stand among the names.
         unread = unchecked.get("authors") == NOT_JUDGED and unchecked.get("title") == NOT_IN_CITATION
-        lacking = {field for field, reason in unchecked.items() if reason == NOT_IN_RECORD}
+        unconfirmed = {NOT_IN_RECORD, BOOK_UNKNOWN, BOOK_NEARLY_NAMED, BOOK_LOOKUP_FAILED}
+        lacking = {field for field, reason in unchecked.items() if reason in unconfirmed}
         if all(comparison.get(field) is True for field in ("title", "journal", "year", "first_page")):
             lacking.discard("doi")
         if mismatches or unread or lacking:
@@ -1238,7 +1514,7 @@ class ReferenceVerificationService:
         )
         if (
             dated
-            and comparison.get("journal") is True
+            and (comparison.get("journal") is True or unchecked.get("journal") == SERIES_ONLY)
             and (
                 comparison.get("first_page") is True
                 or comparison.get("first_author") is True
@@ -1266,6 +1542,18 @@ class ReferenceVerificationService:
         if not any(matched is False for matched in comparison.values()):
             return [], ""
         pmid = article.get("pmid", "")
+        if outcome.same_title is not None:
+            return [], (
+                f"the cited title is that of PMID {outcome.same_title.get('pmid', '')}, "
+                f"but other cited fields are those of PMID {pmid}"
+            )
+        anchored = any(comparison[field] for field in ("first_page", "volume", "doi", "pmid"))
+        if parsed.book and not comparison["journal"] and not anchored:
+            if comparison["journal"] is False:
+                return [], "the book is another one, and neither page nor volume says that this is the cited chapter"
+            gap = year_gap(parsed.year, article.get("year", ""))
+            if not comparison["title"] or (gap or 0) > NEAR_YEAR_TOLERANCE:
+                return [], "it may cite a book, and neither page nor volume says that this is the cited work"
         evidence = identity_evidence(parsed, article, comparison, method=outcome.method)
         blocker = correction_blocker(parsed, article, comparison, evidence=evidence)
         if blocker == "title_conflict":
@@ -1278,6 +1566,8 @@ class ReferenceVerificationService:
             return [], ReferenceVerificationService._weak_corroboration_reason(evidence, pmid, outcome.method)
         if outcome.selection is not None and outcome.selection.ambiguous:
             return [], "several PubMed records match about equally well; confirm which one is intended"
+        if outcome.selection is not None and outcome.selection.namesake:
+            return [], "many works have so short a title, and neither the first author nor the first page agrees"
         return build_corrections(parsed, article, comparison), ""
 
     @staticmethod
@@ -1332,7 +1622,9 @@ class ReferenceVerificationService:
         if corrections:
             doi = str(article.get("doi") or "")
             record = f"PMID {article.get('pmid', '')}" + (f" (DOI {doi})" if doi else "")
-            changes = "; ".join(f"{item['field']} {item['cited']} -> {item['pubmed']}" for item in corrections)
+            changes = "; ".join(
+                f"{item['field']} {item['cited']} -> {item.get('pubmed') or item['crossref']}" for item in corrections
+            )
             notes.append(f"Cited fields differ from PubMed {record}: {changes}")
         elif withheld_reason:
             notes.append(f"No field corrections proposed: {withheld_reason}")
@@ -1362,7 +1654,7 @@ class ReferenceVerificationService:
             for method in outcome.skipped
             if method in _STRATEGY_REQUIREMENTS
         ]
-        if not_run:
+        if not_run and not parsed.book:
             notes.append(f"Not attempted because the parsed reference lacks fields: {'; '.join(not_run)}")
         selection = outcome.selection
         if selection is not None and selection.article is not None:
@@ -1443,8 +1735,10 @@ class ReferenceVerificationService:
             "pmid": article.get("pmid", ""),
             "doi": article.get("doi", ""),
             "title": article.get("title", ""),
+            **({"original_title": original} if (original := article.get("original_title")) else {}),
             "journal": article.get("journal", ""),
             "journal_abbrev": article.get("journal_abbrev", ""),
+            **({"book": books[0]} if (books := (article.get("container") or {}).get("books")) else {}),
             "year": article.get("year", ""),
             "volume": article.get("volume", ""),
             "issue": article.get("issue", ""),

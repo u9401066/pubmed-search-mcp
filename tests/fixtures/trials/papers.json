@@ -21,6 +21,9 @@
   "accession_numbers": [
    "NCT04959253"
   ],
+  "databank_entries": [
+   "ClinicalTrials.gov NCT04959253"
+  ],
   "abstract": "INTRODUCTION: Psilocybin-assisted therapy may be a new treatment for major depressive disorder (MDD), with encouraging data from pilot trials. TRIAL REGISTRATION NUMBERS: EUDRACT2018-003573-97; NCT04959253."
  },
  {
@@ -33,6 +36,7 @@
   ],
   "mesh_terms": [],
   "accession_numbers": [],
+  "databank_entries": [],
   "abstract": "BACKGROUND: Psilocybin-assisted therapy has shown promise for treatment-resistant depression. This strategy was adopted after data access; open-label, pooled and five-dimension/equal-weight analyses were exploratory and post-hoc. Trial registration: ClinicalTrials.gov, NCT04959253. In exploratory post-hoc pooled analyses, OBN and DED had opposing associations, and the five-dimension model outperformed the equal-weight index (F(4,46) = 9·04, p < 0·0001). Evidence for opposing individual associations came from exploratory post-hoc analyses."
  },
  {
@@ -58,6 +62,11 @@
    "NCT05733546",
    "NCT05553691",
    "NCT05267535"
+  ],
+  "databank_entries": [
+   "ClinicalTrials.gov NCT05733546",
+   "ClinicalTrials.gov NCT05553691",
+   "ClinicalTrials.gov NCT05267535"
   ],
   "abstract": "Drug screening programs targeting novel indolethylamines with pharmacological properties suitable for the treatment of psychiatric and central nervous system disorders benefit from the availability of large compound libraries normally prepared using synthetic chemistry."
  },
@@ -93,6 +102,9 @@
   "accession_numbers": [
    "NCT03429075"
   ],
+  "databank_entries": [
+   "ClinicalTrials.gov NCT03429075"
+  ],
   "abstract": "BACKGROUND: Psilocybin may have antidepressant properties, but direct comparisons between psilocybin and established treatments for depression are lacking. (Funded by the Alexander Mosley Charitable Trust and Imperial College London's Centre for Psychedelic Research; ClinicalTrials.gov number, NCT03429075.)."
  },
  {
@@ -106,6 +118,9 @@
   "mesh_terms": [],
   "accession_numbers": [
    "NCT03429075"
+  ],
+  "databank_entries": [
+   "ClinicalTrials.gov NCT03429075"
   ],
   "abstract": "BACKGROUND: Psilocybin therapy (PT) produces rapid and persistent antidepressant effects in major depressive disorder (MDD). This trial is registered at ClinicalTrials.gov, NCT03429075."
  },
@@ -138,6 +153,9 @@
   "accession_numbers": [
    "NCT03429075"
   ],
+  "databank_entries": [
+   "ClinicalTrials.gov NCT03429075"
+  ],
   "abstract": "BACKGROUND: To investigate the association between pre-trial expectancy, suggestibility, and response to treatment in a trial of escitalopram and investigational drug, COMP360, psilocybin, in the treatment of major depressive disorder (ClinicalTrials.gov registration: NCT03429075)."
  },
  {
@@ -169,6 +187,7 @@
    "Treatment Outcome"
   ],
   "accession_numbers": [],
+  "databank_entries": [],
   "abstract": "RATIONALE: Recent clinical trials are reporting marked improvements in mental health outcomes with psychedelic drug-assisted psychotherapy."
  },
  {
@@ -202,6 +221,7 @@
    "Treatment Outcome"
   ],
   "accession_numbers": [],
+  "databank_entries": [],
   "abstract": "OBJECTIVE: Suicide is a public health crisis with limited treatment options."
  },
  {
@@ -234,6 +254,7 @@
    "Treatment Outcome"
   ],
   "accession_numbers": [],
+  "databank_entries": [],
   "abstract": "Clinical studies have not yet determined a common mechanism of action for antidepressant drugs, which have primary sites of action on a variety of different neurotransmitter systems."
  },
  {
@@ -262,6 +283,9 @@
   ],
   "accession_numbers": [
    "ChiCTR2000041232"
+  ],
+  "databank_entries": [
+   "ChiCTR ChiCTR2000041232"
   ],
   "abstract": "OBJECTIVE: Suicide is a major cause of death in adolescents with limited treatment options."
  }

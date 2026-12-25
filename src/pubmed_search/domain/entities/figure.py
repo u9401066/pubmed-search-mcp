@@ -67,6 +67,8 @@ class ArticleFiguresResult:
     pdf_links: list[dict[str, str]] = field(default_factory=list)
     source: str = ""  # "europepmc", "pmc_efetch", "bioc"
     is_open_access: bool = True
+    notes: list[str] = field(default_factory=list)
+    """What was not waited for or could not be looked up, one phrase each."""
     error: str | None = None
     error_detail: str | None = None
 
@@ -85,6 +87,8 @@ class ArticleFiguresResult:
             result["article_title"] = self.article_title
         if self.pdf_links:
             result["pdf_links"] = self.pdf_links
+        if self.notes:
+            result["notes"] = self.notes
         if self.error:
             result["error"] = self.error
             if self.error_detail:

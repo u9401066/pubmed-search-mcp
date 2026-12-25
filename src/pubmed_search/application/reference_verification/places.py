@@ -19,7 +19,9 @@ if TYPE_CHECKING:
 
 # What may stand in front of the volume, the issue and the pages of a known place.
 _VOLUME_LABEL_RE = re.compile(r"[\W_]*(?:\b(?:vol(?:ume)?|v|bd|band|tom[eo]?|t)\b[\s.:]*)?$", re.IGNORECASE)
-_ISSUE_LABEL_RE = re.compile(r"^[\W_]*(?:nos?|nr|n|issues?|iss|number|heft|h)\b[\s.°]*(?=\w)", re.IGNORECASE)
+_ISSUE_LABEL_RE = re.compile(
+    r"^[\W_]*(?:n\.?\s?º|(?:nos?|nr|n|issues?|iss|number|heft|h)\b)[\s.°]*(?=\w)", re.IGNORECASE
+)
 _PAGE_LABEL_RE = re.compile(
     r"(?<!\w)(?:pp?|pages?|pgs?|s|art(?:icle)?\.?(?:\s*(?:no|number|id))?)[\s.:]*$", re.IGNORECASE
 )

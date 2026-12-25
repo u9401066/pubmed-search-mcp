@@ -49,7 +49,7 @@ from tests.fixtures.pmc_html import (
     pmc_article_page,
 )
 from tests.fixtures.pmc_jats import PMC_EFETCH_FRONT_MATTER_ONLY_PARAGRAPH
-from tests.fixtures.pmc_live_shapes import PMC_PAGE_MERGED_HEADER_TABLE
+from tests.fixtures.pmc_live_shapes import PMC_PAGE_MERGED_HEADER_TABLE, PMC_PAGE_PDF_ONLY
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -184,7 +184,7 @@ def test_parser_projects_a_pmc_page_onto_the_shared_section_model() -> None:
             "label": "Figure 1",
             "caption_title": "Fixture Flow Diagram.",
             "caption_text": "Figure caption text describing the synthetic flow.",
-            "graphic_href": "https://cdn.ncbi.nlm.nih.gov/pmc/blobs/fixture/f1.jpg",
+            "graphic_hrefs": ["https://cdn.ncbi.nlm.nih.gov/pmc/blobs/fixture/f1.jpg"],
         }
     ]
     assert parsed["references"][0] == {
@@ -485,6 +485,29 @@ async def test_front_matter_only_record_is_read_from_the_public_pmc_page() -> No
     assert "pdf_retrieval_fallback" not in result.sources_tried
 
 
+async def test_the_page_of_an_article_that_is_only_a_pdf_still_gives_its_references() -> None:
+    """PMC8561533: the page shows a notice for the text, and below it the reference list."""
+    references = PMC_ARTICLE_PAGE[PMC_ARTICLE_PAGE.index('<section id="ref-list1"') :]
+    references = references[: references.index('<section id="_ad1_"')]
+    html = PMC_PAGE_PDF_ONLY.replace("5917486", FIXTURE_PMCID[3:]).replace(
+        "</section></section></article>", f"{references}</section></section></article>"
+    )
+    ncbi = await _ncbi_restricted()
+    try:
+        service = _service(
+            structured_xml_fetcher=AsyncMock(return_value=None),
+            ncbi=ncbi,
+            page_fetcher=AsyncMock(return_value=_page_document(html)),
+        )
+        result = await service.retrieve(FulltextRequest(pmcid=FIXTURE_PMCID, explicit_article_read=True))
+    finally:
+        await ncbi.close()
+
+    assert not result.has_retrieved_text and result.fulltext_source_name is None
+    assert ("pmc_html", "pdf_only") in [(notice.source, notice.code) for notice in result.source_notices]
+    assert result.reference_count == 2 and "A synthetic reference" in str(result.references[0])
+
+
 async def test_article_page_is_never_read_without_an_explicit_single_article_request() -> None:
     """Batch, prefetch and every other caller keep the default flag and must not reach PMC pages."""
     page_fetcher = AsyncMock(side_effect=AssertionError("PMC article page read outside an explicit request"))
@@ -696,8 +719,9 @@ async def test_operator_can_disable_the_article_page(hermetic_tool_env) -> None:
     host_fetch = next(step for step in payload["fulltext_plan"] if step["step"] == "host_fetch")
     assert "disabled on this server" in host_fetch["why"]
     assert host_fetch["tool_hint"].startswith("WebFetch")
-    assert "## 🧭 Fulltext plan" in markdown
-    assert "host\\_fetch" in markdown or "host_fetch" in markdown
+    assert "Next steps, in order:" in markdown and "host" in markdown
+    # The short reply names the steps; what each one asks for is in the JSON.
+    assert "WebFetch" not in markdown and len(markdown) < 1_500
 
 
 @pytest.mark.integration

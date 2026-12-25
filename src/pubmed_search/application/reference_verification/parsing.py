@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import unquote
 
@@ -26,7 +26,16 @@ from pubmed_search.domain.value_objects.article_identifiers import SICI_DOI_PATT
 from pubmed_search.shared.article_identity import normalize_article_doi
 
 from .afterword import ends_in_place, notice_start, without_afterword
-from .authors import NAME_PARTICLES, NAME_WORD_RE, cited_names, is_initials, parse_author_surnames, reads_like_names
+from .authors import (
+    ET_AL_RE,
+    NAME_PARTICLES,
+    NAME_WORD_RE,
+    cited_names,
+    is_initials,
+    parse_author_surnames,
+    reads_like_names,
+)
+from .chapters import Chapter, read_chapter
 from .locators import MONTH, Locator, Place, plain_hyphens, read_place
 
 # ``12.``, ``12)``, ``(12)`` or ``[12]``, also bold or escaped; the ``10.`` of a DOI is no item number.
@@ -68,6 +77,10 @@ _CLOSING_YEAR_WINDOW = 30
 _AUTHOR_BLOCK_ENDS = ("", ".", ",")
 _MIN_PROSE_WORDS = 3
 _AUTHOR_BLOCK_END_RE = re.compile(r"(?:\b[A-Z][A-Z.\s-]{0,5}|\bet\s*al)$")
+# ``Allen, G M; Walshe, M u. a.: Title``
+_UND_ANDERE_RE = re.compile(r"\bu\.\s?a\.(?=\s*:)")
+# ``Guzman, Maria G; Halstead, Scott B et al.: Dengue: a continuing global threat``
+_ET_AL_COLON_RE = re.compile(r"(?P<authors>[^:]+\bet\s+al\.?):\s+")
 _NOTE_RE = re.compile(r"^preprint\.\s+|\s*\[[^\[\]]*\]$|(?<=rxiv)\s+preprint$|[.,]\s*published online$", re.IGNORECASE)
 _REMARK_WINDOW = 400
 # ``K.A. Chan, M. Hauben, Title, J. Abbrev.``: names with their initials in front, and commas between all parts.
@@ -106,6 +119,9 @@ class ParsedReference:
         original_title: Words in front of a bracketed translation, set aside by a reading (see :mod:`.readings`).
         remark: Text behind the place that is no known addition, and that nothing was compared with.
         bibliography: The entry without its identifiers, and ``afterword`` the end of it that belongs to no field.
+        chapter: The entry divided in front of a book, when it cites a chapter or could cite one.
+        book: The book, when the entry is read as a chapter of it; ``journal`` has it too.
+        series: The name of a record's journal where the entry gives it as the series of the book, set by a reading.
         unread: Text between the journal and the place that fits no field (see :mod:`.readings`).
     """
 
@@ -129,6 +145,9 @@ class ParsedReference:
     bibliography: str = ""
     afterword: str = ""
     unread: str = ""
+    chapter: Chapter | None = None
+    book: str = ""
+    series: str = ""
 
     @property
     def unread_fields(self) -> tuple[str, ...]:
@@ -155,6 +174,7 @@ class ParsedReference:
             "doi": self.doi,
             "pmid": self.pmid,
             "unread_fields": list(self.unread_fields),
+            **({"book": self.book} if self.book else {"possible_book": self.chapter.book} if self.chapter else {}),
         }
 
 
@@ -200,16 +220,30 @@ def parse_reference_text(reference_text: str, *, index: int) -> ParsedReference:
     pmid_match = PMID_RE.search(cleaned)
     # Identifier text is not bibliographic author, journal, or date evidence.
     bibliography = _EMPTY_BRACKETS_RE.sub("", _URL_RE.sub("", PMID_RE.sub("", DOI_RE.sub("", cleaned))))
-    bibliography = bibliography.strip(" .;")
+    bibliography = _UND_ANDERE_RE.sub("et al.", bibliography.strip(" .;"), count=1)
 
     entry = _ACCESS_DATE_RE.sub("", without_afterword(bibliography))
     entry, remark = _set_aside_remark(entry)
-    fields = _read_fields(entry)
-    authors = parse_author_surnames(fields.authors)
-    return ParsedReference(
+    parsed = ParsedReference(
         index=index,
         raw_text=reference_text,
         cleaned_text=cleaned,
+        doi=normalize_article_doi(doi_match.group(1)) if doi_match else "",
+        pmid=pmid_match.group(1) if pmid_match else "",
+        remark=remark,
+        bibliography=bibliography,
+        afterword=bibliography[len(entry) :],
+        chapter=read_chapter(entry),
+    )
+    if parsed.chapter and parsed.chapter.named:
+        return as_chapter(parsed)
+    return _with_fields(parsed, _read_fields(entry))
+
+
+def _with_fields(parsed: ParsedReference, fields: _Fields) -> ParsedReference:
+    authors = parse_author_surnames(fields.authors)
+    return replace(
+        parsed,
         first_author=authors[0] if authors else "",
         authors=authors,
         year=fields.year,
@@ -219,12 +253,7 @@ def parse_reference_text(reference_text: str, *, index: int) -> ParsedReference:
         first_page=fields.locator.first_page,
         last_page=fields.locator.last_page,
         title=fields.title,
-        doi=normalize_article_doi(doi_match.group(1)) if doi_match else "",
-        pmid=pmid_match.group(1) if pmid_match else "",
         authors_text=fields.authors,
-        remark=remark,
-        bibliography=bibliography,
-        afterword=bibliography[len(entry) :],
     )
 
 
@@ -260,6 +289,48 @@ def _read_fields(bibliography: str) -> _Fields:
         # ``Eur Heart J 2019.``
         locator, closing_year = Locator(), locator.volume
     return _Fields(*_split_head(bibliography[: place.start]), locator, closing_year)
+
+
+def as_article(parsed: ParsedReference) -> ParsedReference:
+    """Read an entry that names a book as an article, as every other one is read first."""
+    entry = parsed.bibliography[: len(parsed.bibliography) - len(parsed.afterword)]
+    return replace(_with_fields(parsed, _read_fields(entry)), book="", series="")
+
+
+def as_chapter(parsed: ParsedReference) -> ParsedReference:
+    """Read an entry as the chapter of a book: authors, the year behind them and title, as in ``Lee J (2018) 'Sepsis'``."""
+    if (chapter := parsed.chapter) is None:
+        return parsed
+    head, year = chapter.head, chapter.year
+    if behind := _year_after_authors(head, len(head)):
+        authors, title, year = head[: behind.start()], head[behind.end() :], behind["year"]
+    else:
+        # A year at the end of a title, ``... Pre-2008. In:``, is not the date when the book has one.
+        closing = None if year else _CLOSING_YEAR_RE.search(head, max(0, len(head) - _CLOSING_YEAR_WINDOW))
+        if closing and head[: closing.start()].endswith(("-", "–")):
+            closing = None
+        if closing:
+            head, year = head[: closing.start()], closing["year"]
+        # ``Harvey et al. 2018, in ...``: a chapter without its title.
+        authors, title = (head, "") if closing and reads_like_names(head) else _authors_and_title(head)
+    volume = chapter.volumes[-1] if chapter.volumes else ""
+    place = Locator(volume, first_page=chapter.first_page, last_page=chapter.last_page)
+    title = title.strip(_SEGMENT_STRIP + ")").strip("'\"‘’“”").strip(_SEGMENT_STRIP)
+    fields = _Fields(authors.strip(_SEGMENT_STRIP), title, chapter.book, place, year)
+    return replace(_with_fields(parsed, fields), book=chapter.book)
+
+
+def _authors_and_title(head: str) -> tuple[str, str]:
+    """Divide ``Authors. Title``, where no journal follows."""
+    if opening := _OPENING_QUOTE_RE.search(head):
+        return head[: opening.start()], head[opening.end() :]
+    if names := _INITIALS_FIRST_NAMES_RE.match(head):
+        return names[0], head[names.end() :]
+    spans = _segment_spans(head)
+    if not spans or _is_prose(_span_text(head, spans[0])):
+        return "", head
+    end = spans[_author_span_count(head, spans) - 1][1]
+    return head[:end], head[end:]
 
 
 def _year_after_authors(text: str, end: int) -> re.Match[str] | None:
@@ -298,7 +369,7 @@ def _parse_author_year(bibliography: str, anchor: re.Match[str]) -> _Fields:
         if not journal:
             # ``Title. (1886). Journal, 33(1), 28``: without an author the title comes first. The Cite button of PubMed
             # leaves out a translated title: ``Luo, L. M., & Zhu, H. (2013). Fa yi xue za zhi, 29(5), 330``.
-            named = all(name.form == "initials" for name in cited_names(authors))
+            named = ET_AL_RE.search(authors) or all(name.form == "initials" for name in cited_names(authors))
             authors, title, journal = (authors, "", title) if named else ("", authors, title)
     return _Fields(authors, title, journal, place.locator, anchor["year"])
 
@@ -344,6 +415,8 @@ def _split_head(head: str) -> tuple[str, str, str]:
     if names := _INITIALS_FIRST_NAMES_RE.match(head):
         title, journal = _split_at_last_comma(head[names.end() :].strip(_SEGMENT_STRIP))
         return names[0].strip(_SEGMENT_STRIP), *((title, journal) if journal else ("", _trimmed(title)))
+    if names := _ET_AL_COLON_RE.match(head):
+        return names["authors"], *_split_title_and_journal(head, _segment_spans(head, names.end()))
     spans = _segment_spans(head)
     if not spans:
         return "", "", ""
@@ -377,11 +450,10 @@ def _split_at_last_comma(text: str) -> tuple[str, str]:
     return (title, _trimmed(journal)) if comma and journal[:1].isupper() else (text, "")
 
 
-def _segment_spans(text: str) -> list[tuple[int, int]]:
+def _segment_spans(text: str, start: int = 0) -> list[tuple[int, int]]:
     """Split on sentence-like boundaries and return trimmed, non-empty spans."""
     raw_spans: list[tuple[int, int]] = []
-    start = 0
-    for separator in _SEGMENT_BREAK_RE.finditer(text):
+    for separator in _SEGMENT_BREAK_RE.finditer(text, start):
         raw_spans.append((start, separator.start()))
         start = separator.end()
     raw_spans.append((start, len(text)))

@@ -10,6 +10,7 @@ report its number; it cannot be longer than the query itself.
 
 from __future__ import annotations
 
+import html
 import logging
 from typing import Any
 
@@ -37,7 +38,8 @@ def _values(group: Any, key: str) -> tuple[str, ...]:
         raw = [raw]
     if not isinstance(raw, list):
         return ()
-    values = [text for item in raw if (text := _text(item))]
+    # NCBI escapes the query twice here: '"asthma/prevention &amp; control"[mh]'.
+    values = [html.unescape(text) for item in raw if (text := _text(item))]
     return tuple(dict.fromkeys(values))
 
 

@@ -143,6 +143,8 @@ _CROSSREF_UPDATE_TYPES: Mapping[str, str] = {
 _CROSSREF_VERSION_TYPES = frozenset({"new_version", "new_edition"})
 
 _DOI_RE = re.compile(r"\b10\.\d{4,9}/[^\s;]+")
+# "J Am Coll Cardiol. 2014 Feb 25;63(7):746. doi: 10.1016/..."
+_CITED_PLACE_RE = re.compile(r"\s*([^;]+?)[.\s]\s*(\d{4})\b[^;:]*;\s*([^:;]+?)\s*:\s*([\w-]+)")
 _MARKUP_RE = re.compile(r"<[^>]*>")
 # Titles that only a notice carries: "Retraction: ...", "Retraction Notice",
 # "Expression of Concern: ...", "...: Retraction". An article about tissue
@@ -222,12 +224,31 @@ class PublicationIntegrity:
 
     @property
     def marks(self) -> tuple[str, ...]:
-        """Every mark, most serious first: ``retracted:38552648``, ``replaced_by:38548406``, ``corrected``."""
+        """Every mark, most serious first: ``retracted:38552648``, ``replaced_by:38548406``.
+
+        A notice PubMed cites without a PMID has its citation: ``corrected (no PMID: Lancet. 2011 ...)``.
+        """
         found: list[str] = []
         for status, version, pmids in self._groups():
             word = version or status
-            found += [f"{word}:{pmid}" for pmid in pmids] or [word]
+            cited = self._without_pmid(status, version)
+            found += [f"{word}:{pmid}" for pmid in pmids] + [f"{word} ({text})" for text in cited] or [word]
         return tuple(found)
+
+    def _without_pmid(self, status: str, version: str | None) -> dict[str, None]:
+        """What PubMed says about the notices it gives no PMID for."""
+        return dict.fromkeys(
+            f"no PMID: {' '.join(notice.citation.replace('|', '/').split())}"
+            if notice.citation
+            else "PubMed names no notice"
+            for notice in self.notices
+            if not notice.pmid and notice.source == "pubmed" and notice.status == status and notice.version == version
+        )
+
+    @property
+    def linked_notices(self) -> tuple[str, ...]:
+        """The PMIDs of every notice about the work, whatever its kind; another version is none."""
+        return tuple(dict.fromkeys(item.pmid for item in self.notices if item.pmid and not item.version))
 
     @property
     def notice_texts(self) -> tuple[str, ...]:
@@ -244,8 +265,14 @@ class PublicationIntegrity:
         labels: dict[str, list[str]] = {}
         for status, version, pmids in self._groups():
             linked = labels.setdefault(status, [])
+            word = version.replace("_", " ") if version else "notice"
             if pmids:
-                linked.append(f"{version.replace('_', ' ') if version else 'notice'} PMID {', '.join(pmids)}")
+                linked.append(f"{word} PMID {', '.join(pmids)}")
+            linked += [
+                f"{word} without a PMID{text[7:]}"
+                for text in self._without_pmid(status, version)
+                if text.startswith("no PMID")
+            ]
         parts = [
             status.replace("_", " ").upper() + (f": {'; '.join(linked)}" if linked else "")
             for status, linked in labels.items()
@@ -289,6 +316,15 @@ class PublicationIntegrity:
 
 def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else str(value).strip() if value is not None else ""
+
+
+def _cited_place(citation: object) -> str:
+    """Journal, year, volume and page of a citation, as they compare: ``j am coll cardiol 2014 63(7):746``.
+
+    Without a volume or page it is empty, so an incomplete citation is like no other.
+    """
+    match = _CITED_PLACE_RE.match(_text(citation))
+    return " ".join(match.groups()).casefold() if match else ""
 
 
 def _names_doi(text: object, doi: str) -> bool:
@@ -342,8 +378,13 @@ def _pubmed_notices(raw: Mapping[str, Any]) -> tuple[list[IntegrityNotice], bool
         not retracted and _is_untyped_notice(kinds, raw)
     )
 
+    # PubMed may give one notice twice, with its PMID and without.
+    with_pmid = {(kind, _cited_place(link.get("ref_source"))) for kind, link in links if _text(link.get("pmid"))}
     notices = []
     for (kind, link), own in zip(links, own_links, strict=True):
+        place = _cited_place(link.get("ref_source"))
+        if place and not _text(link.get("pmid")) and (kind, place) in with_pmid:
+            continue
         status, version = _PUBMED_INBOUND_REFTYPES.get(kind), _PUBMED_VERSION_LINKS.get(kind)
         if status is None:
             continue

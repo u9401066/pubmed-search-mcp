@@ -7,6 +7,7 @@ Provides functionality for processing large result sets using NCBI History Serve
 from __future__ import annotations
 
 import asyncio
+import html
 from typing import Any, Literal, cast
 
 from Bio import Entrez
@@ -29,14 +30,12 @@ _HISTORY_RETRY_DELAY = 2.0
 
 
 def _string_values(value: Any) -> list[str]:
-    """The distinct strings of an Entrez list element, all of them: callers report their number."""
-    if value is None:
-        return []
-    if isinstance(value, str):
-        return [value] if value.strip() else []
-    if isinstance(value, (list, tuple)):
-        return list(dict.fromkeys(str(item) for item in value if str(item).strip()))
-    return []
+    """The distinct strings of an Entrez list element, all of them: callers report their number.
+
+    NCBI escapes the query twice in them: ``"asthma/prevention &amp; control"[mh]``.
+    """
+    items = [value] if isinstance(value, str) else value if isinstance(value, (list, tuple)) else []
+    return list(dict.fromkeys(html.unescape(str(item)) for item in items if str(item).strip()))
 
 
 def _parse_esearch_snapshot(record: Any, *, use_history: bool) -> dict[str, Any]:

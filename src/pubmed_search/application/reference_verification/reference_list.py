@@ -30,7 +30,7 @@ from .locators import MONTH
 from .parsing import DOI_RE, REFERENCE_MARKER_RE, ParsedReference, clean_reference_text, parse_reference_text
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
 # "References", "## 7. References", "**Literature cited:**", "REFERENCES (40)", and an underline.
 _LIST_HEADING_RE = re.compile(
@@ -334,16 +334,19 @@ def _is_finished(text: str) -> bool:
     return bool(parsed.doi or parsed.pmid or (parsed.year and parsed.first_page and (parsed.volume or parsed.issue)))
 
 
-def holds_several_works(text: str, *, title: str = "") -> bool:
+def holds_several_works(text: str, *, title: str = "", books: Iterable[str] = ()) -> bool:
     """Whether one entry holds two references: a complete one, and behind it something that is no addition to it.
 
     A journal with a second place counts too: ``Lancet. 1983;2:343. Lancet. 1984;1:7.``. But a title may cite
     another paper itself (``Comment on: ... Diabetes Care 2012;35:2076``), so nothing inside *title*, the cited
-    title that a record confirms, is looked at.
+    title that a record confirms, is looked at. Nor is the name of one of its *books*, the volume and its series
+    (``2018 Annual Conference``).
     """
     cleaned = clean_reference_text(text)[:_MAX_WORK_CHARS]
     if title:
         cleaned = cleaned.replace(title, "Title of the work", 1)
+    for book in filter(None, books):
+        cleaned = cleaned.replace(book, "Title", 1)
     finished = False
     skip = 0
     for gap in _WORK_BREAK_RE.finditer(cleaned):

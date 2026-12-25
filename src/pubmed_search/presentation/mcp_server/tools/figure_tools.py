@@ -16,10 +16,9 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field
 
-from pubmed_search.domain.value_objects.article_identifiers import (
-    IdentifierValidationError,
-    normalize_pmcid,
-)
+from pubmed_search.application.fulltext.article_ids import known_not_in_pmc, look_up_article_ids
+from pubmed_search.application.fulltext.racing import FulltextDeadline
+from pubmed_search.domain.value_objects.article_identifiers import IdentifierValidationError
 from pubmed_search.shared.markdown import escape_markdown_code, escape_markdown_text, safe_markdown_url
 
 from ._common import ResponseFormatter, public_source_failure
@@ -42,6 +41,10 @@ if TYPE_CHECKING:
     from pubmed_search.domain.entities.figure import ArticleFiguresResult
 
 logger = logging.getLogger(__name__)
+
+#: Finding the PMCID of a PMID: when a silent Europe PMC is no longer waited for alone, and when both are given up.
+_RESOLUTION_HEDGE_SECONDS = 3.0
+_RESOLUTION_SECONDS = 15.0
 
 StrictBool = Annotated[bool, Field(strict=True)]
 
@@ -108,7 +111,7 @@ def register_figure_tools(mcp: MCPServer):
                 return ResponseFormatter.error(
                     error="Article not available in PMC",
                     suggestion=(
-                        f"PMID {detected_pmid} does not have a corresponding PMC ID. "
+                        f"PMID {detected_pmid} does not have a corresponding PMC ID, or PMC does not show the article yet. "
                         "Only PMC Open Access articles have extractable figures. "
                         "Try get_fulltext() with extended_sources=True for PDF links."
                     ),
@@ -133,8 +136,13 @@ def register_figure_tools(mcp: MCPServer):
 
             if result.error:
                 return ResponseFormatter.error(
-                    error="Figure extraction sources were unavailable.",
-                    suggestion="Figure extraction sources were unavailable; retry later.",
+                    error=f"No figures: {result.error_detail}."
+                    if result.error_detail
+                    else "Figure extraction sources were unavailable.",
+                    suggestion=(
+                        "PMC holds figures as data only for Open Access articles; the others show them on their "
+                        "PMC page. If a source was slow, retry later."
+                    ),
                     tool_name="get_article_figures",
                     output_format=normalized_output_format,
                 )
@@ -165,23 +173,29 @@ def register_figure_tools(mcp: MCPServer):
 
 
 async def _resolve_pmid_to_pmcid(pmid: str) -> str | None:
-    """Resolve PMID to PMCID through an exact Europe PMC record query."""
+    """The PMCID of a PMID, or ``None`` when the article is not in PMC; raises when that is not known."""
     from pubmed_search.infrastructure.sources import get_europe_pmc_client
+    from pubmed_search.infrastructure.sources.ncbi_pmc import get_ncbi_pmc_client
 
-    client = get_europe_pmc_client()
-    result = await client.search(
-        query=f"EXT_ID:{pmid} AND SRC:MED",
-        limit=1,
-        result_type="lite",
+    async def europe_pmc() -> dict[str, Any] | None:
+        found = await get_europe_pmc_client().search(query=f"EXT_ID:{pmid} AND SRC:MED", limit=1, result_type="lite")
+        articles = found.get("results", [])
+        if articles and str(articles[0].get("pmid") or "") != pmid:
+            raise RuntimeError("Europe PMC response did not match the requested PMID")
+        return articles[0] if articles else None
+
+    async def ncbi() -> dict[str, Any] | None:
+        return await get_ncbi_pmc_client().resolve_article_ids(pmid)
+
+    found, outcomes = await look_up_article_ids(
+        europe_pmc, ncbi, hedge_after=_RESOLUTION_HEDGE_SECONDS, deadline=FulltextDeadline(_RESOLUTION_SECONDS)
     )
-    articles = result.get("results", [])
-    if articles and str(articles[0].get("pmid") or "") != pmid:
-        raise RuntimeError("Europe PMC response did not match the requested PMID")
-    if articles and articles[0].get("pmc_id"):
-        try:
-            return normalize_pmcid(str(articles[0]["pmc_id"]))
-        except IdentifierValidationError as exc:
-            raise RuntimeError("Europe PMC returned a malformed PMCID") from exc
+    if found["pmcid"] or known_not_in_pmc(outcomes):
+        return found["pmcid"]
+    if error := next((outcome.error for outcome in outcomes if outcome.error is not None), None):
+        raise error
+    if not all(outcome.answered for outcome in outcomes):
+        raise TimeoutError("NCBI did not say in time whether the article is in PMC")
     return None
 
 
@@ -245,6 +259,7 @@ def _format_figures_structured(
         "include_tables": include_tables,
         "figures": figures,
         "pdf_links": result.pdf_links,
+        "notes": result.notes,
         "source_counts": [
             make_source_count_row(
                 "pmc-figure-client",
@@ -293,7 +308,10 @@ def _format_figures_output(result: ArticleFiguresResult) -> str:
     if result.pmid:
         output += f" | PMID: {escape_markdown_text(result.pmid)}"
     output += f" | Source: {escape_markdown_text(result.source)}\n"
-    output += f"📊 Total figures: **{result.total_figures}**\n\n"
+    output += f"📊 Total figures: **{result.total_figures}**\n"
+    if result.notes:
+        output += f"Note: {escape_markdown_text('; '.join(result.notes))}\n"
+    output += "\n"
 
     # === PDF Links section ===
     if result.pdf_links:

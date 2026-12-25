@@ -21,8 +21,6 @@ import urllib.parse
 import urllib.request
 from typing import TYPE_CHECKING
 
-from defusedxml import ElementTree
-
 from pubmed_search.domain.value_objects import normalize_doi, normalize_pmcid, normalize_pmid, preprint_server_for_doi
 from pubmed_search.infrastructure.http.safe_outbound import SafeFetchPolicy, fetch_public_url
 from pubmed_search.infrastructure.provider_payload import is_provider_error_envelope
@@ -41,9 +39,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# The lookup runs in a thread, which a finished command still waits for.
-PMC_LINK_LOOKUP_TIMEOUT_SECONDS = 8.0
-NCBI_ELINK_ENDPOINT = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/elink.fcgi"
 DEFAULT_CROSSREF_MAILTO = "pubmed-search@example.com"
 # Identifier resolvers lead to a landing page, never straight to a PDF
 RESOLVER_HOSTS = frozenset({"doi.org", "dx.doi.org", "www.doi.org", "hdl.handle.net"})
@@ -63,54 +58,6 @@ def _response_is_expected_absence(response: httpx.Response) -> bool:
         msg = "Fulltext discovery provider returned an unsupported success status"
         raise RuntimeError(msg)
     return False
-
-
-def _lookup_pmc_links_from_entrez(pmid: str) -> list[PDFLink]:
-    """Resolve PMC links via a timeout-bounded ELink request."""
-    links: list[PDFLink] = []
-
-    params = {
-        "dbfrom": "pubmed",
-        "db": "pmc",
-        "id": normalize_pmid(pmid),
-        "linkname": "pubmed_pmc",
-        "retmode": "xml",
-        "tool": "pubmed-search-mcp",
-    }
-    request_url = f"{NCBI_ELINK_ENDPOINT}?{urllib.parse.urlencode(params)}"
-
-    # The URL is assembled from a fixed HTTPS NCBI endpoint plus encoded scalar parameters.
-    with urllib.request.urlopen(  # noqa: S310  # nosec B310
-        request_url, timeout=PMC_LINK_LOOKUP_TIMEOUT_SECONDS
-    ) as response:
-        payload = response.read(1024 * 1024 + 1)
-        if len(payload) > 1024 * 1024:
-            raise_provider_schema_error("NCBI PMC links")
-
-    root = ElementTree.fromstring(payload)
-    if root.tag != "eLinkResult" or root.find(".//ERROR") is not None:
-        raise_provider_schema_error("NCBI PMC links")
-    for linkset in root.findall("./LinkSet/LinkSetDb"):
-        link_name = linkset.findtext("LinkName", default="")
-        if link_name != "pubmed_pmc":
-            continue
-        for link in linkset.findall("./Link"):
-            pmc_id = link.findtext("Id", default="").strip()
-            if not pmc_id:
-                continue
-            links.append(
-                PDFLink(
-                    url=f"https://www.ncbi.nlm.nih.gov/pmc/articles/{normalize_pmcid(pmc_id)}/pdf/",
-                    source=PDFSource.PMC,
-                    access_type="open_access",
-                    version="published",
-                    # Automated clients get a browser check here, not the file.
-                    is_direct_pdf=False,
-                    confidence=0.7,
-                )
-            )
-            break
-    return links
 
 
 class FulltextDiscoveryPhase:
@@ -137,44 +84,27 @@ class FulltextDiscoveryPhase:
                 raise_provider_schema_error("Fulltext link discovery")
         return response
 
-    async def get_pmc_links(self, pmid: str | None, pmcid: str | None) -> list[PDFLink]:
-        links: list[PDFLink] = []
-
-        if pmcid:
-            pmc_num = normalize_pmcid(pmcid).removeprefix("PMC")
-            links.append(
-                PDFLink(
-                    url=f"https://europepmc.org/backend/ptpmcrender.fcgi?accid=PMC{pmc_num}&blobtype=pdf",
-                    source=PDFSource.EUROPE_PMC,
-                    access_type="open_access",
-                    version="published",
-                    is_direct_pdf=True,
-                    confidence=0.95,
-                )
-            )
-            links.append(
-                PDFLink(
-                    url=f"https://www.ncbi.nlm.nih.gov/pmc/articles/PMC{pmc_num}/pdf/",
-                    source=PDFSource.PMC,
-                    access_type="open_access",
-                    version="published",
-                    is_direct_pdf=False,
-                    confidence=0.7,
-                )
-            )
-            return links
-
-        if not pmid:
-            return links
-
-        links.extend(
-            await asyncio.wait_for(
-                asyncio.to_thread(_lookup_pmc_links_from_entrez, pmid),
-                timeout=PMC_LINK_LOOKUP_TIMEOUT_SECONDS,
-            )
-        )
-
-        return links
+    async def get_pmc_links(self, pmcid: str) -> list[PDFLink]:
+        pmc_num = normalize_pmcid(pmcid).removeprefix("PMC")
+        return [
+            PDFLink(
+                url=f"https://europepmc.org/backend/ptpmcrender.fcgi?accid=PMC{pmc_num}&blobtype=pdf",
+                source=PDFSource.EUROPE_PMC,
+                access_type="open_access",
+                version="published",
+                is_direct_pdf=True,
+                confidence=0.95,
+            ),
+            PDFLink(
+                url=f"https://www.ncbi.nlm.nih.gov/pmc/articles/PMC{pmc_num}/pdf/",
+                source=PDFSource.PMC,
+                access_type="open_access",
+                version="published",
+                # Automated clients get a browser check here, not the file.
+                is_direct_pdf=False,
+                confidence=0.7,
+            ),
+        ]
 
     async def get_pmc_open_access_links(self, pmcid: str) -> list[PDFLink]:
         """Return the article PDF stored in the PMC Open Access bucket, if it has one."""
@@ -461,7 +391,9 @@ class FulltextDiscoveryPhase:
         for linkset in data.get("linksets", []):
             for urllist in linkset.get("idurllist", []):
                 for objurl in urllist.get("objurls", []):
-                    link_url = objurl.get("url", {}).get("value", "")
+                    # Some providers register "https:///host/..." or leave spaces in the address.
+                    link_url = objurl.get("url", {}).get("value", "").strip().replace(" ", "%20")
+                    link_url = re.sub(r"^(https?:)/{3,}", r"\1//", link_url)
                     provider = objurl.get("provider", {}).get("name", "")
                     if not link_url or "ncbi.nlm.nih.gov" in link_url:
                         continue

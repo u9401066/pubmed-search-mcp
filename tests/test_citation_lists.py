@@ -262,7 +262,7 @@ async def test_shared_references_merge_co_published_versions(literature: Literat
     # 22 cites both versions and counts once, in the set and in the total; 13 and 14 share only a generic title.
     row = next(line for line in text.splitlines() if " | 10 | " in line)
     assert row.startswith("3/4 | 10 | 2018") and "| 3 | Recommendations" in row
-    assert "(+ co-published 11)" in row and row.endswith("| 20,21,22")
+    assert "(+ co-published 11; same title and year, authors Evered)" in row and row.endswith("| 20,21,22")
     assert _rows(text)[0] == "10" and {"13", "14"} <= set(_rows(text))
     # Every work is shown, so the span reaches its total.
     assert "Showing 1-5 of 5" in text and "More:" not in text

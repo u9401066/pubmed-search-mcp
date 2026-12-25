@@ -24,13 +24,24 @@ from pubmed_search.shared.article_identity import normalize_article_doi
 
 from .afterword import ADDENDUM_RE, LABEL_RE, TITLE_NOTE_RE
 from .authors import are_persons, is_author, names_group, parse_author_surnames, read_names, reads_like_names
+from .chapters import read_chapter
 from .locators import DATE_RE, MONTH, Locator, read_place
-from .matching import build_comparison, folded_word, is_journal_name, is_translated, record_titles, same_words
+from .matching import (
+    article_title_similarity,
+    build_comparison,
+    folded_word,
+    is_journal_name,
+    is_translated,
+    record_titles,
+    same_words,
+)
+from .parsing import as_article, as_chapter
 from .places import match_place
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from .chapters import Chapter
     from .parsing import ParsedReference
 
 _WORD_RE = re.compile(r"[^\W_]+|[&×]")
@@ -39,6 +50,7 @@ _NAME_PART_RE = re.compile(r"[^\W\d_]+|\d+|&")
 _CLAUSE_BREAK_RE = re.compile(r"[.?!…:;]\s+|\bet\s+al\b|,\s+(?=[A-Z])|[\"“”«»]|\s\[")
 _MAX_OCCURRENCES = 3
 _MAX_DATES = 5
+_PLACE_AND_YEAR = ("year", "volume", "issue", "first_page", "last_page")
 # The fields whose boundaries are in doubt.
 _DIVIDED_FIELDS = ("title", "journal", "first_author")
 _MARKS = " \t.,;:?!\"'“”‘’«»„/|–—-"
@@ -48,6 +60,8 @@ _YEAR = r"(?P<year>(?:1[89]|20)\d{2})[a-z]?"
 _CLOSING_YEAR_RE = re.compile(
     rf"[\s,.;:]*[(\[]?(?<![\w-]){_YEAR}(?:,?\s+{MONTH}(?:\s+\d{{1,2}})?)?\s*[)\]]?[\s.,:;]*[\"'“‘«„\[]*\s*$"
 )
+#: From 2015 on PubMed gives the volume of the series itself, 9351 and higher.
+_SERIES_VOLUME_DIGITS = 4
 _YEAR_BEHIND_RE = re.compile(rf"[\s.,;:]*[(\[]?{_YEAR}(?:,?\s+{MONTH}(?:\s+\d{{1,2}})?)?[)\]]?(?=[\s.,:;]|$)")
 _PLACE_START_RE = re.compile(
     rf"[(\[]?(?<!\w)(?:(?i:vol(?:ume)?|bd|nos?|pp?|suppl(?:ement)?)\b\.?\s*)?[^\W\d_]*\d|\b{MONTH}\s+\d|$"
@@ -55,10 +69,16 @@ _PLACE_START_RE = re.compile(
 _CLOSING_BRACKET_RE = re.compile(r"[\s.]*\)")
 _PLACE_RE = re.compile(r"\d\W+\d")
 _NUMBER_RE = re.compile(r"\d+")
+# What a volume counts that PubMed may not: ``Lecture Notes in Computer Science, vol``, ``LNCS, vol``, ``MICCAI 2009 (Vol``.
+_OTHER_VOLUME_RE = re.compile(
+    r"\b(?:Lecture\s+Notes\s+in\s+[^\W\d_]+(?:\s+[^\W\d_]+)?|LN(?:CS|AI|BI)|[A-Z][A-Za-z-]*[A-Z]\s+(?:19|20)\d{2})"
+    r"\W*\b(?i:vol(?:ume)?)\b\.?\s*(?P<volume>\d{1,5})(?!\w)"
+)
 _PAGE_FOLLOWS_RE = re.compile(r"\d\s*:\s*$")
 _BOOK_RE = re.compile(r"[\W_]*\b[Ii]n\b")
-# What names the whole that a title is a part of, and not more of the title: ``. In: Goodman's Book``, ``, in: Cancer``.
-_IN_RE = re.compile(r"[\W_]*\b(?:In\b:?|in:|in(?=[\W_]*$))")
+# What names the whole that a title is a part of, and not more of the title: ``. In: Goodman's Book``, ``, in: Cancer``,
+# ``,” in International Conference on ...``.
+_IN_RE = re.compile(r"[\W_]*\b(?:In\b:?|in:|E[nm]:|in(?=[\W_]*$)|(?<=[”\"’]\s)in\b)")
 # The parts of a place that may be the wrong ones, the likeliest first.
 _ONE_ERROR = tuple(frozenset(parts.split()) for parts in ("issue", "last_page", "first_page", "volume", "volume issue"))
 
@@ -68,8 +88,82 @@ def read_against(parsed: ParsedReference, article: dict[str, Any]) -> ParsedRefe
 
     When the whole title of the record stands in the text, its place tells where every other part is. Without it the
     journal does, and the reading of the parser is a candidate too.
+
+    An entry that cites or may cite a chapter is read as an article all the same. The chapter only replaces what that
+    reading says about the journal, and only while nothing shows that the cited name is one of a journal: the record
+    does not have it, the text gives no issue, and PubMed was not found to know it (``container``). A title that goes
+    on behind the "in" (``Work during COVID-19, in Italy``) stays whole.
     """
     parsed = _with_recorded_doi(parsed, str(article.get("doi") or ""))
+    if article.get("book_accession") or not parsed.chapter:
+        return _without_other_volume(_as_article(parsed, article), article)
+    return _without_other_volume(_article_or_chapter(parsed, parsed.chapter, article), article)
+
+
+def _article_or_chapter(parsed: ParsedReference, cited: Chapter, article: dict[str, Any]) -> ParsedReference:
+    """Read an entry that cites or may cite a chapter as what it is."""
+    reading = _as_article(as_article(parsed) if parsed.book else parsed, article)
+    container, comparison = article.get("container") or {}, build_comparison(reading, article)
+    if re.fullmatch(_YEAR, reading.volume) and not comparison["volume"]:
+        # ``In GeNeDis 2022 (pp. 485-489)``: the year of a book or a meeting.
+        reading = replace(reading, volume="")
+    chapter = _as_chapter(parsed, article)
+    # ``In CVPR (pp. 10423-10431). IEEE.``: each reading finds a place that the other one misses.
+    reading, chapter = _completed(reading, chapter), _completed(chapter, reading)
+    if "journal" in container:
+        return replace(reading, chapter=None)
+    journal = ""
+    if cited.named:
+        # The journal of the record beside a book is the series of that, unless Crossref has the work as an article.
+        journal = _journal_in_place_of_book(parsed, article) or (chapter.series if container.get("is_article") else "")
+        is_article = bool(comparison["journal"] and journal)
+    else:
+        # A book has no issue: ``In: Annals of Surgery 51.4 (2010)`` is a wrong journal.
+        is_article = not chapter.title or bool(comparison["journal"] or comparison["issue"])
+    if is_article or article_title_similarity(chapter.title, article) < article_title_similarity(
+        reading.title, article
+    ):
+        return reading
+    return replace(chapter, journal=journal, book="", series="") if journal else chapter
+
+
+def _without_other_volume(reading: ParsedReference, article: dict[str, Any]) -> ParsedReference:
+    """Leave out a volume that does not count what the record's volume counts.
+
+    PubMed numbers the MICCAI meetings itself until 2014, while citations give the volume of ``Lecture Notes in
+    Computer Science``. The title of a book may hold a number, too: ``COVID-19``, ``Translational Medicine, Volume 19``.
+    """
+    recorded = str(article.get("volume") or "")
+    if not reading.volume or reading.volume == recorded:
+        return reading
+    books = (article.get("container") or {}).get("books") or ()
+    if any(reading.volume in _NUMBER_RE.findall(title) for title in books):
+        return replace(reading, volume="")
+    other = _OTHER_VOLUME_RE.search(reading.bibliography)
+    if other is None or len(recorded) >= _SERIES_VOLUME_DIGITS or other["volume"] == recorded:
+        return reading
+    return replace(reading, volume="", issue="" if other["volume"] in reading.issue else reading.issue)
+
+
+def _completed(parsed: ParsedReference, other: ParsedReference) -> ParsedReference:
+    missing = {field: getattr(other, field) for field in _PLACE_AND_YEAR if not getattr(parsed, field)}
+    if parsed.first_page:
+        missing.pop("last_page", None)
+    return replace(parsed, **missing)
+
+
+def _journal_in_place_of_book(parsed: ParsedReference, article: dict[str, Any]) -> str:
+    """The name of a record's journal where the book stands, and not beside it as the series of the book."""
+    if (chapter := read_chapter(parsed.bibliography)) is None:
+        return ""
+    behind = parsed.bibliography[len(chapter.head) :]
+    book = chapter.book.rstrip(" 0123456789" + _MARKS + _BRACKETS)
+    at = behind.find(book)
+    spans = _journal_spans(behind, article)
+    return next((behind[start:end] for start, end in spans if start <= at and at + len(book) <= end), "")
+
+
+def _as_article(parsed: ParsedReference, article: dict[str, Any]) -> ParsedReference:
     readings = list(_around_title(parsed, article))
     if not readings or article.get("book_accession"):
         readings += [*_around_journal(parsed, article), parsed]
@@ -78,6 +172,27 @@ def read_against(parsed: ParsedReference, article: dict[str, Any]) -> ParsedRefe
     comparisons = [build_comparison(reading, article) for reading in readings]
     agreeing = [sum(comparison[field] is True for field in _DIVIDED_FIELDS) for comparison in comparisons]
     return readings[agreeing.index(max(agreeing))]
+
+
+def _as_chapter(parsed: ParsedReference, article: dict[str, Any]) -> ParsedReference:
+    """Read a chapter: its marks show the book and the place, the record where the authors end, and the series.
+
+    PubMed names the series of a book as the journal, so the record does not say where the book stands in the text.
+    """
+    if (chapter := read_chapter(parsed.bibliography)) is None:
+        return parsed
+    parsed, head = as_chapter(parsed), chapter.head
+    for start, end in islice(_title_spans(head, tuple(record_titles(article))), 1):
+        reading = _with_authors(parsed, head[:start], article)
+        behind = _YEAR_BEHIND_RE.sub("", head[end:], count=1).rstrip(_MARKS + _BRACKETS)
+        title = f"{reading.title}{head[start:end]}{behind}"
+        parsed = replace(reading, title=title, year=parsed.year or reading.year)
+    behind = parsed.bibliography[len(head) :].partition(chapter.book)[2]
+    start, end = next(_journal_spans(behind, article), (0, 0))
+    volume = str(article.get("volume") or "")
+    return replace(
+        parsed, series=behind[start:end], volume=volume if volume in chapter.volumes else "".join(chapter.volumes[-1:])
+    )
 
 
 def _with_recorded_doi(parsed: ParsedReference, doi: str) -> ParsedReference:
@@ -241,7 +356,7 @@ def _with_journal(reading: ParsedReference, text: str, article: dict[str, Any]) 
         if not container and not reads_like_names(rest) and reading.journal and whole.endswith(reading.journal):
             boundary = max(named, min(start, len(whole) - len(reading.journal)))
         reading = replace(reading, title=f"{reading.title}{text[named:boundary]}".rstrip(_MARKS))
-    journal = text[boundary:end].strip(_MARKS + "[")
+    journal = text[boundary:end].lstrip(_MARKS + _BRACKETS).rstrip(_MARKS + "[")
     reading = _with_place(replace(reading, title=reading.title.strip(), journal=journal), text[end:], article)
     return replace(reading, unread=" … ".join(part for part in (unread, reading.unread) if part))
 

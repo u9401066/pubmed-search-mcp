@@ -60,7 +60,7 @@ evidence_ledger(request={"action":"expand","ledger":"iqcode-dementia","agent":"l
 
 ## With a shell
 
-`uvx --from pubmed-search-mcp pubmed-search expand --included included.tsv --screened screened.tsv -o more.tsv` ranks the same candidates (same code, untruncated) without a ledger. Use it when one agent keeps its own files; use the ledger when several agents share the work or the decisions must stay on record.
+`uvx -q --from pubmed-search-mcp pubmed-search expand --included included.tsv --screened screened.tsv -o more.tsv` ranks the same candidates (same code, untruncated) without a ledger. Use it when one agent keeps its own files; use the ledger when several agents share the work or the decisions must stay on record.
 
 ## Finish
 

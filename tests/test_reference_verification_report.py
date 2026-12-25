@@ -98,7 +98,7 @@ class FakeCrossref:
     def __init__(self, works: list[dict[str, Any]] | None) -> None:
         self.works = works
 
-    async def search_by_title(self, title: str, limit: int = 5, *, author: str = "") -> list[dict[str, Any]]:
+    async def search_by_title(self, title: str, limit: int = 5, **_: str) -> list[dict[str, Any]]:
         if self.works is None:
             raise RuntimeError("throttled")
         return self.works[:limit]
@@ -339,7 +339,7 @@ async def test_failed_follow_up_is_disclosed_not_read_as_absence() -> None:
 
 async def test_rate_limited_crossref_is_named() -> None:
     class Throttled(FakeCrossref):
-        async def search_by_title(self, title: str, limit: int = 5, *, author: str = "") -> list[dict[str, Any]]:
+        async def search_by_title(self, title: str, limit: int = 5, **_: str) -> list[dict[str, Any]]:
             raise RetryableOperationError("CrossRef request failed", status_code=429)
 
     row = await _row([], SMITHSON_TEXT, Throttled([]))
@@ -349,7 +349,7 @@ async def test_rate_limited_crossref_is_named() -> None:
 
 async def test_follow_up_out_of_time_keeps_the_verdict() -> None:
     class Hanging:
-        async def search_by_title(self, title: str, limit: int = 5, *, author: str = "") -> list[dict[str, Any]]:
+        async def search_by_title(self, title: str, limit: int = 5, **_: str) -> list[dict[str, Any]]:
             await asyncio.sleep(30)
             return []
 

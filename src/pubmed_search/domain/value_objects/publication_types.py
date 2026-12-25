@@ -53,7 +53,8 @@ _BROADER_TYPES: dict[str, tuple[str, ...]] = {
     "systematic review": ("review",),
     "scoping review": ("review",),
     "meta-analysis": ("review",),
-    "network meta-analysis": ("meta-analysis", "review"),
+    # 2,392 of 10,411 network meta-analyses are not found by review[pt] (2026-12-25).
+    "network meta-analysis": ("meta-analysis",),
     "guideline": ("review",),
     "practice guideline": ("guideline", "review"),
     "consensus statement": ("review",),

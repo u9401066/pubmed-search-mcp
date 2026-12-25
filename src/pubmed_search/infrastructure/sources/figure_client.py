@@ -1,15 +1,16 @@
 """
 Figure Client - Extract figures from PMC Open Access articles.
 
-Multi-source figure extraction with automatic fallback:
+Figures come from the first of these that has them; the next one is asked when
+one fails or is slow, and one deadline covers everything:
 1. Europe PMC fullTextXML (JATS XML → parse <fig> elements)
 2. PMC efetch XML (NCBI E-utilities)
 3. PMC BioC JSON (captions only, may lack image URLs)
 
 Image URL resolution strategies, in order:
 - ``cloudpmc-path`` processing instructions in converted Europe PMC XML (exact)
+- PMC Open Access bucket listing (exact, and meant for programs)
 - PMC HTML scraping: parse <img> tags from article page (exact)
-- PMC Open Access bucket listing (exact)
 - Europe PMC: https://europepmc.org/articles/{PMCID}/bin/{href}.jpg, a guess
   that is flagged as unverified because the site may answer with a challenge
 
@@ -19,8 +20,11 @@ to prevent SSRF attacks.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import re
+from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlparse
@@ -28,20 +32,23 @@ from urllib.parse import unquote, urlparse
 from defusedxml import ElementTree
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Awaitable, Iterator, Sequence
     from xml.etree.ElementTree import Element
 
+from pubmed_search.application.fulltext.racing import FulltextDeadline, HedgedAttempt, run_hedged
 from pubmed_search.domain.entities.figure import ArticleFigure, ArticleFiguresResult
 from pubmed_search.domain.value_objects import normalize_pmcid
 from pubmed_search.infrastructure.sources.base_client import _CONTINUE, BaseAPIClient
 from pubmed_search.infrastructure.sources.europe_pmc import EPMC_FULLTEXT_ACCEPT, is_fulltext_not_served
-from pubmed_search.infrastructure.sources.jats import figure_caption, graphic_reference, inline_text
+from pubmed_search.infrastructure.sources.jats import figure_caption, graphic_references, inline_text
+from pubmed_search.infrastructure.sources.ncbi_pmc import parse_pmc_article
 from pubmed_search.infrastructure.sources.pmc_html import is_bot_challenge
 from pubmed_search.infrastructure.sources.pmc_oa_storage import (
     PMC_OA_HOST,
     parse_pmc_oa_listing,
     pmc_oa_listing_url,
 )
+from pubmed_search.shared.async_utils import CircuitBreaker, RequestExecutionPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +76,16 @@ PMC_CDN_BASE = "https://cdn.ncbi.nlm.nih.gov/pmc"
 _CLOUDPMC_PATH_RE = re.compile(r"<\?cloudpmc-path (blobs/[^?\s]+)\?>")
 _FIGURE_ID_RE = re.compile(r"(?:f|fig|figure)[-_]?0*(\d+)", re.IGNORECASE)
 
+#: The whole answer, inside the minute that hosts usually give a tool call.
+_DEADLINE_SECONDS = 40.0
+#: The next source is asked when one has not answered by then; Europe PMC can need 40 s for one article.
+_HEDGE_SECONDS = 3.0
+#: Looking up the image addresses must not hold back the captions longer than this.
+_IMAGE_LOOKUP_SECONDS = 10.0
+#: The same when the captions stand in the text of an article that is ready to be returned.
+_CAPTION_IMAGE_SECONDS = 8.0
+_SOURCE_NAMES = {"article_xml": "the text", "europepmc": "Europe PMC", "pmc_efetch": "NCBI PMC", "bioc": "NCBI BioC"}
+
 # Common image extensions to try
 IMAGE_EXTENSIONS = ("jpg", "jpeg", "gif", "png", "webp", "svg", "tif", "tiff")
 
@@ -89,6 +106,15 @@ def validate_image_url(url: str) -> bool:
         return False
 
 
+@dataclass(frozen=True, slots=True)
+class _Found:
+    """The figures one source has for the article."""
+
+    figures: list[ArticleFigure]
+    title: str = ""
+    xml: str = ""
+
+
 class FigureClient(BaseAPIClient):
     """Extract article figures from PMC Open Access articles.
 
@@ -98,11 +124,27 @@ class FigureClient(BaseAPIClient):
 
     _service_name = "PMC_Figures"
 
-    def __init__(self, timeout: float = 30.0) -> None:
+    def __init__(self, timeout: float = 30.0, deadline_seconds: float = _DEADLINE_SECONDS) -> None:
         super().__init__(
             base_url="",  # Multiple base URLs used
             timeout=timeout,
             min_interval=0.2,  # 5 req/sec max
+        )
+        self._deadline_seconds = deadline_seconds
+        self._host_breakers: dict[str, CircuitBreaker] = {}
+
+    def _execution_policy_for(self, url: str) -> RequestExecutionPolicy:
+        """Every host has its own slots, pace and pauses, so that one that stalls does not hold back the next."""
+        policy = super()._execution_policy_for(url)
+        host = urlparse(url).hostname or ""
+        pace = policy.rate_limit
+        return replace(
+            policy,
+            rate_limit=replace(pace, name=f"{pace.name}:{host}") if pace else None,
+            concurrency_name=f"{policy.concurrency_name}:{host}",
+            circuit_breaker=self._host_breakers.setdefault(
+                host, CircuitBreaker(failure_threshold=10, recovery_timeout=60.0)
+            ),
         )
 
     async def get_article_figures(
@@ -111,99 +153,124 @@ class FigureClient(BaseAPIClient):
         pmid: str | None = None,
         include_subfigures: bool = False,
         include_tables: bool = False,
+        *,
+        xml: str | None = None,
     ) -> ArticleFiguresResult:
         """Extract all figures from a PMC article.
 
-        Tries multiple sources in order:
-        1. Europe PMC fullTextXML
-        2. PMC efetch XML (NCBI)
-        3. PMC BioC JSON
+        Tries Europe PMC, NCBI and BioC in this order, each as soon as the one before it fails
+        or is slow, and always answers within the deadline.
 
         Args:
             pmcid: PMC ID (e.g., "PMC12086443")
             pmid: Optional PubMed ID
             include_subfigures: Parse sub-figures (A, B, C) separately
             include_tables: Also extract table images
+            xml: The article's JATS when it has been read already; no source is asked for it again
 
         Returns:
             ArticleFiguresResult with figures and metadata
         """
         pmcid = _normalize_pmcid(pmcid)
-        pmcid_numeric = pmcid.replace("PMC", "")
+        deadline = FulltextDeadline(self._deadline_seconds)
+        result = ArticleFiguresResult(pmcid=pmcid, pmid=pmid)
 
-        result = ArticleFiguresResult(
-            pmcid=pmcid,
-            pmid=pmid,
-        )
+        def in_xml(found: str | None) -> _Found | None:
+            figures, title = (
+                self._parse_jats_figures(found, pmcid, include_subfigures, include_tables) if found else (None, None)
+            )
+            return None if figures is None else _Found(figures, title or "", found or "")
 
-        # === Source 1: Europe PMC fullTextXML ===
-        try:
-            xml = await self._fetch_epmc_xml(pmcid)
-            if xml:
-                figures, title = self._parse_jats_figures(xml, pmcid, include_subfigures, include_tables)
-                if figures is not None:
-                    figures = await self._resolve_exact_image_urls_if_needed(pmcid, figures, xml)
-                    result.figures = figures
-                    result.total_figures = len(figures)
-                    result.article_title = title or ""
-                    result.source = "europepmc"
-                    # Add PDF link
-                    result.pdf_links.append(
-                        {
-                            "source": "PubMed Central",
-                            "url": f"https://www.ncbi.nlm.nih.gov/pmc/articles/{pmcid}/pdf/",
-                            "type": "pdf",
-                        }
-                    )
-                    result.pdf_links.append(
-                        {
-                            "source": "Europe PMC",
-                            "url": f"https://europepmc.org/article/pmc/{pmcid}",
-                            "type": "landing_page",
-                        }
-                    )
-                    return result
-        except Exception as e:
-            logger.warning("Europe PMC figure extraction failed (%s)", type(e).__name__)
+        async def from_xml(fetch: Awaitable[str | None]) -> _Found | None:
+            return in_xml(await fetch)
 
-        # === Source 2: PMC efetch XML (NCBI) ===
-        try:
-            xml = await self._fetch_pmc_efetch_xml(pmcid_numeric)
-            if xml:
-                figures, title = self._parse_jats_figures(xml, pmcid, include_subfigures, include_tables)
-                if figures is not None:
-                    figures = await self._resolve_exact_image_urls_if_needed(pmcid, figures, xml)
-                    result.figures = figures
-                    result.total_figures = len(figures)
-                    result.article_title = title or ""
-                    result.source = "pmc_efetch"
-                    result.pdf_links.append(
-                        {
-                            "source": "PubMed Central",
-                            "url": f"https://www.ncbi.nlm.nih.gov/pmc/articles/{pmcid}/pdf/",
-                            "type": "pdf",
-                        }
-                    )
-                    return result
-        except Exception as e:
-            logger.warning("PMC efetch figure extraction failed (%s)", type(e).__name__)
+        async def known() -> _Found | None:
+            return in_xml(xml)
 
-        # === Source 3: PMC BioC JSON (captions only) ===
-        try:
+        async def from_bioc() -> _Found | None:
             figures = await self._fetch_bioc_figures(pmcid)
-            if figures:
-                figures = await self._resolve_exact_image_urls_if_needed(pmcid, figures)
-                result.figures = figures
-                result.total_figures = len(figures)
-                result.source = "bioc"
-                return result
-        except Exception as e:
-            logger.warning("BioC figure extraction failed (%s)", type(e).__name__)
+            return _Found(figures) if figures else None
 
-        # All sources failed
-        result.error = "source_unavailable"
-        result.error_detail = "All figure extraction sources failed"
+        outcomes = await run_hedged(
+            [
+                *([HedgedAttempt("article_xml", known)] if xml else []),
+                HedgedAttempt("europepmc", lambda: from_xml(self._fetch_epmc_xml(pmcid))),
+                HedgedAttempt("pmc_efetch", lambda: from_xml(self._fetch_pmc_efetch_xml(pmcid.replace("PMC", "")))),
+                HedgedAttempt("bioc", from_bioc, start_on_hedge=False),
+            ],
+            usable=lambda found: found is not None,
+            hedge_after=_HEDGE_SECONDS,
+            deadline=deadline,
+        )
+        for outcome in outcomes:
+            if outcome.error is not None:
+                logger.warning("Figure source %s failed (%s)", outcome.source, type(outcome.error).__name__)
+        slow = [_SOURCE_NAMES[outcome.source] for outcome in outcomes if outcome.stopped is not None]
+        if slow:
+            result.notes.append(f"not waited for: {', '.join(slow)}")
+        source, found = next(
+            ((outcome.source, outcome.value) for outcome in outcomes if outcome.value is not None), ("", None)
+        )
+        if found is None:
+            without = [_SOURCE_NAMES[outcome.source] for outcome in outcomes if outcome.answered]
+            result.error = "source_unavailable"
+            result.error_detail = "; ".join(
+                [*([f"no usable copy at {', '.join(without)}"] if without else []), *result.notes]
+            )
+            return result
+
+        result.figures = found.figures
+        result.total_figures = len(found.figures)
+        result.article_title = found.title
+        result.source = source
+        if source != "bioc":
+            result.pdf_links.append(
+                {
+                    "source": "PubMed Central",
+                    "url": f"https://www.ncbi.nlm.nih.gov/pmc/articles/{pmcid}/pdf/",
+                    "type": "pdf",
+                }
+            )
+        if source == "europepmc":
+            result.pdf_links.append(
+                {
+                    "source": "Europe PMC",
+                    "url": f"https://europepmc.org/article/pmc/{pmcid}",
+                    "type": "landing_page",
+                }
+            )
+        try:
+            # An address found before the time is up stays in the figure it belongs to.
+            checked = await asyncio.wait_for(
+                self._resolve_exact_image_urls_if_needed(pmcid, found.figures, found.xml),
+                deadline.capped(_IMAGE_LOOKUP_SECONDS).remaining(),
+            )
+        except asyncio.TimeoutError:
+            checked = False
+        if not checked:
+            result.notes.append("PMC did not answer in time, so image addresses marked unverified were not checked")
         return result
+
+    async def image_urls(self, pmcid: str, hrefs: Sequence[str], *, on_page: bool = False) -> dict[str, str | None]:
+        """The addresses of an article's image files; ``None`` for a file that is not there.
+
+        A file is missing from the answer when the lookup failed or took too long: nothing is known of it.
+        One request for the PMC Open Access files, which NCBI publishes for programs. Only with *on_page*,
+        for one article a reader asked for, the PMC page is read for the files that are not among them.
+        """
+        pmcid = normalize_pmcid(pmcid)
+        figures = [ArticleFigure(figure_id="", label="", graphic_href=href) for href in hrefs]
+
+        async def look() -> bool:
+            answered = await self._resolve_image_urls_from_oa_storage(pmcid, figures)
+            if on_page and any(_unresolved_figures(figures)):
+                answered = await self.resolve_image_urls_from_html(pmcid, figures) and answered
+            return answered
+
+        answered = False
+        with contextlib.suppress(asyncio.TimeoutError):
+            answered = await asyncio.wait_for(look(), _CAPTION_IMAGE_SECONDS)
+        return {figure.graphic_href: figure.image_url for figure in figures if figure.image_url or answered}
 
     # =========================================================================
     # Source fetchers
@@ -273,6 +340,7 @@ class FigureClient(BaseAPIClient):
             xml_content = re.sub(r"<\?xml[^>]*\?>", "", xml_content)
             xml_content = re.sub(r"<!DOCTYPE[^>]*>", "", xml_content)
             root = ElementTree.fromstring(xml_content)
+            parsed = parse_pmc_article(xml_content, source=self._service_name)
         except Exception as e:
             logger.warning("JATS figure XML parsing failed (%s)", type(e).__name__)
             return None, None
@@ -280,6 +348,9 @@ class FigureClient(BaseAPIClient):
         for element in root.iter():
             element.tag = element.tag.rsplit("}", 1)[-1]
         if root.tag not in {"article", "pmc-articleset"}:
+            return None, None
+        if not (parsed["figures"] or any(section["content"] for section in parsed["sections"])):
+            # Front matter only, or the text is only in the PDF: nothing is known about the figures.
             return None, None
         title_elem = root.find(".//article-title")
         title = self._get_element_text(title_elem) if title_elem is not None else None
@@ -319,8 +390,7 @@ class FigureClient(BaseAPIClient):
 
         # Find section references for each figure
         body = root.find(".//body")
-        if body is not None:
-            self._resolve_figure_references(unique_figures, body)
+        self._resolve_figure_references(unique_figures, root if body is None else body)
 
         return unique_figures, title
 
@@ -331,18 +401,24 @@ class FigureClient(BaseAPIClient):
         label = self._get_element_text(label_elem) if label_elem is not None else ""
 
         caption_title, caption_text = figure_caption(fig_elem)
-        graphic_href = graphic_reference(fig_elem)
+        graphic_href, *others = graphic_references(fig_elem) or [""]
 
         if not label and not graphic_href and not caption_text:
             return None
 
-        image_url = self._resolve_image_url(pmcid, graphic_href)
+        figure = self._image(pmcid, graphic_href, label, figure_id)
+        figure.caption_title = caption_title or None
+        figure.caption_text = caption_text
+        figure.subfigures = [
+            self._image(pmcid, href, f"{label} (image {number})".strip()) for number, href in enumerate(others, 2)
+        ] or None
+        return figure
 
+    def _image(self, pmcid: str, graphic_href: str, label: str, figure_id: str = "") -> ArticleFigure:
+        image_url = self._resolve_image_url(pmcid, graphic_href)
         return ArticleFigure(
             figure_id=figure_id,
             label=label,
-            caption_title=caption_title or None,
-            caption_text=caption_text,
             image_url=image_url,
             image_url_unverified=image_url not in {None, graphic_href},
             graphic_href=graphic_href,
@@ -361,7 +437,7 @@ class FigureClient(BaseAPIClient):
                 subfigures.append(sub)
 
         if subfigures:
-            parent_fig.subfigures = subfigures
+            parent_fig.subfigures = [*(parent_fig.subfigures or []), *subfigures]
 
         return parent_fig
 
@@ -385,11 +461,11 @@ class FigureClient(BaseAPIClient):
         url = f"{EPMC_IMAGE_BASE}/{pmcid}/bin/{filename}"
         return url if validate_image_url(url) else None
 
-    async def resolve_image_urls_from_html(self, pmcid: str, figures: list[ArticleFigure]) -> list[ArticleFigure]:
-        """Resolve accurate image URLs by scraping the PMC article page.
+    async def resolve_image_urls_from_html(self, pmcid: str, figures: list[ArticleFigure]) -> bool:
+        """Set the exact image URLs that the PMC article page names.
 
-        This is a more reliable fallback that gets the exact CDN URLs
-        from the article HTML page.
+        Returns:
+            Whether the page was read; if not, it is not known which images it has.
         """
         url = f"{PMC_ARTICLE_BASE}/{pmcid}/"
         try:
@@ -399,10 +475,10 @@ class FigureClient(BaseAPIClient):
                 expect_json=False,
             )
             if not isinstance(html, str):
-                return figures
+                return False
             if is_bot_challenge(html):
                 logger.warning("PMC article page answered with a bot challenge; figure URLs were not read from it")
-                return figures
+                return False
 
             # Parse <img> tags to extract CDN URLs
             img_pattern = re.compile(
@@ -414,37 +490,43 @@ class FigureClient(BaseAPIClient):
             # Match CDN URLs to figures by graphic_href
             for fig in _unresolved_figures(figures):
                 for cdn_url in cdn_urls:
-                    if PurePosixPath(unquote(urlparse(cdn_url).path)).stem == PurePosixPath(fig.graphic_href).stem:
+                    if _image_name(unquote(urlparse(cdn_url).path)) == _image_name(fig.graphic_href):
                         _set_exact_url(fig, cdn_url)
                         break
 
-            return figures
+            return True
         except Exception as e:
             logger.warning("PMC HTML figure fallback failed (%s)", type(e).__name__)
-            return figures
+            return False
 
-    async def _resolve_image_urls_from_oa_storage(self, pmcid: str, figures: list[ArticleFigure]) -> None:
-        """Match figures against the files stored for an Open Access article."""
+    async def _resolve_image_urls_from_oa_storage(self, pmcid: str, figures: list[ArticleFigure]) -> bool:
+        """Set the image URLs of the files stored for an Open Access article; false when they were not listed."""
         try:
             payload = await self._make_request(pmc_oa_listing_url(pmcid), expect_json=False)
         except Exception as e:
             logger.warning("PMC Open Access listing failed (%s)", type(e).__name__)
-            return
+            return False
         files = parse_pmc_oa_listing(payload, pmcid) if isinstance(payload, str) else None
+        if files is None:
+            return False
         for fig in _unresolved_figures(figures):
             name = PurePosixPath(fig.graphic_href).name
             candidates = [name, *(f"{name}.{extension}" for extension in IMAGE_EXTENSIONS)]
-            url = next((files[candidate] for candidate in candidates if candidate in files), None) if files else None
+            url = next((files[candidate] for candidate in candidates if candidate in files), None)
             if url:
                 _set_exact_url(fig, url)
+        return True
 
     async def _resolve_exact_image_urls_if_needed(
         self, pmcid: str, figures: list[ArticleFigure], xml_content: str = ""
-    ) -> list[ArticleFigure]:
+    ) -> bool:
         """Upgrade guessed figure URLs to exact image URLs when possible.
 
         Each step only runs while a figure has no exact URL; a guess that no
         step replaces stays flagged as unverified.
+
+        Returns:
+            Whether every place that had to be asked did answer.
         """
         cdn_paths = {PurePosixPath(path).name: path for path in _CLOUDPMC_PATH_RE.findall(xml_content)}
         for fig in _unresolved_figures(figures):
@@ -452,11 +534,12 @@ class FigureClient(BaseAPIClient):
             if path and ".." not in PurePosixPath(unquote(path)).parts:
                 _set_exact_url(fig, f"{PMC_CDN_BASE}/{path}")
 
+        answered = True
         if any(_unresolved_figures(figures)):
-            figures = await self.resolve_image_urls_from_html(pmcid, figures)
+            answered = await self._resolve_image_urls_from_oa_storage(pmcid, figures)
         if any(_unresolved_figures(figures)):
-            await self._resolve_image_urls_from_oa_storage(pmcid, figures)
-        return figures
+            answered = await self.resolve_image_urls_from_html(pmcid, figures) and answered
+        return answered or not any(_unresolved_figures(figures))
 
     def _resolve_figure_references(self, figures: list[ArticleFigure], body: Element) -> None:
         """Find which sections reference each figure."""
@@ -556,6 +639,12 @@ def _unresolved_figures(figures: list[ArticleFigure]) -> Iterator[ArticleFigure]
         if figure.graphic_href and (figure.image_url is None or figure.image_url_unverified):
             yield figure
         yield from _unresolved_figures(figure.subfigures or [])
+
+
+def _image_name(path: str) -> str:
+    """The file name without the extension of an image; "pmed.0030158.g001" has none."""
+    name = PurePosixPath(path)
+    return name.stem if name.suffix.lower().lstrip(".") in IMAGE_EXTENSIONS else name.name
 
 
 def _set_exact_url(figure: ArticleFigure, url: str) -> None:

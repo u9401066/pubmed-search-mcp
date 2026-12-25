@@ -1,0 +1,239 @@
+{
+ "study": {
+  "protocolSection": {
+   "identificationModule": {
+    "nctId": "NCT02901626",
+    "secondaryIdInfos": [
+     {
+      "id": "UG1HD087230",
+      "type": "NIH"
+     },
+     {
+      "id": "UG1HD027915",
+      "type": "NIH"
+     }
+    ],
+    "briefTitle": "A Randomized Trial of Pessary in Singleton Pregnancies With a Short Cervix",
+    "officialTitle": "A Randomized Trial of Pessary in Singleton Pregnancies With a Short Cervix"
+   },
+   "statusModule": {
+    "overallStatus": "TERMINATED",
+    "startDateStruct": {
+     "date": "2017-02-14",
+     "type": "ACTUAL"
+    },
+    "primaryCompletionDateStruct": {
+     "date": "2022-04-02",
+     "type": "ACTUAL"
+    },
+    "completionDateStruct": {
+     "date": "2022-05-10",
+     "type": "ACTUAL"
+    },
+    "studyFirstPostDateStruct": {
+     "date": "2016-09-15"
+    },
+    "resultsFirstPostDateStruct": {
+     "date": "2023-06-22"
+    }
+   },
+   "sponsorCollaboratorsModule": {
+    "leadSponsor": {
+     "name": "The George Washington University Biostatistics Center"
+    },
+    "collaborators": [
+     {
+      "name": "Eunice Kennedy Shriver National Institute of Child Health and Human Development (NICHD)"
+     }
+    ]
+   },
+   "conditionsModule": {
+    "conditions": [
+     "Short Cervix",
+     "Preterm Delivery"
+    ]
+   },
+   "designModule": {
+    "studyType": "INTERVENTIONAL",
+    "phases": [
+     "PHASE3"
+    ],
+    "designInfo": {
+     "allocation": "RANDOMIZED",
+     "interventionModel": "PARALLEL",
+     "maskingInfo": {
+      "masking": "NONE"
+     }
+    },
+    "enrollmentInfo": {
+     "count": 544,
+     "type": "ACTUAL"
+    }
+   },
+   "armsInterventionsModule": {
+    "armGroups": [
+     {
+      "label": "Arabin Cervical Pessary",
+      "type": "EXPERIMENTAL",
+      "description": "Arabin pessary. Participants will also receive vaginal progesterone to be administered daily, if it is the local standard of care.",
+      "interventionNames": [
+       "Device: Arabin Cervical Pessary"
+      ]
+     },
+     {
+      "label": "No Pessary",
+      "type": "NO_INTERVENTION",
+      "description": "Participants will also receive vaginal progesterone to be administered daily, if it is the local standard of care."
+     }
+    ],
+    "interventions": [
+     {
+      "type": "DEVICE",
+      "name": "Arabin Cervical Pessary",
+      "description": "The Arabin cervical pessary is a soft, flexible silicone pessary and fits high around the cervix with no rigid metal framework or inflexible edges that put increase pressure on the vaginal wall. It is available in a variety of sizes however three sizes will be used in this study:\n\nPessary Size upper diameter, lower diameter\n\n1. Nulliparous 65 mm, 32 mm\n2. Multiparous 70 mm, 32 mm\n3. Alternative 70 mm, 35 mm"
+     }
+    ]
+   },
+   "outcomesModule": {
+    "primaryOutcomes": [
+     {
+      "measure": "Number of Participants With Preterm Delivery or Fetal Death at Less Than 37 Weeks.",
+      "timeFrame": "Before 37 weeks 0 days gestation, a period of up to 21 weeks from enrollment."
+     }
+    ],
+    "secondaryOutcomes": [
+     {
+      "measure": "Interval From Randomization to Delivery or Fetal Death",
+      "timeFrame": "from randomization to delivery or fetal death (up to a length of 189 days)"
+     },
+     {
+      "measure": "Gestational Age at Delivery",
+      "timeFrame": "From randomization to delivery (up to a length of 189 days)"
+     }
+    ]
+   },
+   "contactsLocationsModule": {
+    "locations": [
+     {
+      "country": "United States"
+     },
+     {
+      "country": "United States"
+     }
+    ]
+   },
+   "referencesModule": {
+    "references": [
+     {
+      "pmid": "22475493",
+      "type": "BACKGROUND",
+      "citation": "Goya M, Pratcorona L, Merced C, Rodo C, Valle L, Romero A, Juan M, Rodriguez A, Munoz B, Santacruz B, Bello-Munoz JC, Llurba E, Higueras T, Cabero L, Carreras E; Pesario Cervical para Evitar Prematuridad (PECEP) Trial Group. Cervical pessary in pregnant women with a short cervix (PECEP): an open-label randomised controlled trial. Lancet. 2012 May 12;379(9828):1800-6. doi: 10.1016/S0140-6736(12)60030-0. Epub 2012 Apr 3."
+     },
+     {
+      "pmid": "26981934",
+      "type": "BACKGROUND",
+      "citation": "Nicolaides KH, Syngelaki A, Poon LC, Picciarelli G, Tul N, Zamprakou A, Skyfta E, Parra-Cordero M, Palma-Dias R, Rodriguez Calvo J. A Randomized Trial of a Cervical Pessary to Prevent Preterm Singleton Birth. N Engl J Med. 2016 Mar 17;374(11):1044-52. doi: 10.1056/NEJMoa1511014."
+     },
+     {
+      "pmid": "42181103",
+      "type": "DERIVED",
+      "citation": "Biggio JR, McGee PL, Saade GR, Clifton RG, Longo M, Bousleiman SZ, Clark K, Grobman WA, Frey HA, Chauhan SP, Dugoff L, Manuck TA, Chien EK, Rouse DJ, Simhan HN, Esplin MS, Macones GA, Hoffman MK. The association of sociodemographic differences with clinical management following a diagnosis of short cervix. Pregnancy (Hoboken). 2026 May;2(3):e70278. doi: 10.1002/pmf2.70278. Epub 2026 Mar 26."
+     },
+     {
+      "pmid": "37490086",
+      "type": "DERIVED",
+      "citation": "Hoffman MK, Clifton RG, Biggio JR, Saade GR, Ugwu LG, Longo M, Bousleiman SZ, Clark K, Grobman WA, Frey HA, Chauhan SP, Dugoff L, Manuck TA, Chien EK, Rouse DJ, Simhan HN, Esplin MS, Macones GA; National Institute of Child Health and Human Development Maternal-Fetal Medicine Units (MFMU) Network. Cervical Pessary for Prevention of Preterm Birth in Individuals With a Short Cervix: The TOPS Randomized Clinical Trial. JAMA. 2023 Jul 25;330(4):340-348. doi: 10.1001/jama.2023.10812."
+     }
+    ]
+   }
+  },
+  "hasResults": true
+ },
+ "papers": [
+  {
+   "pmid": "37490086",
+   "title": "Cervical Pessary for Prevention of Preterm Birth in Individuals With a Short Cervix: The TOPS Randomized Clinical Trial.",
+   "year": "2023",
+   "month": "Jul",
+   "epub_date": "",
+   "journal_abbrev": "JAMA",
+   "publication_types": [
+    "Journal Article",
+    "Multicenter Study",
+    "Randomized Controlled Trial",
+    "Research Support, N.I.H., Extramural"
+   ],
+   "mesh_terms": [
+    "Adult",
+    "Female",
+    "Humans",
+    "Infant",
+    "Infant, Newborn",
+    "Pregnancy",
+    "Cervix Uteri",
+    "Fetal Death",
+    "Infant Death",
+    "Perinatal Death",
+    "Pessaries",
+    "Premature Birth",
+    "Progesterone",
+    "Ultrasonography",
+    "Young Adult",
+    "Uterine Cervical Diseases"
+   ],
+   "accession_numbers": [
+    "NCT02901626"
+   ],
+   "databank_entries": [
+    "ClinicalTrials.gov NCT02901626"
+   ],
+   "abstract": "IMPORTANCE: A short cervix as assessed by transvaginal ultrasound is an established risk factor for preterm birth. TRIAL REGISTRATION: ClinicalTrials.gov Identifier: NCT02901626."
+  },
+  {
+   "pmid": "42181103",
+   "title": "The association of sociodemographic differences with clinical management following a diagnosis of short cervix.",
+   "year": "2026",
+   "month": "May",
+   "epub_date": "2026-03-26",
+   "journal_abbrev": "Pregnancy (Hoboken)",
+   "publication_types": [
+    "Journal Article"
+   ],
+   "mesh_terms": [],
+   "accession_numbers": [
+    "NCT02901626"
+   ],
+   "databank_entries": [
+    "ClinicalTrials.gov NCT02901626"
+   ],
+   "abstract": "INTRODUCTION: Following diagnosis of a short cervix from 16 through 23 weeks there is considerable variation in clinical practice. TRIAL REGISTRATION: ClinicalTrials.gov Identifier: NCT02901626."
+  },
+  {
+   "pmid": "35589684",
+   "title": "Does a cervical pessary reduce the rate of preterm birth in women with a short cervix?",
+   "year": "2022",
+   "month": "Oct",
+   "epub_date": "2022-05-20",
+   "journal_abbrev": "J Perinat Med",
+   "publication_types": [
+    "Journal Article",
+    "Multicenter Study"
+   ],
+   "mesh_terms": [
+    "Cervical Length Measurement",
+    "Cervix Uteri",
+    "Female",
+    "Premature Rupture of Fetal Membranes",
+    "Gestational Age",
+    "Humans",
+    "Infant, Newborn",
+    "Pessaries",
+    "Pregnancy",
+    "Premature Birth"
+   ],
+   "accession_numbers": [],
+   "databank_entries": [],
+   "abstract": "OBJECTIVES: To evaluate neonatal outcomes after the use of a cervical pessary in Japanese women with short cervical length (CL) less than 25 mm. This study was registered in the Japan Registry of Clinical Trials (JRCT: jRCTs042180102)."
+  }
+ ]
+}

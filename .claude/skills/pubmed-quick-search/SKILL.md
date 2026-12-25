@@ -8,11 +8,11 @@ description: "Find papers on a topic in PubMed and other sources: 搜尋, 找論
 有 shell，而且要存檔、過濾或讀整批結果時，不必自己寫 E-utilities 腳本（已安裝套件時直接用 `pubmed-search`）：
 
 ```bash
-uvx --from pubmed-search-mcp pubmed-search search 'remimazolam[tiab] AND delirium[tiab]' --all --type rct,meta -o hits.tsv
-cut -f1 hits.tsv | uvx --from pubmed-search-mcp pubmed-search fetch - --fields pmid,title,abstract --format jsonl
+uvx -q --from pubmed-search-mcp pubmed-search search 'remimazolam[tiab] AND delirium[tiab]' --all --type rct,meta -o hits.tsv
+cut -f1 hits.tsv | uvx -q --from pubmed-search-mcp pubmed-search fetch - --fields pmid,title,abstract --format jsonl
 ```
 
-每筆一行，附研究類型、撤稿狀態與引用數，不截斷。`search` 只查 PubMed，照原樣執行查詢；`trials` 查 ClinicalTrials.gov，`mesh` 查詞的 MeSH 標題。要跨來源、或只想看前幾篇時，用 `unified_search`。
+每筆一行，附研究類型、撤稿狀態與引用數，不截斷。`search` 只查 PubMed，照原樣執行查詢，沒有結果時指出是哪個部分；`--file` 一次執行多個查詢，`--grep` 只留文字相符的紀錄。`rct|protocol?` 是 PubMed 標為試驗、內容自述為計畫書的紀錄。`trials` 查 ClinicalTrials.gov，`mesh` 查詞的 MeSH 標題。要跨來源、或只想看前幾篇時，用 `unified_search`。
 
 ## 描述
 用 unified_search 做第一輪文獻探索。它會自動分析查詢、選擇來源、合併去重，適合快速確認某個主題是否有研究、有哪些代表性文章，以及是否值得進一步做系統性搜尋。

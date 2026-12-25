@@ -226,8 +226,8 @@ def _pmc_page_step(
     if not result.pmcid:
         return None
     notices = {(notice.source, notice.code) for notice in result.source_notices}
-    if ("pmc_html", "pdf_only") in notices:
-        # The page itself positively shows a PDF-only record; the PDF step covers it.
+    if any(code in {"pdf_only", "licence_notice"} for _, code in notices):
+        # PMC itself says that its page has no text; the PDF step covers it.
         return None
     page_errors = [error for error in result.source_errors if error.source == "pmc_html"]
     skipped = {row.reason for row in result.sources_skipped if row.source == "pmc_html"}

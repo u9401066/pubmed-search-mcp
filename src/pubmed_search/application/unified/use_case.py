@@ -90,6 +90,9 @@ class SourceBrokerPort(Protocol):
     ) -> RelaxationResult | None:
         """Execute bounded PubMed query relaxation through the broker's PubMed runner."""
 
+    async def why_nothing(self, query: str) -> list[str]:
+        """Say which part of a PubMed query without hits empties it, one line per finding."""
+
     async def search_related_trials(self, query: str, *, limit: int) -> SourceSearchPage[dict[str, Any]]:
         """Execute the optional ClinicalTrials.gov adjunct."""
 

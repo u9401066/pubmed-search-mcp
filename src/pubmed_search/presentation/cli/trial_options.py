@@ -1,0 +1,164 @@
+"""Options, columns and help of ``trials``. Imports nothing heavy."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .options import DEFAULT_PAGE, _command, _output_options, _positive, _year
+
+if TYPE_CHECKING:
+    import argparse
+
+TRIAL_DEFAULT_FIELDS = (
+    "nct",
+    "status",
+    "allocation",
+    "phase",
+    "enrollment",
+    "enrollment_type",
+    "start_year",
+    "completion_year",
+    "results_posted",
+    "result_pmids",
+    "result_sources",
+    "conditions",
+    "interventions",
+    "title",
+)
+TRIAL_FIELDS = (
+    *TRIAL_DEFAULT_FIELDS,
+    "arms",
+    "arm_descriptions",
+    "intervention_descriptions",
+    "masking",
+    "intervention_model",
+    "study_type",
+    "primary_outcomes",
+    "secondary_outcomes",
+    "start_date",
+    "start_date_type",
+    "primary_completion_date",
+    "primary_completion_date_type",
+    "completion_date",
+    "completion_date_type",
+    "registered_date",
+    "results_date",
+    "sponsor",
+    "collaborators",
+    "countries",
+    "secondary_ids",
+    "aliases",
+    "official_title",
+    "doubtful_pmids",
+    "derived_pmids",
+    "background_pmids",
+    "url",
+)
+#: Columns of ``trials --papers`` that say how a paper is tied to a trial.
+PAIR_FIELDS = ("nct", "pmid", "link", "role", "registrations", "primary_completion")
+
+_EPILOG = """\
+Columns beside the default ones (--fields +arms,masking adds them, --fields all prints every one):
+  arms               TYPE: label [interventions]; arm_descriptions and intervention_descriptions have the text
+  masking            with who is masked; intervention_model, study_type
+  primary_outcomes   measure [time frame]; secondary_outcomes
+  start_date, primary_completion_date, completion_date    each with _type: ACTUAL or ESTIMATED
+  registered_date, results_date   first posted in the registry: the registration, its results
+  sponsor, collaborators, countries, secondary_ids, aliases (earlier numbers), official_title, url
+  doubtful_pmids, derived_pmids, background_pmids   the registry's references that are not in result_pmids
+Values are the registry's codes: NA is its own 'not applicable', an empty cell is not stated.
+
+result_pmids has the references the sponsor entered as results and that are not older than the trial, and the
+papers in PubMed that carry its number in databank list, title or abstract, are typed as a trial and do not say
+that they are a protocol, secondary analysis or review (one that does not say so is among them). result_sources
+says which: PMID:registry, PMID:pubmed or both, and after it what speaks against the paper in PubMed's record:
+  before_completion   from before the primary completion: an interim or baseline report at best
+  3_trials            it names so many registrations, so it may be about another trial or pool several
+  another_trial       the sponsor entered it, and it names another registration and not this one
+  protocol, review, comment ...  what a paper the sponsor entered says it is (as role below)
+  not_in_pubmed       PubMed has no record of the PMID the sponsor entered
+No mark means that nothing of this was found, not that the paper reports the outcome.
+Empty means that no paper is linked to the registration, not that none is published.
+These two columns read PubMed for every trial: for a fast listing of a large set choose --fields without them.
+
+A number of another registry (jRCT, UMIN, ISRCTN, NTR, NL-OMON, ACTRN, ChiCTR, CTRI, EudraCT, CTIS, DRKS, IRCT, PACTR,
+TCTR, KCT, SLCTR, RBR) gives its papers in PubMed and the address of its record, which is not read. The digits
+identify the trial and belong to the registry named just before them ("ISRCTN, number 01027104", "www.umin.ac.jp/ctr
+ID: 000009992"); stderr names papers that have the digits without it. Three or four digits after the name of the
+Dutch register are read as NTR up to 7600, those in trialregister.nl/trial/N as NL. In the registry column of articles such a
+number is passed over beside an NCT number: it is mostly the same trial, registered twice.
+
+--papers gives one row per trial and paper, from the registry's references and a PubMed search for the number.
+year and epub_year are when the paper was published, not when PubMed entered it. link says where the tie comes from:
+  registry:RESULT    entered by the sponsor; may be a reading list
+  registry:BACKGROUND   the same; left out when it is the only link, unless --background: mostly the protocol's
+                  reading list, but it may be the trial's own report
+  registry:DERIVED, pubmed:databank      one source: the registry's machine reads PubMed's databank list
+  pubmed:abstract the number is in title or abstract
+  pubmed:other    it is elsewhere in PubMed's record, such as an author's competing interests or a second
+                  abstract
+  none_found      no paper was found; background_only: only references that were left out;
+                  not_searched: PubMed could not be searched and the registry names none
+role is what the paper states about itself, not which trial it reports; ? means read from title or abstract:
+  protocol (also design papers), secondary_analysis (also of baseline data), review, comment, notice
+  trial_report    typed as a trial and states none of these, which does not make it the primary report
+  before_start    older than the trial, so it cannot report it
+  mentioned       the only link is pubmed:other: usually another study, whatever its type
+  empty           not stated
+Other columns:
+  registrations   how many registrations the paper names: with several, it may only mention this one
+  primary_completion   as registered, maybe an estimate; a paper from before it cannot have the final results
+
+The registry takes about 50 requests a minute, so a large set is read at that pace (1,000 trials a request).
+
+  pubmed-search trials --condition depression --intervention psilocybin --allocation randomized --all
+  pubmed-search trials NCT04959253 jRCTs042180102 --papers"""
+
+
+def add_trial_options(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    trials = _command(
+        commands,
+        "trials",
+        "Trials registered at ClinicalTrials.gov, by search field or by registration number.",
+        _EPILOG,
+    )
+    trials.add_argument(
+        "ids", nargs="*", metavar="NUMBER", help="registration numbers, a file, or - for stdin; instead of a search"
+    )
+    trials.add_argument("--condition", metavar="TEXT", help="condition or disease, with the registry's synonyms")
+    trials.add_argument(
+        "--intervention", metavar="TEXT", help="intervention or treatment, with the registry's synonyms"
+    )
+    trials.add_argument("--term", metavar="TEXT", help="any other words; the registry's AND, OR, NOT and AREA[] work")
+    trials.add_argument("--sponsor", metavar="TEXT", help="lead sponsor or collaborator")
+    trials.add_argument(
+        "--status", action="append", metavar="LIST", help="recruiting, active, completed, terminated ..."
+    )
+    trials.add_argument("--allocation", action="append", metavar="LIST", help="randomized, non-randomized, na")
+    trials.add_argument("--phase", action="append", metavar="LIST", help="early1, 1, 2, 3, 4, na; a,b for either")
+    trials.add_argument("--results", choices=("yes", "no"), help="whether results are posted in the registry")
+    trials.add_argument("--since", type=_year, metavar="YEAR", help="--date in or after this year")
+    trials.add_argument("--until", type=_year, metavar="YEAR", help="--date in or before this year")
+    trials.add_argument(
+        "--date",
+        choices=("start", "primary-completion", "completion", "registered", "results"),
+        default="start",
+        help="the date --since and --until are about; default start, which may be a planned one",
+    )
+    group = trials.add_mutually_exclusive_group()
+    group.add_argument("--all", action="store_true", help="every trial of the search")
+    group.add_argument("-n", "--limit", type=_positive, metavar="N", help=f"trials read (default {DEFAULT_PAGE})")
+    trials.add_argument("--papers", action="store_true", help="one row per trial and paper tied to it")
+    trials.add_argument(
+        "--background", action="store_true", help="with --papers: also references that are only background"
+    )
+    trials.add_argument(
+        "--fields",
+        metavar="LIST",
+        help=f"columns: a,b,c; +a,b adds to the default ones ({' '.join(TRIAL_DEFAULT_FIELDS)}); all; the others are "
+        f"below. With --papers: those of fetch, after {' '.join(PAIR_FIELDS)}",
+    )
+    _output_options(trials)
+
+
+__all__ = ["PAIR_FIELDS", "TRIAL_DEFAULT_FIELDS", "TRIAL_FIELDS", "add_trial_options"]
