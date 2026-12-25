@@ -23,6 +23,15 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
 
+#: A term of a translation in a field that PubMed itself chooses for words without a field tag.
+_MAPPED_TERM = re.compile(
+    r'("[^"]*"|[^"()\[\]]*)\[(?:All Fields|MeSH|Supplementary Concept|Author|Investigator|Journal)[^\]]*\]',
+    re.IGNORECASE,
+)
+#: Words PubMed skips; in a translation they belong to the name of something else, or join its clauses.
+_SKIPPED_WORDS = frozenset(
+    ["a", "an", "and", "as", "at", "by", "for", "from", "in", "is", "not", "of", "on", "or", "the", "to", "with"]
+)
 _VOCABULARY_TARGET = re.compile(r'"([^"]+)"\[(?:MeSH Terms|Supplementary Concept)(?::noexp)?\]', re.IGNORECASE)
 
 
@@ -74,6 +83,26 @@ class PubMedQueryDiagnostics:
             or self.provider_error
         )
 
+    def _searched_as_words(self, phrase: str) -> bool:
+        """Whether PubMed ran the words of an unindexed *phrase* instead of it.
+
+        It does so for a phrase without a field tag when it knows some of the words. A single word, or a
+        phrase of unknown words, stays in quotes in the translation or is dropped from it: it found nothing.
+        """
+        words = re.findall(r"\w+", phrase.casefold())
+        if phrase.rstrip().endswith("]") or not words[1:]:
+            return False
+        if self.query_translation is None:
+            return True
+        if phrase.casefold() in self.query_translation.casefold():
+            return False
+        ran = {
+            word
+            for term in _MAPPED_TERM.findall(self.query_translation)
+            for word in re.findall(r"\w+", term.casefold())
+        }
+        return not ran.isdisjoint(set(words) - _SKIPPED_WORDS)
+
     def issue_messages(self, query: str = "", *, examples: int = 50) -> list[str]:
         """Short human-readable warnings, one per kind of issue; *examples* limits the terms each names.
 
@@ -93,7 +122,16 @@ class PubMedQueryDiagnostics:
             shown = ", ".join(named[:examples]) + (", ..." if len(named[:examples]) < len(named) else "")
             return f"PubMed did not find {len(named)} {kind}s, whose clauses matched nothing: {shown}"
 
-        messages = [missing("quoted phrase", phrases)] if phrases else []
+        split = [phrase for phrase in phrases if self._searched_as_words(phrase)]
+        # PubMed also lists an unknown code or name here, whether or not the query quoted it.
+        single = [phrase for phrase in phrases if re.fullmatch(r'"?\w+"?', phrase.strip())]
+        phrases = [phrase for phrase in phrases if phrase not in split and phrase not in single]
+        messages = [missing(kind, named) for kind, named in (("quoted phrase", phrases), ("term", single)) if named]
+        if split:
+            shown = ", ".join(split[:examples]) + (", ..." if len(split) > examples else "")
+            this, it = ("this phrase", "it") if len(split) == 1 else ("these phrases", "them")
+            hits = "" if "No items found." in self.output_messages else f", so a hit need not contain {it}"
+            messages.append(f"PubMed does not index {this} and searched the words separately{hits}: {shown}")
         if self.phrases_not_found:
             messages.append(missing("term", [repr(phrase) for phrase in self.phrases_not_found]))
         messages.extend(f"PubMed does not recognize field tag [{field}]." for field in self.fields_not_found)

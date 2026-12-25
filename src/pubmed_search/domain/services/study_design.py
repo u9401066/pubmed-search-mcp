@@ -832,6 +832,14 @@ _OWN_DESIGN_GOES_ON = re.compile(
 )
 
 
+def title_announces_study(title: str) -> bool:
+    """Whether a title calls the paper a protocol or a design paper, whatever PubMed typed it as.
+
+    PubMed types many protocols "Randomized Controlled Trial", which :func:`classify_study_design` reports.
+    """
+    return _title_design(_plain(title), None, None, frozenset({FAMILY_PROTOCOL})) is not None
+
+
 def _presents_as_own(title: str, stated: StudyDesign) -> bool:
     """Whether a title gives the design as its own ("X: a meta-analysis"), not as its subject.
 
@@ -1080,5 +1088,6 @@ __all__ = [
     "is_background_mention",
     "negated_randomization",
     "text_states_design",
+    "title_announces_study",
     "with_model_design",
 ]

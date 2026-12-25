@@ -2,14 +2,15 @@
 
 Shared by the research chronicle (primary studies, stalled lines) and the
 evidence ledger (primary/secondary split of gap-grid cells), so both count
-the same papers as secondary, and by the citation tools' type filter.
+the same papers as secondary, and by the citation tools' type filter. PubMed
+also indexes books, whose rows :func:`book_label` tells apart.
 """
 
 from __future__ import annotations
 
 import re
 from collections import Counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
@@ -32,6 +33,18 @@ SECONDARY_PUBLICATION_TYPES: tuple[str, ...] = (
     "clinical trial protocol",
     "bibliography",
 )
+
+
+def book_label(row: Mapping[str, Any]) -> str | None:
+    """What a PubMed book record shows as its journal: ``book: GeneReviews`` for a chapter, ``book`` for a whole book.
+
+    The row itself keeps the book title as ``journal``, which citations need
+    and a reader who counts journals would take for one. ``None`` for an article.
+    """
+    if not row.get("book_accession"):
+        return None
+    title = row.get("journal")
+    return f"book: {title}" if title and title != row.get("title") else "book"
 
 
 #: Broader types PubMed's ``[pt]`` search counts a type under (MeSH 2026 category V, checked against
@@ -168,6 +181,7 @@ def filter_not_run(snapshot: Mapping[str, object], terms: Collection[str]) -> li
 __all__ = [
     "SECONDARY_FILTER",
     "SECONDARY_PUBLICATION_TYPES",
+    "book_label",
     "count_publication_types",
     "filter_not_run",
     "publication_type_filter",

@@ -43,6 +43,10 @@ _MIN_SINGLE_TOKEN_CHARS = 2
 # Plural folding needs both the singular and the plural to have at least this many letters
 # ("gas", "bus" and "news" stay intact, so "new" never shares a key with "news").
 _MIN_PLURAL_CHARS = 4
+#: Shorter words begin too many others to be searched as the beginning of one.
+MIN_TRUNCATED_CHARS = 4
+# Shorter joined phrases turn up inside unrelated words.
+_MIN_JOINED_CHARS = 8
 
 RecordType = Literal["descriptor", "supplementary_concept", "publication_type"]
 MatchedOn = Literal["preferred", "entry_term"]
@@ -137,6 +141,32 @@ def normalize_hyphens(text: str) -> str:
 def normalize_term(text: str) -> str:
     """Unicode compatibility form of one heading or phrase, with every dash variant as ``-``."""
     return unicodedata.normalize("NFKC", text).translate(_TERM_DASH_TABLE)
+
+
+#: Letters that have no decomposition into a plain letter and a mark.
+_PLAIN_LETTERS = {"ø": "o", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "æ": "ae", "œ": "oe", "ß": "ss", "ı": "i"}
+_GREEK_NAME = re.compile(r"GREEK (SMALL|CAPITAL) LETTER (?:FINAL )?([A-Z]+)")
+
+
+def plain_spelling(text: str) -> str:
+    """*text* without diacritics and with Greek letters spelled out, as PubMed reads ``TNF-α`` and ``Sjögren``.
+
+    Text without such letters is returned unchanged.
+    """
+    if text.isascii():
+        return text
+    letters = []
+    for character in "".join(
+        letter for letter in unicodedata.normalize("NFD", text) if not unicodedata.combining(letter)
+    ):
+        # The micro sign is a compatibility form of mu.
+        greek = _GREEK_NAME.fullmatch(unicodedata.name(unicodedata.normalize("NFKC", character)[:1], ""))
+        if greek:
+            letters.append(greek[2].lower().replace("lamda", "lambda"))
+        else:
+            plain = _PLAIN_LETTERS.get(character.lower(), character)
+            letters.append(plain.capitalize() if character.isupper() and plain != character else plain)
+    return unicodedata.normalize("NFC", "".join(letters))
 
 
 @dataclass(frozen=True)
@@ -387,6 +417,41 @@ def contains_phrase(container: str, phrase: str) -> bool:
     return any(outer[index : index + len(inner)] == inner for index in range(len(outer) - len(inner) + 1))
 
 
+def content_words(phrase: str) -> tuple[str, ...]:
+    """The singular words of a phrase without prepositions and other words a term never begins with."""
+    return tuple(word for word in _key_tokens(phrase) if word not in PHRASE_EDGE_STOPWORDS)
+
+
+def word_stem(word: str) -> str:
+    """The beginning a singular word shares with its plural ("therapy", "therapies")."""
+    return word[:-1] if word.endswith("y") and len(word) > _MIN_PLURAL_CHARS else word
+
+
+def word_distance(phrase: str, term: str) -> tuple[bool, int] | None:
+    """How far *term* is from *phrase* when it holds all its words, in any order; else ``None``.
+
+    The first value says whether a word is held only as the beginning of a longer one, the second how
+    many more words *term* has. "C difficile infection" is held by "Clostridioides difficile
+    Infection" in this way, and "postanesthesia care" by "Post-Anesthesia Care". A phrase of short
+    words only ("flu", "MS") has to be held as whole words, since nearly any letters begin some term.
+    This finds candidates; it is no evidence that the two mean the same.
+    """
+    wanted, held = content_words(phrase), content_words(term)
+    if not wanted:
+        return None
+    more = max(0, len(held) - len(wanted))
+    if set(wanted) <= set(held):
+        return False, more
+    if not any(len(word) >= MIN_TRUNCATED_CHARS for word in wanted):
+        return None
+    key = "".join(wanted)
+    if all(any(word.startswith(word_stem(part)) for word in held) for part in wanted) or (
+        len(key) >= _MIN_JOINED_CHARS and key in "".join(held)
+    ):
+        return True, more
+    return None
+
+
 def _toggle_plural(word: str) -> str | None:
     """Inverse of ``_singular`` for the last word, so both forms share one term key."""
     if not word.isalpha() or len(word) < _MIN_PLURAL_CHARS:
@@ -483,8 +548,19 @@ def resolve_matches(matches: Sequence[TermMatch]) -> TermMatch | None:
     return preferred[0] if len(preferred) == 1 else None
 
 
+def is_literal(phrase: str, match: TermMatch) -> bool:
+    """Whether the vocabulary spells the phrase as written, but for case, spacing and dashes."""
+    return exact_form(match.matched_term) == exact_form(phrase)
+
+
 def matches_for(phrase: str, records: Iterable[MeshRecord]) -> list[TermMatch]:
-    return [match for record in records if (match := match_term(phrase, record)) is not None]
+    """The records that hold the phrase: those that spell it as written, or else those that hold a folded form.
+
+    MeSH keeps apart what folding joins: "Insulin" and "Insulins" are two headings, and "Retin-A" is an
+    entry term of Tretinoin that only without its hyphen is a plural of "Retina".
+    """
+    matches = [match for record in records if (match := match_term(phrase, record)) is not None]
+    return [match for match in matches if is_literal(phrase, match)] or matches
 
 
 def _unmapped(topic: TopicPhrases, covered: set[int]) -> tuple[str, ...]:
