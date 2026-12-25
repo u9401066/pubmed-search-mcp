@@ -41,29 +41,49 @@ def query_problems(diagnostics: PubMedQueryDiagnostics) -> list[str]:
     return problems
 
 
-def misreading_note(diagnostics: PubMedQueryDiagnostics | None, *, zero_hits: bool) -> str | None:
-    """Field tags PubMed ignored and, for a query without matches, its translation and missing terms."""
+def misreading_note(diagnostics: PubMedQueryDiagnostics | None, *, zero_hits: bool, query: str = "") -> str | None:
+    """Field tags PubMed ignored or gave to fewer words than *query* looks like, and a "not" it ran or skipped.
+
+    For a query without matches also its translation and missing terms.
+    """
     if diagnostics is None:
         return None
-    if not zero_hits:
-        return ". ".join(_unknown_tags(diagnostics)) or None
-    parts = [f"PubMed read it as: {diagnostics.query_translation}"] if diagnostics.query_translation else []
-    return ". ".join([*parts, *query_problems(diagnostics)]) or None
-
-
-def executed_query_note(query: str, pubmed: Mapping[str, Any] | None, *, zero_hits: bool) -> str | None:
-    """The PubMed queries that ran, when they differ from the input or matched nothing."""
-    if not pubmed:
-        return None
-    attempts = _attempts(pubmed)
-    executed = list(dict.fromkeys(str(row["physical_query"]) for row in attempts if row.get("physical_query")))
-    parts = [" ; then ".join(executed)] if executed and executed != [query] else []
-    diagnostics = diagnostics_from_metadata(dict(attempts[0]))
-    if note := misreading_note(diagnostics, zero_hits=zero_hits):
-        parts.append(note)
-    if diagnostics and (note := operator_note(str(attempts[0].get("logical_query") or query), diagnostics)):
+    parts = (
+        [f"PubMed read it as: {diagnostics.query_translation}"] if zero_hits and diagnostics.query_translation else []
+    )
+    parts += query_problems(diagnostics) if zero_hits else _unknown_tags(diagnostics)
+    parts += diagnostics.tag_notes(query)
+    if query and (note := operator_note(query, diagnostics)):
         parts.append(note)
     return ". ".join(parts) or None
+
+
+def first_executed_query(pubmed: Mapping[str, Any] | None) -> str | None:
+    """The query PubMed ran for the search as it was asked."""
+    return str(_attempts(pubmed)[0].get("physical_query") or "") or None if pubmed else None
+
+
+def executed_query_note(query: str, pubmed: Mapping[str, Any] | None) -> str | None:
+    """The PubMed queries that ran, when they differ from the input. Nothing but queries: it is meant for copying."""
+    if not pubmed:
+        return None
+    executed = list(dict.fromkeys(str(row["physical_query"]) for row in _attempts(pubmed) if row.get("physical_query")))
+    return " ; then ".join(executed) if executed and executed != [query] else None
+
+
+def query_reading_note(query: str, pubmed: Mapping[str, Any] | None, *, zero_hits: bool) -> str | None:
+    """How PubMed read the query, where that is not what was typed or matched nothing."""
+    if not pubmed:
+        return None
+    first = _attempts(pubmed)[0]
+    logical = str(first.get("logical_query") or query)
+    return misreading_note(diagnostics_from_metadata(dict(first)), zero_hits=zero_hits, query=logical)
+
+
+def unsaid_warnings(warnings: Iterable[Any], reading: str | None) -> list[str]:
+    """The provider's *warnings* without those the note on PubMed's *reading* already states."""
+    said = reading or ""
+    return [text for text in warnings if isinstance(text, str) and text and text.rstrip(".") not in said]
 
 
 def narrow_question_note(
@@ -127,4 +147,12 @@ def citation_ranking_note(source_metadata: Mapping[str, Mapping[str, Any]], sour
     return "; ".join(parts) + "." if parts else None
 
 
-__all__ = ["citation_ranking_note", "executed_query_note", "misreading_note", "narrow_question_note"]
+__all__ = [
+    "citation_ranking_note",
+    "executed_query_note",
+    "first_executed_query",
+    "misreading_note",
+    "narrow_question_note",
+    "query_reading_note",
+    "unsaid_warnings",
+]

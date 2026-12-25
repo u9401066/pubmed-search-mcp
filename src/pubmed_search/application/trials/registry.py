@@ -12,13 +12,20 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pubmed_search.domain.services.partial_dates import appeared_before, cited_periods, iso_period
+from pubmed_search.domain.value_objects.trial_numbers import (
+    CLINICAL_TRIALS_GOV,
+    parse_trial_number,
+    trial_address,
+    trial_numbers,
+)
 from pubmed_search.shared.exceptions import PublicRequestError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
     from pubmed_search.application.search.source_models import SourceSearchPage
     from pubmed_search.domain.services.partial_dates import Period
+    from pubmed_search.domain.value_objects.trial_numbers import TrialNumber
 
 TrialDate = Literal["start", "primary-completion", "completion", "registered", "results"]
 
@@ -58,6 +65,45 @@ _ALIASES = {
 }
 
 
+#: What a row shows as the registry has it: single values, and lists, which are ``None`` when empty.
+_VALUES = (
+    "nct",
+    "status",
+    "allocation",
+    "enrollment",
+    "enrollment_type",
+    "study_type",
+    "intervention_model",
+    "masking",
+    "sponsor",
+    "title",
+    "official_title",
+    "start_date",
+    "start_date_type",
+    "primary_completion_date",
+    "primary_completion_date_type",
+    "completion_date",
+    "completion_date_type",
+    "registered_date",
+    "results_date",
+)
+_LISTS = (
+    "conditions",
+    "interventions",
+    "intervention_descriptions",
+    "arms",
+    "arm_descriptions",
+    "primary_outcomes",
+    "secondary_outcomes",
+    "countries",
+    "secondary_ids",
+)
+
+
+#: Said of a paper from before the primary completion: an interim or baseline report at best.
+BEFORE_COMPLETION = "before_completion"
+
+
 def _year(date: Any) -> int | None:
     return int(date[:4]) if isinstance(date, str) and re.match(r"\d{4}", date) else None
 
@@ -73,6 +119,16 @@ def started(trial: Mapping[str, Any]) -> Period | None:
     return iso_period(trial["start_date"])
 
 
+def completion(trial: Mapping[str, Any]) -> Period | None:
+    """The month of the trial's primary completion, which may be an estimate."""
+    return iso_period(trial["primary_completion_date"])
+
+
+def older_than_trial(trial: Mapping[str, Any], reference: Mapping[str, Any]) -> bool | None:
+    """Whether a registry reference is from before the month the trial started; ``None`` when nobody can say."""
+    return appeared_before(cited_periods(reference["citation"] or ""), started(trial))
+
+
 def result_pmids(trial: Mapping[str, Any]) -> tuple[list[str], list[str]]:
     """The papers the sponsor entered as results: those the dates allow, and the others.
 
@@ -80,58 +136,65 @@ def result_pmids(trial: Mapping[str, Any]) -> tuple[list[str], list[str]]:
     started cannot report it. One whose order is unknown, such as a citation with only the year the
     trial started, is not supported either.
     """
-    start = started(trial)
-    since = {
-        item["pmid"]
-        for item in trial["references"]
-        if item["pmid"] and appeared_before(cited_periods(item["citation"] or ""), start) is False
-    }
+    since = {item["pmid"] for item in trial["references"] if item["pmid"] and older_than_trial(trial, item) is False}
     entered = reference_pmids(trial, "RESULT")
     return [pmid for pmid in entered if pmid in since], [pmid for pmid in entered if pmid not in since]
 
 
-def trial_values(trial: Mapping[str, Any]) -> dict[str, Any]:
+def result_sources(
+    trial: Mapping[str, Any], in_pubmed: Sequence[str] = (), qualifiers: Mapping[str, Sequence[str]] | None = None
+) -> dict[str, tuple[str, ...]]:
+    """The result papers of a trial, each with its source and what speaks against it.
+
+    These are the references the sponsor entered as results and the dates allow (:func:`result_pmids`),
+    and the papers *in_pubmed*. *qualifiers* are those PubMed's records gave. A paper that could not be read
+    there is still known by its citation to be from before the primary completion.
+    """
+    supported, _doubtful = result_pmids(trial)
+    read = qualifiers or {}
+    early = {
+        item["pmid"]
+        for item in trial["references"]
+        if appeared_before(cited_periods(item["citation"] or ""), completion(trial))
+    }
+    return {
+        pmid: (
+            "+".join(name for name, found in (("registry", supported), ("pubmed", in_pubmed)) if pmid in found),
+            *dict.fromkeys((*read.get(pmid, ()), *([BEFORE_COMPLETION] if pmid in early else ()))),
+        )
+        for pmid in dict.fromkeys((*supported, *in_pubmed))
+    }
+
+
+def trial_values(
+    trial: Mapping[str, Any], sources: Mapping[str, Sequence[str]] | None = None, *, pubmed_read: bool = True
+) -> dict[str, Any]:
     """Every value a row can show, in the registry's own codes; what it does not state is ``None``.
 
-    ``result_pmids`` holds only the references the sponsor entered as results and the dates allow
-    (:func:`result_pmids`). Those the registry derived by machine are in ``derived_pmids``: they may
-    be about something else.
+    *sources* are the result papers (:func:`result_sources`); without them, those of the registry.
+    ``pubmed_read=False`` is said in ``result_sources`` too, because the list may then lack papers. Papers
+    the registry derived by machine are in ``derived_pmids``: they may be about something else.
     """
     posted = trial["has_results"]
-    supported, doubtful = result_pmids(trial)
+    sources = result_sources(trial) if sources is None else sources
     return {
-        **{
-            name: trial[name]
-            for name in (
-                "nct",
-                "status",
-                "allocation",
-                "enrollment",
-                "enrollment_type",
-                "study_type",
-                "sponsor",
-                "title",
-                "official_title",
-                "start_date",
-                "primary_completion_date",
-                "completion_date",
-                "completion_date_type",
-                "results_date",
-            )
-        },
-        **{name: trial[name] or None for name in ("conditions", "interventions")},
-        **{name: trial.get(name) or None for name in ("primary_outcomes", "secondary_outcomes")},
+        **{name: trial[name] for name in _VALUES},
+        **{name: trial[name] or None for name in _LISTS},
         "phase": trial["phases"] or None,
         "start_year": _year(trial["start_date"]),
         "completion_year": _year(trial["completion_date"]),
         "results_posted": None if posted is None else "yes" if posted else "no",
-        "result_pmids": supported,
-        "doubtful_pmids": doubtful,
+        "result_pmids": list(sources),
+        "result_sources": [
+            *(":".join((pmid, *said)) for pmid, said in sources.items()),
+            *([] if pubmed_read else ["pubmed incomplete"]),
+        ],
+        "doubtful_pmids": [pmid for pmid in result_pmids(trial)[1] if pmid not in sources],
         "derived_pmids": reference_pmids(trial, "DERIVED"),
         "background_pmids": reference_pmids(trial, "BACKGROUND"),
         "collaborators": trial["collaborators"],
         "aliases": trial["aliases"],
-        "url": f"https://clinicaltrials.gov/study/{trial['nct']}",
+        "url": trial_address(trial["nct"]),
     }
 
 
@@ -221,7 +284,11 @@ class TrialSet:
         total: The registry's count of the search, or how many numbers were asked for.
         undated: Trials the years left out because the registry has no such date; ``None`` when not counted.
         unknown: Numbers the registry has no record for.
+        elsewhere: Numbers of other registries, and the registry's name. ``trials`` has a row for each that
+            holds the number alone: their records are not read.
         renamed: Earlier numbers and the one the registration has now.
+        folded: Numbers of other registries that a registration in ``trials`` lists as its own, and its number.
+        passed_over: Other numbers of other registries that were only named beside one of ClinicalTrials.gov.
     """
 
     trials: list[dict[str, Any]]
@@ -229,6 +296,9 @@ class TrialSet:
     undated: int | None = 0
     unknown: list[str] = field(default_factory=list)
     renamed: dict[str, str] = field(default_factory=dict)
+    elsewhere: dict[str, str] = field(default_factory=dict)
+    folded: dict[str, str] = field(default_factory=dict)
+    passed_over: list[str] = field(default_factory=list)
 
 
 async def search_trials(registry: TrialRegistry, query: TrialQuery, *, limit: int | None) -> TrialSet:
@@ -263,38 +333,81 @@ async def search_trials(registry: TrialRegistry, query: TrialQuery, *, limit: in
     return TrialSet(list(trials.values())[:limit], total, undated)
 
 
-async def read_trials(registry: TrialRegistry, numbers: Sequence[str]) -> TrialSet:
-    """The registrations with these numbers, in the order given; an earlier number leads to the current one."""
-    asked = list(dict.fromkeys(numbers))
+async def read_trials(
+    registry: TrialRegistry, numbers: Sequence[str], *, together: Sequence[Collection[str]] = ()
+) -> TrialSet:
+    """The registrations with these numbers, in the order given; an earlier number leads to the current one.
+
+    A trial can be registered twice. A number of another registry that a registration read here lists as its
+    own stands for that one, and the papers of both numbers are its papers. *together* are numbers one paper
+    names: one of another registry beside one of ClinicalTrials.gov is most often the same trial, also where
+    the registration does not say so, and is left to the caller to report.
+    """
+    known = {number: parsed for number in numbers if (parsed := parse_trial_number(number))}
+    # One number may be given in two spellings; the first one stands for both.
+    first: dict[TrialNumber, str] = {}
+    for number, parsed in known.items():
+        first.setdefault(parsed, number)
+    asked = list(first.values())
+    other = {number: parsed.registry for parsed, number in first.items() if parsed.registry != CLINICAL_TRIALS_GOV}
     found: dict[str, dict[str, Any]] = {}
-    for start in range(0, len(asked), _NUMBERS_PER_REQUEST):
-        for trial in await registry.registered_studies(asked[start : start + _NUMBERS_PER_REQUEST]):
+    here = [number for number in asked if number not in other]
+    for start in range(0, len(here), _NUMBERS_PER_REQUEST):
+        for trial in await registry.registered_studies(here[start : start + _NUMBERS_PER_REQUEST]):
             for number in trial["aliases"]:
                 found.setdefault(number, trial)
             found[trial["nct"]] = trial
+    folded: dict[str, str] = {}
+    for trial in {trial["nct"]: trial for trial in found.values()}.values():
+        listed = trial_numbers("\n".join(trial["secondary_ids"]), listed=True)
+        for number in [number for number in other if known[number] in listed and number not in folded]:
+            folded[number] = trial["nct"]
+            trial.setdefault("other_numbers", []).append(number)
+    beside: set[str] = set()
+    alone: set[str] = set()
+    for group in ({first[known[number]] for number in cell if number in known} for cell in together):
+        (alone if other.keys() >= group else beside).update(other.keys() & group)
+    passed_over = [number for number in other if number in beside - alone and number not in folded]
+    elsewhere = {n: name for n, name in other.items() if n not in folded and n not in passed_over}
+    found |= {number: _unread(number) for number in elsewhere}
+    found |= {number: found[nct] for number, nct in folded.items()}
     trials = {found[number]["nct"]: found[number] for number in asked if number in found}
     return TrialSet(
         list(trials.values()),
-        len(asked),
-        unknown=[number for number in asked if number not in found],
-        renamed={
-            number: found[number]["nct"] for number in asked if number in found and found[number]["nct"] != number
-        },
+        len(asked) - len(passed_over) - len(folded),
+        unknown=[number for number in here if number not in found],
+        renamed={number: found[number]["nct"] for number in here if number in found and found[number]["nct"] != number},
+        elsewhere=elsewhere,
+        folded=folded,
+        passed_over=passed_over,
     )
+
+
+def _unread(number: str) -> dict[str, Any]:
+    """A registration of which only the number is known."""
+    return {
+        **dict.fromkeys((*_VALUES, "has_results")),
+        **{name: [] for name in (*_LISTS, "collaborators", "aliases", "phases", "references")},
+        "nct": number,
+    }
 
 
 __all__ = [
     "ALLOCATIONS",
+    "BEFORE_COMPLETION",
     "PHASES",
     "STATUSES",
     "TrialDate",
     "TrialQuery",
     "TrialRegistry",
     "TrialSet",
+    "completion",
+    "older_than_trial",
     "read_trials",
     "reference_pmids",
     "registry_values",
     "result_pmids",
+    "result_sources",
     "search_trials",
     "started",
     "trial_values",
