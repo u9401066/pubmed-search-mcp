@@ -28,7 +28,7 @@ from pubmed_search.application.reference_verification.matching import build_comp
 from pubmed_search.application.reference_verification.parsing import as_article, as_chapter, parse_reference_text
 from pubmed_search.application.reference_verification.queries import author_clause_query
 from pubmed_search.application.reference_verification.readings import read_against
-from pubmed_search.application.reference_verification.service import _STRATEGY_LABELS
+from pubmed_search.application.reference_verification.service import _STRATEGY_LABELS, _ResolutionOutcome
 from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.infrastructure.ncbi.search import SearchMixin
 from pubmed_search.infrastructure.sources.crossref import CrossRefClient
@@ -1151,6 +1151,28 @@ async def test_a_number_in_the_title_of_a_book_is_no_volume() -> None:
     assert (reference_verdict(row), _fields(row)) == ("OK", []), reference_findings(row)
     wrong = text.replace("(pp. 773", "Adv Exp Med Biol, vol. 999 (pp. 773")
     assert "volume" in _fields(await _check(wrong, crossref, [MEDICAL_EDUCATION]))
+
+
+async def test_the_book_of_a_broader_hit_is_not_looked_up_after_the_time_limit() -> None:
+    class Slow(Crossref):
+        async def get_work(self, doi: str) -> dict[str, Any] | None:
+            self.searches.append({"doi": doi})
+            await asyncio.sleep(5)
+            return None
+
+    crossref = Slow()
+    service = ReferenceVerificationService(FakePubMed([MEDICAL_EDUCATION]), crossref=crossref)
+    parsed = service.parse_reference(
+        "Nentin F. A Shift in Medical Education During the COVID-19 Pandemic. In: Coronavirus Disease. pp. 773-784.",
+        index=1,
+    )
+    now = asyncio.get_running_loop().time
+    found = _ResolutionOutcome(MEDICAL_EDUCATION, "broad_search")
+    for seconds, asked in ((-1.0, 0), (0.05, 1)):
+        started = now()
+        outcome = await service._with_container(parsed, found, deadline=started + seconds)
+        assert now() - started < 2 and len(crossref.searches) == asked
+        assert "Crossref book lookup" in outcome.unavailable_sources
 
 
 def test_the_years_of_a_title_are_no_pages() -> None:

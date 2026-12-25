@@ -106,6 +106,26 @@ async def test_only_the_matching_passages_are_returned(get_fulltext: Any) -> Non
     assert rows["rows"] == [{"where": "Results > Table 1, row 2", "text": "Death | 1%"}]
 
 
+async def test_passages_in_figure_captions_are_found_when_the_figures_are_asked_for(
+    get_fulltext: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    retrieve = FulltextService.retrieve
+
+    async def with_figures(self: FulltextService, *args: Any, **options: Any) -> Any:
+        result = await retrieve(self, *args, **options)
+        result.figures = [
+            {"figure_id": "f1", "label": "Fig 1", "caption_text": "Survival.", "image_url": "https://i/1"}
+        ]
+        return result
+
+    monkeypatch.setattr(FulltextService, "retrieve", with_figures)
+    asked = {"source": OPEN, "include_figures": True, "output_format": "json"}
+    rows = json.loads(await get_fulltext(**asked, find="survival"))["passages"]["rows"]
+    assert rows == [{"where": "Figures > Fig 1", "text": "Survival."}]
+    # Of the whole text the figure list has the caption already.
+    assert "Figures" not in json.dumps(json.loads(await get_fulltext(**asked))["content_sections"])
+
+
 async def test_passages_beyond_the_size_limit_are_counted(get_fulltext: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     settings = europe_pmc.load_settings()
     monkeypatch.setattr(

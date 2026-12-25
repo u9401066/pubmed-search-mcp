@@ -620,7 +620,8 @@ class ReferenceVerificationService:
                     self._warn(row, "PubMed broader search")
                 elif broader["searched"]:
                     row["attempted_strategies"].append("broad_search")
-            if (found := await self._found_by_broader_search(parsed, row, seen[parsed.index])) is not None:
+            found = await self._found_by_broader_search(parsed, row, seen[parsed.index], deadline=deadline)
+            if found is not None:
                 warnings = {"source_warnings": row["source_warnings"]} if row.get("source_warnings") else {}
                 row.clear()
                 row.update(found | warnings)
@@ -653,7 +654,7 @@ class ReferenceVerificationService:
             row["integrity"] = evidence.pop("integrity")
 
     async def _found_by_broader_search(
-        self, parsed: ParsedReference, row: dict[str, Any], records: list[dict[str, Any]]
+        self, parsed: ParsedReference, row: dict[str, Any], records: list[dict[str, Any]], *, deadline: float
     ) -> dict[str, Any] | None:
         """The row of a reference whose work only a broader search has found, or ``None``."""
         # Two searches may have returned the same record, which is no rival of itself.
@@ -663,7 +664,7 @@ class ReferenceVerificationService:
             return None
         attempted = tuple(row["attempted_strategies"])
         outcome = _ResolutionOutcome(selection.article, "broad_search", attempted=attempted, selection=selection)
-        outcome = await self._with_container(parsed, outcome)
+        outcome = await self._with_container(parsed, outcome, deadline=deadline)
         if outcome.article is None:
             return None
         if (doubted := row.get("identifier_assessment")) is None:
@@ -750,13 +751,25 @@ class ReferenceVerificationService:
             return row
         return self._assessed_row(parsed, outcome)
 
-    async def _with_container(self, parsed: ParsedReference, outcome: _ResolutionOutcome) -> _ResolutionOutcome:
+    async def _with_container(
+        self, parsed: ParsedReference, outcome: _ResolutionOutcome, *, deadline: float | None = None
+    ) -> _ResolutionOutcome:
         """Look up what the record says nothing about: the book that Crossref has for it, and what the cited name is.
 
         PubMed names a series or a journal only. A name that no source has for the record leaves its journal open,
         unless PubMed knows it as a journal: then the entry cites an article, and in the right or in another journal.
         A search hit of another first author is the chapter only when the book is the cited one.
+        Without a ``deadline`` the caller bounds the whole; after it, a lookup counts as failed and is not started.
         """
+        clock = asyncio.get_running_loop().time
+
+        async def in_time(lookup: Callable[[], Awaitable[_T]], seconds: float = math.inf) -> _T:
+            if deadline is not None:
+                seconds = min(seconds, deadline - clock())
+            if seconds <= 0:
+                raise asyncio.TimeoutError
+            return await (lookup() if seconds == math.inf else self._await_owned(lookup(), timeout=seconds))
+
         article = outcome.article
         if article is None or not (book := (reading := read_against(parsed, article)).book):
             return outcome
@@ -765,9 +778,9 @@ class ReferenceVerificationService:
             return outcome
         failed: list[str] = []
         doi = normalize_article_doi(article.get("doi") or "")
-        if doi and self._crossref is not None:
+        if doi and (crossref := self._crossref) is not None:
             try:
-                work = await self._await_owned(self._crossref.get_work(doi), timeout=BOOK_LOOKUP_TIMEOUT_SECONDS)
+                work = await in_time(lambda: crossref.get_work(doi), BOOK_LOOKUP_TIMEOUT_SECONDS)
             except Exception:
                 failed.append("Crossref book lookup")
                 article = article | {"container": {"failed": True}}
@@ -776,7 +789,7 @@ class ReferenceVerificationService:
         in_book = build_comparison(read_against(parsed, article), article)["journal"]
         if in_book is None and not (parsed.chapter and parsed.chapter.named):
             try:
-                article = _with_cited_journal(article, await journals_named(book, self._search))
+                article = _with_cited_journal(article, await in_time(lambda: journals_named(book, self._search)))
             except Exception:
                 failed.append("PubMed journal lookup")
         outcome = replace(outcome, unavailable_sources=(*outcome.unavailable_sources, *failed))

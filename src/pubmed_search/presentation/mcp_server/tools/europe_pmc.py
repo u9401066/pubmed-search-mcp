@@ -1121,8 +1121,8 @@ async def _read_article(
         )
 
     sections_found: tuple[FulltextSection, ...] = selection.sections if selection else ()
-    if retrieval.figures:
-        # The figure list below carries the same captions with their image URLs.
+    if retrieval.figures and not find:
+        # The figure list below carries the same captions with their image URLs; passages stand without it.
         sections_found = tuple(section for section in sections_found if section.path[0] != "Figures")
     if find:
         searched = [FulltextSection(("Abstract only",), retrieval.abstract)] if retrieval.abstract else sections_found
