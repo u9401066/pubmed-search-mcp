@@ -741,7 +741,7 @@ class MeshCorrectionService:
         notes = []
         if spelled != term.qualifier:
             notes.append(
-                f"Qualifier abbreviation /{term.qualifier} was written out as /{spelled}; PubMed does not resolve "
+                f'Qualifier /{term.qualifier} was written out as /{spelled}; PubMed resolves neither "&" nor '
                 "abbreviations inside quotes."
             )
         if allowed is None:

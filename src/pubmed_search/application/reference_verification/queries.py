@@ -19,6 +19,7 @@ import re
 from itertools import combinations
 from typing import TYPE_CHECKING
 
+from .authors import fold_letters
 from .parsing import fold_ascii
 
 if TYPE_CHECKING:
@@ -89,7 +90,7 @@ _QUERY_NAME_UNSAFE_RE = re.compile(r"[^\w\s'.-]")
 def title_search_terms(title: str, *, limit: int = MAX_TITLE_QUERY_TERMS) -> list[str]:
     """Return distinctive lowercase title words in cited order (stopwords removed)."""
     terms: list[str] = []
-    for word in re.findall(r"[a-z0-9]+", fold_ascii(title).lower()):
+    for word in re.findall(r"[a-z0-9]+", fold_letters(title)):
         if len(word) < _MIN_TERM_LENGTH or word in _NOT_SEARCHED or word in terms:
             continue
         terms.append(word)
@@ -130,11 +131,14 @@ def spelling_variants(word: str) -> list[str]:
 
 
 def title_word_query(title: str) -> str | None:
-    """Build ``word[ti] AND (variant[ti] OR variant[ti]) ...`` for one cited title."""
+    """Build ``word[ti] AND (variant[ti] OR variant[ti]) ...`` for one cited title, or all words in the original title."""
     terms = title_search_terms(title)
-    if len(terms) < MIN_TITLE_QUERY_TERMS:
-        return None
-    return " AND ".join(_title_clause([term]) for term in terms)
+    return _title_words(terms) if len(terms) >= MIN_TITLE_QUERY_TERMS else None
+
+
+def _title_words(terms: list[str]) -> str:
+    """All terms in the title, or all in ``[tt]``, the title in the language of the article, which ``[ti]`` leaves out."""
+    return f"(({' AND '.join(_title_clause([term]) for term in terms)}) OR ({' AND '.join(f'{term}[tt]' for term in terms)}))"
 
 
 def _title_clause(terms: list[str]) -> str:
@@ -168,7 +172,7 @@ def metadata_query(parsed: ParsedReference) -> str | None:
         for value, tag in ((safe_phrase(parsed.volume), "vi"), (safe_phrase(parsed.first_page), "pg"))
         if value
     ]
-    if not author or not journal or not locators:
+    if not author or not journal or not locators or parsed.book:
         return None
     locator_clause = locators[0] if len(locators) == 1 else f"({' OR '.join(locators)})"
     return f'{author} AND "{journal}"[ta] AND {locator_clause}'
@@ -183,8 +187,8 @@ def author_title_query(parsed: ParsedReference) -> str | None:
     if not author or _place_clause(parsed):
         return None
     sentences = [title_search_terms(part) for part in _SENTENCE_BREAK_RE.split(parsed.title)]
-    clauses = [" AND ".join(_title_clause([term]) for term in terms) for terms in sentences if terms]
-    return f"{author} AND ({' OR '.join(f'({clause})' for clause in clauses[:_CLAUSES_TRIED])})" if clauses else None
+    clauses = [_title_words(terms) for terms in sentences if terms]
+    return f"{author} AND ({' OR '.join(clauses[:_CLAUSES_TRIED])})" if clauses else None
 
 
 def cited_volume_queries(parsed: ParsedReference) -> list[str]:
@@ -195,12 +199,14 @@ def cited_volume_queries(parsed: ParsedReference) -> list[str]:
     unquoted name, without its article, goes through PubMed's own journal mapping.
     """
     container = f'"{safe_phrase(parsed.volume)}"[vi]' if parsed.volume else f"{parsed.year}[dp]" if parsed.year else ""
-    phrase = safe_phrase(parsed.journal)
-    words = " ".join(_QUERY_NAME_UNSAFE_RE.sub(" ", parsed.journal.replace("&", " and ")).lower().split())
-    words = words.removeprefix("the ")
-    if not phrase or not words or not container:
-        return []
-    return [f'"{phrase}"[ta] AND {container}', f"{words}[ta] AND {container}"]
+    return [f"{query} AND {container}" for query in journal_queries(parsed.journal)] if container else []
+
+
+def journal_queries(name: str) -> list[str]:
+    """Search for a journal by a cited name: as PubMed lists it, and through its mapping of other names."""
+    phrase = safe_phrase(name)
+    words = " ".join(_QUERY_NAME_UNSAFE_RE.sub(" ", name.replace("&", " and ")).lower().split()).removeprefix("the ")
+    return [f'"{phrase}"[ta]', f"{words}[ta]"] if phrase and words else []
 
 
 def first_page_clause(first_page: str) -> str:
@@ -219,6 +225,11 @@ def first_page_clause(first_page: str) -> str:
     return f"({' OR '.join(f'{number}[pg]' for number in pages)})"
 
 
+def topic_words(title: str) -> list[str]:
+    """The words of a title that say what the work is about, without those of its design."""
+    return [term for term in title_search_terms(title) if not _UNSPECIFIC_WORD.fullmatch(term)]
+
+
 def broader_title_queries(title: str) -> list[str]:
     """Title-word searches broader than the full one that found nothing, narrowest first.
 
@@ -226,11 +237,11 @@ def broader_title_queries(title: str) -> list[str]:
     then the longest, which are the most specific: three, two, and the longest with any of the next three.
     """
     full = title_search_terms(title)
-    terms = sorted((term for term in full if not _UNSPECIFIC_WORD.fullmatch(term)), key=len, reverse=True)
+    terms = sorted(topic_words(title), key=len, reverse=True)
     if len(terms) < MIN_TITLE_QUERY_TERMS:
         return []
     queries = [
-        " AND ".join(_title_clause([term]) for term in terms[:count])
+        _title_words(terms[:count])
         for count in (len(terms), _BROAD_QUERY_TERMS, MIN_TITLE_QUERY_TERMS)
         if count <= len(terms) and count < len(full)
     ]
@@ -254,6 +265,22 @@ def locator_query(parsed: ParsedReference) -> str | None:
     return f"{author} AND {place}" if author and place else None
 
 
+def place_query(parsed: ParsedReference) -> str | None:
+    """Volume, first page and year together, whatever the journal and the authors are: few articles share all three."""
+    volume, page = safe_phrase(parsed.volume), safe_phrase(parsed.first_page)
+    return f'"{volume}"[vi] AND "{page}"[pg] AND {parsed.year}[dp]' if volume and page and parsed.year else None
+
+
+def author_year_query(parsed: ParsedReference) -> str | None:
+    """What the cited first author published around the cited year with any of the most specific words of the title."""
+    author = _author_term(parsed)
+    words = sorted(topic_words(parsed.title), key=len, reverse=True)[:_BROAD_QUERY_TERMS]
+    if not author or not words or not parsed.year:
+        return None
+    years = f"{int(parsed.year) - 1}:{int(parsed.year) + 1}[dp]"
+    return f"{author} AND {years} AND ({' OR '.join(f'{_title_clause([word])} OR {word}[tt]' for word in words)})"
+
+
 def clause_query(clauses: list[str], parsed: ParsedReference) -> str | None:
     """Any of the longest clauses as title words at the cited place; without a place, the longest clause alone.
 
@@ -263,7 +290,14 @@ def clause_query(clauses: list[str], parsed: ParsedReference) -> str | None:
     place = _place_clause(parsed)
     if not words or not place:
         return words[0] if words else None
-    return f"({' OR '.join(f'({query})' for query in words)}) AND {place}"
+    return f"({' OR '.join(words)}) AND {place}"
+
+
+def author_clause_query(clauses: list[str], parsed: ParsedReference) -> str | None:
+    """The cited first author with any of the longest clauses as title words, when the title or the place is misread."""
+    author = _author_term(parsed)
+    words = [query for clause in clauses if (query := title_word_query(clause))][:_CLAUSES_TRIED]
+    return f"{author} AND ({' OR '.join(words)})" if author and words else None
 
 
 def _place_clause(parsed: ParsedReference) -> str:

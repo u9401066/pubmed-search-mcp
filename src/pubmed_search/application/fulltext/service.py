@@ -32,11 +32,11 @@ from pubmed_search.domain.value_objects.article_identifiers import (
     parse_article_identifier,
     try_normalize_doi,
     try_normalize_pmcid,
-    try_normalize_pmid,
 )
 from pubmed_search.shared.article_identity import doi_resolver_url
 from pubmed_search.shared.exceptions import ParseError
 
+from .article_ids import EUROPE_PMC_IDS, embargo_until, known_not_in_pmc, look_up_article_ids
 from .coverage import (
     LINK_NOT_REACHED,
     PDF_PREVIEW,
@@ -54,13 +54,16 @@ from .coverage import (
     make_skipped,
     require_source_key,
 )
-from .explain import version_note
+from .explain import table_gap_note, version_note
 from .plan import FulltextAccessContext, build_fulltext_plan
 from .racing import MIN_USEFUL_BUDGET_SECONDS, FulltextDeadline, HedgedAttempt, HedgedOutcome, run_hedged
 from .registry import FulltextRegistry, get_fulltext_registry
 from .sections import SectionSelection, render_sections, select_sections
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from .sections import FulltextSection
     from .supplied import SuppliedFulltextRecord
 
 SuppliedFulltextLookup = Callable[[list[tuple[str, str]]], Awaitable["SuppliedFulltextRecord | None"]]
@@ -81,6 +84,8 @@ DEFAULT_STRUCTURED_HEDGE_SECONDS = 6.0
 # What a source lists as open (an article by Europe PMC's record, a file being asked for) and a file that is
 # arriving may use the whole deadline.
 DEFAULT_REFUSAL_SECONDS = 15.0
+#: How long the abstract of an article without text, or the image addresses of one with text, may add.
+_EXTRA_SECONDS = 8.0
 # After this long without an answer the next optional source is asked too.
 _OPTIONAL_HEDGE_SECONDS = 1.5
 # Silent XML sources keep the optional ones waiting no longer than this.
@@ -91,7 +96,6 @@ _RECORD_CHECK_SECONDS = 1.5
 _DOWNLOADER_RESERVE_SECONDS = 1.0
 _STRUCTURED_SOURCES = frozenset({"europe_pmc", "ncbi_pmc", "pmc_html"})
 _MAX_PAGE_DOCUMENT_CHARS = 8 * 1024 * 1024
-_METADATA_SOURCES = ("europe_pmc_metadata", "ncbi_metadata")
 # What belongs to one retrieved text and must come from a single source.
 _TEXT_FIELDS = (
     "title",
@@ -106,6 +110,8 @@ _TEXT_FIELDS = (
     "fulltext_license",
     "fulltext_retrieval",
     "fulltext_origin",
+    "plain_text",
+    "structured_xml",
 )
 
 
@@ -131,6 +137,8 @@ class FulltextRequest:
     """
     max_section_chars: int = 0
     """Split a longer section into parts that can be requested one by one (0: never)."""
+    figure_images: bool = False
+    """Look up where the images of the requested figure captions are (one more request)."""
     use_registered_fulltext: bool = True
     """Serve text registered with ``register_fulltext`` instead of re-querying providers."""
 
@@ -208,6 +216,8 @@ class FulltextServiceResult:
     sources_skipped: list[FulltextSkippedSource] = field(default_factory=list)
     sources_without_copy: list[str] = field(default_factory=list)
     """Sources that answered and have no copy or link of this article."""
+    pmc_embargo_until: str = ""
+    """The date from which PMC will show the article, while it does not yet."""
     failed_links: list[tuple[str, str]] = field(default_factory=list)
     """Download links that were tried without getting text, each with a short reason."""
     figures: list[dict[str, Any]] = field(default_factory=list)
@@ -221,9 +231,15 @@ class FulltextServiceResult:
     fulltext_retrieval: dict[str, Any] | None = None
     """How the returned body was obtained (source, URL, retrieved_at, license text)."""
     fulltext_origin: Literal["provider", "agent_supplied", "user_supplied"] | None = None
+    plain_text: tuple[str, str] | None = None
+    """Title and text of a body that came without section structure, as from a PDF."""
+    structured_xml: str | None = field(default=None, repr=False)
+    """The XML that the text was read from, in which the figures are too."""
     fulltext_plan: list[dict[str, Any]] = field(default_factory=list)
     """Ordered next steps for the host agent when no usable body was obtained."""
     fulltext_plan_reason: Literal["no_body", "unstructured_text"] | None = None
+    abstract: str | None = None
+    """The abstract of an article whose body was not obtained; ``None`` when there is a body."""
     supplied_fulltext: dict[str, Any] | None = None
     """A registration found for the article but not served (it has no body text)."""
     extended_sources_attempted: bool = False
@@ -349,13 +365,16 @@ class _StructuredDocument:
     page: dict[str, str] | None = None
     """PMC article-page facts: url, retrieved_at, pdf_url, courtesy_note."""
     pdf_only: bool = False
-    """A PMC page that shows no body text, only a PDF (for example a scanned record)."""
+    """The source itself says that it has the text only as a PDF (for example of a scanned article)."""
+    xml: str | None = None
+    licence_notice: bool = False
+    """PMC shows only a notice that the licence of the preprint does not allow a copy there."""
     not_open: bool = False
     """The source's record rules out a text there, so its answer was not waited for."""
 
     @property
     def has_body(self) -> bool:
-        if not self.parsed or self.restricted:
+        if not self.parsed or self.restricted or self.pdf_only or self.licence_notice:
             return False
         return any(str(section.get("content") or "").strip() for section in self.parsed.get("sections", []))
 
@@ -365,6 +384,8 @@ class _StructuredProgress:
 
     def __init__(self) -> None:
         self.open_access = False
+        self.pdf_only = False
+        """An XML copy says that PMC has the text only as a PDF."""
         self._xml_left = 0
         self._no_xml = asyncio.Event()
         self._ended = asyncio.Event()
@@ -379,6 +400,7 @@ class _StructuredProgress:
             try:
                 document = await read()
                 has_body = document.has_body
+                self.pdf_only |= document.pdf_only
                 return document
             finally:
                 self._xml_left -= 1
@@ -437,6 +459,8 @@ class FulltextService:
         deadline_seconds: float | None = DEFAULT_FULLTEXT_DEADLINE_SECONDS,
         structured_hedge_seconds: float = DEFAULT_STRUCTURED_HEDGE_SECONDS,
         refusal_seconds: float = DEFAULT_REFUSAL_SECONDS,
+        abstract_reader: Callable[[str], Awaitable[str | None]] | None = None,
+        image_addresses: Callable[[str, Sequence[str], bool], Awaitable[Mapping[str, str | None]]] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if (
@@ -466,6 +490,8 @@ class FulltextService:
         self._deadline_seconds = deadline_seconds
         self._hedge_seconds = float(structured_hedge_seconds)
         self._refusal_seconds = refusal_seconds
+        self._abstract_reader = abstract_reader
+        self._image_addresses = image_addresses
         self._clock = clock
 
     async def retrieve(
@@ -504,12 +530,14 @@ class FulltextService:
         noted = supplied
         known = set(_request_identifiers(request))
         patience = deadline.capped(self._refusal_seconds)
-        request, metadata_outcomes = await self._resolve_identifiers(request, log, patience)
+        refusal = deadline.capped(self._refusal_seconds)
+        lookup_deadline = deadline.capped(self._refusal_seconds)
+        request, metadata_outcomes = await self._resolve_identifiers(request, lookup_deadline)
         resolved = [pair for pair in _request_identifiers(request) if pair not in known]
         supplied = await self._lookup_supplied(request, resolved) if resolved else None
         if supplied is not None and supplied.has_body:
             result = self._new_result(request, "registered_fulltext", deadline)
-            await self._record_hedged_outcomes(result, metadata_outcomes, log, patience)
+            await self._record_hedged_outcomes(result, metadata_outcomes, log, lookup_deadline)
             self._apply_supplied(supplied, request, result)
             result.fulltext_plan, result.fulltext_plan_reason = build_fulltext_plan(
                 result, request, self._access_context
@@ -530,7 +558,11 @@ class FulltextService:
             policy_key=policy.key,
             deadline_seconds=deadline.seconds,
         )
-        await self._record_hedged_outcomes(result, metadata_outcomes, log, patience)
+        await self._record_hedged_outcomes(result, metadata_outcomes, log, lookup_deadline)
+        if not request.pmcid:
+            result.pmc_embargo_until = embargo_until(metadata_outcomes)
+            if known_not_in_pmc(metadata_outcomes) and not result.pmc_embargo_until:
+                result.sources_without_copy.append("pmc")
         if noted is not None:
             result.record_source_attempted("registered_fulltext")
             result.record_source_completed("registered_fulltext")
@@ -542,17 +574,83 @@ class FulltextService:
         )
         self._merge_parts(result, parts)
         result.waited_seconds = patience.seconds
+        records = [outcome.value for outcome in metadata_outcomes if isinstance(outcome.value, dict)]
+        result.title = result.title or next((row["title"] for row in records if row.get("title")), None)
+        result.abstract = result.abstract or next((row["abstract"] for row in records if row.get("abstract")), None)
         if result.has_retrieved_text:
+            if result.plain_text and result.abstract:
+                # The abstract of the record is clean and can be asked for; the running text is neither.
+                self._apply_plain_text(*result.plain_text, request, result, abstract=result.abstract)
+            result.abstract = None
             await self._add_links(request, result, policy.sources, progress, log, deadline)
+            if request.figure_images:
+                await self._add_image_addresses(result, on_page=request.explicit_article_read)
+        else:
+            await self._add_abstract(result)
 
         if request.include_figures and request.pmcid and self._figure_client_factory is not None:
+            # Without the XML, the sources of the figures are those that were just asked for the text in vain.
             await self._run_bounded(
-                "pmc_figures", result, deadline, partial(self._collect_figures, request, result, log)
+                "pmc_figures",
+                result,
+                deadline if result.structured_xml else refusal,
+                partial(self._collect_figures, request, result, log),
             )
 
         result.pdf_links = self._deduplicate_link_rows(result.pdf_links)
         result.fulltext_plan, result.fulltext_plan_reason = build_fulltext_plan(result, request, self._access_context)
         return result
+
+    async def _add_abstract(self, result: FulltextServiceResult) -> None:
+        """Give the reader of an article without a body at least its abstract."""
+        if result.abstract or not result.pmid or self._abstract_reader is None:
+            return
+        try:
+            result.abstract = await asyncio.wait_for(self._abstract_reader(result.pmid), _EXTRA_SECONDS)
+        except Exception as exc:
+            logger.warning("Reading the abstract failed (%s)", type(exc).__name__)
+
+    async def _add_image_addresses(self, result: FulltextServiceResult, *, on_page: bool) -> None:
+        """Write under each requested figure caption where its image is, or that no address was found.
+
+        The article's PMC page is asked too with *on_page*, which is for one article that was asked for.
+        """
+        selection = result.section_selection
+        figures = [section for section in selection.sections if section.images is not None] if selection else []
+        if selection is None or not figures or not result.pmcid:
+            return
+        files = [name for section in figures for name in section.images or () if not name.startswith("https://")]
+        addresses: Mapping[str, str | None] = {}
+        if files and self._image_addresses is not None:
+            try:
+                addresses = await asyncio.wait_for(
+                    self._image_addresses(result.pmcid, files, on_page), _EXTRA_SECONDS + 1
+                )
+            except Exception as exc:
+                logger.warning("Looking up image addresses failed (%s)", type(exc).__name__)
+
+        def with_images(section: FulltextSection) -> FulltextSection:
+            names = section.images or ()
+            found = {name: name if name.startswith("https://") else addresses.get(name) for name in names}
+            lines = [f"Image: {url}" for url in found.values() if url]
+            page = f"https://pmc.ncbi.nlm.nih.gov/articles/{result.pmcid}/"
+            if not names:
+                lines.append(f"Image: none in the source; see {page}")
+            elif any(url is None and name not in addresses for name, url in found.items()):
+                lines.append(f"Image: address not known, the lookup did not finish; retry, or see {page}")
+            elif None in found.values():
+                alone = "not in the PMC Open Access files; read this article alone to look on its page,"
+                lines.append(f"Image: {'no address found; see' if on_page else alone} {page}")
+            return replace(section, content="\n".join([section.content, *lines]))
+
+        changed = {section: with_images(section) for section in figures}
+        result.section_selection = replace(
+            selection,
+            outline=tuple(changed.get(section, section) for section in selection.outline),
+            sections=tuple(changed.get(section, section) for section in selection.sections),
+        )
+        result.content_sections = [section.to_dict() for section in result.section_selection.sections]
+        result.fulltext_content = render_sections(result.section_selection.sections)
 
     async def _find_text(
         self,
@@ -583,7 +681,7 @@ class FulltextService:
 
         async def read_structured() -> None:
             part = new_part()
-            record = next((o.value for o in metadata_outcomes if o.source == "europe_pmc_metadata"), None)
+            record = next((o.value for o in metadata_outcomes if o.source == EUROPE_PMC_IDS), None)
             try:
                 await self._collect_structured(
                     request, part, policy_sources, record, structured, progress, log, patience, deadline, settled
@@ -723,7 +821,11 @@ class FulltextService:
             for name in _TEXT_FIELDS:
                 setattr(result, name, getattr(text, name))
         for part in parts:
+            if not result.references:
+                result.references, result.reference_count = part.references, part.reference_count
+            result.structured_xml = result.structured_xml or part.structured_xml
             result.title = result.title or part.title
+            result.abstract = result.abstract or part.abstract
             for source in part.sources_tried:
                 result.record_source_attempted(source)
             for source in part.sources_completed:
@@ -840,46 +942,24 @@ class FulltextService:
             result.record_source_error(source, deadline_exceeded(source, limit.seconds))
 
     async def _resolve_identifiers(
-        self,
-        request: FulltextRequest,
-        log: LogCallback | None,
-        deadline: FulltextDeadline,
+        self, request: FulltextRequest, deadline: FulltextDeadline
     ) -> tuple[FulltextRequest, list[HedgedOutcome[dict[str, Any] | None]]]:
-        """Complete a PMID or DOI before policy selection: PMC sources need the PMCID, others the DOI.
-
-        Europe PMC metadata is preferred; NCBI is hedged in when it fails,
-        has no record, or is slow, so a Europe PMC outage cannot hide the
-        PMCID that the PMC fallback needs.
-        """
+        """Complete a PMID or DOI before policy selection: PMC sources need the PMCID, others the DOI."""
         if not (request.pmid or request.doi):
             return request, []
-
-        attempts: list[HedgedAttempt[dict[str, Any] | None]] = [
-            HedgedAttempt("europe_pmc_metadata", partial(self._fetch_europe_pmc_metadata, request))
-        ]
-        if self._ncbi_pmc_client_factory is not None:
-            attempts.append(HedgedAttempt("ncbi_metadata", partial(self._fetch_ncbi_metadata, request)))
-        outcomes = await run_hedged(
-            attempts,
-            usable=lambda article: isinstance(article, dict),
+        found, outcomes = await look_up_article_ids(
+            partial(self._fetch_europe_pmc_metadata, request),
+            partial(self._fetch_ncbi_metadata, request) if self._ncbi_pmc_client_factory is not None else None,
             hedge_after=self._hedge_seconds,
             deadline=deadline,
         )
-        article = next(
-            (outcome.value for outcome in outcomes if outcome.answered and isinstance(outcome.value, dict)),
-            None,
+        completed = replace(
+            request,
+            pmcid=request.pmcid or found["pmcid"],
+            pmid=request.pmid or found["pmid"],
+            doi=request.doi or found["doi"],
         )
-
-        found = article or {}
-        return (
-            replace(
-                request,
-                pmcid=request.pmcid or try_normalize_pmcid(found.get("pmc_id") or found.get("pmcid")),
-                pmid=request.pmid or try_normalize_pmid(found.get("pmid")),
-                doi=request.doi or try_normalize_doi(found.get("doi")),
-            ),
-            outcomes,
-        )
+        return completed, outcomes
 
     async def _fetch_europe_pmc_metadata(self, request: FulltextRequest) -> dict[str, Any] | None:
         client = self._europe_pmc_client_factory()
@@ -980,7 +1060,7 @@ class FulltextService:
                 attempts.append(
                     HedgedAttempt(
                         source,
-                        partial(self._fetch_pmc_page_document, pmcid, request.pmid),
+                        partial(self._fetch_pmc_page_document, pmcid, request.pmid, state),
                         start_on_hedge=False,
                     )
                 )
@@ -1024,7 +1104,9 @@ class FulltextService:
                 continue
             if document.restricted:
                 result.record_source_notice(outcome.source, "front_matter_only")
-            elif document.pdf_only and not document.has_body:
+            elif document.licence_notice:
+                result.record_source_notice(outcome.source, "licence_notice")
+            elif document.pdf_only:
                 result.record_source_notice(outcome.source, "pdf_only")
                 self._add_page_pdf_link(document, result)
             elif not document.has_body:
@@ -1032,11 +1114,31 @@ class FulltextService:
             # Prefer the first body; then a publisher restriction (it decides
             # the links shown); then the first parsed record (title,
             # abstract-only XML) exactly as before the fallback existed.
-            rank = 3 if document.has_body else 2 if document.restricted else 1 if document.parsed else 0
+            # A notice that names the preprint server says more than a restriction.
+            rank = next(
+                (
+                    rank
+                    for rank, holds in (
+                        (4, document.has_body),
+                        (3, document.licence_notice),
+                        (2, document.restricted),
+                        (1, document.parsed),
+                    )
+                    if holds
+                ),
+                0,
+            )
             if rank > chosen_rank:
                 chosen, chosen_rank = (outcome.source, document), rank
         if chosen is not None:
             self._apply_structured_document(chosen[0], chosen[1], request, result)
+            if not (result.references and result.has_retrieved_text):
+                # Of a text that is only in the PDF, the PMC page still lists the references.
+                texts = (outcome.value.parsed for outcome in outcomes if outcome.answered and outcome.value is not None)
+                result.references = max(
+                    (list(text.get("references") or ()) for text in texts if text), key=len, default=[]
+                )
+                result.reference_count = len(result.references)
         if (
             self._article_page_unavailable == "not_configured"
             and request.explicit_article_read
@@ -1101,7 +1203,12 @@ class FulltextService:
             return _StructuredDocument(None)
         if not isinstance(parsed, dict):
             raise ParseError("Structured fulltext parser returned no mapping", source="Europe PMC")
-        return _StructuredDocument(parsed)
+        return _StructuredDocument(
+            parsed,
+            pdf_only=bool(parsed.get("pdf_only")),
+            licence_notice=bool(parsed.get("licence_notice")),
+            xml=xml,
+        )
 
     async def _fetch_ncbi_pmc_document(self, pmcid: str) -> _StructuredDocument:
         if self._ncbi_pmc_client_factory is None:
@@ -1113,9 +1220,17 @@ class FulltextService:
         parsed = client.parse_article_xml(xml)
         if not isinstance(parsed, dict):
             raise ParseError("Structured fulltext parser returned no mapping", source="NCBI PMC")
-        return _StructuredDocument(parsed, restricted=bool(parsed.get("access_restricted")))
+        return _StructuredDocument(
+            parsed,
+            restricted=bool(parsed.get("access_restricted")),
+            pdf_only=bool(parsed.get("pdf_only")),
+            licence_notice=bool(parsed.get("licence_notice")),
+            xml=xml,
+        )
 
-    async def _fetch_pmc_page_document(self, pmcid: str, pmid: str | None = None) -> _StructuredDocument:
+    async def _fetch_pmc_page_document(
+        self, pmcid: str, pmid: str | None, state: _StructuredProgress
+    ) -> _StructuredDocument:
         if self._article_page_fetcher is None:
             return _StructuredDocument(None)
         payload = await self._article_page_fetcher(pmcid)
@@ -1138,7 +1253,13 @@ class FulltextService:
             for key in ("url", "retrieved_at", "pdf_url", "courtesy_note")
             if isinstance(value := parsed.get(key), str) and value
         }
-        return _StructuredDocument(parsed, page=page, pdf_only=bool(parsed.get("pdf_only")))
+        # The page does not say of a list of abbreviations that it is not the text; the XML does.
+        return _StructuredDocument(
+            parsed,
+            page=page,
+            pdf_only=state.pdf_only or bool(parsed.get("pdf_only")),
+            licence_notice=bool(parsed.get("licence_notice")),
+        )
 
     @staticmethod
     def _add_page_pdf_link(document: _StructuredDocument, result: FulltextServiceResult) -> None:
@@ -1159,13 +1280,18 @@ class FulltextService:
         result.section_selection = selection
         result.content_sections = [section.to_dict() for section in selection.sections]
         result.fulltext_content = render_sections(selection.sections)
-        result.references = list(parsed.get("references") or ())
-        result.reference_count = len(result.references)
+        if "references" in parsed:
+            result.references = list(parsed["references"] or ())
+            result.reference_count = len(result.references)
         return selection
 
-    def _apply_plain_text(self, title: str, text: str, request: FulltextRequest, result: FulltextServiceResult) -> None:
-        """Record text that came without section structure."""
-        self._apply_sections({"sections": [{"title": title, "content": text}]}, request, result, structured=False)
+    def _apply_plain_text(
+        self, title: str, text: str, request: FulltextRequest, result: FulltextServiceResult, *, abstract: str = ""
+    ) -> None:
+        """Record text that came without section structure, beside the abstract when that is known."""
+        parsed = {"abstract": abstract, "sections": [{"title": title, "content": text, "running_text": True}]}
+        self._apply_sections(parsed, request, result, structured=False)
+        result.plain_text = (title, text)
 
     def _apply_structured_document(
         self,
@@ -1178,6 +1304,17 @@ class FulltextService:
         parsed = document.parsed or {}
         selection = self._apply_sections(parsed, request, result)
         result.title = parsed.get("title") or result.title
+        result.abstract = str(parsed.get("abstract") or "").strip() or None
+        if selection.body_available and (gaps := table_gap_note(parsed)):
+            result.record_source_notice(source, "table_incomplete", gaps)
+        if parsed.get("abstract_record"):
+            result.record_source_notice(source, "conference_abstract")
+        if selection.body_available and (left_out := parsed.get("left_out")):
+            result.record_source_notice(
+                source, "texts_left_out", f"This record also holds, not in this text: {', '.join(left_out)}."
+            )
+        if selection.body_available or parsed.get("figures"):
+            result.structured_xml = document.xml
         if selection.body_available:
             result.fulltext_source_name = self._registry.label_for(source)
             result.fulltext_canonical_host = "PubMed Central"
@@ -1192,6 +1329,17 @@ class FulltextService:
                 else None
             )
 
+        if document.licence_notice:
+            if result.doi or request.doi:
+                result.pdf_links.append(
+                    {
+                        "source": "Preprint server",
+                        "url": doi_resolver_url(result.doi or request.doi or ""),
+                        "type": "landing_page",
+                        "access": "free_to_read",
+                    }
+                )
+            return
         pmc_num = str(request.pmcid).replace("PMC", "")
         if source == "pmc_html":
             self._apply_page_provenance(document, result, pmc_num)
@@ -1477,6 +1625,7 @@ class FulltextService:
 
             if not result.has_retrieved_text and extended_result.text_content:
                 self._apply_plain_text("Extracted PDF Text", extended_result.text_content, request, result)
+                result.record_source_notice(source, "text_from_pdf")
                 result.fulltext_source_name = (
                     extended_result.source_used.display_name
                     if extended_result.source_used
@@ -1531,6 +1680,7 @@ class FulltextService:
             figure_result = await figure_client.get_article_figures(
                 pmcid=request.pmcid,
                 pmid=request.pmid,
+                xml=result.structured_xml,
             )
             if figure_result.figures:
                 result.figures = [figure.to_dict() for figure in figure_result.figures]
@@ -1562,8 +1712,10 @@ class FulltextService:
         seen_urls: set[str] = set()
         for link in pdf_links:
             url = str(link.get("url") or "").strip()
-            if not url or url in seen_urls:
+            # Letter case makes no difference in a DOI, and sources write the same one differently.
+            key = url.lower() if url.startswith("https://doi.org/") else url
+            if not url or key in seen_urls:
                 continue
-            seen_urls.add(url)
+            seen_urls.add(key)
             deduped.append(link)
         return deduped

@@ -62,7 +62,15 @@ _COVER = r"(?i:inside (?:front|back) cover)"
 _PAREN_TOKEN_RE = re.compile(r"\((?P<value>[^()]{1,40})\)$")
 # ``(3)`` or ``(Suppl)``, but not the ``(Basel)`` that belongs to a journal name.
 _PAREN_ISSUE_RE = re.compile(rf"[^()]*\d[^()]*|\s*(?:{_PART}|{MONTH}(?:\s*[-–/]\s*{MONTH})?)\s*")
-_PAREN_DATE_RE = re.compile(rf"\s*(?:{_DATE}|(?P<after>{_YEAR})\s*,\s*{MONTH}(?:\s+\d{{1,2}})?)\s*")
+_PAREN_DATE_RE = re.compile(
+    # ``(2017, March 3)``, ``(Springer, 2024)``
+    rf"\s*(?:{_DATE}|(?P<after>{_YEAR})\s*,\s*{MONTH}(?:\s+\d{{1,2}})?"
+    rf"|(?!Suppl|Spec|P(?:ar)?t\b|No\b)[^\W\d_a-z][^\d()]*,\s*(?P<published>{_YEAR}))\s*"
+)
+# ``GeNeDis 2022 (eds Vlamos, P.) 485–489``
+_PAREN_EDITORS_RE = re.compile(r"\s*eds?\.?\s")
+# ``(pp. 538-546)``, ``(Vol. 345, pp. 173-224)`` and ``(S. 5-10)``: the brackets hold pages, and no issue.
+_BRACKETED_PAGES_RE = re.compile(rf"(?:.*[\s,])?(?:(?i:pp?|pages?)\b\.?\s*{PAGE_RANGE}|S\.\s*\d+\s*[-–—]\s*\d+)\s*")
 _LABELLED_TOKENS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "pages",
@@ -73,7 +81,9 @@ _LABELLED_TOKENS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "issue",
-        re.compile(rf"{_START}(?<!(?i:spec) )(?i:nos?|nr?|issues?|iss|number)\b\.?\s*(?!Am\s)(?P<value>{_ISSUE})$"),
+        re.compile(
+            rf"{_START}(?<!(?i:spec) )(?i:n\.?\s?º|(?:nos?|nr?|issues?|iss|number)\b)[.°]?\s*(?!Am\s)(?P<value>{_ISSUE})$"
+        ),
     ),
     # "The Journal of bone and joint surgery. American volume" is a name.
     ("volume", re.compile(rf"{_START}(?<!American )(?<!British )(?i:v(?:ol(?:ume)?)?|bd)\b\.?\s*(?P<value>{VOLUME})$")),
@@ -197,6 +207,8 @@ def read_place(text: str, *, year_known: bool = False) -> Place:
     labelled = False
     while True:
         rest = rest.rstrip(_SEPARATORS)
+        if (bracket := _PAREN_TOKEN_RE.search(rest)) and _BRACKETED_PAGES_RE.fullmatch(bracket["value"]):
+            rest = f"{rest[: bracket.start()]} {bracket['value']}"
         token = _last_token(rest, parts, year_known=year_known)
         if token is None:
             break
@@ -228,7 +240,9 @@ def _last_token(text: str, parts: dict[str, str], *, year_known: bool) -> tuple[
     if match := _PAREN_TOKEN_RE.search(text):
         date = _PAREN_DATE_RE.fullmatch(match["value"])
         if date and "year" not in parts and not year_known:
-            return "year", date["year"] or date["after"], match.start(), False
+            return "year", date["year"] or date["after"] or date["published"], match.start(), False
+        if _PAREN_EDITORS_RE.match(match["value"]):
+            return None
         # Right behind a number it is the issue, whatever it is called: ``12(Suppl Nature)``.
         before = text[: match.start()]
         behind_number = (before.rstrip() if "pages" in parts else before)[-1:].isdigit()

@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 STATUS_NOT_CHECKED = "not_checked"
 _FETCH_BATCH = 200
 _MAX_NOTICES = 4
+# PubMed opened in 1996; an older record has the month of its issue as its entry date.
+_PUBMED_OPENED = "1996"
 
 
 def integrity_not_checked(reason: str = "No matched record, so no notices were looked up.") -> dict[str, Any]:
@@ -53,7 +55,7 @@ def pubmed_integrity(record: dict[str, Any]) -> dict[str, Any]:
 async def add_notice_titles(
     reports: Iterable[dict[str, Any]], fetch_details: Callable[[list[str]], Awaitable[list[dict[str, Any]]]]
 ) -> None:
-    """Add ``title`` and ``year`` to every notice that names a PMID.
+    """Add ``title``, ``year`` and, since PubMed exists, the day it entered PubMed to every notice that names a PMID.
 
     The titles only describe notices already found, so a failed lookup leaves
     the notices as they are instead of failing the check.
@@ -74,6 +76,8 @@ async def add_notice_titles(
             notice["title"] = title
         if year := str(record.get("year") or ""):
             notice["year"] = year
+        if (entered := str(record.get("crdt") or "")) >= _PUBMED_OPENED:
+            notice["in_pubmed_since"] = entered
 
 
 def _notice(notice: dict[str, Any]) -> str:
@@ -86,6 +90,8 @@ def _notice(notice: dict[str, Any]) -> str:
         parts.append(f'"{title}"')
     elif citation := notice.get("citation"):
         parts.append(str(citation))
+    if entered := notice.get("in_pubmed_since"):
+        parts.append(f"(in PubMed since {entered})")
     return " ".join(part for part in parts if part)
 
 

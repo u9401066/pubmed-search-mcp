@@ -7,7 +7,7 @@ Design:
     thousands of records per question. :func:`rank_candidates` orders it by
     fusing (reciprocal rank fusion) two signals:
 
-    * citation links, each include's vote divided by the square root of its
+    * citation links (the union of NIH iCite and PubMed), each include's vote divided by the square root of its
       own neighbourhood size, so one heavily cited include cannot fill the
       list; and
     * the summed PubMed similarity scores.
@@ -24,7 +24,10 @@ Why these numbers:
     diagnostic reviews (mean recall 0.904 -> 0.973) and then confirmed,
     unchanged, on 15 SYNERGY reviews of other types (0.675 -> 0.839; reading as
     many records of a broader query reached 0.703). The screener in the replay
-    was the published inclusion list, so an agent's result will be lower.
+    was the published inclusion list, so an agent's result will be lower. The
+    replay used iCite's links, and PubMed's only for includes iCite has no
+    references for (``recall-expand/1``). Since version 2 PubMed's links are
+    always added, because a link only PubMed has was silently missing.
 
 Maintenance:
     :func:`find_candidates` is stateless: seeds and known records in, ranked
@@ -39,7 +42,7 @@ from __future__ import annotations
 import asyncio
 import math
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pubmed_search.application.records import HitSource, found_among
@@ -53,7 +56,7 @@ if TYPE_CHECKING:
     from pubmed_search.domain.value_objects.linked_pmids import LinkRelation
 
 #: Version of the ranking and round policy, recorded with every round.
-EXPANSION_VERSION = "recall-expand/1"
+EXPANSION_VERSION = "recall-expand/2"
 DEFAULT_EXPANSION = 50
 MAX_EXPANSION = MAX_BATCH
 #: Includes used as seeds in one round; the similarity lookup reads 20 per request.
@@ -92,10 +95,14 @@ class SeedNeighbours:
 
 @dataclass(frozen=True)
 class Candidate:
-    """A record outside the ledger, its rank-fusion score and how many includes tie it in each way."""
+    """A record outside the ledger, its rank-fusion score and how many includes tie it in each way.
+
+    ``links`` counts the includes it cites or is cited by, each once; a similar article is no link.
+    """
 
     pmid: str
     score: float
+    links: int
     cites: int
     cited_by: int
     similar_to: int
@@ -114,6 +121,10 @@ class Expansion:
         chosen: The candidates asked for, inside the years asked for.
         candidates: How many records outside the known set are tied to the seeds, inside those years.
         outside_years: How many more are tied to them but published in other years.
+        linked_to: For each chosen candidate the seeds it is tied to: ``(relation, seed)`` in the words of
+            :class:`Candidate`.
+        fewer_links: How many tied records had fewer links than asked for.
+        known_linked: Records already known that have as many links as asked for.
         without_links: Seeds that no source links to any other record.
         without_icite_references: Seeds iCite lists no references for (new papers); the links PubMed
             has stand in, which can be fewer.
@@ -124,6 +135,9 @@ class Expansion:
     outside_years: int
     without_links: tuple[str, ...]
     without_icite_references: tuple[str, ...] = ()
+    linked_to: Mapping[str, list[tuple[str, str]]] = field(default_factory=dict)
+    fewer_links: int = 0
+    known_linked: tuple[str, ...] = ()
 
 
 def _ranks(scores: Mapping[str, float]) -> dict[str, int]:
@@ -135,12 +149,13 @@ def rank_candidates(neighbours: Mapping[str, SeedNeighbours], known: Collection[
     """Records tied to the seeds and not in *known*, best first; newer PMIDs win ties."""
     citation: dict[str, float] = defaultdict(float)
     similarity: dict[str, float] = defaultdict(float)
-    ties: dict[str, Counter[str]] = {name: Counter() for name in ("cites", "cited_by", "similar_to")}
+    ties: dict[str, Counter[str]] = {name: Counter() for name in ("links", "cites", "cited_by", "similar_to")}
     known = set(known)
     for seed in neighbours.values():
         weight = 1 / math.sqrt(len(seed.linked)) if seed.linked else 0.0
         for pmid in seed.linked - known:
             citation[pmid] += weight
+        ties["links"].update(seed.linked - known)
         ties["cites"].update(seed.cited_by - known)
         ties["cited_by"].update(seed.references - known)
         ties["similar_to"].update(seed.similar.keys() - known)
@@ -165,27 +180,40 @@ def _pmids(value: Any) -> set[str]:
     return {pmid for pmid in found if pmid is not None}
 
 
+def _linked_to(neighbours: Mapping[str, SeedNeighbours], pmid: str) -> list[tuple[str, str]]:
+    """Which seeds *pmid* is tied to, and how."""
+    ties = []
+    for seed, item in neighbours.items():
+        for relation, found in (("cites", item.cited_by), ("cited_by", item.references), ("similar_to", item.similar)):
+            if pmid in found:
+                ties.append((relation, seed))
+    return ties
+
+
 async def _neighbours(
-    source: NeighbourSource, seeds: Sequence[str]
+    source: NeighbourSource, seeds: Sequence[str], *, similar: bool
 ) -> tuple[dict[str, SeedNeighbours], tuple[str, ...]]:
     """The neighbours of each seed, and the seeds whose references only PubMed could give."""
-    rows, similar = await asyncio.gather(
+
+    async def no_scores() -> dict[str, dict[str, int]]:
+        return {}
+
+    rows, scores = await asyncio.gather(
         source.get_citation_metrics(list(seeds), fields=["pmid", "references", "cited_by"]),
-        source.get_similar_article_scores(seeds, per_article=SIMILAR_PER_SEED),
+        source.get_similar_article_scores(seeds, per_article=SIMILAR_PER_SEED) if similar else no_scores(),
     )
     references, citing = (
         {seed: _pmids((rows.get(seed) or {}).get(key)) for seed in seeds} for key in ("references", "cited_by")
     )
     # iCite has no row yet for the newest papers, or a row without their references.
     unlisted = tuple(seed for seed in seeds if not references[seed])
-    if unlisted:
-        for seed, found in (await source.get_pubmed_links(unlisted, "references")).items():
-            references[seed].update(found)
-        for seed, found in (await source.get_pubmed_links(unlisted, "citing")).items():
-            citing[seed].update(found)
+    for seed, found in (await source.get_pubmed_links(seeds, "references")).items():
+        references[seed].update(found)
+    for seed, found in (await source.get_pubmed_links(seeds, "citing")).items():
+        citing[seed].update(found)
     neighbours = {
         seed: SeedNeighbours(
-            frozenset(references[seed] - {seed}), frozenset(citing[seed] - {seed}), similar.get(seed) or {}
+            frozenset(references[seed] - {seed}), frozenset(citing[seed] - {seed}), scores.get(seed) or {}
         )
         for seed in seeds
     }
@@ -199,19 +227,37 @@ async def find_candidates(
     *,
     limit: int | None = DEFAULT_EXPANSION,
     years: tuple[int | None, int | None] = (None, None),
+    min_links: int = 0,
+    similar: bool = True,
 ) -> Expansion:
     """Rank the records tied to *seeds* that are not in *known*; ``limit=None`` returns all of them.
 
-    PubMed itself decides about *years*, by print or electronic date as in every other list.
+    PubMed itself decides about *years*, by print or electronic date as in every other list. With
+    *min_links* only records that cite or are cited by so many seeds are kept; ``similar=False`` leaves
+    PubMed's similar articles out of the candidates and of the ranking.
     """
-    neighbours, unlisted = await _neighbours(source, seeds)
+    neighbours, unlisted = await _neighbours(source, seeds, similar=similar)
     ranked = await asyncio.to_thread(rank_candidates, neighbours, known)
+    every = len(ranked)
+    ranked = [item for item in ranked if item.links >= min_links]
     tied = len(ranked)
+    links = Counter(pmid for seed in neighbours.values() for pmid in seed.linked) if min_links else Counter()
+    known_linked = sorted((pmid for pmid in {*known} if min_links and links[pmid] >= min_links), key=int)
     if any(year is not None for year in years):
         dated = await found_among(source, [item.pmid for item in ranked], min_year=years[0], max_year=years[1])
         ranked = [item for item in ranked if item.pmid in dated]
     unlinked = tuple(seed for seed, item in neighbours.items() if not item.linked and not item.similar)
-    return Expansion(ranked[:limit], len(ranked), tied - len(ranked), unlinked, unlisted)
+    chosen = ranked[:limit]
+    return Expansion(
+        chosen,
+        len(ranked),
+        tied - len(ranked),
+        unlinked,
+        unlisted,
+        linked_to={item.pmid: _linked_to(neighbours, item.pmid) for item in chosen},
+        fewer_links=every - tied,
+        known_linked=tuple(known_linked),
+    )
 
 
 async def expand_ledger(

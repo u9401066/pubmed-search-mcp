@@ -276,6 +276,44 @@ def decompose_pubmed_query(query: str) -> DecomposedQuery:
     )
 
 
+def required_parts(query: str) -> tuple[list[str], list[str]]:
+    """What a hit has to match, each for itself, and what it must not match, through nested brackets.
+
+    ``(a AND b) AND (c OR d) NOT e`` gives ``["a", "b", "(c OR d)"]`` and ``["e"]``. PubMed runs operators from
+    left to right, so of ``a AND b OR c AND d`` everything up to the last OR is one part.
+
+    Raises:
+        QueryDecompositionError: invalid syntax.
+    """
+    required: list[str] = []
+    excluded: list[str] = []
+
+    def collect(node: QueryNode, whole: str) -> None:
+        inner = _unwrap(node)
+        operators, operands = inner.operators, inner.operands
+        last_or = max((index for index, operator in enumerate(operators, start=1) if operator == "OR"), default=0)
+        if last_or == len(operators):
+            required.append(whole)
+            return
+        if last_or:
+            joined = (
+                f"{operator} {operand.text}"
+                for operator, operand in zip(operators[:last_or], operands[1:], strict=False)
+            )
+            required.append(f"({' '.join([operands[0].text, *joined])})")
+        else:
+            collect(operands[0], operands[0].text)
+        for operator, operand in zip(operators[last_or:], operands[last_or + 1 :], strict=True):
+            if operator == "AND":
+                collect(operand, operand.text)
+            else:
+                excluded.append(operand.text)
+
+    root = parse_pubmed_query(query)
+    collect(root, query.strip())
+    return list(dict.fromkeys(required)), list(dict.fromkeys(excluded))
+
+
 __all__ = [
     "ConceptBlock",
     "DecomposedQuery",
@@ -283,4 +321,5 @@ __all__ = [
     "QueryNode",
     "decompose_pubmed_query",
     "parse_pubmed_query",
+    "required_parts",
 ]
