@@ -28,7 +28,7 @@ SKILLS_SOURCE = ROOT / ".claude" / "skills"
 SERVER_JSON = ROOT / "server.json"
 PACKAGE = "pubmed-search-mcp"
 # The unpinned launcher of the shell command, as the source skills write it.
-UVX = re.compile(rf"uvx --from {re.escape(PACKAGE)}(?![\w@-])".encode())
+UVX = re.compile(rf"uvx -q --from {re.escape(PACKAGE)}(?![\w@-])".encode())
 
 
 def _load(path: Path) -> Any:
@@ -40,7 +40,7 @@ def _dump(data: Any) -> bytes:
 
 
 def expected_files(run: str | None = None) -> dict[Path, bytes]:
-    """The plugin's files. *run* replaces ``uvx --from <package>@<version>`` in the skills."""
+    """The plugin's files. *run* replaces ``uvx -q --from <package>@<version>`` in the skills."""
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     plugin = _load(PLUGIN_ROOT / "plugin.json")
     plugin["version"] = version
@@ -63,7 +63,7 @@ def expected_files(run: str | None = None) -> dict[Path, bytes]:
         for path in SKILLS_SOURCE.iterdir()
         if path.name.startswith("pubmed-") or path.name == "pipeline-persistence"
     )
-    prefix = (run or f"uvx --from {PACKAGE}@{version}").encode()
+    prefix = (run or f"uvx -q --from {PACKAGE}@{version}").encode()
     for skill in skills:
         for source in skill.rglob("*"):
             if source.is_file() and "__pycache__" not in source.parts and source.suffix != ".pyc":

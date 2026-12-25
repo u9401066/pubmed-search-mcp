@@ -8,10 +8,10 @@ description: "All 46 tools and the shell command: 工具列表, 有哪些工具,
 有 shell，而且要存檔、過濾或串接整批結果時，用指令，不必自己寫 E-utilities 或 iCite 腳本（已安裝則直接用 `pubmed-search`）：
 
 ```bash
-uvx --from pubmed-search-mcp@0.21.0 pubmed-search search 'remimazolam[tiab] AND delirium[tiab]' --all -o hits.tsv
+uvx -q --from pubmed-search-mcp@0.22.0 pubmed-search search 'remimazolam[tiab] AND delirium[tiab]' --all -o hits.tsv
 ```
 
-其他子指令：`count`、`fetch`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`trials`、`mesh`、`check-refs`、`check-quotes`（各有 `-h`）。與工具同一套服務，每筆一行、不截斷。
+其他子指令：`count`、`fetch`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`trials`、`mesh`、`check-refs`、`check-quotes`、`fields`（各有 `-h`）。與工具同一套服務，每筆一行、不截斷。
 
 ## 描述
 所有 46 個 MCP 工具的完整參考，包含參數說明和使用範例。
