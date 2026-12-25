@@ -334,7 +334,7 @@ warnings. This bounded mode is not an exhaustive systematic-review claim.
 | `PUBMED_DECISION_MODEL_API_KEY` | No | Bearer token for the endpoint; inject from a secret store | — |
 | `PUBMED_SCREENING_DECIDERS` | No | Local deciders that order `evidence_ledger` screening batches, no service needed: `lexical` (BM25 against the ledger question until one include and one exclude exist), `learned` (a classifier retrained on the ledger's decisions from then on); `off` keeps insertion order, or the decision model's order alone when one is configured | `lexical,learned` |
 | `PUBMED_DESIGN_CLASSIFIER` | No | Local study-design classifier for chronicle records that indexing and text patterns leave unclassified, trained on the population's indexed records and marked `[learned]` | `true` |
-| `PUBMED_TOOL_PROFILE` | No | Which tools the server publishes. `core`: 14 research tools (`unified_search`, `generate_search_queries`, `analyze_search_query`, `fetch_article_details`, `find_related_articles`, `find_citing_articles`, `get_article_references`, `get_citation_metrics`, `get_fulltext`, `verify_reference_list`, `evidence_check`, `evidence_ledger`, `get_pipeline_history`, `pipeline_screening`) in about 68 KB of definitions, with short instructions. `full`: all 46 tools in about 190 KB. Next-tool suggestions never name an unpublished tool. Hosts that load tool definitions on demand lose little with `full`; hosts that put every definition in the context should keep `core` | `core` for the stdio command; `full` for the HTTP service, the Python SDK's `create_server()` and the Agent Plugin (its `mcp.json` sets it) |
+| `PUBMED_TOOL_PROFILE` | No | Which tools the server publishes. `core`: 14 research tools (`unified_search`, `generate_search_queries`, `analyze_search_query`, `fetch_article_details`, `find_related_articles`, `find_citing_articles`, `get_article_references`, `get_citation_metrics`, `get_fulltext`, `verify_reference_list`, `evidence_check`, `evidence_ledger`, `get_pipeline_history`, `pipeline_screening`) in about 68 KB of definitions. `full`: all 46 tools in about 190 KB. Both send instructions of at most 1,900 characters when a session starts. Next-tool suggestions never name an unpublished tool. Hosts that load tool definitions on demand lose little with `full`; hosts that put every definition in the context should keep `core` | `core` for the stdio command; `full` for the HTTP service, the Python SDK's `create_server()` and the Agent Plugin (its `mcp.json` sets it) |
 | `PUBMED_SEARCH_DISABLED_SOURCES` | No | Comma-separated source keys to globally disable in unified_search and cross-search | — |
 | `PUBMED_SERVER_MODE` | HTTP only | `local` for loopback development or `service` for fail-closed remote/team use | `local` |
 | `PUBMED_LOCAL_ALLOW_CONTAINER_BIND` | No | Explicit local-container exception permitting an internal `0.0.0.0` bind; the host port must still publish only to loopback | `false` |
@@ -344,6 +344,7 @@ warnings. This bounded mode is not an exhaustive systematic-review claim.
 | `PUBMED_ALLOWED_HOSTS` | **Service: yes** | Comma-separated public Host allowlist | Safe loopback defaults in local mode |
 | `PUBMED_ALLOWED_ORIGINS` | **Service: yes** | Comma-separated HTTPS Origin allowlist | Safe loopback defaults in local mode |
 | `PUBMED_TRUSTED_PROXY_IPS` | No | Exact reverse-proxy IP allowlist; empty means forwarded headers are not trusted | — |
+| `PUBMED_TRUST_OUTBOUND_PROXY` | No | Read publisher pages, repository pages and PDFs through the proxy in `HTTPS_PROXY`. Off, the server connects to the address it has checked, which most forward proxies refuse, so these full-text routes fail behind one. On, addresses are still checked first, but the proxy resolves the name and decides where the connection ends: set it only for a proxy that itself blocks internal hosts. Hosts in `NO_PROXY` are still reached directly, at the checked address. Reading PDFs also needs the [`pdf` extra](#advanced-proxy--network) | `false` |
 | `PUBMED_TENANT_ISOLATION` | Service forces `true` | Keep authenticated principals in separate state/storage scopes | `true` |
 | `PUBMED_TENANT_MAX_CONCURRENCY` | No | Maximum in-flight requests per authenticated principal | `8` |
 | `PUBMED_NOTES_DIR` | No | Local wiki/Foam-compatible/Markdown/MedPaper-style note export directory used by `save_literature_notes` | `PUBMED_WORKSPACE_DIR/references`, `PUBMED_DATA_DIR/references`, then `~/.pubmed-search-mcp/references` |
@@ -351,7 +352,7 @@ warnings. This bounded mode is not an exhaustive systematic-review claim.
 | `PUBMED_DATA_DIR` | No | User-level data root used for cache/persistence and note export fallback | `~/.pubmed-search-mcp` |
 | `PUBMED_ARTIFACT_INCLUDE_LOCAL_PATHS` | No | Include server-local artifact paths for trusted local clients | `false` |
 | `PUBMED_FULLTEXT_PREFETCH_LIMIT` | No | Top-result window (0–3) for explicit `fulltext="prefetch"`; 0 disables background XML | `3` |
-| `PUBMED_FULLTEXT_DEADLINE_SECONDS` | No | Overall `get_fulltext` budget (10–600 s); sources not started in time are reported in `sources_skipped` | `60` |
+| `PUBMED_FULLTEXT_DEADLINE_SECONDS` | No | Overall `get_fulltext` budget (10–600 s) for a text that a source lists as open or that is arriving; an article nobody hands out is refused after about 15 s. Sources not started in time are reported in `sources_skipped` | `60` |
 | `PUBMED_FULLTEXT_NCBI_PMC_FALLBACK` | No | Allow the NCBI E-utilities PMC fallback (`efetch db=pmc`, ESummary PMCID lookup) when Europe PMC cannot supply a body; uses the shared NCBI rate budget | `true` |
 | `PUBMED_FULLTEXT_PMC_HTML` | No | Read the public PMC article page (`pmc_html`) when an XML source fails, has no body or is front matter only. Only explicit single-article `get_fulltext` requests use it (never search prefetch or batch paths); needs `NCBI_EMAIL` (skipped as `not_configured` otherwise); one page per request, 1 request/s process-wide, hourly budgets, per-tenant cache, back-off on 429, 403 or a bot challenge | `true` |
 | `PUBMED_FULLTEXT_PMC_HTML_HOURLY_LIMIT` | No | Rolling hourly cap on PMC article-page fetches for the whole process (1–3600; cache hits do not count); exhausted reads report `rate_limited` | `60` |
@@ -639,6 +640,12 @@ claude mcp add pubmed-search -e PUBMED_TOOL_PROFILE=full -- uvx pubmed-search-mc
 
 Claude Code loads tool definitions on demand, so publishing all 46 tools costs
 little context. Leave the variable out for the 14 core tools.
+
+A session starts with the server's instructions (at most 1,900 characters in
+either profile, a longer local script path aside; Claude Code cuts longer ones at 4,096). They say when the
+[`pubmed-search` command](TOOLS_USAGE_GUIDE.md#the-pubmed-search-shell-command)
+replaces a script and when to call a tool. The long guide with worked examples
+is the MCP resource `pubmed://guide`, which is read only on demand.
 
 **Or via `.mcp.json`** in your project root:
 
@@ -1066,6 +1073,14 @@ If you're behind a corporate proxy:
   }
 }
 ```
+
+Publisher pages and PDFs are read through the proxy only with
+`PUBMED_TRUST_OUTBOUND_PROXY=true`. PDFs also need a PDF reader, behind a proxy or
+not: the standard installation has none. Install the `pdf` extra, with
+`"args": ["--from", "pubmed-search-mcp[pdf]", "pubmed-search-mcp"]` in the
+configuration above or `uv tool install "pubmed-search-mcp[pdf]"`. It adds
+pdfplumber; an installed PyMuPDF is used as well. Without a reader, replies name
+the missing reader and the links of the PDFs.
 
 ---
 

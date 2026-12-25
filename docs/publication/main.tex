@@ -166,7 +166,7 @@ is a candidate for removal from the default tool set.
 
 \section{System}\label{sec:system}
 \subsection{Structure}
-Version 0.20.0 exposes 46 MCP tools organized into 16 registry categories through
+Version 0.21.0 exposes 46 MCP tools organized into 16 registry categories through
 the MCP SDK v2 \texttt{MCPServer}; its local default publishes 14 of them. A shell
 command calls the same services. Presentation wrappers validate requests and
 delegate to application services; domain models represent articles, pipelines, and
@@ -432,6 +432,15 @@ MCP server \BlindServer{}, and the native connector \BlindNative{}. The command 
 scripts on every task, by \BlindMinDiff{} to \BlindMaxDiff{} points. Scores from the two rounds are not comparable,
 because the tasks and the set of options differ. This is evidence of preference. It
 does not show that the answers improved, since every evaluator had every option.
+
+The evaluators had been told that the command exists. In a pilot of ten further tasks, an
+Opus agent with a shell had the plugin installed but was not told about it, and it never fetched
+data with the command. The cause was the text that the host loads at the start of a session: it was
+24,257 characters long, the host cut it at 4,096, and the command was one line in the
+middle. With a text of 1,896 characters that opens with the command, the same agent used it in all
+ten tasks. Scores were at or near the maximum with and without the plugin in both runs, so the pilot
+shows adoption and not better answers. The plugin arm still cost 1.13 times as much
+(95\% interval 0.94 to 1.34).
 
 \subsection{Refuted hypotheses}
 Five expectations failed, and each changed the design:

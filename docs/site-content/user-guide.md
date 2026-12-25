@@ -204,7 +204,7 @@ build_research_chronicle(topic="remimazolam intraoperative", as_of_year=2019)
 
 # 5. Milestone analysis or cross-topic comparison
 read_research_chronicle(request={"action":"milestones","chronicle_id":"remimazolam-intraoperative-08c229f3"})
-read_research_chronicle(request={"action":"check","chronicle_id":"remimazolam-intraoperative-08c229f3","claims":[{"kind":"precedes","pmid":"17585216","other":"22190555"}]})
+read_research_chronicle(request={"action":"check","chronicle_id":"remimazolam-intraoperative-08c229f3","claims":[{"kind":"precedes","earlier":"17585216","later":"22190555"}]})
 read_research_chronicle(request={"action":"compare","selection":{"kind":"topics","values":["remimazolam intraoperative","propofol intraoperative"]}})
 ```
 

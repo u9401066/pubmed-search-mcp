@@ -387,8 +387,9 @@ presentation/mcp_server/
 ├── tools/             實際 MCP tool 實作
 ├── session_tools.py   session 相關 tools 與 resources
 ├── prompts.py         預設 prompt workflow
-├── resources.py       filter / category / tool resources
-├── instructions.py    server 指令與 agent 使用說明
+├── resources.py       guide / filter / category / tool resources
+├── instructions.py    連線時送出的短指令（每個 profile 最多 1,900 字元）
+├── agent_guide.py     長指南，資源 pubmed://guide
 └── http_compat.py     Copilot HTTP compatibility middleware
 ```
 

@@ -19,11 +19,15 @@
 
 第 0、1、2、4 項都用 S12 量，可以共用同一組單獨作業的對照。R7（研究缺口的前瞻查核）的結果要靠時間累積，和上表並行。方法與論證見[論文工作稿](docs/publication/README.md)。
 
+## Available in v0.21.0
+
+The text an agent reads at the start of a session is under 1,900 characters and leads with the `pubmed-search` command. On ten pilot tasks an agent that was not told about the plugin went from using the command in none to using it in all of them; results were nearly all perfect with and without it, and it still costs about 13% more. The command searches ClinicalTrials.gov (`trials`) and MeSH (`mesh`), filters citation lists by a query, and reads several tables at once. 600 questions compared with independent programs led to the fixes in reference checking, retraction marks and quotes; ratings by the agents that did the tasks (76 to 94 of 100) led to another set. See the [pilot](docs/reports/noninferiority_pilot_2026-12-24.md) and the [comparison](docs/reports/tool_vs_script_2026-12-24.md). Next: gate 1 of the [non-inferiority benchmark](docs/design/SHELL_NONINFERIORITY_BENCHMARK.md) with new, harder tasks.
+
 ## Available in v0.20.0
 
 The `pubmed-search` shell command gives agents with a shell the same services as the MCP tools: one record per line, never truncated, with study type, retraction status and citations. The MCP replies were reworked after 56 problems reported by blind evaluators, and the stdio default is 14 core tools. `evidence_ledger` `expand` looks for studies the search missed; it helped in replays but gave Opus with a shell no measurable gain.
 
-In a [blind re-test](docs/reports/tool_preference_2026-12-24.md) on ten new tasks every evaluator chose the command first (90 of 100, own scripts 63, MCP tools 75, native connector 33). Next is R8, a [non-inferiority benchmark](docs/design/SHELL_NONINFERIORITY_BENCHMARK.md) against an agent that already has a shell: first the command against raw API scripts, then unprompted agents with and without the plugin. Its [pilot](docs/reports/noninferiority_pilot_2026-12-24.md) (ten tasks) was perfect in both arms, cost more with the plugin and never used the command, so start-up cost and discovery come first.
+In a [blind re-test](docs/reports/tool_preference_2026-12-24.md) on ten new tasks every evaluator chose the command first (90 of 100, own scripts 63, MCP tools 75, native connector 33). Next is R8, a [non-inferiority benchmark](docs/design/SHELL_NONINFERIORITY_BENCHMARK.md) against an agent that already has a shell: first the command against raw API scripts, then unprompted agents with and without the plugin. Its [pilot](docs/reports/noninferiority_pilot_2026-12-24.md) (ten tasks) was perfect in both arms, cost more with the plugin and never used the command. After the session-start text was cut, a re-run used the command in all ten tasks and the cost ratio fell from 1.36 to 1.13 (0.94-1.34). Harder tasks come next.
 
 ## Available in v0.19.1
 

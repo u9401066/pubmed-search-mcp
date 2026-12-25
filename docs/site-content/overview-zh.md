@@ -16,7 +16,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.20.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.20.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.21.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.21.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -27,64 +27,19 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 
 四個回顧主題的盲測記錄了 agent 看過 MeSH 預查後的選擇、找回的已知納入篇目與新增待篩筆數。[方法與逐題結果](#/mesh-preflight)
 
-## v0.20.0 更新
+## v0.21.0 更新
 
-v0.20.0 為「也會自己寫程式」的 agent 而做。八位評測者在不知道工具是誰做的情況下，用本伺服器、原生 PubMed 連接器和自己寫的程式完成真實的文獻任務，指出本伺服器 56 個問題。這一版處理了其中大部分。
+v0.21.0 讓有 shell 的 agent 不必提醒就會用 `pubmed-search` 指令，並修正與獨立程式比對時找到的錯誤。
 
-用 10 個新題目重測時，10 位評測者全部先選新的 shell 指令，平均 90 分；自己寫程式 63 分，本伺服器的 MCP 工具 75 分，原生連接器 33 分。這量的是偏好，不代表研究成果更好。[報告](reports/tool_preference_2026-12-24.md)
+- **不提示也會用**：agent 開場讀到的說明由 24,257 字元縮到 1,900 字元以內，第一段就寫什麼時候該用指令。同樣 10 題、提示詞不提外掛，使用指令的題數由 0 變成 10。兩組幾乎都拿滿分，加外掛仍約貴 13%（95% 信賴區間：便宜 6% 到貴 34%）。[報告](reports/noninferiority_pilot_2026-12-24.md)
+- **指令新增試驗與 MeSH**：`trials` 搜尋 ClinicalTrials.gov、讀取指定的註冊紀錄並連到論文；`mesh` 列出詞的標題、同義詞與查詢子句。
+- **與獨立程式比對**：600 個問題分別由指令和另外寫成、直接呼叫原始 API 的程式回答。15 類中有 10 類完全一致，其餘的差異促成下列修正。[報告](reports/tool_vs_script_2026-12-24.md)
+- **書目查核能讀更多格式**：Harvard、MLA、APA、Chicago 與 Nature 格式過去常被說成查無此文；論文已撤稿時，寫錯的年份或頁碼也會列出。
+- **全文回覆更快**：沒有來源提供的文章約 15 秒就回覆，過去最久要一分鐘；一次可以讀多張表。
+- **在代理伺服器後面**：設定 `PUBMED_TRUST_OUTBOUND_PROXY=true` 後，全文來源可經由信任的代理伺服器讀取；預設關閉。
+- **PDF 文字**：請安裝 `pubmed-search-mcp[pdf]`；標準安裝不讀 PDF。
 
-- **新增 shell 指令 `pubmed-search`**：與 MCP 工具同一套服務，每筆一行，附研究類型、撤稿狀態與引用數，不截斷；結果不完整時有獨立的結束碼。見[在 shell 中使用](#在-shell-中使用)。
-- **完整集合先講重點**：`options="all"` 開頭就列出各類文獻的篇數、撤稿論文與引用最多的紀錄。
-- **整篇全文**：`get_fulltext` 會回傳一般長度文章的摘要、內文與所有表格；放不下的部分列在最前面，並附上取得它的呼叫。
-- **引用關係一目了然**：引用、參考文獻與相似文章每篇一行並附總數；`get_article_references` 可列出一整組論文共同引用的文獻。
-- **找回搜尋漏掉的研究**：`evidence_ledger` 的 `expand` 從已納入的研究排出候選。在 40 個回顧的重播中優於放寬查詢式，但對有 shell 的 Opus 沒有量到幫助。[報告](reports/recall_completion_2026-12-23.md)
-- **不相容變更**：stdio 指令預設提供 14 個核心工具，設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 46 個；部分回應的格式也改變，見 [CHANGELOG](https://github.com/u9401066/pubmed-search-mcp/blob/master/CHANGELOG.md)。
-
-v0.19.1 修正伺服器讀取各資料來源的方式。這次把每個解析程式和來源的即時回應逐一對照，確認 114 個問題，其中許多是來源改了格式，測試卻仍用舊樣本。最可能影響你結果的是：
-
-- **本機 MeSH**：NLM 搬移 2026 年檔案後，新安裝無法下載詞彙；現已恢復。
-- **重複文章**：多個來源回傳的同一篇論文會正確合併，書目以 PubMed 的紀錄為準。
-- **匯出**：官方 RIS 與 MEDLINE 匯出恢復正常，PubMed 書籍會以書籍類型匯出。
-- **全文**：直接放在章節下的表格與清單不再遺漏，合併儲存格會對到正確的欄位標題。
-- **ClinVar**：臨床意義、審查狀態與相關疾病不再是空白。
-- **預印本**：medRxiv 與 bioRxiv 改用關鍵字檢索，不再只看最近一頁。
-- **Unpaywall** 需要真實的聯絡信箱，沒設定時會明確提示。
-
-用舊版匯出或合併過的紀錄，建議重做一次。另有每週執行的 workflow 檢查各來源的即時格式。
-
-v0.19.0 新增篩選停止規則與 R5 量測：
-
-- **知道何時可以停止篩選**：`evidence_ledger` 依優先序給的批次，現在附 `stopping` 區塊，包含篩選文獻中的兩條規則：增益曲線預算法，以及連續排除 100 筆。在 12 個 CLEF TAR 回顧（64–5,220 筆）上重播，在第一條規則成立時停止，平均只篩 38%（1,600 筆以上的主題為 18%），最終納入研究至少保留 98%。停不停仍由審查團隊決定：伺服器不會替你排除紀錄或關閉 ledger，未篩的紀錄會列出來。[報告](reports/beyond_context_r5_2026-12-18.md)
-- **每批少一次呼叫**：`record(next_limit=...)` 在同一個回應裡帶回下一批；`seed` 也接受貼上的 PMID 文字。
-- **R5：放不進一個 context 的題目**：從 2,074 筆候選中篩出 15 篇最終納入研究。照指引用 ledger 篩選，F2 0.651、召回率 0.91；Opus 單獨作業為 0.536 與 0.82。時間由 14 分鐘降到 5 分鐘，成本是 2.6 倍。停止規則沒有讓任何納入研究漏掉，漏掉的都是 agent 讀過後排除的。沒有提示時，Opus 選擇用 `fetch_article_details` 只看標題篩，沒有用 ledger，這是下一個要修的地方。
-- **工具說明以任務開頭**：chronicle 與 ledger 的說明改寫後，沒有提示的研究史題目 5 次都主動建了編年史（之前 0 次），每次 8 次呼叫、60 秒，單獨作業是 21 次、166 秒，分數相同。
-- **結構審查的修正**：共用資料目錄的多個行程不再互相覆蓋 session 更新，也不會提早中斷彼此的搜尋；拒絕的理由會原文交給 agent；引用、探索與 pipeline 的回應都控制在預算內；來源無法套用的篩選條件會揭露；舊的 pipeline 搜尋路徑已移除。
-
-v0.18.0 新增種子地圖與研究缺口候選：
-
-- **從你已經知道的論文開始畫研究地圖**：`build_research_chronicle(seed_pmids=[...])` 接受 1–20 篇論文，依共被引、共用參考文獻與直接引用（iCite）加入最相關的論文，再對這個鄰域計算主路徑、研究線與前緣。一篇 remimazolam 試驗在一秒內擴展出 1,814 篇相關論文；兩篇種子的建構花 6.9 秒。[設計](design/RESEARCH_GAPS.md)
-- **研究缺口候選，附算出它的計數**：每個編年史結構新增 `gaps` 段落：用詞相同卻很少互相引用的研究線、原始研究降到先前速度四分之一以下卻仍被引用的研究線，以及從近期回顧摘要逐字引用的缺口句子。伺服器提出候選，由 agent 判斷與命名。`check` 新增 `never_cocited` 與 `no_study_before`；`evidence_ledger` 的 gap 格子分開回顧與原始研究，「只有回顧、沒有試驗」的格子一眼可見。
-- **先量測、再建議（R4）**：把七個主題重建成 2015 與 2018 年的樣子，追蹤七年。17 對「斷開」的研究線中有 15 對之後被一起引用，多數在一年內；同樣沒有往來、但用詞不相似的線對只有一半。這代表領域即將匯合的地方，不代表沒人填的洞。停滯的研究線在這些成長中的領域都沒有出現，標為未驗證。[報告](reports/research_gaps_r4_2026-12-09.md)
-- **修正**：harness 只在執行 S11 時才下載 S11 資料；guided 組必須明確指定，並在任何付費執行前檢查；有設定決策模型時，學習器棄權的篩選改問模型。
-
-v0.17.0 新增本機決策者與 R3 量測：
-
-- **篩選順序從你們自己的判定學來**：`evidence_ledger` 的 `next_batch` 不需要任何外部服務，就會把可能納入的紀錄排在前面：agent 記下第一筆納入與第一筆排除之前，依和 ledger 問題的字詞重疊排序；之後改由用這些判定重新訓練的分類器排序。在七個 CLEF TAR 回顧上重播，找到 95% 納入研究所需的篩選量少了約三分之二（WSS@95 0.647；依加入順序為 −0.002）。不排除任何紀錄；`PUBMED_SCREENING_DECIDERS=off` 可恢復加入順序。[報告](reports/local_deciders_and_r3_2026-12-09.md)
-- **編年史補上更多研究設計，標 `[learned]`**：用主題本身已有 PubMed 標引的紀錄訓練分類器，替標引與文字樣式都判斷不了的論文命名設計，而且只在有把握時才命名（隱藏出版類型的已標引論文上 96% 正確）。`pubmed://decisions/policies` 列出每個決策點由哪些決策者、依什麼順序作答。
-- **R3：這個伺服器有沒有讓 Opus 更強？** 在研究史與 348 筆篩選兩題上，Opus 單獨作業已達 0.75–0.97，加上伺服器沒有提高正確率。用 chronicle 與 `check` 查核時，研究史裡錯誤的「誰承襲誰」由每次 6.4 條降到 0，時間由 166 秒降到 46 秒；但沒有提示時，Opus 不會自己選用 chronicle 或 ledger。編年史的回應現在放得進 host 的 inline 上限（remimazolam 的結構由 74,977 字元降到 34,513 字元）。
-
-v0.16.0 新增每次搜尋的決策表、一份來源目錄，以及先量測再決定預設的選用決策模型：
-
-- **看得到、也改得動搜尋的每個選擇**：`unified_search(dry_run=true)` 不搜尋，只回傳計畫：來源、策略，以及一張決策表，列出每個選擇（來源、年份、放寬、排序……）、由誰決定、改變它的參數。一般搜尋也會把同一張表存進 journal 與 artifact。[設計](design/QUERY_BROKER_AND_DECISIONS.md)
-- **一份來源目錄**：pipeline 的搜尋步驟改呼叫 `unified_search` 的同一組來源 runner；`sources="pubmed,library"` 會在 PubMed 之外一併搜尋你以 `register_fulltext` 登錄的全文，依 PMID／DOI 合併。
-- **選用的決策模型，先量測再決定預設**：本機的 laya-serve 可以替 `evidence_ledger` 的篩選工作排序（只排序、不排除）。在七個 CLEF TAR 回顧上，它減少的篩選量（找到 95% 納入研究前）和只用回顧標題做 BM25 相當（WSS@95 0.339 對 0.332；不排序為 −0.002）；從 agent 自己的判定學習可達 0.673。替 PubMed 標引與文字樣式都判斷不了的論文命名研究設計，即使只採用信心 ≥ 0.9 的答案也只有 63% 正確，所以這個決策點需明確啟用。模型預設關閉。[檢測報告](reports/decision_model_difference_2026-12-09.md)
-
-v0.15.0 新增引用社群研究線（`branches`）、歷史主張的 `check`，以及讓編年史與 evidence ledger 交換撤稿事實的租戶事件紀錄。[第一性原理第 12 節](design/RESEARCH_CHRONICLE_FIRST_PRINCIPLES.md) · [內部事件紀錄](design/INTERNAL_EVENT_LOG.md)
-v0.14.0 在主題完整的 PubMed 集合上計算編年史的引用結構（主路徑、query 之外的根源、研究前緣、位在路徑上的撤稿論文），並加入 `as_of_year` 與 `recorded_on` 兩個時間軸。[試驗報告](reports/chronicle_knowledge_flow_spike_2026-12-03.md) · [時間與空間設計](design/RESEARCH_CHRONICLE_TIME_AND_SPACE.md)
-v0.13.0 新增本地 MeSH 詞庫（每次查詢約 1 ms）、以詞組為單位的概念對應、約快四倍的搜尋、每筆紀錄的撤稿與勘誤通知、`evidence_check`、`evidence_ledger`，以及選用的 `core` 工具組。[本地 MeSH](#/troubleshooting#local-mesh-vocabulary) · [效能報告](reports/performance_round_2026-12-01.md)
-v0.12.0 新增 PMC XML 以外的全文、`fulltext_plan`、`register_fulltext` 與精簡的 JSON 搜尋紀錄（整批匯入 `articles` 時請加 `options="full_records"`）。
-
-詳見 [CHANGELOG](https://github.com/u9401066/pubmed-search-mcp/blob/master/CHANGELOG.md)。
+v0.20.0 新增 shell 指令，並把 stdio 預設改為 14 個核心工具（設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 46 個）。各版本的完整變更見 [CHANGELOG](https://github.com/u9401066/pubmed-search-mcp/blob/master/CHANGELOG.md)。
 
 ## 從研究問題開始
 
@@ -110,7 +65,7 @@ uvx --from pubmed-search-mcp pubmed-search search 'remimazolam AND delirium' --a
 cut -f1 hits.tsv | uvx --from pubmed-search-mcp pubmed-search fetch - --fields pmid,title,abstract --format jsonl
 ```
 
-其他指令：`count`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`check-refs`、`check-quotes`。[指令說明](#/tools-usage-guide-zh#shell-%E6%8C%87%E4%BB%A4-pubmed-search)
+其他指令：`count`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`trials`、`mesh`、`check-refs`、`check-quotes`。[指令說明](#/tools-usage-guide-zh#shell-%E6%8C%87%E4%BB%A4-pubmed-search)
 
 ## 搜尋邊界與可回復的 search runs
 

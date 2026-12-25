@@ -128,26 +128,31 @@ Zotero Keeper 應維持在外部整合邊界。PubMed Search MCP 負責產生 of
 
 ## Shell 指令 `pubmed-search`
 
-有 shell 的 agent 可以把整批結果存成檔案，不必逐頁讀回應。`pubmed-search` 呼叫與上述工具相同的服務，用 `uvx --from pubmed-search-mcp pubmed-search ...` 執行；已安裝套件時直接用 `pubmed-search`。
+有 shell 的 agent 可以把整批結果存成檔案，不必逐頁讀回應。`pubmed-search` 呼叫與上述工具相同的服務，用 `uvx --from pubmed-search-mcp pubmed-search ...` 執行；已安裝套件時直接用 `pubmed-search`。伺服器連線時送出的指令會寫明執行中的版本（`pubmed-search-mcp@<版本>`），讓 uvx 重用伺服器的環境。從原始碼目錄、本機檔案或 git 安裝的 stdio 伺服器，改為寫明自己的 `pubmed-search` 路徑，因為已發布的版本可能沒有這些改動。HTTP 伺服器一律寫已發布的版本，因為用戶端可能在另一台機器。
 
-要存檔、過濾、計數或合併大量紀錄，只讀全文的某些部分，或在腳本中查核參考文獻時，用指令。只想先看幾篇、需要 PubMed 以外的來源，或需要留下紀錄時（pipeline、PRISMA-S、證據帳本、編年史），用 MCP 工具：指令不保存研究狀態。
+要存檔、過濾、計數或合併大量紀錄，只讀全文的某些部分，或在腳本中查核參考文獻時，用指令。只想先看幾篇、需要 PubMed 以外的文獻來源，或需要留下紀錄時（pipeline、PRISMA-S、證據帳本、編年史），用 MCP 工具：指令不保存研究狀態。
 
 | 指令 | 輸出 |
 | --- | --- |
 | `search QUERY` | 照原樣執行 PubMed 查詢。預設 50 筆，可用 `-n N` 或 `--all`（上限 100,000 筆）。`--type rct,meta`、`--since`、`--until`、`--sort relevance\|date\|citations`（引用數排序涵蓋整個集合；若 `-n` 切在引用數相同的紀錄之間，stderr 會說明） |
-| `count QUERY...` | 每個查詢一行：筆數、PubMed 的解讀、沒找到的詞。`--file` 讀取 `名稱: 查詢` 的檔案，可用 `#名稱` 引用；`--seeds IDS`（檔案或 `a,b,c`）列出每行漏掉哪些已知文獻 |
+| `count QUERY...` | 每個查詢一行：筆數、PubMed 的解讀、沒找到的詞；MeSH 標題不存在時，stderr 會寫出正確的標題。`--file` 讀取 `名稱: 查詢` 的檔案，可用 `#名稱` 引用；`--seeds IDS`（檔案或 `a,b,c`）列出每行漏掉哪些已知文獻 |
 | `fetch ID...` | 依 PMID、PMCID 或 DOI 取得紀錄 |
-| `citing`、`refs`、`similar ID...` | 所有相連的紀錄，附加欄位標明屬於哪一篇輸入文獻 |
-| `shared ID...` | 多篇論文共同引用的文獻（`--min`）及彼此的引用關係；`--edges` 列出引用配對 |
+| `citing`、`refs`、`similar ID...` | 所有相連的紀錄，附加欄位標明屬於哪一篇輸入文獻。`--match QUERY` 只保留同時符合該 PubMed 查詢的紀錄。`--fields +listed_by` 標明該筆引用由 PubMed、NIH iCite 或兩者列出 |
+| `shared ID...` | 多篇論文共同引用的文獻（`--min`）及彼此的引用關係；`--edges` 列出引用配對。同一著作刊登於多個期刊時只算一次，其他版本列在 `co_published`；`--by-pmid` 則每個 PMID 各自計算 |
 | `expand --included F --screened F` | 與 `evidence_ledger` 的 `expand` 相同的候選排名，不需要帳本；總數是套用 `--since`/`--until` 之後的數字，並說明年份排除了幾筆 |
-| `fulltext ID...` | Markdown 全文，含補充資料的圖表說明與參考文獻；`--toc`、`--section NAME`、`--table N`、`--grep REGEX`（符合的句子與表格列，附位置；樣式含大寫字母時區分大小寫）。表格標題列中的 `←` 表示該欄屬於左邊的標題。取得的全文若是 PubMed 紀錄的較早版本（例如 preliminary report），stderr 會說明。不截斷；多篇時讀完一篇就輸出一篇 |
-| `check-refs FILE` | 參考文獻可以每行一筆、編號（`1.`、`1)`、`(1)` 或 `[1]`），或以空行分隔並把續行縮排；每筆一個判定：`OK`、`FIX`、`RETRACTED`、`CONCERN`、`CORRECTED`、`NOT_FOUND`、`UNSURE`、`NOT_CHECKED`。`--format jsonl` 另有 `corrections`、`notices` 與比對到的 `record`（含 DOI）；`UNSURE` 時該紀錄可能是另一篇，差異列在 `differences`，`corrections` 為空 |
-| `check-quotes FILE` | 每行一段引文（PMID、tab、引文），與 `evidence_check` 相同，逐字比對 PubMed 的標題與摘要：`OK`、`FAIL`、`NOT_FOUND`、`RETRACTED` 等；屬於紀錄本身的判定，`detail` 仍會說明引文是否逐字相符 |
+| `fulltext ID...` | Markdown 全文，含補充資料的圖表說明與參考文獻；`--toc`、`--section NAME`、`--table 1,3`（編號或標籤，或 `all`；搭配 `--format tsv` 時每行先列出表格標籤，只要一個表格時則只有儲存格）、`--grep REGEX`（符合的句子與表格列，附位置；樣式含大寫字母時區分大小寫；參考文獻中的符合處只在 stderr 列出數量，加上 `--section references` 才會印出）。表格標題列中的 `←` 表示該欄屬於左邊的標題。取得的全文若是 PubMed 紀錄的較早版本（例如 preliminary report），stderr 會說明。不截斷；多篇時讀完一篇就輸出一篇。沒有來源提供全文時，約 15 秒內回覆原因、沒有等到的來源與連結；只有來源標為開放的副本或正在下載的檔案會等更久，最多 60 秒。[安裝 PDF 讀取套件](#出版社頁面與-pdf)後才會讀 PDF |
+| `trials` | ClinicalTrials.gov 的註冊紀錄。用 `--condition`、`--intervention`、`--term`、`--sponsor`、`--status`、`--allocation`、`--phase`、`--results yes\|no`、`--since`/`--until` 搜尋（年份依 `--date`：預設 `start`，另有 `primary-completion`、`completion`、`registered`、`results`），預設 50 筆，可用 `-n N` 或 `--all`，並列出註冊庫的總數；或用 `trials NCT...` 讀取指定編號（參數、檔案或 `-`，也能讀文獻的 `registry` 欄位）。`--papers` 每個試驗與論文的配對一行，見下方 |
+| `mesh TERM...` | 每個詞的 MeSH 標題（沒有則為 `none`）；該詞是標題（`heading`）、同義詞（`entry_term`），或只有部分相符（`partial`）並列出候選；可直接用的查詢子句、編號、樹狀碼、上下位標題與同義詞。先比對輸入的原拼法，再比對 PubMed 的讀法（`TNF-α` 讀作 `TNF-alpha`，並去除變音符號），最後才比對單複數與連字號的變化；`matched_term` 列出實際相符的拼法。`--file` 每行一個詞。優先使用已安裝的詞彙庫（沒有收錄年份）；未安裝時改用 NCBI 的 MeSH 資料庫，並在 stderr 說明 |
+| `check-refs FILE` | 參考文獻可以每行一筆、編號（`1.`、`1)`、`(1)` 或 `[1]`），或以空行分隔並把續行縮排；可讀 Vancouver、AMA、APA、Harvard、MLA、Chicago、Nature 與 Elsevier 格式；每筆一個判定：`OK`、`FIX`、`RETRACTED`、`CONCERN`、`CORRECTED`、`NOT_FOUND`、`UNSURE`、`NOT_CHECKED`。`wrong_fields` 列出需要更正的欄位；已撤稿或有更正的論文，判定會是該通知，欄位錯誤仍列在這裡。`--format jsonl` 另有 `corrections`、`notices` 與比對到的 `record`（含 DOI）；`UNSURE` 時該紀錄可能是另一篇，`wrong_fields` 留空，差異列在 `differences`，`corrections` 為空。沒有紀錄的 `UNSURE` 表示讀不出標題、期刊或年份，查無結果不足以判斷。一筆裡看似有兩篇參考文獻時也是 `UNSURE`，請把每篇各放一行 |
+| `check-quotes FILE` | 每行一段引文（PMID、tab、引文），與 `evidence_check` 相同，逐字比對 PubMed 的標題與摘要：`OK`、`FAIL`、`NOT_FOUND`、`RETRACTED` 等；屬於紀錄本身的判定，`detail` 仍會說明引文是否逐字相符。上下標的各種寫法都算相符；少了上標而使數字改變（`10^5` 寫成 `105`）則為 `FAIL`，並寫明原因；引文從一個詞或數字的中間開始或結束（從 `nonsignificant` 截出 `significant`、從 `900 000` 截出 `900`）也是 `FAIL`，並列出完整的詞。`FAIL` 會列出紀錄中最接近的一段，或列出引文中有哪一部分、缺哪一部分，或說明沒有相近的內容。省略號前後的部分會分別判定 |
 
 - **輸入：** 識別碼可以是參數、檔案，或 `-`（stdin）。含 `pmid` 欄位（沒有時用 `pmcid` 或 `doi`）的 TSV、CSV、JSONL 可直接使用，因此凡是印出 `pmid` 欄位的指令，輸出都能接到下一個指令；`count`、`fulltext`、`shared --edges` 沒有這一欄。
-- **輸出：** TSV，前幾欄固定為 `pmid year journal type integrity citations title`。`--fields abstract,doi` 選欄位，`--fields +doi` 增加欄位；說明紀錄與輸入文獻關係的欄位一定保留。`registry` 是 PubMed 記載的試驗註冊號與資料庫編號。值中的 tab 與換行變成一個空格；未知的值留空，不會猜測。標題中的特殊空格照 PubMed 原樣保留。`--format jsonl` 保留換行，未知為 `null`。`-o FILE` 寫入檔案，並印出各類型筆數與已撤稿的 PMID。
-- **`integrity`：** `retracted`、`partially_retracted`、`expression_of_concern`、`corrected`、`updated` 或 `none_found`；已發表的勘誤、撤稿聲明或關切聲明本身標為 `notice_record`。有更正的論文仍是有效證據，因此請過濾 `retracted`，不要只留 `none_found`。
+- **輸出：** TSV，前幾欄固定為 `pmid year journal type integrity citations title`。`--fields abstract,doi` 選欄位，`--fields +doi` 增加欄位；說明紀錄與輸入文獻關係的欄位一定保留。`registry` 是 PubMed 記載的試驗註冊號與資料庫編號。`journal` 對書中章節（GeneReviews、StatPearls）寫成 `book: 書名`，整本書寫成 `book`，依期刊統計時不會把書當成期刊；`type` 仍是研究設計。值中的 tab 與換行變成一個空格；未知的值留空，不會猜測。標題中的特殊空格照 PubMed 原樣保留。一格有多個值時以 `|` 分隔。`--format jsonl` 保留換行，未知為 `null`。`-o FILE` 寫入檔案，並印出各類型筆數、有 PubMed 隨機試驗／統合分析／系統性回顧標記的筆數，以及已撤稿的 PMID。
+- **`integrity`：** 只有一個詞，取最嚴重的一項，順序為：`retracted`；`partially_retracted`；`expression_of_concern`；`corrected`（有勘誤）；`updated`（沒有通知，但 PubMed 連到另一個版本：較新的版本，或文章曾重新刊登，包括 PubMed 同時標為勘誤的「更正後重新刊登」文章）；其餘為 `notice_record`（紀錄本身就是撤稿聲明、勘誤或關切聲明，不是研究）或 `none_found`。有更正的論文仍是有效證據，因此請排除 `retracted` 與 `notice_record`，不要只留 `none_found`。有些在正式刊登前撤下的文章，PubMed 只標「Retraction Notice」，因此也是 `notice_record`。
+- **`marks` 與 `notice_pmid`**（用 `--fields +marks,notice_pmid`）：`marks` 列出全部標記，PubMed 有通知的 PMID 時一併附上，例如 `retracted:38552648|replaced_by:38548406` 或 `expression_of_concern:N|corrected:N`。連到另一個版本的 PMID 不是通知，因此用不同的詞：`replaced_by`、`newer_version`、`republished_in`、`republished_from`（PubMed 也用這種連結指向通知）與 `retracted_and_republished_in`（紀錄沒有撤稿連結時，PubMed 沒有說明它是通知還是取代的文章；沒有 PMID 時，連結指向紀錄自己的 DOI）。通知的 `republished_article` 是它所通知的那篇文章的新版本。`notice_pmid` 只列出 `integrity` 那個詞所依據的通知。`notices` 列出每則通知的期刊、日期與 PMID；PubMed 沒有提供時寫 `no PMID`。
 - **`type`：** `rct`、`clinical_trial`、`non_randomized_trial`、`meta_analysis`、`systematic_review`、`systematic_review_meta_analysis`、`review`、`guideline`、`observational`、`trial_protocol`、`review_protocol`、`case_report`、`editorial`、`comment` 等；看不出設計時留空（JSONL 為 `null`）。結尾的 `?` 表示 PubMed 尚未標記，設計是從標題或摘要讀出的；重複試驗標題的評論或回覆為 `comment?`，標題或摘要只預告研究者為計畫書（protocol）。`--type` 依 PubMed 的標記，新紀錄常還沒有，有些則只有別的標記（例如統合分析只標為 Systematic Review）；stderr 會說明同一查詢與年份中有幾筆在標題或摘要自述為該類型卻沒有該標記，`--untagged` 可一併列出，並以加 `?` 的自述類型顯示（適用 `rct`、`trial`、`meta`、`systematic review`）。要涵蓋多種寫法請用樣式比對：`awk -F'\t' '$4 ~ /meta_analysis/'`。
+- **試驗：** `primary_outcomes` 與 `secondary_outcomes`（用 `--fields`）列出註冊的評估指標與時間點。值是註冊庫自己的代碼（`NA` 是它的「不適用」），`enrollment_type` 標明人數是實際（`ACTUAL`）或預估（`ESTIMATED`）。`result_pmids` 只放試驗委託者登記為結果、而且引用的年月不早於試驗開始的文獻；較早的，或日期不足以判斷的（例如只有年份，且與試驗開始同年），放在 `doubtful_pmids`。註冊庫由機器連結的文獻可能談的是別的事，放在 `derived_pmids`（`--fields +derived_pmids`）。ClinicalTrials.gov 對同一位址每分鐘約接受 50 次請求，大量資料會依這個速度讀取，每次 1,000 筆。
+- **試驗的論文（`--papers`）：** `link` 說明連結的來源：`registry:RESULT` 與 `registry:BACKGROUND` 由委託者登記（背景文獻可能是別的研究，也可能是該試驗自己的報告）；`registry:DERIVED` 由機器依 PubMed 的資料庫編號欄產生，因此與 `pubmed:databank` 合起來只算一個來源；`pubmed:abstract` 表示標題或摘要有註冊號；`pubmed:other` 表示註冊號在 PubMed 紀錄的其他位置，例如作者的利益衝突聲明或第二份摘要。沒有論文的試驗標為 `none_found`；PubMed 搜尋失敗時標為 `not_searched`。`role` 是論文對自己的說明，不代表它報告的是哪個試驗：`protocol`（含試驗設計論文）、`secondary_analysis`、`review`、`comment`、`notice`；`trial_report` 是標記為試驗、但沒有說明是上述任何一種的論文；`?` 表示由標題或摘要判讀，留空表示沒有說明。另有兩種角色說明的是連結：`before_start` 早於試驗，不可能是它的報告；`mentioned` 只有 `pubmed:other` 這個連結，通常是別的研究。日期不足以判斷先後的論文，stderr 會列出。指令不會指定哪一篇是主要結果，請比對 `registrations`（多個註冊號時，論文可能只是提到該試驗）、`year` 與 `primary_completion`。只在全文中寫出註冊號的論文找不到。
 - **stderr：** 一行寫出筆數與實際執行的查詢，每個問題另外一行。過長的查詢在此會截短；`count` 印出 PubMed 的完整解讀。
 - **結束碼：** `0` 完整；`1` 查核發現問題；`2` 參數錯誤；`3` 結果不完整或來源失敗。
 
@@ -156,6 +161,8 @@ pubmed-search count --file strategy.txt --seeds known.txt
 pubmed-search search "$QUERY" --all --type rct -o trials.tsv
 awk -F'\t' 'NR==1 || $5!="retracted"' trials.tsv | pubmed-search shared - --min 5
 pubmed-search fulltext PMC9531607 --grep 'delirium.*%'
+pubmed-search mesh 'Clostridioides difficile Infections'      # Clostridium Infections
+pubmed-search trials --condition depression --intervention psilocybin --allocation randomized --all --papers -o papers.tsv
 ```
 
 `integrity` 是 PubMed 的紀錄；`none_found` 不代表研究有效。設計見[命令列入口](../design/SHELL_COMMAND.md)。
@@ -359,7 +366,7 @@ registry 總數（"3 of 205 matches shown"）與實際送出的 registry query�
 每篇文章都有 `integrity` 區塊，不需額外請求，來源是 PubMed 的 `CommentsCorrections` 連結與出版類型、OpenAlex 的
 `is_retracted` 與 Crossref 的 `updated-by` 通知：`status` 為 `retracted`、`partially_retracted`、
 `expression_of_concern`、`corrected`、`updated` 或 `none_found`，並附 `caution` 說明、通知的 PMID 或 DOI 與檢查過的來源。
-Markdown 只對有通知的紀錄顯示 **Integrity** 行；摘要與精簡 JSON 只在有通知時才帶 `integrity`，通知本身（勘誤、撤稿聲明）標為 `notice_record`；取代自身預印本的文章是一般紀錄。`none_found` 代表沒有任何
+Markdown 只對有通知的紀錄顯示 **Integrity** 行；摘要與精簡 JSON 只在有通知時才帶 `integrity`，通知本身（勘誤、撤稿聲明、關切聲明）標為 `notice_record`，不會因為宣布撤稿就被稱為已撤稿；取代自身預印本的文章是一般紀錄。`status` 是最嚴重的一項；`marks` 與 **Integrity** 行列出全部標記，取代的文章或其他版本會照實標明，不當成通知；各詞說明見上方 `pubmed-search` 一節。`none_found` 代表沒有任何
 來源記錄通知，不代表該研究成立。
 
 ### 論文探索與引用脈絡
@@ -368,7 +375,7 @@ Markdown 只對有通知的紀錄顯示 **Integrity** 行；摘要與精簡 JSON
 
 已有 seed PMID 後使用這條路徑。它涵蓋 `fetch_article_details`、`find_related_articles`、`find_citing_articles`、`get_article_references`、`build_citation_tree` 與 `get_citation_metrics`。
 
-`fetch_article_details` 支援 Markdown、JSON、TOON。摘要是純文字並保留段落標籤（`RESULTS: ...`），數字後的上標寫成 `10^6`，公式寫成一行（`1/2`、`x^2`）；
+`fetch_article_details` 支援 Markdown、JSON、TOON。摘要是純文字並保留段落標籤（`RESULTS: ...`），公式寫成一行（`1/2`、`x^2`）。標題與摘要的上下標照 PubMed 網頁的樣子（`CD8+`、`A2-2`、`kg-1`），只有兩個數字會連在一起時例外：`10^6`、`10^-3`、`IL-12_70`、`log10 2.5`。書中章節的期刊欄寫成 `book: 書名`；
 沒有摘要的紀錄在 Markdown 寫「no abstract in PubMed」，在 JSON 與 TOON 的 `abstract` 為空字串。`design` 欄位是研究設計類別：以 PubMed 標引為準，除非標題或摘要說明該研究自行隨機分派受試者（PubMed 標引為病例報告、回溯性、病例對照或橫斷面研究時只採信標題）。引用指標描述影響力；
 論文類型與期刊引用均值不能直接當成證據品質。明確設定零門檻時，缺少該指標的文章不會被當成零值通過。
 
@@ -401,7 +408,7 @@ Markdown 只對有通知的紀錄顯示 **Integrity** 行；摘要與精簡 JSON
 因此部分撤稿與全文撤稿看得出差別。`output_format="json"` 回傳完整報告，含解析欄位、對應紀錄與逐欄證據。
 
 `verified` 代表引用寫出的每個欄位都與 PubMed 紀錄一致，包含期號與末頁（`1368-77` 等同 `1368-1377`）。
-PubMed 沒有值、或引用文字中找不到的欄位會列為 not checked；前者不會判為 `verified`。即使 DOI 或 PMID 相符，
+PubMed 沒有值、或引用文字中找不到的欄位會列為 not checked；前者不會判為 `verified`，但標題、期刊、年份與起始頁都相符時，PubMed 沒有的 DOI 例外。即使 DOI 或 PMID 相符，
 也不會蓋過衝突或無法確認的其他欄位。引用的 PMID／DOI 與其他欄位不一致，或指向標題、第一作者與起始頁都不同的文獻時，會繼續以 ECitMatch
 與不限年份的搜尋解析；`identifier_assessment` 會標示 `probably_wrong`（找不到引用的文獻時該列為 `unresolved`）或
 `weakly_corroborated`（`partial_match` 但不提供更正）。
@@ -409,26 +416,52 @@ DOI 解析須精確比對正規化 DOI；PMID 查詢也會核對回傳紀錄的�
 單篇查詢失敗會保留其他結果並回報 `source_unavailable`，不當成文獻不存在。
 這項驗證沒有判定文獻是否支持某個論述，需要讀取相關原文段落後才能判斷引用語境。
 
+第一作者之後的作者也會比對。引用的姓名若不在紀錄的作者之中，就是 `authors` 欄位錯誤，因此 "et al." 之前捏造的共同作者也找得到。
+不同拼法、複姓的其中一部分與研究團體名稱都會接受。引用省略的作者不算錯；真實作者的順序不同只會提及（`author_order_differs`）。
+PubMed 的作者名單被截短、只有團體名稱，或無法分辨是人名還是團體時，該列會把 other authors 列為 not checked。
+
+這項判定只看姓氏。共同作者的名字縮寫若與同姓的作者都不符，該列會提及（`initials differ: Chen QK (PubMed Chen L)`，JSON 為
+`author_initials_differ`），但仍可能是 `verified`。請留意這項提示：作者多為常見姓氏時，它可能是捏造共同作者的唯一跡象。
+
+編號清單中漏了編號的參考文獻仍各成一列，沒有卷期與頁碼的報告、網頁或論文也一樣。看似含有兩篇參考文獻的一筆不會是 `verified`；
+該列會說明，並帶有 `holds_several_references`。標題本身引用另一篇論文的期刊、年份與頁碼時（例如勘誤），單一參考文獻也可能出現這個結果。
+
+頁碼之後的文字不列入比對，例如 "Accessed March 3, 2023"、"[Google Scholar]"、"Epub ..."、"Review." 或 "Erratum in: ..."。
+其他文字會照錄並註明沒有讀取（JSON 為 `text_not_read`）；五個英文單字以上可能是另一篇論文的標題，該筆就視為看似含有兩篇參考文獻。
+
+非英文論文在 PubMed 常只有放在方括號裡的英文標題。引用可以在前面加上原文標題（`Apport de ... [Value of ...]`），
+該列會把 original title 列為 not checked。
+
 出版年份取自引用定位段（`Journal. 2019;321(5):473`），標題內的年份（如 `...surgery-2018.`）不會打亂解析。
 ECitMatch 找不到時，會以**不限定引用年份**的標題字詞搜尋，以及第一作者＋期刊＋卷／起始頁搜尋補查，
-因為年份錯誤是最常見的引用錯誤。這類候選必須標題相符，且第一作者與期刊不能同時衝突才會採用
+因為年份錯誤是最常見的引用錯誤。標點無法確定標題在哪裡結束，因此接著還有三種不依賴這項判斷的搜尋：
+以引用中最長的幾個子句作標題字詞，或以第一作者，各加上年份／卷／起始頁任兩項；以及不加欄位標籤的整筆文字。與紀錄比對時，以紀錄本身的標題、作者、期刊與數字切分引用文字，
+因此格式與各部分之間的標點不影響結果。每個姓名與數字只算一次，卷、期、頁的順序必須正確。位在某欄位位置而內容不同的文字才算錯誤；
+無法歸入任何欄位的文字會照錄並註明沒有讀取，除非位在頁碼之後，否則該列不會是 `verified`。標題與期刊之間的文字算作標題的一部分，語言註記、`[Internet]` 或單獨一句 "Review." 例外；
+卷號後面的數字除非標明為期號，否則視為頁碼。
+期刊可用縮寫、全名、去掉副標題／學會／國名／地名的全名、並列刊名、字首縮寫，或依序縮寫同樣字詞的其他寫法。這類候選必須標題相符，且第一作者與期刊不能同時衝突才會採用
 （引用沒有標題時，作者、期刊、卷與起始頁須全部相符）；
 同一著作的多個版本依最接近的年份、作者順序與卷頁一致度排序。該列回報 `partial_match`，
 並附 `corrections`，例如 `{"field": "year", "cited": "2018", "pubmed": "2019"}`。
 只有在找到該紀錄的標題、定位資訊或識別碼之外，還有至少兩個獨立的引用欄位相符時才提供更正；否則以
 `corrections_withheld_reason` 交由人工複核。若引用標題與紀錄衝突，或多個版本同樣吻合，也不提供更正。套用前請先確認 `matched_article` 是要引用的文獻。
 
-`unresolved` 代表 PubMed 沒有可接受的紀錄，不等於該文獻是捏造的。這類列另附三項查詢：`cited_place`
+引用年份與期別年份相符即為正確；線上期刊的文章若編入年度合輯，也接受實際出版年份，PubMed 自己的引用格式就是用後者。
+持續修訂的書籍章節，PubMed 只有最後一次修訂的年份，因此引用較早的年份會列為 not checked。
+
+`unresolved` 代表 PubMed 沒有可接受的紀錄，不等於該文獻是捏造的。引用文字讀不出標題、期刊或年份時，
+`parsed_reference.unread_fields` 會列出這些欄位，該列也會說明，`check-refs` 則回報 `UNSURE` 而不是 `NOT_FOUND`。這類列另附三項查詢：`cited_place`
 （引用卷次中起始於、包含、緊鄰該頁的 PubMed 文獻）、`crossref`（以標題與作者查詢 PubMed 未收錄的文獻，並列出不同的欄位）
 與 `retry_queries`（確實有結果的較寬搜尋及其筆數）。這些查詢合計限時 15 秒。查詢失敗、被限流或時間用盡，以及 PubMed 沒有引用的期刊名稱或卷次時，
 都會明確說明，不會看起來像查無資料。
 
-每列都有 `integrity`；沒有對應紀錄時為 `not_checked`，不會是 `none_found`。若引用的研究已撤稿、更正或有關切聲明，
+每列都有 `integrity`；沒有對應紀錄時為 `not_checked`，不會是 `none_found`。狀態為 `not_checked` 的列沒有比對過：時間用盡，或程式處理該筆時出錯，
+此時備註會說明，不會說成是資料來源失敗。若引用的研究已撤稿、更正或有關切聲明，
 JSON 報告會列出 `integrity_alerts`，請優先告知使用者。
 
 #### 交付前檢查答案
 
-`evidence_check` 套用 Claude Code harness 評分 agent 時使用的同一套確定性規則，讓答案在讀者看到之前先經過檢查。每個 item 是一筆引用的 `pmid`，可附逐字 `quote` 與該引文必須包含的整數 `number`。回覆每筆一行（通過的也列出），包含引文與數字的判定及各公告標題；更正只顯示，不算未通過。檢查會回報 PubMed 不認得的 PMID、不是逐字出自該紀錄標題或摘要的引文（比對前會統一大小寫、空白、破折號與引號；`...` 依序分隔片段）、不在引文中的數字、已撤稿或有 expression of concern 的引用紀錄，以及被當成研究引用的撤稿或勘誤公告。提供 `expected_pmids`（例如篩選後的納入集合）時，還會列出答案遺漏的預期紀錄、集合外的紀錄與重複引用。只有什麼都沒回報時 `passed` 才為 true。
+`evidence_check` 套用 Claude Code harness 評分 agent 時使用的同一套確定性規則，讓答案在讀者看到之前先經過檢查。每個 item 是一筆引用的 `pmid`，可附逐字 `quote` 與該引文必須包含的整數 `number`。回覆每筆一行（通過的也列出），包含引文與數字的判定及各公告標題；更正只顯示，不算未通過。檢查會回報 PubMed 不認得的 PMID、不是逐字出自該紀錄標題或摘要的引文（比對前會統一大小寫、空白、破折號與引號；`...` 依序分隔片段；上下標可用任何寫法，如 `CD8+`、`CD8(+)`、`CD8^+` 或 Unicode，但改變的數字不算相符，`10^5` 寫成 `105` 會指出原因，引文也不能把數字或詞截短，例如從 `nonsignificant` 或 `non-significant` 截出 `significant`，或從 `900 000`、`75,0`、`(MD) -2.3`、`MD = - 2.3` 截出 `900`、`75`、`2.3`，回覆會列出完整的詞或數字；數字前的破折號除非位於兩個數字之間，否則視為負號，引文須一併抄錄；數字中的 `·` 等同小數點，緊貼下一個詞的段落標籤如 `BackgroundThe`、`METHODSCT scans` 不算該詞的一部分；引文開頭的段落標籤如 `RESULTS:` 會忽略，冒號前的其他文字則會比對）、不在引文中的數字、已撤稿或有 expression of concern 的引用紀錄，以及被當成研究引用的撤稿或勘誤公告。提供 `expected_pmids`（例如篩選後的納入集合）時，還會列出答案遺漏的預期紀錄、集合外的紀錄與重複引用。只有什麼都沒回報時 `passed` 才為 true。
 
 ```text
 evidence_check(
@@ -521,6 +554,23 @@ XML 快取。只需要文字時可設定 `include_pdf_links=False`，XML 成功�
 `fulltext_retrieval` 記錄網址、`retrieved_at` 與頁面顯示的授權文字，可用
 `PUBMED_FULLTEXT_PMC_HTML=false` 關閉。CAPTCHA 驗證頁、403 或額度用完都回報
 `rate_limited` 並退避，不會重試。
+
+##### 出版社頁面與 PDF
+
+`get_fulltext` 與 `pubmed-search fulltext` 只在出版社頁面真的有正文時才算讀到文章：摘要以外要有
+足夠的內文，並且有參考文獻或常見的章節標題，或者像社論一樣根本沒有摘要。有標題、數段內文與參考文獻
+而沒有摘要的來信，即使很短也算文章；以「To the Editor」等稱呼開頭並有參考文獻的來信，1,000 字起就算。只有摘要或預覽的頁面，以及文字很少又販售文章的頁面，回報
+`abstract_page_only`；有一些文字但無法判斷是不是整篇的頁面（例如沒有參考文獻的短信）回報
+`publisher_page_undecided`，請打開頁面確認。兩種情況都保留連結並繼續嘗試 PDF；最後沒有文字時，指令的
+結束碼是 3。
+
+讀 PDF 需要另外的套件，標準安裝沒有。請安裝 `pdf` extra：`pubmed-search-mcp[pdf]`，例如
+`uvx --from "pubmed-search-mcp[pdf]" pubmed-search fulltext ...`；已安裝的 PyMuPDF 也會使用。沒有
+套件時回報 `no_pdf_reader`；`pdf_without_text` 表示 PDF 本身沒有文字（例如掃描檔）。PDF 的文字會
+標示為擷取所得（`fulltext_provenance: derived`，stderr 為「text extracted from the PDF」），沒有章節
+與表格。頁面上只是連結到的 PDF，要有這篇文章的 DOI 或標題才採用，因為頁面也會連到補充資料、報告
+與投稿須知。在頁面上找到的 PDF，頁數比文章在期刊中的頁數少時回報 `pdf_preview`，不採用。網址含
+「preview」不能證明什麼，因為檔名常是文章標題；這種檔案會照樣讀取，頁數比文章少才拒絕。
 
 沒有可用正文時，`fulltext_plan` 依序列出適用於這篇的下一步，附 `why` 與 `legal`：
 
@@ -622,7 +672,7 @@ PMID input 只接受 ASCII digits、可選的 `PMID:` prefix 與明確分隔符�
 - `read_research_chronicle(request={"action":"diff","chronicle_id":"...","from_revision":1})`：回報新增、更新與本次未觀察到的 entries，以及證據／分支變化；缺席絕不等於已證實退場。
 - `read_research_chronicle(request={"action":"narrate","chronicle_id":"...","mode":"full"})`：產出每句 claim 都附 entry ID 與文獻識別碼的敘述。
 - `read_research_chronicle(request={"action":"compare","selection":{"kind":"topics","values":["a","b"]}})`：使用正規化後的完整 stored-topic 名稱。同名對應多個 Chronicle 時會回報 ambiguity，應改選不同 Chronicle IDs；重複目標無效。
-- `read_research_chronicle(request={"action":"check","chronicle_id":"...","claims":[{"kind":"precedes","pmid":"17585216","other":"22190555"},{"kind":"on_main_path","pmid":"30292760","path":"primary_studies"}]})`：逐則回傳判定（`supported`、`contradicted`、`not_supported`、`unverifiable`）與依據。參考文獻清單與前 N 名根源並不完整，所以沒找到引用是 `not_supported`，不是 `contradicted`；同年的先後是 `unverifiable`。`as_of_year` 修訂中，提到截點之後才發表之論文的主張會標 `after_cut`。
+- `read_research_chronicle(request={"action":"check","chronicle_id":"...","claims":[{"kind":"precedes","earlier":"17585216","later":"22190555"},{"kind":"on_main_path","pmid":"30292760","path":"primary_studies"}]})`：逐則回傳判定（`supported`、`contradicted`、`not_supported`、`unverifiable`）與依據。參考文獻清單與前 N 名根源並不完整，所以沒找到引用是 `not_supported`，不是 `contradicted`；同年的先後是 `unverifiable`。`as_of_year` 修訂中，提到截點之後才發表之論文的主張會標 `after_cut`。
 
 Public schema 與 runtime validation 都限制 Chronicle request：`max_events` 1–200、明確 set 最多 500 個 unique PMIDs、topic 最多 500 字元、list limit 1–100、compare 需 2–5 個不同 Chronicles。JSON projections 與 structured read actions 的 validation / not-found 錯誤也維持結構化。
 
