@@ -28,7 +28,7 @@ from pubmed_search.application.pipeline.full_set import FULL_SET_PAGE_SIZE, exha
 from pubmed_search.application.pipeline.mesh_suggestions import diagnostics_from_snapshot
 from pubmed_search.application.pipeline.report_generator import mesh_correction_warnings
 from pubmed_search.application.pipeline.validator import parse_and_validate_config
-from pubmed_search.application.search.pubmed_query import operator_note
+from pubmed_search.application.search.empty_result import EMPTY_RESULT_BUDGET_SECONDS, why_nothing
 from pubmed_search.application.unified.search_notes import misreading_note
 from pubmed_search.shared.markdown import escape_markdown_code, escape_markdown_text
 from pubmed_search.shared.settings import load_settings
@@ -104,6 +104,10 @@ def _heading(payload: dict[str, Any]) -> list[str]:
     lines = [f"## PubMed {status}: {payload['total']} records", ""]
     if payload.get("pubmed_query"):
         lines.append(f"PubMed query: `{escape_markdown_code(payload['pubmed_query'])}`")
+    if payload.get("pubmed_reading"):
+        lines.append(f"PubMed note: {escape_markdown_text(payload['pubmed_reading'])}")
+    if payload.get("no_hits"):
+        lines.append(f"Why nothing matched: {escape_markdown_text(payload['no_hits'])}")
     lines.extend(f"⚠️ {escape_markdown_text(warning)}" for warning in payload.get("warnings") or [])
     if payload.get("note"):
         lines.append(escape_markdown_text(payload["note"]))
@@ -187,8 +191,8 @@ def _failure(
     return response + search_run_markdown_note(run)
 
 
-def _query_note(outcome: PipelineModeOutcome, query: str, total: int) -> str | None:
-    """The executed query when it differs from the input, and what PubMed ignored or did not find in it."""
+async def _query_notes(outcome: PipelineModeOutcome, query: str, total: int, searcher: Any) -> dict[str, str]:
+    """The executed query when it differs from the input, how PubMed read it, and what left it without hits."""
     history: dict[str, Any] = next(
         (
             step.metadata["pubmed_history"]
@@ -197,14 +201,15 @@ def _query_note(outcome: PipelineModeOutcome, query: str, total: int) -> str | N
         ),
         {},
     )
-    executed = history.get("physical_query")
-    parts = [str(executed)] if executed and executed != query else []
-    diagnostics = diagnostics_from_snapshot(history)
-    if note := misreading_note(diagnostics, zero_hits=not total):
-        parts.append(note)
-    if diagnostics and (note := operator_note(str(history.get("logical_query") or query), diagnostics)):
-        parts.append(note)
-    return ". ".join(parts) or None
+    executed = str(history.get("physical_query") or query)
+    logical = str(history.get("logical_query") or query)
+    emptied = [] if total else await why_nothing(searcher, executed, budget_seconds=EMPTY_RESULT_BUDGET_SECONDS)
+    notes = {
+        "pubmed_query": executed if executed != query else "",
+        "pubmed_reading": misreading_note(diagnostics_from_snapshot(history), zero_hits=not total, query=logical),
+        "no_hits": "; ".join(emptied),
+    }
+    return {key: note for key, note in notes.items() if note}
 
 
 async def run_full_set(
@@ -281,8 +286,7 @@ async def run_full_set(
     warnings = [*((run.retrieval or {}).get("warnings") or []), *mesh_correction_warnings(outcome.step_results)]
     if warnings:
         payload["warnings"] = warnings
-    if query_note := _query_note(outcome, request.query, total):
-        payload["pubmed_query"] = query_note
+    payload.update(await _query_notes(outcome, request.query, total, searcher))
     if total:
         payload["screen"] = _queue_call(name, outcome.run_id)
     payload["search_run"] = compact_search_run_handoff(completed_run)
