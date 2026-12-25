@@ -256,7 +256,7 @@ class TestGetFulltextEuropePMC:
                 await tools["get_fulltext"](source=PMCIDSource(kind="pmcid", value="PMC1234567"), output_format="json")
             )
 
-        assert "Fulltext retrieval incomplete" in markdown
+        assert "This does not show that none exists; no answer from: europe" in markdown
         assert "No results found" not in markdown
         assert "super-secret" not in markdown
         assert structured["coverage_status"] == "partial"
@@ -318,7 +318,7 @@ class TestGetFulltextUnpaywall:
         ):
             result = await tools["get_fulltext"](source=DOISource(kind="doi", value="10.1001/test"))
         assert "example.com/paper.pdf" in result
-        assert "Gold OA" in result
+        assert "(gold)" in result
 
     async def test_unpaywall_oa_landing_page_only(self, tools):
         mock_client = AsyncMock()

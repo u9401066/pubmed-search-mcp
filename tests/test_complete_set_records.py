@@ -204,8 +204,10 @@ async def test_an_empty_set_explains_the_query_and_offers_no_queue(store: Pipeli
 
     text = await _complete_set(store, _Empty([]), query="30721296[cites]")
     assert "PubMed read it as: translated: 30721296[cites]" in text
-    assert "[cites] is not a PubMed field tag" in text
+    assert "[cites] is not a PubMed field tag" in text and "PubMed query: `" not in text
     assert "pipeline_screening" not in text and "1-0" not in text
+    text = await _complete_set(store, _Empty([]), query="pain[ti] AND delirium[ti]")
+    assert "Why nothing matched: hits of each part: pain[ti] 0; delirium[ti] 0" in text
 
 
 async def test_all_with_full_records_names_the_route_that_works() -> None:

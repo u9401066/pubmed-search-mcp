@@ -10,6 +10,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 import pytest
 import toons
 
+from pubmed_search.application.fulltext.coverage import PDF_WITHOUT_TEXT
 from pubmed_search.application.session.manager import SessionManager
 from pubmed_search.infrastructure.sources.fulltext_download import (
     FulltextResult,
@@ -1132,6 +1133,7 @@ class TestGetFulltext:
             source_used=PDFSource.CROSSREF,
             retrieved_url="https://publisher.example/paper.pdf",
             error="PDF downloaded successfully, but text extraction failed across all candidate sources",
+            failed_links=[("https://publisher.example/paper.pdf", PDF_WITHOUT_TEXT)],
             link_discovery=_link_discovery(
                 PDFLink(
                     url="https://publisher.example/paper.pdf",
@@ -1157,7 +1159,8 @@ class TestGetFulltext:
         ):
             result = await tools["get_fulltext"](source=DOISource(kind="doi", value="10.1234/test"))
 
-        assert "retrieved PDF via CrossRef" in result
+        assert "No full text was read:** the PDF has no text" in result
+        assert "[CrossRef](https://publisher.example/paper.pdf)" in result
         assert "extracted text via CrossRef" not in result
 
     @pytest.mark.asyncio

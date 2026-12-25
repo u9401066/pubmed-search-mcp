@@ -126,6 +126,7 @@ class _World:
             institutional_client_factory=lambda: SimpleNamespace(get_fulltext_by_doi=self.bind("institutional")),
             article_page_fetcher=self.bind("page"),
             downloader_factory=lambda: downloader,
+            figure_client_factory=lambda: SimpleNamespace(get_article_figures=self.bind("figures")),
             clock=self.loop.time,
         )
 
@@ -136,13 +137,107 @@ class _World:
         await asyncio.sleep(min(seconds, total_timeout))
         return answer or FulltextResult(link_discovery=PDFLinkDiscoveryResult(), error="No PDF links found")
 
-    def read(self, **identifier: str) -> tuple[Any, float]:
-        request = FulltextRequest(**identifier, explicit_article_read=True)  # type: ignore[arg-type]
+    def read(self, **identifier: Any) -> tuple[Any, float]:
+        request = FulltextRequest(**identifier, explicit_article_read=True)
         return run_virtual(self.service().retrieve(request), self.loop)
 
 
 def _record(open_access: bool) -> dict[str, Any]:
     return {"pmc_id": "PMC1", "pmid": "1", "doi": "10.1234/x", "is_open_access": open_access}
+
+
+#: Europe PMC's record of PMID 43194910 on 25 December 2026, which PubMed then listed with PMC13869613.
+WITHOUT_PMCID = {"pmc_id": "", "pmid": "43194910", "doi": "10.1002/x", "is_open_access": False, "in_pmc": False}
+
+
+@pytest.mark.parametrize("identifier", [{"pmid": "43194910"}, {"doi": "10.1002/x"}])
+def test_a_record_without_a_pmcid_does_not_settle_that_pmc_has_no_copy(
+    loop: VirtualClockLoop, identifier: dict[str, str]
+) -> None:
+    world = _World(
+        loop,
+        metadata=(0.3, WITHOUT_PMCID),
+        record=(0.3, {"results": [WITHOUT_PMCID]}),
+        ncbi_metadata=(0.4, {"pmc_id": "PMC13869613", "doi": "10.1002/x", "pmid": "43194910"}),
+        europe_pmc=(20.0, APIRequestError("HTTP 500")),
+        ncbi_pmc=(0.5, BODY),
+        unpaywall=(0.1, None),
+    )
+    result, seconds = world.read(**identifier)
+
+    assert result.has_retrieved_text and result.fulltext_source_name == "NCBI PMC (E-utilities)"
+    assert (result.pmcid, result.pmid, result.doi) == ("PMC13869613", "43194910", "10.1002/x")
+    assert seconds < 3
+
+
+def test_a_record_with_a_pmcid_costs_no_question_to_ncbi(loop: VirtualClockLoop) -> None:
+    world = _World(loop, metadata=(0.3, _record(open_access=True)), europe_pmc=(0.5, BODY), unpaywall=(0.1, None))
+    result, _ = world.read(pmid="1")
+    assert result.has_retrieved_text
+    assert "ncbi_metadata" not in world.asked
+
+
+def test_pmc_has_no_copy_only_when_pubmed_names_none(loop: VirtualClockLoop) -> None:
+    empty = dict.fromkeys(("unpaywall", "institutional", "core"), (0.1, None))
+    world = _World(
+        loop, metadata=(0.3, WITHOUT_PMCID), ncbi_metadata=(0.4, {"doi": "10.1002/x"}), download=(0.5, None), **empty
+    )
+    result, _ = world.read(pmid="43194910")
+    assert any(reason.startswith("no copy at") and "pmc" in reason for reason in why_no_text(result))
+
+
+def test_an_embargo_is_named_and_pmc_is_not_offered(loop: VirtualClockLoop) -> None:
+    empty = dict.fromkeys(("unpaywall", "institutional", "core"), (0.1, None))
+    held = {"pmc_id": "PMC13882910", "doi": "10.1002/x", "embargo_until": "2027-09-30"}
+    world = _World(loop, metadata=(0.3, WITHOUT_PMCID), ncbi_metadata=(0.4, held), download=(0.5, None), **empty)
+    result, _ = world.read(pmid="43194910")
+
+    assert "in PMC from 2027-09-30 (embargo)" in why_no_text(result)
+    assert not any(reason.startswith("no copy at") and "pmc" in reason for reason in why_no_text(result))
+    assert not any("PMC13882910" in str(link["url"]) for link in result.pdf_links)
+
+
+def test_a_licence_notice_is_no_text_and_leads_to_the_preprint_server(loop: VirtualClockLoop) -> None:
+    empty = dict.fromkeys(("unpaywall", "institutional", "core"), (0.1, None))
+    notice = {"sections": [], "abstract": "We found it.", "licence_notice": True}
+    world = _World(
+        loop,
+        metadata=(0.3, _record(open_access=True)),
+        europe_pmc=(0.5, notice),
+        ncbi_pmc=(0.5, {"sections": [], "access_restricted": True}),
+        page=(0.5, None),
+        download=(0.5, None),
+        **empty,
+    )
+    result, _ = world.read(pmid="1")
+
+    assert not result.has_retrieved_text
+    reasons = why_no_text(result)
+    assert reasons[0].startswith("the licence of the preprint does not allow a copy in PMC")
+    assert not any("publisher does not allow" in reason for reason in reasons)
+    assert "https://doi.org/10.1234/x" in [link["url"] for link in result.pdf_links]
+
+
+@pytest.mark.parametrize("ncbi", [(0.4, APIRequestError("HTTP 503")), (NEVER, None)])
+def test_an_unanswered_question_for_the_pmcid_is_named_and_leaves_time_for_the_others(
+    loop: VirtualClockLoop, ncbi: tuple[float, Any]
+) -> None:
+    empty = dict.fromkeys(("unpaywall", "institutional", "core"), (0.1, None))
+    world = _World(loop, metadata=(0.3, WITHOUT_PMCID), ncbi_metadata=ncbi, download=(0.5, None), **empty)
+    result, seconds = world.read(pmid="43194910")
+
+    assert "download" in world.asked and seconds < 12
+    reasons = why_no_text(result)
+    assert reasons[0].startswith("not known whether PMC has it")
+    assert not any("pmc" in reason for reason in reasons if reason.startswith("no copy at"))
+    assert not any("ncbi_metadata" in reason for reason in reasons), "said once, in words"
+
+
+def test_pubmed_s_answer_is_enough_when_europe_pmc_is_silent(loop: VirtualClockLoop) -> None:
+    world = _World(loop, ncbi_metadata=(0.4, {"doi": "10.1002/x"}), core=(0.1, None), download=(0.5, None))
+    world.sources |= {"unpaywall": (0.1, None), "institutional": (0.1, None)}
+    result, seconds = world.read(pmid="43194910")
+    assert result.doi == "10.1002/x" and seconds < 12
 
 
 def test_when_nobody_answers_the_refusal_comes_after_fifteen_seconds(loop: VirtualClockLoop) -> None:
@@ -156,6 +251,35 @@ def test_when_nobody_answers_the_refusal_comes_after_fifteen_seconds(loop: Virtu
     assert late.startswith("no answer within 15 s")
     assert "ncbi_pmc" in late and "core" in late and "unpaywall" in late
     assert result.coverage_status != "complete"
+
+
+@pytest.mark.parametrize("open_access", [False, True])
+def test_the_figures_of_an_article_without_text_get_no_time_of_their_own(
+    loop: VirtualClockLoop, open_access: bool
+) -> None:
+    """They come from the sources that were just asked for the text; one such article held up a list for 47 s."""
+    world = _World(
+        loop,
+        record=(0.4, {"results": [_record(open_access)]}),
+        ncbi_pmc=(0.4, RESTRICTED),
+        page=(0.4, APIRequestError("HTTP 403")),
+        download=(1.0, None),
+        **({"europe_pmc": (20.0, APIRequestError("HTTP 500"))} if open_access else {}),
+    )
+    result, seconds = world.read(pmcid="PMC1", include_figures=True)
+
+    assert not result.has_retrieved_text
+    assert seconds < (22 if open_access else 16)
+    unfinished = [*result.sources_skipped, *result.source_errors]
+    assert "pmc_figures" in {entry.source for entry in unfinished}, "an unfinished lookup is no zero"
+
+
+def test_the_figures_of_a_text_that_was_read_are_waited_for(loop: VirtualClockLoop) -> None:
+    found = SimpleNamespace(error=None, figures=[], total_figures=0, to_dict=dict)
+    world = _World(loop, europe_pmc=(0.5, BODY), figures=(25.0, found))
+    result, seconds = world.read(pmcid="PMC1", include_figures=True)
+    assert result.has_retrieved_text and seconds > 25
+    assert not any(issue.source == "pmc_figures" for issue in result.source_errors)
 
 
 def test_the_record_of_europe_pmc_settles_what_its_full_text_service_takes_long_to_refuse(
@@ -324,6 +448,7 @@ async def test_the_tool_names_the_links_it_did_not_wait_for(monkeypatch: pytest.
         downloader_factory=lambda: downloader,
     )
     monkeypatch.setattr(europe_pmc, "build_fulltext_service", lambda *_, **__: service)
+    monkeypatch.setattr(europe_pmc, "untrusted_proxy_in_use", lambda: False)
     tools: dict[str, Any] = {}
     mcp = MagicMock()
     mcp.tool.return_value = lambda tool: tools.setdefault(tool.__name__, tool)
@@ -339,7 +464,7 @@ async def test_the_tool_names_the_links_it_did_not_wait_for(monkeypatch: pytest.
     assert "15s" in error["message"] and "silent.example" in error["message"]
 
     text = await tools["get_fulltext"](source=source)
-    assert "15s" in text and "silent.example" in text
+    assert "within 15 s" in text and "silent.example" in text
     assert "completed without usable fulltext" not in text
 
     reasons = why_no_text(await service.retrieve(FulltextRequest(doi="10.1234/x")))

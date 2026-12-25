@@ -24,7 +24,7 @@ from tests.test_release_transport_smoke import result_text
 ROOT = Path(__file__).resolve().parents[1]
 FIND_DRIFT = runpy.run_path(str(ROOT / "scripts/build_agent_plugin.py"))["find_drift"]
 SKILLS = sorted((ROOT / "plugins/pubmed-search/skills").glob("*/SKILL.md"))
-SHELL_LINE = f"uvx --from pubmed-search-mcp@{__version__} pubmed-search "
+SHELL_LINE = f"uvx -q --from pubmed-search-mcp@{__version__} pubmed-search "
 
 
 def test_plugin_and_registry_metadata_match_skills_and_release_version() -> None:
@@ -70,7 +70,7 @@ def test_development_plugin_runs_checkout_and_preserves_customized_skills(tmp_pa
     assert launcher["args"] == ["run", "--project", str(ROOT), "--frozen", "pubmed-search-mcp"]
     assert not (target / "server.json").exists()
     skills = "\n".join(path.read_text(encoding="utf-8") for path in target.glob("skills/*/SKILL.md"))
-    assert "uvx --from pubmed-search-mcp" not in skills  # a release may lack this checkout's subcommands
+    assert "uvx -q --from pubmed-search-mcp" not in skills  # a release may lack this checkout's subcommands
     assert f"{shlex.join([launcher['command'], *launcher['args'][:-1]])} pubmed-search search " in skills
     assert build_development_plugin(target) == target
     skill = target / "skills/pubmed-research-workspace/SKILL.md"

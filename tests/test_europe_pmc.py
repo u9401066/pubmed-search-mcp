@@ -326,8 +326,7 @@ class TestEuropePMCMCPTools:
             tool = mcp._tool_manager._tools["get_fulltext"]
             result = await tool.fn(source=PMCIDSource(kind="pmcid", value="PMC9999999"))
 
-            # Updated to match actual error message format
-            assert "no results found" in result.lower() or "not available" in result.lower()
+            assert "no full text was read" in result.lower()
 
     async def test_get_text_mined_terms_requires_id(self, mcp):
         """Test get_text_mined_terms requires pmid or pmcid."""

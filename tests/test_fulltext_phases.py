@@ -13,16 +13,12 @@ Maintenance:
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import time
-from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 
-from pubmed_search.infrastructure.sources import fulltext_discovery as fulltext_discovery_module
 from pubmed_search.infrastructure.sources.base_client import ProviderSchemaError
 from pubmed_search.infrastructure.sources.fulltext_discovery import FulltextDiscoveryPhase
 from pubmed_search.infrastructure.sources.fulltext_extract import FulltextExtractPhase
@@ -53,25 +49,11 @@ def _fetch_phase(client: httpx.AsyncClient) -> FulltextFetchPhase:
 async def test_discovery_phase_returns_pmc_and_europe_pmc_links():
     phase = FulltextDiscoveryPhase(AsyncMock())
 
-    links = await phase.get_pmc_links(None, "PMC7096777")
+    links = await phase.get_pmc_links("PMC7096777")
 
     assert [link.source for link in links] == [PDFSource.EUROPE_PMC, PDFSource.PMC]
     assert links[0].url.endswith("blobtype=pdf")
-
-
-@pytest.mark.asyncio
-async def test_discovery_phase_pmid_lookup_timeout_propagates_without_blocking(monkeypatch):
-    phase = FulltextDiscoveryPhase(AsyncMock())
-
-    def _slow_lookup(_pmid: str):
-        time.sleep(0.05)
-        return []
-
-    monkeypatch.setattr(fulltext_discovery_module, "PMC_LINK_LOOKUP_TIMEOUT_SECONDS", 0.01)
-    monkeypatch.setattr(fulltext_discovery_module, "_lookup_pmc_links_from_entrez", _slow_lookup)
-
-    with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(phase.get_pmc_links("12345678", None), timeout=0.1)
+    assert not links[1].is_direct_pdf, "PMC answers an automated client with a browser check"
 
 
 @pytest.mark.asyncio
@@ -266,20 +248,6 @@ def _discovery_answering(payload: httpx.Response) -> FulltextDiscoveryPhase:
     return phase
 
 
-async def test_pmid_lookup_marks_the_challenged_pmc_url_as_a_landing_page(monkeypatch):
-    payload = (
-        b"<eLinkResult><LinkSet><DbFrom>pubmed</DbFrom><LinkSetDb><DbTo>pmc</DbTo><LinkName>pubmed_pmc</LinkName>"
-        b"<Link><Id>12049116</Id></Link></LinkSetDb></LinkSet></eLinkResult>"
-    )
-    monkeypatch.setattr(fulltext_discovery_module.urllib.request, "urlopen", lambda *_args, **_kwargs: BytesIO(payload))
-
-    links = await FulltextDiscoveryPhase(AsyncMock()).get_pmc_links("40322031", None)
-
-    assert [(link.url, link.is_direct_pdf) for link in links] == [
-        ("https://www.ncbi.nlm.nih.gov/pmc/articles/PMC12049116/pdf/", False)
-    ]
-
-
 async def test_open_access_listing_yields_the_newest_article_pdf_only():
     listing = pmc_oa_listing(
         "PMC7092803.",
@@ -326,6 +294,16 @@ async def test_linkout_keeps_full_text_sources_only():
     links = await _discovery_answering(httpx.Response(200, json=LINKOUT)).get_pubmed_linkout("40322031")
 
     assert [link.url for link in links] == ["https://doi.org/10.2147/DDDT.S510431"]
+
+
+async def test_linkout_address_without_a_host_is_repaired():
+    """PubMed lists this one, with the empty host and the space, for PMID 35921477."""
+    listed = "https:///www.science.org/doi/10.1126/scitranslmed.abn3231?rfr_dat=cr_pub 0pubmed"
+    payload = {"linksets": [{"idurllist": [{"objurls": [{"url": {"value": listed}}]}]}]}
+
+    (link,) = await _discovery_answering(httpx.Response(200, json=payload)).get_pubmed_linkout("35921477")
+
+    assert link.url == "https://www.science.org/doi/10.1126/scitranslmed.abn3231?rfr_dat=cr_pub%200pubmed"
 
 
 async def test_linkout_without_categories_is_still_used():

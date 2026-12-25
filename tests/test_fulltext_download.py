@@ -344,6 +344,12 @@ class TestGetPdfLinks:
         ):
             await d._discovery_phase.get_pmc_open_access_links("PMC12049116")
 
+    async def test_pmc_is_reported_on_only_with_a_pmcid(self):
+        """NCBI's index of links had no entry for PMID 43237001 while PubMed's record named PMC13899041."""
+        build = FulltextDownloader()._build_link_source_calls
+        assert "pmc" not in {call.source for call in build("43237001", None, "10.1234/x")}
+        assert "pmc" in {call.source for call in build("43237001", "PMC13899041", None)}
+
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("doi", "attempted"),
@@ -358,7 +364,6 @@ class TestGetPdfLinks:
     @pytest.mark.parametrize(
         ("target_source", "target_method", "identifier_kind", "expected_kind", "expected_status"),
         [
-            ("pmc", "get_pmc_links", "pmid", "timeout", None),
             ("pubmed_linkout", "get_pubmed_linkout", "pmid", "http", 503),
             ("institutional_resolver", "get_openurl_links", "pmid", "transport", None),
             ("unpaywall", "get_unpaywall_links", "doi", "transport", None),
@@ -395,16 +400,7 @@ class TestGetPdfLinks:
             monkeypatch.setattr(phase, method_name, AsyncMock(return_value=[]))
 
         request = httpx.Request("GET", "https://provider.example/private?token=super-secret")
-        if target_source == "pmc":
-
-            def fail_pmc_lookup(_pmid):
-                raise TimeoutError("token=super-secret /srv/private/pmc.xml")
-
-            monkeypatch.setattr(
-                "pubmed_search.infrastructure.sources.fulltext_discovery._lookup_pmc_links_from_entrez",
-                fail_pmc_lookup,
-            )
-        elif target_source == "unpaywall":
+        if target_source == "unpaywall":
             client = AsyncMock()
             client.get_oa_status.side_effect = httpx.ConnectError("token=super-secret", request=request)
             monkeypatch.setattr("pubmed_search.infrastructure.sources.get_unpaywall_client", lambda: client)
@@ -428,7 +424,7 @@ class TestGetPdfLinks:
         assert target_source in discovery.attempted_sources
         assert target_source not in discovery.completed_sources
         assert discovery.coverage_status == "partial"
-        assert discovery.empty_sources and target_source not in discovery.empty_sources
+        assert target_source not in discovery.empty_sources
         assert discovery.source_errors == (
             LinkDiscoverySourceError(
                 source=target_source,
@@ -565,7 +561,7 @@ class TestGetPMCLinks:
     @pytest.mark.asyncio
     async def test_with_pmcid(self):
         d = FulltextDownloader()
-        links = await d._discovery_phase.get_pmc_links(None, "PMC7096777")
+        links = await d._discovery_phase.get_pmc_links("PMC7096777")
         assert len(links) == 2
         assert any("europepmc" in lnk.url for lnk in links)
         assert any("ncbi.nlm.nih.gov" in lnk.url for lnk in links)
@@ -573,7 +569,7 @@ class TestGetPMCLinks:
     @pytest.mark.asyncio
     async def test_pmcid_lowercase(self):
         d = FulltextDownloader()
-        links = await d._discovery_phase.get_pmc_links(None, "pmc123")
+        links = await d._discovery_phase.get_pmc_links("pmc123")
         assert len(links) == 2
         assert "123" in links[0].url
 

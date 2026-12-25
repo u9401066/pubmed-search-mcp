@@ -386,7 +386,7 @@ def test_only_an_explicit_read_wires_the_article_page() -> None:
         )
         for marker in (
             "article_page_fetcher=",
-            "explicit_article_read=True",
+            "explicit_article_read=batch == 1",
             "fetch_article_document",
             "build_fulltext_service(",
         )
@@ -394,11 +394,11 @@ def test_only_an_explicit_read_wires_the_article_page() -> None:
 
     builder = "infrastructure/sources/fulltext_builder.py"
     assert wiring["article_page_fetcher="] == [builder]
-    # The two callers read what a person or agent asked for; the command's own test pins that a batch never sets the flag.
+    # The two callers read what a person or agent asked for; a batch never sets the flag (the command's own test pins that too).
     assert wiring["build_fulltext_service("] == [
         builder,
         "presentation/cli/fulltext.py",
         "presentation/mcp_server/tools/europe_pmc.py",
     ]
-    assert wiring["explicit_article_read=True"] == ["presentation/mcp_server/tools/europe_pmc.py"]
+    assert wiring["explicit_article_read=batch == 1"] == ["presentation/mcp_server/tools/europe_pmc.py"]
     assert wiring["fetch_article_document"] == [builder, "infrastructure/sources/pmc_html.py"]

@@ -218,13 +218,15 @@ class FakeEntrez:
             '"postanesthesia recovery wards"[mesh]',
             '"ischemia/reperfusion injury"[mesh]',
             # PubMed rejects quoted qualifier abbreviations (live: "Neoplasms/dh"[mh]) and
-            # qualifiers a heading does not allow.
+            # qualifiers a heading does not allow, and "&" in a qualifier.
             '"emergence delirium/dt"[mesh]',
             '"emergence deliriums/dt"[mesh]',
             '"emergence deliriums/pharmacokinetics"[mesh]',
             '"emergence delirium/pharmacokinetics"[mesh]',
             '"recovery rooms/methods"[mesh]',
             '"emergence delirium/therapy"[mesh]',
+            '"emergence delirium/pc"[mesh]',
+            '"emergence delirium/prevention & control"[mesh]',
         }
         self.bad_bare = {"pacu": "PACU", "units": "units"}
         self.headings = _pacu_headings()

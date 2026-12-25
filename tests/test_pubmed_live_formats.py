@@ -272,6 +272,23 @@ def _linked_article(pmid: str, ref_type: str, linked_pmid: str) -> str:
     return TERMINALIA.replace("41618674", pmid).replace("</MedlineCitation>", links)
 
 
+def test_the_history_gives_the_day_a_record_entered_pubmed_and_its_entry_date() -> None:
+    # 39832842, 2026-12-25: CRDT 2025/01/20 and EDAT 2025/01/21 in PubMed's own format.
+    dates = {"accepted": (2024, 12, 20), "medline": (2025, 1, 21), "pubmed": (2025, 1, 21), "entrez": (2025, 1, 20)}
+    history = "".join(
+        f'<PubMedPubDate PubStatus="{status}"><Year>{year}</Year><Month>{month}</Month><Day>{day}</Day></PubMedPubDate>'
+        for status, (year, month, day) in dates.items()
+    )
+    article = TERMINALIA.replace(
+        "</PubmedArticle>", f"<PubmedData><History>{history}</History></PubmedData></PubmedArticle>"
+    )
+    book = GENEREVIEWS.replace("<PubmedBookData>", f"<PubmedBookData><History>{history}</History>")
+
+    rows = _rows(article, book, STATPEARLS, pmids=["41618674", "25577942", "30137847"])
+
+    assert [(row["crdt"], row["edat"]) for row in rows] == [("2025-01-20", "2025-01-21")] * 2 + [("", "")]
+
+
 def test_retracted_and_republished_links_name_the_other_version() -> None:
     retracted, replacement = _rows(
         _linked_article("42848399", "RetractedandRepublishedIn", "42084873"),

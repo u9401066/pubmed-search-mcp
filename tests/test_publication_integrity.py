@@ -135,7 +135,7 @@ def test_notice_record_is_not_reported_as_the_concern_itself() -> None:
             [("RetractedandRepublishedIn", "2")],
             "retracted",
             (),
-            ("retracted", "replaced_by:2"),
+            ("retracted (PubMed names no notice)", "replaced_by:2"),
         ),
         # 34491352: the link alone is the notice for some journals, the replacement for others.
         ([], [("RetractedandRepublishedIn", "2")], "retracted", (), ("retracted", "retracted_and_republished_in:2")),
@@ -201,7 +201,7 @@ def test_notice_record_is_not_reported_as_the_concern_itself() -> None:
             [("ErratumIn", ""), ("RetractionIn", "7767995")],
             "retracted",
             ("7767995",),
-            ("retracted:7767995", "corrected"),
+            ("retracted:7767995", "corrected (PubMed names no notice)"),
         ),
         # 24052967: "updated" is another version, not a notice.
         ([], [("RepublishedIn", "24037397")], "updated", (), ("republished_in:24037397",)),
@@ -223,6 +223,38 @@ def test_every_mark_is_named_and_a_replacement_is_no_notice(
     assert integrity.to_dict().get("marks", []) == list(marks)
 
 
+def test_an_erratum_without_a_pmid_is_marked_with_pubmeds_citation() -> None:
+    # 20739054: PubMed cites the erratum but has no record of it.
+    cited = {"ref_type": "ErratumIn", "pmid": "", "ref_source": "Lancet. 2011 Jan 29;377(9763):382"}
+    later = {"ref_type": "ErratumIn", "pmid": "42888002", "ref_source": "Lancet. 2012;379(1):1"}
+
+    integrity = assess_integrity([("pubmed", {"comments_corrections": [cited, later]})])
+
+    assert integrity.marks == ("corrected:42888002", "corrected (no PMID: Lancet. 2011 Jan 29;377(9763):382)")
+    assert integrity.notice_pmids == integrity.linked_notices == ("42888002",)
+    assert integrity.badge == (
+        "[CORRECTED: notice PMID 42888002; notice without a PMID: Lancet. 2011 Jan 29;377(9763):382]"
+    )
+
+
+def test_a_notice_pubmed_gives_with_and_without_its_pmid_is_one_notice() -> None:
+    # 24355639: the same page twice. 21518977: three errata, of which one has a record.
+    place = "J Am Coll Cardiol. 2014 Feb 25;63(7):746"
+    linked = {"ref_type": "ErratumIn", "pmid": "29986374", "ref_source": f"{place}. doi: 10.1016/j.jacc.2013.12.004."}
+    bare = {"ref_type": "ErratumIn", "pmid": "", "ref_source": place}
+    other = {"ref_type": "ErratumIn", "pmid": "", "ref_source": "Circulation. 2011 May 31;123(21):e616"}
+    unread = {"ref_type": "ErratumIn", "pmid": "", "ref_source": "J Am Coll Cardiol. 2014 Feb 25"}
+    concern = {"ref_type": "ExpressionOfConcernIn", "pmid": "", "ref_source": place}
+
+    def marks(*links: dict[str, str]) -> tuple[str, ...]:
+        return assess_integrity([("pubmed", {"comments_corrections": list(links)})]).marks
+
+    assert marks(bare, linked) == ("corrected:29986374",)
+    assert len(marks(linked, other)) == len(marks(linked, unread)) == len(marks(linked, concern)) == 2
+    old = {**bare, "ref_source": "Lancet 1995 Oct 7;346(8980):980"}
+    assert marks(old, {**linked, "ref_source": "Lancet. 1995 Oct 7;346(8980):980."}) == ("corrected:29986374",)
+
+
 @pytest.mark.parametrize(
     ("row", "label", "marks"),
     [
@@ -230,7 +262,7 @@ def test_every_mark_is_named_and_a_replacement_is_no_notice(
         (
             {"title": "Withdrawal: Factor X inhibits Y", "abstract": "Factor X is potent.", "source": "10.1000/OWN.1"},
             "retracted",
-            ("retracted", "retracted_and_republished_in"),
+            ("retracted", "retracted_and_republished_in (no PMID: 10.1000/OWN.1)"),
         ),
         # 36961283: the abstract became the withdrawal statement, which names the record's own DOI.
         (
@@ -252,7 +284,7 @@ def test_every_mark_is_named_and_a_replacement_is_no_notice(
         (
             {"title": "WITHDRAWAL: Prediction", "types": ["Retraction Notice"], "source": "10.1000/own.1"},
             "retracted",
-            ("retracted", "retracted_and_republished_in", "notice_record"),
+            ("retracted", "retracted_and_republished_in (no PMID: 10.1000/own.1)", "notice_record"),
         ),
         # 32572966: a notice about an article with another DOI.
         (

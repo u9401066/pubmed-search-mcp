@@ -4,7 +4,7 @@ Tests for Entrez utility functions.
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 
 class TestUtilsMixin:
@@ -121,22 +121,37 @@ class TestValidateMeshTerms:
 class TestVerifyReferences:
     """Tests for batch ECitMatch verification helper."""
 
-    async def test_verify_references_returns_boolean_verified_flag(self):
-        """Batch verification should preserve citation fields and return bool status."""
+    async def test_verify_references_asks_about_all_citations_in_one_request(self):
+        """The rows come back by key, in ECitMatch's own words and in any order."""
         from pubmed_search.infrastructure.ncbi.utils import UtilsMixin
 
-        mixin = UtilsMixin()
-        mixin.find_by_citation = AsyncMock(side_effect=["12345678", None])
-
-        results = await mixin.verify_references(
-            [
-                {"journal": "JAMA", "year": "2023", "author": "Doe"},
-                {"journal": "NEJM", "year": "2024", "author": "Smith"},
-            ]
+        handle = MagicMock()
+        handle.read.return_value = (
+            "N Engl J Med|2020|383|9999||1|NOT_FOUND\n"
+            "N Engl J Med|2020|383|2603|Polack|0|33301246\n"
+            "Lancet|2002||||2|AMBIGUOUS (2334 citations)\n"
         )
+        with patch("pubmed_search.infrastructure.ncbi.utils.Entrez.ecitmatch", return_value=handle) as ecitmatch:
+            results = await UtilsMixin().verify_references(
+                [
+                    {
+                        "journal": "N Engl J Med",
+                        "year": "2020",
+                        "volume": "383",
+                        "first_page": "2603",
+                        "author": "Polack",
+                    },
+                    {"journal": "N Engl J Med", "year": "2020", "volume": "383", "first_page": "9999"},
+                    {"journal": "Lancet", "year": "2002"},
+                ]
+            )
 
-        assert results[0]["journal"] == "JAMA"
-        assert results[0]["pmid"] == "12345678"
-        assert results[0]["verified"] is True
-        assert results[1]["pmid"] is None
-        assert results[1]["verified"] is False
+        assert ecitmatch.call_args.kwargs["bdata"] == (
+            "N Engl J Med|2020|383|2603|Polack|0|\rN Engl J Med|2020|383|9999||1|\rLancet|2002||||2|"
+        )
+        ecitmatch.assert_called_once()
+        assert [(row["journal"], row["pmid"], row["verified"]) for row in results] == [
+            ("N Engl J Med", "33301246", True),
+            ("N Engl J Med", None, False),
+            ("Lancet", None, False),
+        ]

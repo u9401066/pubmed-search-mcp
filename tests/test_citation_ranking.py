@@ -8,8 +8,14 @@ from unittest.mock import AsyncMock
 
 from pubmed_search.application.records import citation_count, read_metrics
 from pubmed_search.application.search.result_aggregator import RankingConfig, ResultAggregator
-from pubmed_search.application.unified.search_notes import citation_ranking_note, executed_query_note
+from pubmed_search.application.unified.search_notes import (
+    citation_ranking_note,
+    executed_query_note,
+    query_reading_note,
+    unsaid_warnings,
+)
 from pubmed_search.domain.entities.article import CitationMetrics, UnifiedArticle
+from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 from pubmed_search.infrastructure.ncbi import search as ncbi_search
 from pubmed_search.presentation.mcp_server.tools.unified_formatting import _markdown_list_lines
@@ -142,12 +148,18 @@ def test_the_executed_query_is_shown_only_when_it_differs_or_found_nothing() -> 
         return {"physical_query": executed, "provider_metadata": {"query_diagnostics": diagnostics}}
 
     plain = {"physical_query": "q[tiab]"}
-    assert executed_query_note("q[tiab]", plain, zero_hits=False) is None
-    assert executed_query_note("q", plain, zero_hits=False) == "q[tiab]"
+    assert executed_query_note("q[tiab]", plain) is None
+    assert executed_query_note("q", plain) == "q[tiab]"
+    assert query_reading_note("q", plain, zero_hits=True) is None
     # An ignored tag changes what the matches mean, so it is named whether or not there are any.
-    assert executed_query_note("1[cites]", pubmed("1[cites]"), zero_hits=False) == (
+    assert query_reading_note("1[cites]", pubmed("1[cites]"), zero_hits=False) == (
         "[cites] is not a PubMed field tag, so PubMed ignored it"
     )
-    assert executed_query_note("1[cites]", pubmed("1[cites]"), zero_hits=True) == (
+    assert query_reading_note("1[cites]", pubmed("1[cites]"), zero_hits=True) == (
         "PubMed read it as: 30721296[UID]. [cites] is not a PubMed field tag, so PubMed ignored it"
     )
+    # A problem is not part of the query that ran, and the provider's own warning says it no second time.
+    assert executed_query_note("1[cites]", pubmed("1[cites]")) is None
+    unknown_tag = PubMedQueryDiagnostics(fields_not_found=("cites",)).issue_messages()
+    reading = query_reading_note("1[cites]", pubmed("1[cites]"), zero_hits=False)
+    assert unsaid_warnings([*unknown_tag, "another"], reading) == ["another"]

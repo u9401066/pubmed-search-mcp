@@ -55,7 +55,7 @@ async def test_projection_returns_only_the_requested_fields() -> None:
         "pmid": "2",
         "publication_types": ["Randomized Controlled Trial", "Retracted Publication"],
         "integrity": "retracted",
-        "marks": ["retracted"],
+        "marks": ["retracted (PubMed names no notice)"],
         "design": "trial",
     }
     assert "abstract" not in json.dumps(payload)
