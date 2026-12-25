@@ -31,7 +31,7 @@ DOCS_KEYWORDS = [
     "README.zh-TW.md",
     "copilot-instructions.md",
     "TOOLS_INDEX.md",
-    "instructions.py",
+    "agent_guide.py",
     "SKILL.md",
 ]
 

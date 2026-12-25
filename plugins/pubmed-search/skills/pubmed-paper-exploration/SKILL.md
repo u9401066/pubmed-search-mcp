@@ -1,9 +1,20 @@
 ---
 name: pubmed-paper-exploration
-description: "Explore papers through citations and optional cross-search of public sources and a local Zotero library. Triggers: 這篇論文的相關研究, 誰引用這篇, 館藏全文, 混合檢索, related articles, citation tree, paper exploration"
+description: "Start from known papers: 誰引用這篇, 相關研究, who cites it, references, related articles, citation tree, Zotero 館藏."
 ---
 
 # 論文深度探索
+
+有 shell，而且要列出、過濾或比對整份引用關係時，不必自己寫 iCite／ELink 腳本（已安裝套件時省略 `uvx --from pubmed-search-mcp@0.21.0`）：
+
+```bash
+# 引用者：PubMed 連結與 NIH iCite 的聯集；cites 欄標明引用哪一篇輸入論文
+uvx --from pubmed-search-mcp@0.21.0 pubmed-search citing 22190555 --type rct,meta -o citing.tsv
+# refs 列參考文獻，similar 列相似文章；多篇共同引用的文獻用 shared，加 --edges 列出彼此的引用
+uvx --from pubmed-search-mcp@0.21.0 pubmed-search shared citing.tsv --min 5
+```
+
+只看一篇論文的前幾筆，或要引用網路圖、研究脈絡時，用下面的工具。
 
 ## 描述
 這個 workflow 用在「已經有一篇關鍵論文」之後的深挖。你可以沿三個方向展開：相似文獻、這篇引用了誰、誰又引用了它，再進一步建立 citation tree 或研究時間軸。

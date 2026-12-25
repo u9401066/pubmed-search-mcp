@@ -38,6 +38,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from collections import Counter
 from dataclasses import dataclass
 from functools import partial
@@ -1137,11 +1138,69 @@ def mcp_config(profile: str, state_dir: Path, server_command: str | None = None)
     return {"mcpServers": {MCP_SERVER_NAME: {"type": "stdio", "command": "uv", "args": args, "env": env}}}
 
 
-def hidden(command: list[str], paths: list[str]) -> list[str]:
-    """*command* in its own mount namespace, with an empty directory over each of *paths*."""
-    if not paths:
+SESSIONS = Path.home() / ".claude" / "projects"
+# Asked in the finished session, so the agent rates what it has just worked with.
+# It must not suggest which tool is under test, or that a high score is welcome.
+SURVEY_PROMPT = (
+    "The task is finished and its result is fixed; this is separate. Review the ways of getting data that were open to "
+    "you in this session: built-in tools, command-line programs, web APIs called from your own code, and tools of a "
+    "connected server. Give one entry to each one you used, and one to each you knew of and left unused although it "
+    "fits a task like this one. satisfaction: 0 to 100, where 100 means you would change nothing. Take points off for "
+    "each separate thing that cost you time, tokens or certainty, or that you had to work around; the deductions must "
+    "add up to 100 minus the score. For each deduction say what happened in this session, precisely enough to "
+    "reproduce it, and the change that would remove it. Do not deduct for faults you did not meet, do not round up to "
+    "be polite, and give 100 if nothing is to be changed. Do not call any other tool."
+)
+_TEXT = {"type": "string"}
+SURVEY_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["tools", "first_choice_next_time", "reason"],
+    "properties": {
+        "tools": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["name", "used", "satisfaction", "deductions", "why_unused"],
+                "properties": {
+                    "name": _TEXT,
+                    "used": {"type": "boolean"},
+                    "satisfaction": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
+                    "deductions": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["points", "what_happened", "change"],
+                            "properties": {"points": {"type": "number"}, "what_happened": _TEXT, "change": _TEXT},
+                        },
+                    },
+                    "why_unused": {"type": ["string", "null"]},
+                },
+            },
+        },
+        "first_choice_next_time": _TEXT,
+        "reason": _TEXT,
+    },
+}
+
+
+def hidden(command: list[str], paths: list[str], sessions: Path | None = None) -> list[str]:
+    """*command* in its own mount namespace, with an empty directory over each of *paths*.
+
+    *sessions* takes the place of Claude Code's session store, so that earlier
+    sessions stay invisible and this one can be resumed.
+    """
+    if not paths and sessions is None:
         return command
-    mounts = " && ".join(f"mount -t tmpfs none {shlex.quote(path)}" for path in paths)
+    mounts = " && ".join(
+        f"mount -t tmpfs none {shlex.quote(path)}" for path in paths if sessions is None or Path(path) != SESSIONS
+    )
+    if sessions is not None:
+        # First: *sessions* may lie under a path that is about to be hidden.
+        bind = f"mount --bind {shlex.quote(str(sessions))} {shlex.quote(str(SESSIONS))}"
+        mounts = f"{bind} && {mounts}" if mounts else bind
     # cd again: the working directory was resolved before the mounts.
     return ["unshare", "-m", "sh", "-c", f'{mounts} && cd "$PWD" && exec "$@"', "sh", *command]
 
@@ -1156,6 +1215,8 @@ def build_command(
     stage: int = 1,
     server_command: str | None = None,
     plugin_dir: Path = ROOT / "plugins" / "pubmed-search",
+    session: str | None = None,
+    survey: bool = False,
 ) -> list[str]:
     spec = ARMS[arm]
     allowed = task.tools + (",Bash" if spec.get("shell") else "")
@@ -1175,9 +1236,12 @@ def build_command(
             raise ValueError(msg)
         if stage == 1:
             prompt = f"{prompt}\n\n{task.guide}"
+    if survey:
+        prompt, schema = SURVEY_PROMPT, SURVEY_SCHEMA
     command = ["claude", "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose"]
     command += ["--json-schema", json.dumps(schema), "--append-system-prompt", SYSTEM_NOTE]
-    command += ["--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--tools", allowed]
+    command += ["--setting-sources", "", "--strict-mcp-config", "--tools", allowed]
+    command += ["--no-session-persistence"] if session is None else ["--resume" if survey else "--session-id", session]
     if effort:
         command += ["--effort", effort]
     if spec["profile"] is not None:
@@ -1269,16 +1333,26 @@ def run_one(
     hide: list[str] | None = None,
     server_command: str | None = None,
     plugin_dir: Path = ROOT / "plugins" / "pubmed-search",
+    survey: bool = False,
 ) -> dict[str, Any]:
+    """Run and grade one task. With *survey*, the finished session then rates its tools.
+
+    The survey's cost and time are kept apart from the task's.
+    """
     output.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="claude-harness-") as temporary:
+    with (
+        tempfile.TemporaryDirectory(prefix="claude-harness-") as temporary,
+        tempfile.TemporaryDirectory(prefix="claude-sessions-") as kept,
+    ):
         workdir = Path(temporary)
+        sessions = Path(kept) if survey else None
+        session = str(uuid.uuid4()) if survey else None
         for name, text in (task.files() if task.files else {}).items():
             (workdir / name).write_text(text)
         build = partial(build_command, server_command=server_command, plugin_dir=plugin_dir)
         # Both stages of a two-session task share this directory and the MCP state under it.
-        first = hidden(build(task, arm, model, workdir, effort), hide or [])
+        first = hidden(build(task, arm, model, workdir, effort, session=session), hide or [], sessions)
         stdout, returncode = _run_stage(first, workdir, timeout)
         (output / "transcript.jsonl").write_text(stdout)
         row = summarize_transcript(stdout.splitlines())
@@ -1289,8 +1363,18 @@ def run_one(
             (output / "transcript-stage2.jsonl").write_text(stdout2)
             row = _combine_stages(row, summarize_transcript(stdout2.splitlines()))
             returncode = returncode or returncode2
+        row["wall_s"] = round(time.monotonic() - started, 1)
+        if survey:
+            asked = build(task, arm, model, workdir, effort, session=session, survey=True)
+            replied, _ = _run_stage(hidden(asked, hide or [], sessions), workdir, timeout)
+            (output / "transcript-survey.jsonl").write_text(replied)
+            reply = summarize_transcript(replied.splitlines())
+            # A resumed session reports the cost of the whole session.
+            row["survey"] = {
+                "answer": reply["answer"],
+                "cost_usd": round(max(reply["cost_usd"] - row["cost_usd"], 0.0), 6),
+            }
     row.update({"task": task.task_id, "arm": arm, "model": model, "returncode": returncode})
-    row["wall_s"] = round(time.monotonic() - started, 1)
     if row["answer"] is None:
         row["grade"] = {"score": 0.0, "hallucinated_items": 0, "reason": "no structured answer"}
     else:

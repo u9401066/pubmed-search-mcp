@@ -1,6 +1,6 @@
 ---
 name: pubmed-research-workspace
-description: Manage a literature investigation across sessions or hand it to another reader. Use when the user wants to track search decisions, follow up leads, distinguish abstracts from passages, or resume unfinished research.
+description: "Resume or hand over an investigation across sessions: 接續研究, 交接, open leads, search decisions."
 ---
 
 # Research workspace

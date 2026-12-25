@@ -434,25 +434,25 @@ def update_all_readmes(stats: dict) -> int:
     return updated_count
 
 
-def update_instructions_py(stats: dict, mcp: MCPServer[Any]) -> bool:
+def update_agent_guide(stats: dict, mcp: MCPServer[Any]) -> bool:
     """
-    更新 instructions.py 中的「所有可用工具」區塊。
+    更新 agent_guide.py（資源 pubmed://guide）中的「所有可用工具」區塊。
 
     只替換最後的工具列表區塊，保留搜尋策略說明等手寫內容。
     """
-    instructions_path = (
-        Path(__file__).parent.parent / "src" / "pubmed_search" / "presentation" / "mcp_server" / "instructions.py"
+    guide_path = (
+        Path(__file__).parent.parent / "src" / "pubmed_search" / "presentation" / "mcp_server" / "agent_guide.py"
     )
 
-    if not instructions_path.exists():
-        print(f"Warning: {instructions_path} not found")
+    if not guide_path.exists():
+        print(f"Warning: {guide_path} not found")
         return False
 
-    content = instructions_path.read_text(encoding="utf-8")
+    content = guide_path.read_text(encoding="utf-8")
     tool_details = get_tool_details(mcp)
 
     # 生成新的工具列表區塊
-    new_tool_section = _generate_instructions_tool_list(stats, tool_details)
+    new_tool_section = _generate_guide_tool_list(stats, tool_details)
 
     # 尋找並替換 "所有可用工具" 區塊（從標題到 NOTE 結尾）
     pattern = (
@@ -463,23 +463,23 @@ def update_instructions_py(stats: dict, mcp: MCPServer[Any]) -> bool:
     match = re.search(pattern, content, re.DOTALL)
 
     if not match:
-        print(f"Warning: Could not find '所有可用工具' section in {instructions_path}")
+        print(f"Warning: Could not find '所有可用工具' section in {guide_path}")
         return False
 
     # 替換工具列表內容
     new_content = content[: match.start(2)] + new_tool_section + "\n" + match.group(3) + content[match.end() :]
 
     if new_content != content:
-        instructions_path.write_text(new_content, encoding="utf-8")
-        print(f"✅ Updated {instructions_path.name}: {stats['total_tools']} tools")
+        guide_path.write_text(new_content, encoding="utf-8")
+        print(f"✅ Updated {guide_path.name}: {stats['total_tools']} tools")
         return True
 
-    print(f"ℹ️  No updates needed in {instructions_path.name}")
+    print(f"ℹ️  No updates needed in {guide_path.name}")
     return False
 
 
-def _generate_instructions_tool_list(stats: dict, tool_details: dict) -> str:
-    """生成 instructions.py 的工具列表內容"""
+def _generate_guide_tool_list(stats: dict, tool_details: dict) -> str:
+    """生成 agent_guide.py 的工具列表內容"""
     lines = []
 
     # 動態取得類別順序（自動包含新增類別）
@@ -533,19 +533,24 @@ def _generate_skill_tools_reference(stats: dict, tool_details: dict) -> str:
     lines = [
         "---",
         "name: pubmed-mcp-tools-reference",
-        f'description: "Complete reference for all {total} PubMed Search MCP tools. Triggers: 工具列表, all tools, 完整功能, tool reference, 有哪些工具"',
+        f'description: "All {total} tools and the shell command: 工具列表, 有哪些工具, 完整功能, tool reference."',
         "---",
         "",
         "# PubMed Search MCP 工具完整參考",
+        "",
+        "有 shell，而且要存檔、過濾或串接整批結果時，用指令，不必自己寫 E-utilities 或 iCite 腳本（已安裝則直接用 `pubmed-search`）：",
+        "",
+        "```bash",
+        "uvx --from pubmed-search-mcp pubmed-search search 'remimazolam[tiab] AND delirium[tiab]' --all -o hits.tsv",
+        "```",
+        "",
+        "其他子指令：`count`、`fetch`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`trials`、`mesh`、`check-refs`、`check-quotes`（各有 `-h`）。與工具同一套服務，每筆一行、不截斷。",
         "",
         "## 描述",
         f"所有 {total} 個 MCP 工具的完整參考，包含參數說明和使用範例。",
         "",
         "能力導向使用請先看 `docs/guides/TOOLS_USAGE_GUIDE.zh-TW.md`。",
         "PMID 格式、JSON 容器字串與整批驗證，依該指南的「輸入格式與防呆」共用契約。",
-        "",
-        "有 shell 時，要把整批結果存檔、過濾或串接，用 `uvx --from pubmed-search-mcp pubmed-search -h`（已安裝則直接用 `pubmed-search`）：",
-        "`search`、`count`、`fetch`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`check-refs`、`check-quotes`，與工具同一套服務，每筆一行、不截斷。",
         "",
         "> **⚠️ 注意**：此文件由 `scripts/count_mcp_tools.py --update-docs` 自動生成。",
         "> 手動修改會在下次執行時被覆蓋。",
@@ -734,9 +739,9 @@ def main() -> None:
             updated_files += 1
         print()
 
-        # 4. instructions.py（MCP Server 內嵌指南的工具列表）
-        print("🤖 MCP Server Instructions:")
-        if update_instructions_py(stats, mcp):
+        # 4. agent_guide.py（資源 pubmed://guide 的工具列表）
+        print("🤖 Agent Guide:")
+        if update_agent_guide(stats, mcp):
             updated_files += 1
         print()
 

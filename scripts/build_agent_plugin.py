@@ -1,7 +1,8 @@
 """Sync the Agent Plugins package and MCP Registry metadata with the release.
 
 Mirrors research skills from .claude/skills into plugins/pubmed-search/skills and
-stamps the pyproject version into plugin.json, mcp.json, and server.json.
+stamps the pyproject version into plugin.json, mcp.json, server.json and the
+shell command of the skills, so uvx reuses the environment the server runs in.
 Run after editing a research skill or bumping the version; --check only reports drift.
 """
 
@@ -9,6 +10,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import shlex
 import shutil
 import tempfile
 from pathlib import Path
@@ -24,6 +27,8 @@ PLUGIN_ROOT = ROOT / "plugins" / "pubmed-search"
 SKILLS_SOURCE = ROOT / ".claude" / "skills"
 SERVER_JSON = ROOT / "server.json"
 PACKAGE = "pubmed-search-mcp"
+# The unpinned launcher of the shell command, as the source skills write it.
+UVX = re.compile(rf"uvx --from {re.escape(PACKAGE)}(?![\w@-])".encode())
 
 
 def _load(path: Path) -> Any:
@@ -34,7 +39,8 @@ def _dump(data: Any) -> bytes:
     return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def expected_files() -> dict[Path, bytes]:
+def expected_files(run: str | None = None) -> dict[Path, bytes]:
+    """The plugin's files. *run* replaces ``uvx --from <package>@<version>`` in the skills."""
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     plugin = _load(PLUGIN_ROOT / "plugin.json")
     plugin["version"] = version
@@ -57,10 +63,13 @@ def expected_files() -> dict[Path, bytes]:
         for path in SKILLS_SOURCE.iterdir()
         if path.name.startswith("pubmed-") or path.name == "pipeline-persistence"
     )
+    prefix = (run or f"uvx --from {PACKAGE}@{version}").encode()
     for skill in skills:
         for source in skill.rglob("*"):
             if source.is_file() and "__pycache__" not in source.parts and source.suffix != ".pyc":
-                expected[PLUGIN_ROOT / "skills" / skill.name / source.relative_to(skill)] = source.read_bytes()
+                expected[PLUGIN_ROOT / "skills" / skill.name / source.relative_to(skill)] = UVX.sub(
+                    lambda _match: prefix, source.read_bytes()
+                )
     return expected
 
 
@@ -86,10 +95,12 @@ def build_development_plugin(destination: Path) -> Path:
     destination = destination.resolve()
     if destination.is_relative_to(PLUGIN_ROOT) or destination.is_relative_to(SKILLS_SOURCE):
         raise ValueError("Choose an output directory outside the maintained plugin and source skills")
-    files = {path.relative_to(PLUGIN_ROOT): data for path, data in expected_files().items() if path != SERVER_JSON}
+    launch = ["run", "--project", str(ROOT), "--frozen"]
+    expected = expected_files(run=shlex.join(["uv", *launch]))
+    files = {path.relative_to(PLUGIN_ROOT): data for path, data in expected.items() if path != SERVER_JSON}
     mcp = json.loads(files[Path("mcp.json")])
     server = mcp["mcpServers"]["pubmed-search"]
-    server.update(command="uv", args=["run", "--project", str(ROOT), "--frozen", PACKAGE])
+    server.update(command="uv", args=[*launch, PACKAGE])
     files[Path("mcp.json")] = _dump(mcp)
     if destination.exists():
         # A client may have added or customized skills after installation.
