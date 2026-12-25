@@ -164,7 +164,7 @@ transcript count is.
 - **Re-measure:** unprompted adoption in a real host with only the plugin
   installed.
 
-### F13 - an unprompted agent never runs the command, and the plugin costs more (open)
+### F13 - an unprompted agent never runs the command, and the plugin costs more (adoption fixed, cost open)
 
 - **Evidence:** R8 pilot (2026-12-24, ten tasks, both arms 10 of 10 perfect):
   $5.52 with the plugin, $4.28 without. No run used `pubmed-search` for data, one
@@ -176,4 +176,33 @@ transcript count is.
   command unless its gain is stated first.
 - **Fix candidate:** short instructions that lead with the command and what a raw
   API call misses; the long guide as a resource; shorter skill descriptions.
-- **Re-measure:** the same ten tasks once, for cost and adoption only.
+- **Fix:** instructions of 1,896 characters that lead with the command, the guide
+  as `pubmed://guide`, skill descriptions halved (0.21.0).
+- **Re-measured (same ten tasks, once per arm):** command used in 10 of 10; cost
+  ratio 1.13 (0.94-1.34); start-up overhead 4,570 to 2,540 tokens.
+
+### F14 - unreadable articles take 25 to 60 seconds, tables come one per call (fixed)
+
+- **Evidence:** F13 re-run: an agent wrapped `fulltext` in `timeout 55` and lost
+  the reason and the links; another asked four articles for tables 1 to 6 in 24
+  calls. PMC2390935 took 51.5 s to report that PMC does not allow the text.
+- **Fix candidate:** stop at an authoritative refusal; several tables per call.
+- **Fix:** refusal after about 15 s with what was not waited for; `--table 1,3`
+  or `all` in one read (0.21.0).
+- **Re-measured:** 33010974 is refused in 13 s. In this container pages and PDFs
+  stay unreadable by default, because the server connects to the address it has
+  checked and the proxy refuses that; `PUBMED_TRUST_OUTBOUND_PROXY` opts in.
+
+### F15 - deductions in the satisfaction survey (fixed, not yet rated again)
+
+- **Evidence:** ten pilot tasks, rated by the session that finished them
+  (`docs/reports/noninferiority-pilot-2026/satisfaction.json`). The command got
+  76 to 94 and was the first choice for next time in 8 of 9 tasks; raw APIs got
+  up to 100.
+- **Fixed:** wrong fields hidden behind a retraction verdict, an unindexed phrase
+  said to match nothing, no closest passage for a failed quote, reference-list
+  hits in `--grep`, no source per citation link, no outcomes of a registration,
+  long `get_fulltext` reply without a text.
+- **Open:** posted registry results by arm; finding the source of a whole
+  sentence.
+- **Re-measure:** new tasks only; these ten are spent.

@@ -1,5 +1,14 @@
 # Progress (Updated: 2026-12-24)
 
+## 2026-12-24 — v0.21.0 unprompted use, trials, MeSH, tool-versus-script check
+
+- Done: short session-start text and `pubmed://guide`, `trials`, `mesh`, 600
+  probes against independent programs, fixes from them and from the
+  satisfaction survey (F13 to F15), opt-in outbound proxy.
+- Open: gate 1 of R8 with new tasks and the survey; posted registry results by
+  arm; an independent review of the reference parser, which only its author and
+  the probes have checked.
+
 ## 2026-12-24 — v0.20.0 shell command and blind evaluation
 
 - Done: `pubmed-search` command, recall completion, R6, 14 core tools as the
