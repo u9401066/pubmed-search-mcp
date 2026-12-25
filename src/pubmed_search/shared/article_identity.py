@@ -23,6 +23,8 @@ import re
 from typing import Any
 from urllib.parse import quote
 
+from pubmed_search.shared.script_marks import mark_scripts
+
 _DOI_PREFIXES = (
     "https://doi.org/",
     "http://doi.org/",
@@ -31,9 +33,7 @@ _DOI_PREFIXES = (
     "doi:",
 )
 _DOI_URL_SAFE = "/:;()%!$&'*+,=@~"
-_SCRIPT_OPEN_RE = re.compile(r"<su[bp]>", re.IGNORECASE)
-_SCRIPT_CLOSE_RE = re.compile(r"</su[bp]>", re.IGNORECASE)
-_INLINE_MARKUP_RE = re.compile(r"</?(?:i|b|u|em|strong)>", re.IGNORECASE)
+_INLINE_MARKUP_RE = re.compile(r"</?(?:i|b|u|em|strong|su[bp])>", re.IGNORECASE)
 
 _PMCID = re.compile(
     r"(?:https?://(?:pmc\.ncbi\.nlm\.nih\.gov|(?:www\.)?ncbi\.nlm\.nih\.gov/pmc)/articles/)?(?:pmc)?([1-9][0-9]*)/*"
@@ -73,16 +73,13 @@ def plain_title(title: object) -> str:
 
     PubMed EFetch keeps ``<i>``, ``<b>``, ``<u>``, ``<sup>`` and ``<sub>`` in
     titles, and Europe PMC sends the same tags entity-escaped. Superscripts and
-    subscripts are rendered in parentheses as PubMed displays them (``10(9)``,
-    ``CO(2)``); any other ``<`` is title text and stays.
+    subscripts read as in an abstract (``10^9``, ``CO2``, see
+    ``shared.script_marks``); any other ``<`` is title text and stays.
     """
     text = str(title or "")
     if "<" not in text and "&" not in text:
         return text
-    text = html.unescape(text)
-    text = _SCRIPT_OPEN_RE.sub("(", text)
-    text = _SCRIPT_CLOSE_RE.sub(")", text)
-    return _INLINE_MARKUP_RE.sub("", text)
+    return _INLINE_MARKUP_RE.sub("", mark_scripts(html.unescape(text)))
 
 
 def normalize_article_title(title: str | None) -> str:

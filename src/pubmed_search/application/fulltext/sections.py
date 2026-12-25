@@ -27,7 +27,7 @@ BACK_MATTER = "Back matter"
 REFERENCES = ("References",)
 _NUMBER_RE = re.compile(r"^(\d{1,2}(?:\.\d{1,2})*)\.?\s+(?=\S)")
 _ITEM_RE = re.compile(
-    r"^((?:supplementa\w*|supporting|extended data|appendix)\s+)?(tab(?:le)?|fig(?:ure)?)s?\.?\s*([a-z]?\d+[a-z]?|[ivx]+)\b",
+    r"^((?:supplementa\w*|supporting|extended data|appendix)\s+)?(tab(?:le)?|fig(?:ure)?|[表图圖図])s?\.?\s*([a-z]?\d+[a-z]?|[ivx]+)\b",
     re.IGNORECASE,
 )
 _KIND_PATTERNS = {
@@ -108,6 +108,8 @@ class SectionSelection:
     outline: tuple[FulltextSection, ...]
     """The whole article, abstract first; empty when the source has no body."""
     sections: tuple[FulltextSection, ...]
+    structured: bool = True
+    """False for running text, for example from a PDF: its headings and tables cannot be told apart."""
 
     @property
     def body_available(self) -> bool:
@@ -161,8 +163,9 @@ def select_sections(
     if not outline:
         return SectionSelection("unavailable", requested, requested, (), ())
     if not requested:
-        return SectionSelection("not_requested", (), (), outline, outline)
+        return SectionSelection("not_requested", (), (), outline, outline, structured)
 
+    status: Literal["matched", "partial", "not_found"]
     chosen: set[FulltextSection] = set()
     unmatched: list[str] = []
     for request in requested:
@@ -172,11 +175,10 @@ def select_sections(
             unmatched.append(request)
     selected = [section for section in outline if section in chosen]
     if unmatched and not structured:
-        return SectionSelection("partial" if selected else "not_found", requested, tuple(unmatched), outline, outline)
-    status: Literal["matched", "partial", "not_found"] = (
-        "not_found" if not selected else "partial" if unmatched else "matched"
-    )
-    return SectionSelection(status, requested, tuple(unmatched), outline, tuple(selected))
+        status = "partial" if selected else "not_found"
+        return SectionSelection(status, requested, tuple(unmatched), outline, outline, structured)
+    status = "not_found" if not selected else "partial" if unmatched else "matched"
+    return SectionSelection(status, requested, tuple(unmatched), outline, tuple(selected), structured)
 
 
 def fit_sections(
@@ -279,6 +281,27 @@ def find_sections(request: str, outline: Sequence[FulltextSection]) -> list[Full
     return _matching(request, outline)
 
 
+def find_tables(requests: Sequence[str], outline: Sequence[FulltextSection]) -> tuple[list[FulltextSection], list[str]]:
+    """The tables named by number (``2``, ``S1``) or label, in article order, and the labels no table has.
+
+    One request can name several, separated by commas, or ``all``.
+    """
+    known = frozenset().union(*(_names(section.path) for section in outline)) if outline else frozenset()
+    names = [name for request in requests for name in _split_request(request, known)]
+    everything = any(_normalize(name) == "all" for name in names)
+    chosen = {section for section in outline if everything and section.is_table}
+    missing: dict[str, None] = {}
+    for name in names:
+        if _normalize(name) == "all":
+            continue
+        label = name if re.match(r"\D{3}", name) else f"Table {name}"
+        found = [section for section in _matching(label, outline) if section.is_table]
+        chosen.update(found)
+        if not found:
+            missing[label] = None
+    return [section for section in outline if section in chosen], list(missing)
+
+
 def search_sections(pattern: re.Pattern[str], sections: Iterable[FulltextSection]) -> list[tuple[str, str]]:
     """Every sentence, table line and reference that *pattern* matches, with its place in the article."""
     found: list[tuple[str, str]] = []
@@ -334,7 +357,7 @@ def _item(value: str) -> tuple[str, str] | None:
     if match is None:
         return None
     prefix = "supplementary " if match.group(1) else ""
-    return prefix + ("table" if match.group(2).lower().startswith("tab") else "figure"), match.group(3).lower()
+    return prefix + ("table" if match.group(2).lower().startswith(("tab", "表")) else "figure"), match.group(3).lower()
 
 
 def _split_request(value: str, known: frozenset[str]) -> tuple[str, ...]:

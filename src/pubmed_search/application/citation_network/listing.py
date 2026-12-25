@@ -32,7 +32,7 @@ from pubmed_search.shared.article_identity import normalize_article_title
 from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping, Sequence
+    from collections.abc import Callable, Collection, Mapping, Sequence
 
     from pubmed_search.application.chronicle.citation_source import CitationLinks
     from pubmed_search.domain.value_objects.linked_pmids import LinkedPmids, LinkRelation
@@ -83,7 +83,8 @@ class LinkSelection:
     ``limit=None`` keeps everything from ``offset``; ``records=False`` returns
     PMIDs only and reads no article record. ``publication_type`` may name
     several types (``rct,meta``); a record of any of them passes, and with
-    ``include_untagged`` also one whose text states the design.
+    ``include_untagged`` also one whose text states the design. ``match`` is a
+    PubMed query a record has to be found by as well.
     """
 
     min_year: int | None = None
@@ -94,10 +95,11 @@ class LinkSelection:
     limit: int | None = None
     records: bool = True
     include_untagged: bool = False
+    match: str | None = None
 
     @property
     def filtered(self) -> bool:
-        return any(value is not None for value in (self.min_year, self.max_year, self.publication_type))
+        return any(value is not None for value in (self.min_year, self.max_year, self.publication_type, self.match))
 
 
 @dataclass(frozen=True)
@@ -159,6 +161,7 @@ class SharedReferences:
         set_edges: Which papers of the set cite each other.
         icite_only: Papers whose list is iCite's alone, because PubMed's links were not read for them.
         links_failed: Those links were asked for, and PubMed did not answer.
+        listed: How many references PubMed and iCite list for each paper whose PubMed links were read.
     """
 
     papers: int
@@ -171,6 +174,7 @@ class SharedReferences:
     set_edges: dict[str, list[str]]
     icite_only: int = 0
     links_failed: bool = False
+    listed: dict[str, tuple[int, int]] = field(default_factory=dict)
 
 
 async def _records(
@@ -193,10 +197,9 @@ async def _untagged(
     searcher: LinkSearcher, pmids: Sequence[str], terms: Collection[str], selection: LinkSelection
 ) -> Untagged:
     """The *pmids* whose text states one of the types *terms*, dated by the rule the listing uses."""
+    clause = f"({wording(terms)}) AND ({selection.match})" if selection.match else wording(terms)
     try:
-        worded = await found_among(
-            searcher, pmids, wording(terms), min_year=selection.min_year, max_year=selection.max_year
-        )
+        worded = await found_among(searcher, pmids, clause, min_year=selection.min_year, max_year=selection.max_year)
     except PubMedSearchError as exc:
         return Untagged(unread=None, reason=failure_reason(exc))
     if len(worded) > MAX_READ and not selection.include_untagged:
@@ -205,9 +208,17 @@ async def _untagged(
 
 
 async def list_linked(
-    searcher: LinkSearcher, pmid: str, relation: LinkRelation, selection: LinkSelection
+    searcher: LinkSearcher,
+    pmid: str,
+    relation: LinkRelation,
+    selection: LinkSelection,
+    *,
+    check: Callable[[dict[str, Any]], None] | None = None,
 ) -> LinkedList:
-    """Filter, order and page everything linked to one article."""
+    """Filter, order and page everything linked to one article.
+
+    *check* sees PubMed's replies to ``selection.match`` first and may refuse them.
+    """
     terms = publication_type_terms(selection.publication_type) if selection.publication_type else ()
     linked = await searcher.get_linked_pmids(pmid, relation)
     pmids = list(linked.pmids)
@@ -229,7 +240,7 @@ async def list_linked(
     if selection.most_cited_first:
         await read_metrics(pmids, required=True)
     untagged = Untagged()
-    if selection.filtered:
+    if terms or selection.min_year is not None or selection.max_year is not None:
         try:
             kept = await SearcherCitationSource(searcher).matching_among(
                 pmids, types=terms, min_year=selection.min_year, max_year=selection.max_year
@@ -242,6 +253,9 @@ async def list_linked(
             if selection.include_untagged:
                 kept |= set(untagged.pmids)
         pmids = [item for item in pmids if item in kept]
+    if selection.match and pmids:
+        matching = await found_among(searcher, pmids, selection.match, check=check)
+        pmids = [item for item in pmids if item in matching]
     if selection.most_cited_first:
         pmids = most_cited_first(pmids, metrics)
     end = None if selection.limit is None else selection.offset + selection.limit
@@ -326,8 +340,11 @@ async def shared_references(
     offset: int = 0,
     limit: int = 100,
     records: bool = True,
+    merge_versions: bool = True,
 ) -> SharedReferences:
     """Rank the references of *papers* by how many of them cite each one.
+
+    With ``merge_versions=False`` every PMID counts for itself.
 
     Raises:
         PubMedSearchError: iCite could not be read, or PubMed for the papers iCite has no list for.
@@ -347,6 +364,7 @@ async def shared_references(
             icite_only = 0
         except PubMedSearchError:
             links_failed = True
+    contributed = {pmid: (len(found), len(references[pmid])) for pmid, found in linked.items()}
     for pmid, found in linked.items():
         references[pmid] = tuple(dict.fromkeys((*found, *references[pmid])))
 
@@ -357,7 +375,17 @@ async def shared_references(
     window = sorted(cited_by, key=lambda pmid: (-len(cited_by[pmid]), int(pmid)))
     window = window[: max(_MERGE_WINDOW, 2 * (offset + limit))]
     links = await source.citation_links(window, with_cited_by=False)
-    works = await _merge_versions(searcher, {pmid: cited_by[pmid] for pmid in window}, links)
+    if merge_versions:
+        works = await _merge_versions(searcher, {pmid: cited_by[pmid] for pmid in window}, links)
+    else:
+        works = [([pmid], set(cited_by[pmid])) for pmid in window]
+        works.sort(
+            key=lambda item: (
+                -len(item[1]),
+                -(links[item[0][0]].citation_count if item[0][0] in links else 0),
+                int(item[0][0]),
+            )
+        )
     page = works[offset : offset + limit]
 
     # Papers citing two versions must count once, so the merged total needs both lists of citers.
@@ -393,6 +421,7 @@ async def shared_references(
         set_edges=_edges_among([[pmid] for pmid in papers], references),
         icite_only=icite_only,
         links_failed=links_failed,
+        listed=contributed,
     )
 
 

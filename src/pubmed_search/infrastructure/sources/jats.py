@@ -152,6 +152,14 @@ _SHORT_ABSTRACT_TYPES = frozenset(
 )
 
 
+def _put_table_feet_last(root: Element) -> None:
+    """Older JATS places ``tfoot`` before ``tbody``; a reader sees it below the data."""
+    for table in root.iter("table"):
+        for foot in table.findall("tfoot"):
+            table.remove(foot)
+            table.append(foot)
+
+
 def parse_jats_article(
     xml_content: str,
     *,
@@ -185,6 +193,7 @@ def parse_jats_article(
         parser = ElementTree.XMLParser(target=TreeBuilder(insert_comments=True))
         parser.feed(cleaned)
         root = parser.close()
+        _put_table_feet_last(root)
 
         # JATS may use a default namespace; preserve attribute namespaces
         # (notably xlink) while using local element names for extraction.

@@ -12,11 +12,11 @@ from typing import Any, Literal, cast
 from Bio import Entrez
 
 from pubmed_search.application.search.pubmed_query import require_operators_read, without_misread_names
-from pubmed_search.shared.article_identity import plain_title
 
 from .base import (
     DEFAULT_ENTREZ_TOOL,
     NCBIProviderSchemaError,
+    article_title,
     execute_entrez_operation,
     raise_ncbi_infrastructure_error,
     run_entrez_callable,
@@ -229,7 +229,7 @@ class BatchMixin:
                     medline_citation = article["MedlineCitation"]
                     article_data = medline_citation["Article"]
 
-                    title = plain_title(article_data.get("ArticleTitle", "No title"))
+                    title = article_title(article_data)
                     pmid = str(medline_citation.get("PMID", ""))
 
                     # Extract basic info

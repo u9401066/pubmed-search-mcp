@@ -14,8 +14,9 @@ from unittest.mock import MagicMock
 import pytest
 
 from pubmed_search.application.reference_verification import ReferenceVerificationService
+from pubmed_search.application.reference_verification.locators import last_page_token
 from pubmed_search.application.reference_verification.matching import issue_key
-from pubmed_search.application.reference_verification.parsing import last_page_token, parse_reference_text
+from pubmed_search.application.reference_verification.parsing import parse_reference_text
 from pubmed_search.application.reference_verification.unresolved import cited_place, place_neighbours
 from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.presentation.mcp_server.tools import reference_verification as tool_module
@@ -328,8 +329,8 @@ async def test_failed_follow_up_is_disclosed_not_read_as_absence() -> None:
     report = await ReferenceVerificationService(pubmed, crossref=FakeCrossref(None)).verify_reference_list(text)
     row = report["results"][0]
     assert row["status"] == "unresolved"
-    assert (row["cited_place"]["status"], row["crossref"]["status"]) == ("unavailable", "not_checked")
-    assert report["degraded_sources"] == ["PubMed cited-place search"]
+    assert (row["cited_place"]["status"], row["crossref"]["status"]) == ("unavailable", "unavailable")
+    assert report["degraded_sources"] == ["Crossref title search", "PubMed cited-place search"]
 
     row = await _row([], SMITHSON_TEXT, FakeCrossref(None))
     assert row["crossref"] == {"status": "unavailable", "reason": "lookup failed"}

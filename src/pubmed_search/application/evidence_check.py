@@ -26,7 +26,15 @@ from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from pubmed_search.application.integrity_report import add_notice_titles, integrity_not_checked, pubmed_integrity
-from pubmed_search.domain.services.quote_grounding import number_in_text, quote_in_source
+from pubmed_search.domain.services.quote_grounding import (
+    closest_passage,
+    cut_word,
+    merged_number,
+    number_in_text,
+    quote_in_source,
+    quote_pieces,
+    shared_runs,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -36,6 +44,7 @@ Verdict = Literal["ok", "fail", "not_given", "not_checked"]
 MAX_CHECK_ITEMS = 200
 MAX_QUOTE_CHARS = 2_000
 _FETCH_BATCH = 200
+_NOTHING_LIKE_IT = "nothing there is like it"
 
 
 class EvidenceCheckInputError(ValueError):
@@ -110,6 +119,50 @@ def _source_text(row: dict[str, Any]) -> str:
     return " ".join(str(row.get(key) or "") for key in ("title", "abstract"))
 
 
+def quote_problem(quote: str, source: str) -> str:
+    """Why *quote* does not count as verbatim."""
+    if merged := merged_number(quote, source):
+        return f"quote has {merged[0]} where the PubMed record has {merged[1]}"
+    problem = "quote is not verbatim in the PubMed title or abstract"
+    pieces = quote_pieces(quote)
+    if len(pieces) > 1:
+        absent = [piece for piece in pieces if not quote_in_source(piece, source)]
+        if not absent:
+            return f"{problem}: its parts are there, but not in this order"
+        if len(absent) < len(pieces):
+            said = "; ".join(f'"{piece}" ({_nearest(piece, source)})' for piece in absent)
+            return f"{problem}; of its {len(pieces)} parts, {len(absent)} not there: {said}"
+    nearest = _nearest(quote, source)
+    return f"{problem}{', and' if nearest == _NOTHING_LIKE_IT else ';'} {nearest}"
+
+
+def _nearest(quote: str, source: str) -> str:
+    """What *source* has instead of *quote*: a passage like it, or the parts of it that are there."""
+    if cut := cut_word(quote, source):
+        return f'"{cut[0]}" is cut from "{cut[1]}" there'
+    present, added = shared_runs(quote, source)
+    closest = closest_passage(quote, source)
+    # One passage says less than the parts when all of them are there but it does not hold them all.
+    if closest and (added or all(part in closest[0] for part in present)):
+        return f'closest there ({closest[1]:.0%} of the words alike): "{closest[0]}"'
+    if not present:
+        return _NOTHING_LIKE_IT
+
+    def listed(parts: list[str]) -> str:
+        return ", ".join(f'"{part}"' for part in parts)
+
+    # A few words are no run of their own, but the record may have them at another place.
+    elsewhere = [part for part in added if quote_in_source(part.strip(":()"), source)]
+    absent = [part for part in added if part not in elsewhere]
+    if not absent:
+        return f"its parts are there, but not together in this order: {listed(present + elsewhere)}"
+    return (
+        f"only this is there: {listed(present)}"
+        + (f"; at another place: {listed(elsewhere)}" if elsewhere else "")
+        + f"; not there: {listed(absent)}"
+    )
+
+
 def _check_item(
     index: int, pmid: str, item: EvidenceItem, record: dict[str, Any] | None, integrity: dict[str, Any]
 ) -> ItemResult:
@@ -120,9 +173,10 @@ def _check_item(
         problems.append("not a PubMed ID")
     elif record is not None:
         if item.quote is not None:
-            quote = "ok" if quote_in_source(item.quote, _source_text(record)) else "fail"
+            source = _source_text(record)
+            quote = "ok" if quote_in_source(item.quote, source) else "fail"
             if quote == "fail":
-                problems.append("quote is not verbatim in the PubMed title or abstract")
+                problems.append(quote_problem(item.quote, source))
             if item.number is not None:
                 number = "ok" if number_in_text(item.number, item.quote) else "fail"
                 if number == "fail":
@@ -192,4 +246,5 @@ __all__ = [
     "EvidenceCheckService",
     "EvidenceItem",
     "ItemResult",
+    "quote_problem",
 ]

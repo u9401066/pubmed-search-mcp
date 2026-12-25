@@ -1,0 +1,10 @@
+{"id": "trials-001", "family": "trials", "input": {"nct": ["NCT00374738", "NCT00219141", "NCT00189098", "NCT00005596", "NCT00205634", "NCT00388414", "NCT00170625", "NCT00338117", "NCT00309738", "NCT00231166"]}}
+{"id": "trials-002", "family": "trials", "input": {"nct": ["NCT01273584", "NCT01233544", "NCT01363362", "NCT01134848", "NCT00914355", "NCT00705250", "NCT00681252", "NCT00781456", "NCT01108679", "NCT00533299"]}}
+{"id": "trials-003", "family": "trials", "input": {"nct": ["NCT02619747", "NCT02878512", "NCT02253628", "NCT02926092", "NCT01654835", "NCT01996046", "NCT02183571", "NCT01785680", "NCT02893865", "NCT02688179"]}}
+{"id": "trials-004", "family": "trials", "input": {"nct": ["NCT03239522", "NCT04792632", "NCT04899102", "NCT03371472", "NCT03040154", "NCT03162068", "NCT04038138", "NCT04816071", "NCT03080870", "NCT04784949"]}}
+{"id": "trials-005", "family": "trials", "input": {"nct": ["NCT05113485", "NCT06583954", "NCT06994325", "NCT07168460", "NCT06295211", "NCT05316207", "NCT06006104", "NCT05116592", "NCT05706337", "NCT05782192"]}}
+{"id": "trials-006", "family": "trials", "input": {"condition": "Osteoarthritis", "intervention": "pregabalin"}}
+{"id": "trials-007", "family": "trials", "input": {"condition": "Type 1 Diabetes", "intervention": "Exenatide"}}
+{"id": "trials-008", "family": "trials", "input": {"condition": "Neuropathic Pain", "intervention": "Botulinum Toxin Type A"}}
+{"id": "trials-009", "family": "trials", "input": {"condition": "Metastatic Liver Carcinoma", "intervention": "Angiography"}}
+{"id": "trials-010", "family": "trials", "input": {"condition": "Inhalation Therapy", "intervention": "Stress Ball"}}

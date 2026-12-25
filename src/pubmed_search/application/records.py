@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from pubmed_search.domain.services.publication_integrity import assess_integrity
 from pubmed_search.domain.services.study_design import classify_study_design
 from pubmed_search.domain.value_objects.article_identifiers import ArticleIdentifier, parse_article_identifier
+from pubmed_search.domain.value_objects.publication_types import book_label
 from pubmed_search.shared.article_identity import normalize_article_doi
 
 if TYPE_CHECKING:
@@ -241,7 +242,7 @@ def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] 
     return {
         **values,
         "year": _year(row.get("year")),
-        "journal": row.get("journal_abbrev") or row.get("journal") or None,
+        "journal": book_label(row) or row.get("journal_abbrev") or row.get("journal") or None,
         "type": f"{design.key}{'?' if design.heuristic else ''}" if design.classified else None,
         "integrity": integrity.label,
         "title": row.get("title") or None,
@@ -256,10 +257,9 @@ def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] 
         "issue": row.get("issue") or None,
         "pages": row.get("pages") or None,
         "epub_year": _year(row.get("epub_date")),
-        "notice_pmid": list(
-            dict.fromkeys(item.pmid for item in integrity.notices if item.pmid and item.status == integrity.status)
-        )
-        or None,
+        "notice_pmid": list(integrity.notice_pmids) or None,
+        "marks": list(integrity.marks) or None,
+        "notices": list(integrity.notice_texts) or None,
         "registry": list(row.get("accession_numbers") or ()) or None,
         "language": list(row["languages"] if "languages" in row else filter(None, [row.get("language")])) or None,
     }

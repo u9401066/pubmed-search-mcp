@@ -40,6 +40,7 @@ from pubmed_search.application.fulltext import FulltextRequest
 from pubmed_search.application.fulltext.explain import table_legend
 from pubmed_search.application.fulltext.sections import fit_sections, requests_for
 from pubmed_search.domain.value_objects.article_identifiers import IdentifierValidationError
+from pubmed_search.infrastructure.http.safe_outbound import untrusted_proxy_in_use
 from pubmed_search.infrastructure.sources import get_core_client, get_europe_pmc_client, get_unpaywall_client
 from pubmed_search.infrastructure.sources.fulltext_builder import build_fulltext_service
 from pubmed_search.shared.markdown import (
@@ -222,6 +223,8 @@ def _format_get_fulltext_json(
     sources_skipped: list[dict[str, str]] | None = None,
     fulltext_license: dict[str, str] | None = None,
     deadline_seconds: float | None = None,
+    waited_seconds: float | None = None,
+    unanswered_hosts: list[str] | None = None,
     fulltext_origin: str | None = None,
     fulltext_retrieval: dict[str, Any] | None = None,
     fulltext_plan: list[dict[str, Any]] | None = None,
@@ -317,6 +320,8 @@ def _format_get_fulltext_json(
         "sources_skipped": sources_skipped or [],
         "coverage_status": coverage_status,
         "deadline_seconds": deadline_seconds,
+        "waited_seconds": waited_seconds,
+        "unanswered_hosts": unanswered_hosts or [],
         "source_counts": source_counts,
         "next_tools": next_tools,
         "next_commands": next_commands,
@@ -430,6 +435,20 @@ def _format_body_header_markdown(
     return "\n".join(line for line in lines if line) + "\n\n"
 
 
+def _outcomes_markdown(rows: list[dict[str, Any]], key: str) -> str:
+    """One line per outcome with the sources that share it, instead of the same sentence for each source."""
+    groups: dict[tuple[str, str], list[str]] = {}
+    for row in rows:
+        source = str(row.get("source", "unknown"))
+        if row.get("status_code"):
+            source += f" (HTTP {row['status_code']})"
+        groups.setdefault((str(row.get(key, "unknown")), str(row.get("message", ""))), []).append(source)
+    return "\n".join(
+        f"- `{escape_markdown_text(outcome)}`: {escape_markdown_text(', '.join(sources))}. {escape_markdown_text(message)}"
+        for (outcome, message), sources in groups.items()
+    )
+
+
 def _format_source_coverage_markdown(
     *,
     coverage_status: Literal["complete", "partial", "unavailable"],
@@ -447,21 +466,9 @@ def _format_source_coverage_markdown(
         completed = ", ".join(escape_markdown_text(source) for source in sources_completed)
         lines.append(f"Completed checks: {completed}")
     if source_errors:
-        lines.append("Unavailable checks:")
-        lines.extend(
-            f"- {escape_markdown_text(issue.get('source', 'unknown'))} "
-            f"(`{escape_markdown_text(issue.get('code', 'source_unavailable'))}`): "
-            f"{escape_markdown_text(issue.get('message', 'source unavailable'))}"
-            for issue in source_errors
-        )
+        lines.append("Unavailable checks:\n" + _outcomes_markdown(source_errors, "code"))
     if sources_skipped:
-        lines.append("Skipped checks (not attempted):")
-        lines.extend(
-            f"- {escape_markdown_text(row.get('source', 'unknown'))} "
-            f"(`{escape_markdown_text(row.get('reason', 'deadline'))}`): "
-            f"{escape_markdown_text(row.get('message', 'not attempted'))}"
-            for row in sources_skipped
-        )
+        lines.append("Skipped checks (not attempted):\n" + _outcomes_markdown(sources_skipped, "reason"))
     lines.append("_Absence of fulltext cannot be concluded from unavailable or skipped sources._")
     return "\n\n".join(lines) + "\n\n" + notes
 
@@ -502,12 +509,18 @@ def _format_fulltext_plan_markdown(plan: list[dict[str, Any]], reason: str | Non
             ("Use", "tool_hint"),
             ("Then", "then"),
             ("Requires", "requires"),
-            ("Access/legal", "legal"),
         ):
             if step.get(key):
                 lines.append(f"   - {label}: {escape_markdown_text(step[key])}")
         if step.get("retry_after_seconds") is not None:
             lines.append(f"   - Retry after: {math.ceil(step['retry_after_seconds'])} s")
+    legal: dict[str, list[str]] = {}
+    for step in plan:
+        if step.get("legal"):
+            legal.setdefault(str(step["legal"]), []).append(str(step.get("order", "-")))
+    if legal:
+        lines += ["", "Access/legal:"]
+        lines += [f"- Step {', '.join(orders)}: {escape_markdown_text(text)}" for text, orders in legal.items()]
     return "\n".join(lines) + "\n\n"
 
 
@@ -673,7 +686,9 @@ def _format_download_notice(notice: FulltextDownloadNotice | None) -> str:
     elif notice.source_name:
         action = "extracted text" if notice.has_text else "retrieved PDF"
         parts.append(f"📄 PDF retrieval fallback {action} via {escape_markdown_text(notice.source_name)}")
-    if notice.error:
+    if notice.cut_off:
+        parts.append("⚠️ PDF retrieval fallback was stopped before every link had answered; no usable fulltext so far.")
+    elif notice.error:
         parts.append("⚠️ PDF retrieval fallback completed without usable fulltext.")
     return "\n".join(parts)
 
@@ -912,6 +927,8 @@ def register_europe_pmc_tools(mcp: MCPServer):
             "sources_skipped": skipped_rows,
             "coverage_status": retrieval.coverage_status,
             "deadline_seconds": retrieval.deadline_seconds,
+            "waited_seconds": retrieval.waited_seconds,
+            "unanswered_hosts": retrieval.unanswered_hosts,
             "source_counts": source_counts,
             "next_tools": next_tools,
             "next_commands": next_commands,
@@ -956,6 +973,7 @@ def register_europe_pmc_tools(mcp: MCPServer):
             "source_errors": source_error_rows,
             "source_notices": source_notice_rows,
             "sources_skipped": skipped_rows,
+            "unanswered_hosts": retrieval.unanswered_hosts,
             "coverage_status": retrieval.coverage_status,
             "source_counts": source_counts,
             "fulltext_source": retrieval.fulltext_source_name,
@@ -1078,7 +1096,11 @@ def register_europe_pmc_tools(mcp: MCPServer):
         header = (
             _format_body_header_markdown(retrieval, exposed_pdf_links, [*source_error_rows, *skipped_rows])
             if body_available
-            else f"Sources checked: {', '.join(map(escape_markdown_inline, retrieval.sources_tried))}\n\n"
+            else (
+                f"Sources checked: {', '.join(map(escape_markdown_inline, retrieval.sources_tried))}\n\n"
+                if retrieval.coverage_status == "complete"
+                else ""
+            )
             + _format_source_coverage_markdown(
                 coverage_status=retrieval.coverage_status,
                 sources_completed=retrieval.sources_completed,
@@ -1087,6 +1109,11 @@ def register_europe_pmc_tools(mcp: MCPServer):
                 sources_skipped=skipped_rows,
             )
         )
+        if not body_available and untrusted_proxy_in_use():
+            header += (
+                "Web pages and PDFs are not read through the proxy this server runs behind; "
+                "PUBMED_TRUST_OUTBOUND_PROXY=true in its environment allows that.\n\n"
+            )
         header += _format_retrieval_markdown(retrieval.fulltext_origin, retrieval.fulltext_retrieval)
         header += _format_supplied_note_markdown(retrieval.supplied_fulltext)
         header += _format_fulltext_plan_markdown(retrieval.fulltext_plan, retrieval.fulltext_plan_reason)

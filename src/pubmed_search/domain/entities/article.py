@@ -49,6 +49,7 @@ from pubmed_search.domain.services.publication_integrity import (
     assess_integrity,
     preprint_versions,
 )
+from pubmed_search.domain.value_objects.publication_types import book_label
 from pubmed_search.shared.article_identity import doi_resolver_url
 
 MONTHS_PER_YEAR = 12
@@ -722,6 +723,12 @@ class UnifiedArticle:
     def found_by(self, channel: str) -> bool:
         """Whether the named hybrid-search channel returned this record."""
         return any(hit.channel == channel for hit in self.channels)
+
+    @property
+    def container(self) -> str | None:
+        """The journal to show; a PubMed book record says that it is a book (``book: GeneReviews``)."""
+        labels = (book_label(source.raw_data) for source in self.sources if isinstance(source.raw_data, dict))
+        return next(filter(None, labels), self.journal)
 
     @property
     def integrity(self) -> PublicationIntegrity:

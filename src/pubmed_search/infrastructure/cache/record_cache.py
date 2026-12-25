@@ -13,7 +13,8 @@ Design:
     Entries older than the TTL are refetched; ``max_age_seconds=0`` always
     reads upstream (checks that depend on retraction status use it) and
     refreshes the entry. Records PubMed does not return are not cached, so a
-    missing PMID is asked again next time.
+    missing PMID is asked again next time. Rows of another ``_ROW_FORMAT``
+    count as absent, also when an older version sharing the file wrote them.
 
 Maintenance:
     Only PMIDs and the public record payload are stored: no query text, tenant
@@ -48,6 +49,9 @@ _SCHEMA = (
     "fetched_at TEXT NOT NULL, fetched_ts REAL NOT NULL)",
     "CREATE TABLE IF NOT EXISTS stats (name TEXT PRIMARY KEY, value INTEGER NOT NULL)",
 )
+#: Raise it when ``fetch_details`` writes other values for the same record, so cached rows are read again.
+_ROW_FORMAT = 6
+_FORMAT_KEY = "_row_format"
 STAT_NAMES = ("hits", "misses", "coalesced", "upstream_calls")
 
 
@@ -97,7 +101,9 @@ class PublicRecordCache:
                 marks = ",".join("?" * len(chunk))
                 query = f"SELECT pmid, payload FROM records WHERE pmid IN ({marks}) AND fetched_ts >= ?"  # noqa: S608  # nosec B608 - bound placeholders only
                 for pmid, payload in db.execute(query, (*chunk, min_ts)):
-                    found[pmid] = json.loads(payload)
+                    row = json.loads(payload)
+                    if row.pop(_FORMAT_KEY, None) == _ROW_FORMAT:
+                        found[pmid] = row
         return found
 
     def _store(self, rows: Sequence[dict[str, Any]], stats: dict[str, int]) -> None:
@@ -115,7 +121,15 @@ class PublicRecordCache:
                     "INSERT INTO records (pmid, payload, fetched_at, fetched_ts) VALUES (?, ?, ?, ?) "
                     "ON CONFLICT(pmid) DO UPDATE SET payload=excluded.payload, fetched_at=excluded.fetched_at, "
                     "fetched_ts=excluded.fetched_ts",
-                    [(str(row["pmid"]), json.dumps(row, ensure_ascii=False, default=str), stamp, now) for row in rows],
+                    [
+                        (
+                            str(row["pmid"]),
+                            json.dumps({**row, _FORMAT_KEY: _ROW_FORMAT}, ensure_ascii=False, default=str),
+                            stamp,
+                            now,
+                        )
+                        for row in rows
+                    ],
                 )
                 db.executemany(
                     "INSERT INTO stats (name, value) VALUES (?, ?) "

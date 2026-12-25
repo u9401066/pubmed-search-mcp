@@ -34,6 +34,7 @@ from pubmed_search.domain.services.mathml import plain_formulas
 from pubmed_search.domain.services.study_design import BASIS_PUBLICATION_TYPE, classify_study_design
 from pubmed_search.domain.value_objects.article_identifiers import preprint_server_for_doi, try_normalize_pmcid
 from pubmed_search.shared.article_identity import plain_title
+from pubmed_search.shared.script_marks import mark_scripts
 
 
 def _authors(value: Any) -> list[Author]:
@@ -187,25 +188,6 @@ _JATS_BLOCK_RE = re.compile(
     re.IGNORECASE,
 )
 _JATS_TAG_RE = re.compile(r"</?[A-Za-z][\w:-]*(?:\s[^<>]*)?/?>")
-# Crossref pretty-prints many abstracts, so white space and inline tags can stand
-# around a superscript: "10\n   <jats:sup><jats:italic>−</jats:italic> 5</jats:sup>".
-_INLINE_GAP = (
-    r"(?i:\s|</?(?:[\w-]+:)?(?:italic|bold|underline|i|b|u|em|strong|sub|span|xref|mrow|mn|mo|mi)(?:\s[^<>]*)?>)*"
-)
-_SUP_OPEN = r"(?i:<(?:[\w-]+:)?sup(?:\s[^<>]*)?>)"
-_SUPERSCRIPT_NUMBER_RE = re.compile(
-    rf"(?:(?P<base>(?<![\d.])10|\d)(?P<before>{_INLINE_GAP}))?{_SUP_OPEN}(?P<inner>{_INLINE_GAP})"
-    rf"(?P<sign>[-+−–—‐‑‒]?){_INLINE_GAP}(?P<number>(?:\d|[nk]\b).*?)(?i:</(?:[\w-]+:)?m?sup>)"
-    rf"(?P<after>{_INLINE_GAP})(?=(?P<next>[^\W_]?))",
-    re.DOTALL,
-)
-# MathML writes a power as <msup><mn>10</mn><mn>6</mn></msup>; any of these tags may carry attributes.
-_MATHML_POWER_RE = re.compile(
-    r"<(?:[\w-]+:)?msup(?:\s[^<>]*)?>\s*(?:<(?:[\w-]+:)?(?:mrow|mstyle)(?:\s[^<>]*)?>\s*)*"
-    r"<(?:[\w-]+:)?mn(?:\s[^<>]*)?>\s*([\d.]*\d)\s*</(?:[\w-]+:)?mn>"
-    r"\s*(?:</?(?:[\w-]+:)?(?:mrow|mstyle)(?:\s[^<>]*)?>\s*)*",
-    re.IGNORECASE,
-)
 # HTML that a publisher deposited entity-escaped inside the abstract.
 _ESCAPED_HTML_RE = re.compile(
     r"</?(?:p|div|br|ul|ol|li|b|i|u|em|strong|sup|sub|span)(?:\s+[\w:-]+=[^<>]*)?\s*/?>", re.IGNORECASE
@@ -224,33 +206,6 @@ def _unescape_entities(text: str) -> str:
     return text
 
 
-def _has_space(gap: str) -> bool:
-    return any(char.isspace() for char in _JATS_TAG_RE.sub("", gap))
-
-
-def _superscript_number(match: re.Match[str]) -> str:
-    base, after, following = match.group("base", "after", "next")
-    exponent = match["sign"] + match["number"]
-    if not base:
-        text = match["inner"] + exponent
-        return f"{text} {after}" if following.isdigit() else text + after
-    spaced = _has_space(match["before"] + match["inner"])
-    # In "10 <sup>18</sup>F-FDG scans" the superscript belongs to the next word.
-    if base == "10" and not (spaced and following.isalpha() and not _has_space(after)):
-        return f"10^{exponent} {after}" if following else f"10^{exponent}{after}"
-    text = f"{base} ^{exponent}" if spaced else f"{base}^{exponent}"
-    return f"{text} {after}" if following.isdigit() else text + after
-
-
-def _mark_superscripts(text: str) -> str:
-    """Mark a superscript number after a digit with ``^`` so that the two never merge.
-
-    The mark only says "superscript". White space before it stays, except after
-    10, because "3 <sup>2</sup> design" and "341 <sup>131</sup> I" look alike.
-    """
-    return _SUPERSCRIPT_NUMBER_RE.sub(_superscript_number, _MATHML_POWER_RE.sub(r"\1<sup>", text))
-
-
 def _drop_html_tags(text: str) -> str:
     return _ESCAPED_HTML_RE.sub(lambda tag: " " if _JATS_BLOCK_RE.fullmatch(tag.group()) else "", text)
 
@@ -261,7 +216,7 @@ def plain_abstract_text(text: str) -> str:
     Only known elements are removed, because the text also holds comparisons
     such as ``p<b and c>d``.
     """
-    return " ".join(_drop_html_tags(_MATHML_TAG_RE.sub("", _mark_superscripts(plain_formulas(text)))).split())
+    return " ".join(_drop_html_tags(_MATHML_TAG_RE.sub("", mark_scripts(plain_formulas(text)))).split())
 
 
 def _crossref_text(value: object) -> str | None:
@@ -285,8 +240,8 @@ def _crossref_abstract(value: object) -> str | None:
     # Tags go before entities are decoded, so an escaped "p &lt; 0.05" survives.
     # Inline tags leave no space behind ("CO<sub>2</sub>"); block tags do.
     value = plain_formulas(value, written=html.escape)
-    text = _JATS_BLOCK_RE.sub(" ", _JATS_TITLE_RE.sub(heading, _mark_superscripts(value)))
-    text = _mark_superscripts(plain_formulas(_unescape_entities(_JATS_TAG_RE.sub("", text))))
+    text = _JATS_BLOCK_RE.sub(" ", _JATS_TITLE_RE.sub(heading, mark_scripts(value)))
+    text = mark_scripts(plain_formulas(_unescape_entities(_JATS_TAG_RE.sub("", text))))
     return " ".join(_drop_html_tags(text).split()) or None
 
 

@@ -33,6 +33,12 @@ LinkDiscoveryCoverage = Literal["complete", "partial", "unavailable"]
 LinkDiscoveryErrorKind = Literal["http", "timeout", "transport", "retryable", "validation", "unexpected"]
 
 
+#: Access types under which a source lists a copy as open.
+OPEN_ACCESS_TYPES: frozenset[str] = frozenset(
+    {"open_access", "diamond", "gold", "green", "green_oa", "bronze", "hybrid"}
+)
+
+
 class PDFSource(Enum):
     """PDF/fulltext source ordered by preference."""
 
@@ -80,6 +86,14 @@ class PDFLink:
     license: str | None = None
     is_direct_pdf: bool = True
     confidence: float = 1.0
+
+    @property
+    def is_listed_open_copy(self) -> bool:
+        """Whether a source lists this file as open, which is reason to wait for a slow host.
+
+        The Europe PMC address is built from the PMCID, whether or not there is a file behind it.
+        """
+        return self.is_direct_pdf and self.access_type in OPEN_ACCESS_TYPES and self.source is not PDFSource.EUROPE_PMC
 
     def __lt__(self, other: PDFLink) -> bool:
         if self.source.priority != other.source.priority:
@@ -185,6 +199,13 @@ class PDFLinkDiscoveryResult:
 
 
 @dataclass
+class Transfer:
+    """Whether a candidate is delivering a file, so that a reader who waits for it is not cut off."""
+
+    receiving: bool = False
+
+
+@dataclass
 class DownloadResult:
     """Result of attempting to retrieve a PDF payload."""
 
@@ -241,6 +262,7 @@ class FulltextResult:
 
 
 __all__ = [
+    "OPEN_ACCESS_TYPES",
     "AccessType",
     "DownloadResult",
     "FulltextResult",
@@ -250,4 +272,5 @@ __all__ = [
     "PDFLink",
     "PDFLinkDiscoveryResult",
     "PDFSource",
+    "Transfer",
 ]

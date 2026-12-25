@@ -20,9 +20,10 @@ from pubmed_search.infrastructure.http.safe_outbound import (
     validate_public_url,
 )
 from pubmed_search.infrastructure.sources.institutional_fetch import _probe_url
+from pubmed_search.shared.async_utils import create_async_http_client
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Callable
 
 
 async def _public_resolver(_host: str, _port: int) -> tuple[str, ...]:
@@ -301,3 +302,74 @@ async def test_institutional_soft_redirect_to_private_address_is_blocked(
 def test_outbound_limits_reject_non_integral_budgets(kwargs):
     with pytest.raises((ValueError, TypeError)):
         SafeFetchPolicy(**kwargs)
+
+
+def _client_of_the_environment(
+    monkeypatch: pytest.MonkeyPatch, handler: Callable[[httpx.Request], httpx.Response]
+) -> httpx.AsyncClient:
+    """The client the package makes, with its proxies taken from the environment, answered by *handler*."""
+    client = create_async_http_client()
+    client._transport = httpx.MockTransport(handler)
+    client._mounts = {
+        pattern: None if transport is None else httpx.MockTransport(handler)
+        for pattern, transport in client._mounts.items()
+    }
+    monkeypatch.setattr(safe_outbound, "get_shared_async_client", lambda: client)
+    return client
+
+
+@pytest.mark.parametrize("trusted", [False, True])
+async def test_only_a_trusted_proxy_is_given_the_hostname(trusted: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unset, the setting changes nothing: the checked address is connected to and a private peer is refused."""
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+    if trusted:
+        monkeypatch.setenv("PUBMED_TRUST_OUTBOUND_PROXY", "true")
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.host)
+        extensions = {"network_stream": _PrivatePeer()}
+        return httpx.Response(200, content=b"text", extensions=extensions, request=request)
+
+    policy = SafeFetchPolicy(max_bytes=64)
+    async with _client_of_the_environment(monkeypatch, handler) as client:
+        fetch = fetch_public_url(
+            "https://papers.example/content", policy=policy, resolver=_public_resolver, client=client
+        )
+        if trusted:
+            assert (await fetch).response.content == b"text"
+        else:
+            with pytest.raises(UnsafeOutboundURLError, match="peer"):
+                await fetch
+        assert asked == (["papers.example"] if trusted else ["93.184.216.34"])
+        assert safe_outbound.untrusted_proxy_in_use() is not trusted
+
+
+@pytest.mark.parametrize("exempt", ["papers.example", ".example", "https://papers.example"])
+async def test_a_trusted_proxy_is_not_asked_for_internal_or_exempt_hosts(
+    exempt: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An entry written as a URL was not known here, but the client connects directly for it, by the unchecked name."""
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+    monkeypatch.setenv("PUBMED_TRUST_OUTBOUND_PROXY", "true")
+    monkeypatch.setenv("no_proxy", exempt)
+    monkeypatch.setenv("NO_PROXY", exempt)
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.host)
+        return httpx.Response(200, content=b"text", request=request)
+
+    async def private_resolver(_host: str, _port: int) -> tuple[str, ...]:
+        return ("10.0.0.7",)
+
+    policy = SafeFetchPolicy(max_bytes=64)
+    async with _client_of_the_environment(monkeypatch, handler) as client:
+        await fetch_public_url("https://papers.example/a", policy=policy, resolver=_public_resolver, client=client)
+        for url in ("https://intranet.example/a", "https://metadata.google.internal/"):
+            with pytest.raises(UnsafeOutboundURLError):
+                await fetch_public_url(url, policy=policy, resolver=private_resolver, client=client)
+    # A host exempt from the proxy is reached directly, so its checked address is used.
+    assert asked == ["93.184.216.34"]

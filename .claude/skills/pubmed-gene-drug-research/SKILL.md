@@ -1,6 +1,6 @@
 ---
 name: pubmed-gene-drug-research
-description: "Gene, compound, and variant research using search_gene, search_compound, and search_clinvar. Triggers: 基因, gene, 藥物, drug, compound, PubChem, ClinVar, 變異, variant, 臨床意義"
+description: "Genes, compounds, variants: 基因, 藥物, 變異, 臨床意義, gene, drug, PubChem, ClinVar."
 ---
 
 # 基因與藥物研究

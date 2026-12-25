@@ -65,7 +65,7 @@ from pubmed_search.application.decision_model import (
     recorded_probabilities,
 )
 from pubmed_search.application.event_log import EventLogError, integrity_observations, record_events
-from pubmed_search.application.evidence_check import EvidenceCheckService, EvidenceItem
+from pubmed_search.application.evidence_check import EvidenceCheckService, EvidenceItem, quote_problem
 from pubmed_search.domain.services.publication_integrity import assess_integrity
 from pubmed_search.domain.services.quote_grounding import quote_in_source
 from pubmed_search.domain.services.study_design import classify_study_design
@@ -1470,7 +1470,7 @@ class EvidenceLedgerService:
             if not quote_in_source(item["quote"], source):
                 return "rejected", {
                     **content,
-                    "error": "quote is not verbatim in the title or abstract; copy it exactly, or set quote_field to full_text",
+                    "error": f"{quote_problem(item['quote'], source)}; copy it exactly, or set quote_field to full_text",
                 }
             verified = True
         unit.insert_finding(

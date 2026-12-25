@@ -18,7 +18,7 @@ from pubmed_search.domain.services.publication_integrity import (
     STATUS_EXPRESSION_OF_CONCERN,
 )
 
-from .matching import BIBLIOGRAPHIC_FIELDS
+from .matching import BIBLIOGRAPHIC_FIELDS, NO_PAGES, NOT_IN_RECORD
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -36,6 +36,7 @@ class Markup:
 
 
 PLAIN = Markup()
+_MAX_QUOTED_CHARS = 120
 
 
 def reference_verdict(row: dict[str, Any]) -> Verdict:
@@ -45,8 +46,11 @@ def reference_verdict(row: dict[str, Any]) -> Verdict:
         return "CONCERN" if integrity["status"] == STATUS_EXPRESSION_OF_CONCERN else "RETRACTED"
     if row["status"] in {"source_unavailable", "not_checked"}:
         return "NOT_CHECKED"
+    if row.get("holds_several_references"):
+        return "UNSURE"
     if row["status"] == "unresolved":
-        return "NOT_FOUND"
+        # What could not be read may have been searched for by the wrong words.
+        return "UNSURE" if row["parsed_reference"]["unread_fields"] else "NOT_FOUND"
     if row["corrections"]:
         return "FIX"
     if row["status"] != "verified" or integrity.get("is_notice"):
@@ -71,28 +75,37 @@ def reference_findings(row: dict[str, Any], markup: Markup = PLAIN) -> list[str]
         parts = [notices, *_unresolved_parts(markup, row)]
     else:
         parts = [notices, _identifier(markup, row), markup.text("; ".join(row["notes"]))]
+    if row.get("holds_several_references"):
+        parts.insert(0, "holds more than one reference: put each on a line of its own")
     return [part for part in parts if part]
 
 
 def _label(field: str) -> str:
-    return field.replace("_", " ")
+    return "other authors" if field == "authors" else field.replace("_", " ")
 
 
 def _changes(m: Markup, changes: list[dict[str, str]], source: str = "pubmed") -> str:
-    return "; ".join(
-        f'title omits "{m.text(item["omitted"])}"'
-        if "omitted" in item
-        else f"{_label(item['field'])} {m.text(item['cited'])} -> {m.text(item[source])}"
-        for item in changes
-    )
+    return "; ".join(_change(m, item, item[source]) for item in changes)
+
+
+def _change(m: Markup, item: dict[str, str], value: str) -> str:
+    if "omitted" in item:
+        return f'title omits "{m.text(item["omitted"])}"'
+    if "listed" in item:
+        return f"not among the authors: {m.text(item['cited'])} (PubMed has {m.text(value)})"
+    return f"{_label(item['field'])} {m.text(item['cited'])} -> {m.text(value)}"
 
 
 def _unchecked(row: dict[str, Any]) -> str:
     fields = [
-        _label(field) + (" (none in PubMed)" if row["parsed_reference"][field] else "")
-        for field in row["fields_not_checked"]
+        _label(field) + (" (none in PubMed)" if reason in {NOT_IN_RECORD, NO_PAGES} else "")
+        for field, reason in row["fields_not_checked"].items()
     ]
     return f"not checked: {', '.join(fields)}" if fields else ""
+
+
+def _shortened(text: str) -> str:
+    return text if len(text) <= _MAX_QUOTED_CHARS else f"{text[:_MAX_QUOTED_CHARS].rstrip()}…"
 
 
 def _identifier(m: Markup, row: dict[str, Any]) -> str:
@@ -155,7 +168,18 @@ def _crossref(m: Markup, crossref: dict[str, Any]) -> str:
 
 
 def _matched_parts(m: Markup, row: dict[str, Any]) -> list[str]:
-    parts = [_unchecked(row), _identifier(m, row)]
+    order = "co-authors in another order than in PubMed" if row.get("author_order_differs") else ""
+    initials = "; ".join(
+        f"{m.text(item['cited'])} (PubMed {m.text(item['pubmed'])})" for item in row.get("author_initials_differ", [])
+    )
+    unread = row.get("text_not_read", "")
+    parts = [
+        order,
+        initials and f"initials differ: {initials}",
+        _unchecked(row),
+        unread and f'text not read: "{m.text(_shortened(unread))}"',
+        _identifier(m, row),
+    ]
     if row["integrity"]["status"] == "not_checked":
         parts.append("integrity not checked")
     if reason := row.get("corrections_withheld_reason"):
@@ -167,9 +191,12 @@ def _matched_parts(m: Markup, row: dict[str, Any]) -> list[str]:
 
 
 def _unresolved_parts(m: Markup, row: dict[str, Any]) -> list[str]:
+    unread = [_label(field) for field in row["parsed_reference"]["unread_fields"]]
     parts = [
         _identifier(m, row),
-        "not found in PubMed",
+        f"no {' or '.join(unread)} could be read in this text, so finding no PubMed record says little about the work"
+        if unread
+        else "not found in PubMed",
         _cited_place(m, row["cited_place"]),
         _crossref(m, row["crossref"]),
     ]

@@ -1,0 +1,369 @@
+{
+ "studies": [
+  {
+   "protocolSection": {
+    "identificationModule": {
+     "nctId": "NCT05733546",
+     "briefTitle": "A Phase II, Multicentre, Randomised, Double-blind, Controlled Study to Investigate the Safety, Tolerability, Pharmacokinetics, and Efficacy of COMP360 in Participants With Recurrent Major Depressive Disorder",
+     "officialTitle": "A Phase II, Multicentre, Randomised, Double-blind, Controlled Study to Investigate the Safety, Tolerability, Pharmacokinetics, and Efficacy of COMP360 in Participants With Recurrent Major Depressive Disorder"
+    },
+    "statusModule": {
+     "overallStatus": "ACTIVE_NOT_RECRUITING",
+     "startDateStruct": {
+      "date": "2023-01-30",
+      "type": "ACTUAL"
+     },
+     "primaryCompletionDateStruct": {
+      "date": "2025-09",
+      "type": "ESTIMATED"
+     },
+     "completionDateStruct": {
+      "date": "2025-09",
+      "type": "ESTIMATED"
+     }
+    },
+    "sponsorCollaboratorsModule": {
+     "leadSponsor": {
+      "name": "COMPASS Pathways"
+     }
+    },
+    "conditionsModule": {
+     "conditions": [
+      "Major Depressive Disorder"
+     ]
+    },
+    "designModule": {
+     "studyType": "INTERVENTIONAL",
+     "phases": [
+      "PHASE2"
+     ],
+     "designInfo": {
+      "allocation": "RANDOMIZED"
+     },
+     "enrollmentInfo": {
+      "count": 102,
+      "type": "ACTUAL"
+     }
+    },
+    "armsInterventionsModule": {
+     "interventions": [
+      {
+       "type": "DRUG",
+       "name": "Psilocybin"
+      }
+     ]
+    },
+    "referencesModule": {
+     "references": [
+      {
+       "pmid": "40375477",
+       "type": "DERIVED",
+       "citation": "Hagel JM, Chang L, Li J, Chen X, Yu L, Gallant JA, Facchini PJ. Bioproduction of a Large-Scale Library of Tryptamine Derivatives for Neuropsychiatric Drug Screening. ACS Chem Biol. 2025 Jun 20;20(6):1212-1231. doi: 10.1021/acschembio.4c00857. Epub 2025 May 15."
+      }
+     ]
+    }
+   },
+   "hasResults": false
+  },
+  {
+   "protocolSection": {
+    "identificationModule": {
+     "nctId": "NCT03429075",
+     "briefTitle": "Psilocybin vs Escitalopram for Major Depressive Disorder: Comparative Mechanisms",
+     "officialTitle": "Psilocybin vs Escitalopram for Major Depressive Disorder: Comparative Mechanisms"
+    },
+    "statusModule": {
+     "overallStatus": "COMPLETED",
+     "startDateStruct": {
+      "date": "2019-01-07",
+      "type": "ACTUAL"
+     },
+     "primaryCompletionDateStruct": {
+      "date": "2020-04-17",
+      "type": "ACTUAL"
+     },
+     "completionDateStruct": {
+      "date": "2020-10-17",
+      "type": "ACTUAL"
+     },
+     "resultsFirstPostDateStruct": {
+      "date": "2024-10-24"
+     }
+    },
+    "sponsorCollaboratorsModule": {
+     "leadSponsor": {
+      "name": "Imperial College London"
+     },
+     "collaborators": [
+      {
+       "name": "Alexander Mosely Charitable Trust"
+      }
+     ]
+    },
+    "conditionsModule": {
+     "conditions": [
+      "Depressive Disorder, Major"
+     ]
+    },
+    "designModule": {
+     "studyType": "INTERVENTIONAL",
+     "phases": [
+      "PHASE2"
+     ],
+     "designInfo": {
+      "allocation": "RANDOMIZED"
+     },
+     "enrollmentInfo": {
+      "count": 59,
+      "type": "ACTUAL"
+     }
+    },
+    "armsInterventionsModule": {
+     "interventions": [
+      {
+       "type": "DRUG",
+       "name": "Psilocybin + Placebo"
+      },
+      {
+       "type": "DRUG",
+       "name": "Psilocybin + Escitalopram"
+      }
+     ]
+    },
+    "referencesModule": {
+     "references": [
+      {
+       "pmid": "29119217",
+       "type": "BACKGROUND",
+       "citation": "Carhart-Harris RL, Bolstridge M, Day CMJ, Rucker J, Watts R, Erritzoe DE, Kaelen M, Giribaldi B, Bloomfield M, Pilling S, Rickard JA, Forbes B, Feilding A, Taylor D, Curran HV, Nutt DJ. Psilocybin with psychological support for treatment-resistant depression: six-month follow-up. Psychopharmacology (Berl). 2018 Feb;235(2):399-408. doi: 10.1007/s00213-017-4771-x. Epub 2017 Nov 8."
+      },
+      {
+       "pmid": "33852780",
+       "type": "RESULT",
+       "citation": "Carhart-Harris R, Giribaldi B, Watts R, Baker-Jones M, Murphy-Beiner A, Murphy R, Martell J, Blemings A, Erritzoe D, Nutt DJ. Trial of Psilocybin versus Escitalopram for Depression. N Engl J Med. 2021 Apr 15;384(15):1402-1411. doi: 10.1056/NEJMoa2032994."
+      },
+      {
+       "pmid": "39764567",
+       "type": "DERIVED",
+       "citation": "Erritzoe D, Barba T, Greenway KT, Murphy R, Martell J, Giribaldi B, Timmermann C, Murphy-Beiner A, Jones MB, Nutt D, Weiss B, Carhart-Harris R. Effect of psilocybin versus escitalopram on depression symptom severity in patients with moderate-to-severe major depressive disorder: observational 6-month follow-up of a phase 2, double-blind, randomised, controlled trial. EClinicalMedicine. 2024 Sep 21;76:102799. doi: 10.1016/j.eclinm.2024.102799. eCollection 2024 Oct."
+      },
+      {
+       "pmid": "38247730",
+       "type": "DERIVED",
+       "citation": "Szigeti B, Weiss B, Rosas FE, Erritzoe D, Nutt D, Carhart-Harris R. Assessing expectancy and suggestibility in a trial of escitalopram v. psilocybin for depression. Psychol Med. 2024 Jun;54(8):1717-1724. doi: 10.1017/S0033291723003653. Epub 2024 Jan 22."
+      }
+     ]
+    }
+   },
+   "hasResults": true
+  },
+  {
+   "protocolSection": {
+    "identificationModule": {
+     "nctId": "NCT04959253",
+     "briefTitle": "Psilocybin in Depression Resistant to Standard Treatments",
+     "officialTitle": "A Randomised, Placebo Controlled Trial of Psilocybin in Treatment Resistant Depression: A Feasibility Study"
+    },
+    "statusModule": {
+     "overallStatus": "COMPLETED",
+     "startDateStruct": {
+      "date": "2021-06-21",
+      "type": "ACTUAL"
+     },
+     "primaryCompletionDateStruct": {
+      "date": "2024-12-18",
+      "type": "ACTUAL"
+     },
+     "completionDateStruct": {
+      "date": "2024-12-18",
+      "type": "ACTUAL"
+     }
+    },
+    "sponsorCollaboratorsModule": {
+     "leadSponsor": {
+      "name": "King's College London"
+     },
+     "collaborators": [
+      {
+       "name": "South London and Maudsley NHS Foundation Trust"
+      }
+     ]
+    },
+    "conditionsModule": {
+     "conditions": [
+      "Treatment Resistant Depression"
+     ]
+    },
+    "designModule": {
+     "studyType": "INTERVENTIONAL",
+     "phases": [
+      "PHASE2"
+     ],
+     "designInfo": {
+      "allocation": "RANDOMIZED"
+     },
+     "enrollmentInfo": {
+      "count": 60,
+      "type": "ACTUAL"
+     }
+    },
+    "armsInterventionsModule": {
+     "interventions": [
+      {
+       "type": "COMBINATION_PRODUCT",
+       "name": "Psilocybin assisted therapy"
+      },
+      {
+       "type": "COMBINATION_PRODUCT",
+       "name": "Placebo assisted therapy"
+      }
+     ]
+    },
+    "referencesModule": {
+     "references": [
+      {
+       "pmid": "34853114",
+       "type": "DERIVED",
+       "citation": "Rucker J, Jafari H, Mantingh T, Bird C, Modlin NL, Knight G, Reinholdt F, Day C, Carter B, Young A. Psilocybin-assisted therapy for the treatment of resistant major depressive disorder (PsiDeR): protocol for a randomised, placebo-controlled feasibility trial. BMJ Open. 2021 Dec 1;11(12):e056091. doi: 10.1136/bmjopen-2021-056091."
+      }
+     ]
+    }
+   },
+   "hasResults": false
+  },
+  {
+   "protocolSection": {
+    "identificationModule": {
+     "nctId": "NCT00019435",
+     "nctIdAliases": [
+      "NCT00001691"
+     ],
+     "briefTitle": "LMB-9 Immunotoxin in Treating Patients With Advanced Solid Tumors",
+     "officialTitle": "Phase I Study of LMB-9, a Recombinant Disulfide Stabilized Immunotoxin for Advanced Carcinomas That Express Lewis Y Antigen"
+    },
+    "statusModule": {
+     "overallStatus": "COMPLETED",
+     "startDateStruct": {
+      "date": "1998-05"
+     }
+    },
+    "sponsorCollaboratorsModule": {
+     "leadSponsor": {
+      "name": "National Cancer Institute (NCI)"
+     }
+    },
+    "conditionsModule": {
+     "conditions": [
+      "Bladder Cancer",
+      "Breast Cancer",
+      "Colorectal Cancer",
+      "Esophageal Cancer",
+      "Gastric Cancer",
+      "Lung Cancer",
+      "Pancreatic Cancer"
+     ]
+    },
+    "designModule": {
+     "studyType": "INTERVENTIONAL",
+     "phases": [
+      "PHASE1"
+     ],
+     "designInfo": {}
+    },
+    "armsInterventionsModule": {
+     "interventions": [
+      {
+       "type": "BIOLOGICAL",
+       "name": "LMB-9 immunotoxin"
+      }
+     ]
+    }
+   },
+   "hasResults": false
+  },
+  {
+   "protocolSection": {
+    "identificationModule": {
+     "nctId": "NCT06957704",
+     "briefTitle": "Subcutaneous Esketamine for Adolescents With Major Depressive Disorder and Suicidal Ideation or Behavior (ESPERA Trial)",
+     "officialTitle": "The ESPERA Trial: A Randomized, Double-Blind, Midazolam-Controlled Trial of Subcutaneous Esketamine as an Adjunct to Treatment as Usual in Adolescents With Major Depressive Disorder and Suicidal Ideation or Behavior"
+    },
+    "statusModule": {
+     "overallStatus": "RECRUITING",
+     "startDateStruct": {
+      "date": "2026-05-06",
+      "type": "ACTUAL"
+     },
+     "primaryCompletionDateStruct": {
+      "date": "2028-04",
+      "type": "ESTIMATED"
+     },
+     "completionDateStruct": {
+      "date": "2028-04",
+      "type": "ESTIMATED"
+     }
+    },
+    "sponsorCollaboratorsModule": {
+     "leadSponsor": {
+      "name": "Federal University of São Paulo"
+     }
+    },
+    "conditionsModule": {
+     "conditions": [
+      "Major Depressive Disorder (MDD)",
+      "Suicidal Ideation and Behavior"
+     ]
+    },
+    "designModule": {
+     "studyType": "INTERVENTIONAL",
+     "phases": [
+      "PHASE3"
+     ],
+     "designInfo": {
+      "allocation": "RANDOMIZED"
+     },
+     "enrollmentInfo": {
+      "count": 60,
+      "type": "ESTIMATED"
+     }
+    },
+    "armsInterventionsModule": {
+     "interventions": [
+      {
+       "type": "DRUG",
+       "name": "Esketamine"
+      },
+      {
+       "type": "DRUG",
+       "name": "Midazolam"
+      }
+     ]
+    },
+    "referencesModule": {
+     "references": [
+      {
+       "pmid": "37414272",
+       "type": "RESULT",
+       "citation": "Zhou Y, Lan X, Wang C, Zhang F, Liu H, Fu L, Li W, Ye Y, Hu Z, Chao Z, Ning Y. Effect of Repeated Intravenous Esketamine on Adolescents With Major Depressive Disorder and Suicidal Ideation: A Randomized Active-Placebo-Controlled Trial. J Am Acad Child Adolesc Psychiatry. 2024 May;63(5):507-518. doi: 10.1016/j.jaac.2023.05.031. Epub 2023 Jul 4."
+      },
+      {
+       "pmid": "28969441",
+       "type": "RESULT",
+       "citation": "Wilkinson ST, Ballard ED, Bloch MH, Mathew SJ, Murrough JW, Feder A, Sos P, Wang G, Zarate CA Jr, Sanacora G. The Effect of a Single Dose of Intravenous Ketamine on Suicidal Ideation: A Systematic Review and Individual Participant Data Meta-Analysis. Am J Psychiatry. 2018 Feb 1;175(2):150-158. doi: 10.1176/appi.ajp.2017.17040472. Epub 2017 Oct 3."
+      },
+      {
+       "pmid": "15820269",
+       "type": "RESULT",
+       "citation": "Willner P, Hale AS, Argyropoulos S. Dopaminergic mechanism of antidepressant action in depressed patients. J Affect Disord. 2005 May;86(1):37-45. doi: 10.1016/j.jad.2004.12.010."
+      },
+      {
+       "type": "RESULT",
+       "citation": "Vazquez, D. A., Caetano, S., Schlegel, R., Lourenço, E., Nemi, A., Slemian, A., & Sanchez, Z. M. (2021). Schoolless life and the mental health of public-school students during the Covid-19 pandemic. In SciELO Preprints. https://doi.org/10.1590/SciELOPreprints.2329"
+      }
+     ]
+    }
+   },
+   "hasResults": false
+  }
+ ]
+}

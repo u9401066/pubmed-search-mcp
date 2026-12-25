@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 #: How the linked articles relate to the article they were asked for.
 LinkRelation = Literal["related", "citing", "references"]
@@ -20,6 +23,7 @@ class LinkedPmids:
         pmids: Distinct linked PMIDs in display order.
         pubmed: How many PubMed links.
         icite: How many NIH iCite lists; ``None`` when it was not asked or could not be read.
+        sources: Who lists each PMID: ``("pubmed", "icite")`` or one of them.
         icite_unavailable: iCite was asked and could not be read, so the list may be short.
     """
 
@@ -27,6 +31,7 @@ class LinkedPmids:
     pubmed: int = 0
     icite: int | None = None
     icite_unavailable: bool = False
+    sources: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 __all__ = ["LinkRelation", "LinkedPmids"]

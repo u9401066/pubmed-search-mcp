@@ -47,7 +47,7 @@ def test_agent_pico_guidance_preserves_structured_handoff_boundary() -> None:
 
 def test_pico_guidance_has_no_backend_auto_parse_examples() -> None:
     critical_paths = [
-        "src/pubmed_search/presentation/mcp_server/instructions.py",
+        "src/pubmed_search/presentation/mcp_server/agent_guide.py",
         "docs/development/COPILOT_HOOKS_PIPELINE_ENFORCEMENT.md",
         "docs/images/pico-clinical-workflow.svg",
         "docs/publication/main.tex",
@@ -140,6 +140,7 @@ def test_live_agent_assets_use_only_canonical_handoff_contracts() -> None:
         *sorted((REPO_ROOT / ".github/agents").glob("*.md")),
         *sorted((REPO_ROOT / ".clinerules").rglob("*.md")),
         REPO_ROOT / "src/pubmed_search/presentation/mcp_server/instructions.py",
+        REPO_ROOT / "src/pubmed_search/presentation/mcp_server/agent_guide.py",
         REPO_ROOT / "src/pubmed_search/presentation/mcp_server/prompts.py",
     ]
     retired_public_names = (

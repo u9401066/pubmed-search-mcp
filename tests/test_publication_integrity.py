@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from Bio import Entrez
 
+from pubmed_search.application.integrity_report import integrity_text, pubmed_integrity
 from pubmed_search.application.reference_verification import ReferenceVerificationService
 from pubmed_search.application.unified.policies import mark_published_preprints
 from pubmed_search.domain.entities.article import SourceMetadata, UnifiedArticle
@@ -78,11 +79,21 @@ def test_retraction_link_outranks_erratum_and_names_the_notice() -> None:
 
     assert integrity.status == STATUS_RETRACTED
     assert integrity.caution is True
-    assert integrity.badge == "[RETRACTED: notice PMID 20137807]"
+    assert integrity.badge == "[RETRACTED: notice PMID 20137807 / CORRECTED: notice PMID 15016483]"
+    assert integrity.marks == ("retracted:20137807", "corrected:15016483")
     kinds = [notice.kind for notice in integrity.notices]
     # The linked notice supersedes the bare "Retracted Publication" type.
     assert kinds == ["RetractionIn", "ErratumIn"]
     assert integrity.to_dict()["checked_sources"] == ["pubmed"]
+
+
+def test_a_notice_known_by_its_citation_only_is_the_notice() -> None:
+    """27345798: PubMed names the notice by DOI, and "PubMed names none" stood beside it."""
+    link = {"ref_type": "RetractionIn", "pmid": "", "ref_source": "10.1016/j.scr.2015.12.021"}
+    record = {"publication_types": ["Journal Article", "Retracted Publication"], "comments_corrections": [link]}
+    assert [notice.kind for notice in assess_integrity([("pubmed", record)]).notices] == ["RetractionIn"]
+    bare = assess_integrity([("pubmed", {**record, "comments_corrections": []})])
+    assert [notice.kind for notice in bare.notices] == ["publication_type:retracted publication"]
 
 
 def test_clean_record_reports_none_found_without_validity_claim() -> None:
@@ -105,6 +116,220 @@ def test_notice_record_is_not_reported_as_the_concern_itself() -> None:
     assert integrity.status == STATUS_NONE_FOUND
     assert integrity.is_notice is True
     assert integrity.badge == "[NOTICE RECORD]"
+
+
+@pytest.mark.parametrize(
+    ("types", "links", "label", "notice_pmids", "marks"),
+    [
+        # PMID 28919201: retracted by 38552648, replaced by 38548406.
+        (
+            ["Retracted Publication"],
+            [("RetractedandRepublishedIn", "38548406"), ("RetractionIn", "38552648")],
+            "retracted",
+            ("38552648",),
+            ("retracted:38552648", "replaced_by:38548406"),
+        ),
+        # Without a notice in PubMed the replacement is still not one.
+        (
+            ["Retracted Publication"],
+            [("RetractedandRepublishedIn", "2")],
+            "retracted",
+            (),
+            ("retracted", "replaced_by:2"),
+        ),
+        # 34491352: the link alone is the notice for some journals, the replacement for others.
+        ([], [("RetractedandRepublishedIn", "2")], "retracted", (), ("retracted", "retracted_and_republished_in:2")),
+        # 38552648 and 26101093: the replacement is that of the article the notice is about.
+        (
+            ["Retraction Notice"],
+            [("RetractionOf", "28919201"), ("RetractedandRepublishedIn", "38548406")],
+            "notice_record",
+            (),
+            ("notice_record", "republished_article:38548406"),
+        ),
+        (
+            ["Retraction Notice"],
+            [("RetractedandRepublishedIn", "26297300")],
+            "notice_record",
+            (),
+            ("notice_record", "republished_article:26297300"),
+        ),
+        # 42474065: "from" on a notice is the article it retracts.
+        (
+            ["Retraction Notice"],
+            [("RetractedandRepublishedFrom", "38879739"), ("RetractionOf", "38879739")],
+            "notice_record",
+            (),
+            ("notice_record",),
+        ),
+        # 30552098, 32950400: the corrected article itself, which PubMed types as an erratum too.
+        (
+            ["Published Erratum", "Corrected and Republished Article"],
+            [("ErratumFor", "23959596"), ("RepublishedFrom", "23959596")],
+            "updated",
+            (),
+            ("republished_from:23959596",),
+        ),
+        # 41910351: a corrigendum typed the same way, without the link.
+        (
+            ["Published Erratum", "Corrected and Republished Article"],
+            [("ErratumFor", "39278848")],
+            "notice_record",
+            (),
+            ("notice_record",),
+        ),
+        # An erratum that was retracted itself.
+        (
+            ["Published Erratum", "Retracted Publication"],
+            [("ErratumFor", "1"), ("RetractionIn", "2")],
+            "retracted",
+            ("2",),
+            ("retracted:2", "notice_record"),
+        ),
+        # PubMed files the notice under this type, never the article.
+        (["Expression of Concern"], [], "notice_record", (), ("notice_record",)),
+        # 41760287, 7955120: the most serious mark does not hide the others.
+        (
+            [],
+            [("ErratumIn", "42888002"), ("ExpressionOfConcernIn", "42888002"), ("ErratumIn", "43126518")],
+            "expression_of_concern",
+            ("42888002",),
+            ("expression_of_concern:42888002", "corrected:42888002", "corrected:43126518"),
+        ),
+        (
+            ["Retracted Publication"],
+            [("ErratumIn", ""), ("RetractionIn", "7767995")],
+            "retracted",
+            ("7767995",),
+            ("retracted:7767995", "corrected"),
+        ),
+        # 24052967: "updated" is another version, not a notice.
+        ([], [("RepublishedIn", "24037397")], "updated", (), ("republished_in:24037397",)),
+        ([], [("UpdateIn", "5")], "updated", (), ("newer_version:5",)),
+        ([], [], "none_found", (), ()),
+    ],
+)
+def test_every_mark_is_named_and_a_replacement_is_no_notice(
+    types: list[str], links: list[tuple[str, str]], label: str, notice_pmids: tuple[str, ...], marks: tuple[str, ...]
+) -> None:
+    row = {
+        "publication_types": types,
+        "comments_corrections": [{"ref_type": kind, "pmid": pmid} for kind, pmid in links],
+    }
+
+    integrity = assess_integrity([("pubmed", row)])
+
+    assert (integrity.label, integrity.notice_pmids, integrity.marks) == (label, notice_pmids, marks)
+    assert integrity.to_dict().get("marks", []) == list(marks)
+
+
+@pytest.mark.parametrize(
+    ("row", "label", "marks"),
+    [
+        # 16339148: PubMed renamed the study itself; the link leads to its own DOI.
+        (
+            {"title": "Withdrawal: Factor X inhibits Y", "abstract": "Factor X is potent.", "source": "10.1000/OWN.1"},
+            "retracted",
+            ("retracted", "retracted_and_republished_in"),
+        ),
+        # 36961283: the abstract became the withdrawal statement, which names the record's own DOI.
+        (
+            {
+                "title": "Withdrawal: Early detection in crops. A review.",
+                "abstract": "Early detection (https://doi.org/10.1000/own.1) has been withdrawn.",
+                "pmid": "2",
+            },
+            "retracted",
+            ("retracted", "replaced_by:2"),
+        ),
+        # 36372952: the same under a notice's title.
+        (
+            {"title": "Withdrawal Notice.", "abstract": "Cancer Med. doi: 10.1000/own.1. The above", "pmid": "2"},
+            "retracted",
+            ("retracted", "replaced_by:2"),
+        ),
+        # 39172002: typed as a notice, and the withdrawn article's own record.
+        (
+            {"title": "WITHDRAWAL: Prediction", "types": ["Retraction Notice"], "source": "10.1000/own.1"},
+            "retracted",
+            ("retracted", "retracted_and_republished_in", "notice_record"),
+        ),
+        # 32572966: a notice about an article with another DOI.
+        (
+            {
+                "title": "Withdrawal: Slow pathway ablation, by S A",
+                "source": "Int J. doi: 10.1000/own.12.",
+                "pmid": "2",
+            },
+            "notice_record",
+            ("notice_record", "republished_article:2"),
+        ),
+    ],
+)
+def test_a_withdrawn_article_is_not_taken_for_the_notice_of_it(
+    row: dict[str, Any], label: str, marks: tuple[str, ...]
+) -> None:
+    link = {
+        "ref_type": "RetractedandRepublishedIn",
+        "pmid": row.get("pmid", ""),
+        "ref_source": row.get("source", ""),
+    }
+    record = {**row, "publication_types": row.get("types", []), "doi": "10.1000/Own.1", "comments_corrections": [link]}
+
+    integrity = assess_integrity([("pubmed", record)])
+
+    assert (integrity.label, integrity.marks) == (label, marks)
+
+
+def test_a_notice_names_the_republished_article() -> None:
+    links = [("RetractionOf", "23432189"), ("RepublishedIn", "29897866")]
+    row = {
+        "publication_types": ["Retraction Notice"],
+        "comments_corrections": [{"ref_type": kind, "pmid": pmid} for kind, pmid in links],
+    }
+
+    assert assess_integrity([("pubmed", row)]).badge == "[NOTICE RECORD: republished article PMID 29897866]"
+    report = pubmed_integrity(row)
+    assert (report["status"], report["caution"]) == ("none_found", False)
+    assert integrity_text(report).endswith("not a study; republished article 29897866")
+
+
+def test_a_republication_without_a_pmid_is_named_by_its_citation() -> None:
+    link = {"ref_type": "RetractedandRepublishedIn", "pmid": "", "ref_source": "10.1000/own.1"}
+    row = {"doi": "10.1000/own.1", "comments_corrections": [link]}
+
+    assert integrity_text(pubmed_integrity(row)) == "RETRACTED: retracted and republished in 10.1000/own.1"
+
+
+def test_a_replacement_is_named_as_one_in_the_text_of_a_check() -> None:
+    links = [("RetractedandRepublishedIn", "38548406"), ("RetractionIn", "2")]
+    row = {"comments_corrections": [{"ref_type": kind, "pmid": pmid} for kind, pmid in links]}
+
+    report = pubmed_integrity(row)
+
+    assert report["notices"][0]["version"] == "replaced_by"
+    assert integrity_text(report) == "RETRACTED: 2; replaced by 38548406"
+
+
+@pytest.mark.parametrize(
+    ("title", "kind", "label"),
+    [
+        # PubMed files these notices as plain articles (PMIDs 36809319, 32572966, 15914757, 35258574).
+        ("Notice of Retraction and Replacement. Ellison-Barnes et al.", "RetractedandRepublishedIn", "notice_record"),
+        ("Withdrawal: Empirical slow pathway ablation", "RetractedandRepublishedIn", "notice_record"),
+        ("Correcting the literature--retraction and republication.", "RetractedandRepublishedIn", "notice_record"),
+        ("Notice of Retraction and Replacement. Anderson et al.", "RetractedandRepublishedFrom", "notice_record"),
+        # The articles: 28006987, 34491352, 37776867.
+        ("WITHDRAWN: Poor feeding in a term infant.", "RetractedandRepublishedIn", "retracted"),
+        ("Marijuana legalization and use", "RetractedandRepublishedIn", "retracted"),
+        ("Retraction and replacement: Stripes in ball pythons", "RetractedandRepublishedFrom", "updated"),
+        ("Alcohol withdrawal: a trial", "ErratumIn", "corrected"),
+    ],
+)
+def test_a_notice_filed_as_an_article_is_known_by_its_title(title: str, kind: str, label: str) -> None:
+    row = {"title": title, "comments_corrections": [{"ref_type": kind, "pmid": "2"}]}
+
+    assert assess_integrity([("pubmed", row)]).label == label
 
 
 def test_openalex_and_crossref_notices_are_merged() -> None:
@@ -157,7 +382,7 @@ def test_unified_article_surfaces_integrity_in_full_and_summary_records() -> Non
 def test_fetch_markdown_shows_integrity_line() -> None:
     text = format_search_results([_parsed_retracted_row()])
 
-    assert "Integrity: ⛔ [RETRACTED: notice PMID 20137807]" in text
+    assert "Integrity: ⛔ [RETRACTED: notice PMID 20137807 / CORRECTED: notice PMID 15016483]" in text
 
 
 async def test_reference_list_raises_integrity_alerts() -> None:
@@ -341,8 +566,8 @@ def test_crossref_retraction_is_never_cleared_when_the_direction_is_uncertain(
     integrity = assess_integrity([("crossref", record)])
 
     assert integrity.status == STATUS_RETRACTED
-    assert integrity.badge == "[RETRACTED]"
     assert integrity.is_notice is title.startswith("Retraction Note")
+    assert integrity.badge == ("[RETRACTED / NOTICE RECORD]" if integrity.is_notice else "[RETRACTED]")
 
 
 @pytest.mark.parametrize(

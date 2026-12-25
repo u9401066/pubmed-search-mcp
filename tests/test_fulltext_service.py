@@ -344,6 +344,7 @@ class TestFulltextService:
             strategy="extract_text",
             allow_browser_session=None,
             total_timeout=ANY,
+            transfer_timeout=ANY,
         )
         # The downloader works inside what is left of the 60 s request budget.
         assert 0 < mock_downloader.get_fulltext.await_args.kwargs["total_timeout"] < 60
@@ -564,9 +565,9 @@ class TestFulltextService:
         result = await service.retrieve(FulltextRequest(doi="10.1000/x"))
 
         assert "publisher article body" in (result.fulltext_content or "")
-        assert result.fulltext_source_name == "Institutional (direct)"
+        assert result.fulltext_source_name == "Publisher page"
         assert result.fulltext_provenance == "direct"
-        assert any(link["url"] == "https://publisher.example/article/1" for link in result.pdf_links)
+        assert [link["url"] for link in result.pdf_links] == ["https://doi.org/10.1000/x"]
         # CORE should be skipped once institutional succeeds
         mock_core.search.assert_not_called()
 

@@ -18,6 +18,7 @@ from typing import Any, Union
 from urllib.parse import urlsplit, urlunsplit
 
 from pubmed_search.domain.services.publication_integrity import assess_integrity
+from pubmed_search.domain.value_objects.publication_types import book_label
 from pubmed_search.shared import PubMedSearchError, get_retry_delay, is_retryable_error
 from pubmed_search.shared import markdown as safe_markdown
 from pubmed_search.shared.credential_sanitizer import redact_credential_assignments
@@ -196,7 +197,7 @@ def format_search_results(
             f"   Authors: {safe_markdown.escape_markdown_text(', '.join(authors[:3]))}"
             f"{' et al.' if len(authors) > 3 else ''}\n"
         )
-        journal = safe_markdown.escape_markdown_text(paper.get("journal", "Unknown Journal"))
+        journal = safe_markdown.escape_markdown_text(book_label(paper) or paper.get("journal", "Unknown Journal"))
         year = safe_markdown.escape_markdown_text(paper.get("year", ""))
         volume = safe_markdown.escape_markdown_text(paper.get("volume", ""))
         pages = safe_markdown.escape_markdown_text(paper.get("pages", ""))

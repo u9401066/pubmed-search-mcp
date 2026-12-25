@@ -26,7 +26,7 @@ from pubmed_search.application.chronicle.citation_source import SearcherCitation
 from pubmed_search.application.citation_network.listing import LinkSelection, list_linked, shared_references
 from pubmed_search.domain.services.publication_integrity import STATUS_NONE_FOUND, assess_integrity
 from pubmed_search.domain.value_objects import MAX_PMIDS_PER_REQUEST, IdentifierValidationError
-from pubmed_search.domain.value_objects.publication_types import publication_type_terms
+from pubmed_search.domain.value_objects.publication_types import book_label, publication_type_terms
 from pubmed_search.shared.exceptions import ErrorContext, PublicRequestError, ServiceUnavailableError
 from pubmed_search.shared.markdown import escape_markdown_table_cell, escape_markdown_text
 from pubmed_search.shared.settings import load_settings
@@ -172,6 +172,7 @@ ARTICLE_FIELDS = (
     "mesh_terms",
     "keywords",
     "integrity",
+    "marks",
     "design",
 )
 
@@ -188,11 +189,19 @@ def parse_article_fields(value: str | None) -> tuple[str, ...] | None:
     return fields
 
 
+def _journal(article: dict[str, Any]) -> str:
+    return book_label(article) or article.get("journal") or ""
+
+
 def _project_article(article: dict[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
     row: dict[str, Any] = {"pmid": str(article.get("pmid") or "")}
     for field in fields:
         if field == "integrity":
             row["integrity"] = assess_integrity([("pubmed", article)]).label
+        elif field == "marks":
+            row["marks"] = list(assess_integrity([("pubmed", article)]).marks)
+        elif field == "journal":
+            row["journal"] = _journal(article)
         elif field == "design":
             from pubmed_search.domain.services.study_design import classify_study_design
 
@@ -321,7 +330,10 @@ def _format_fetch_article_details_json(
         {key for article in articles for key, value in article.items() if value not in (None, "", [], {}, ())}
     )
 
-    articles = [{**article, "integrity": assess_integrity([("pubmed", article)]).to_dict()} for article in articles]
+    articles = [
+        {**article, "journal": _journal(article), "integrity": assess_integrity([("pubmed", article)]).to_dict()}
+        for article in articles
+    ]
     payload = {
         "tool": "fetch_article_details",
         "pmids_requested": requested_pmids,

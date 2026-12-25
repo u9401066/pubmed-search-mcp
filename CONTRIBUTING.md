@@ -138,7 +138,7 @@ uv run pre-commit run --all-files                  # test all hooks manually
 | **commit** | tenant-scoped-storage | — | Presentation-layer storage roots must use `tenant_data_dir()` |
 | **commit** | source-counts-guard | — | Ensures per-source API return counts are displayed |
 | **commit** | todo-scanner | — | Scans TODO/FIXME markers (warning only) |
-| **commit** | instruction-drift | — | Warns when tool docstrings change (review instructions.py) |
+| **commit** | instruction-drift | — | Warns when tool docstrings change (review agent_guide.py) |
 | **commit** | evolution-cycle | — | Validates instruction/skill/hook consistency |
 | **push** | local-validation | — | Shared full local gate: every commit-stage hook above on all files (except `no-commit-to-branch` and `commit-size-guard`), lint, format, async checks, mypy, all non-live tests, including slow wheel/transport acceptance |
 | **manual** | semgrep | — | Network-dependent upstream SAST rules; invoke explicitly when needed |

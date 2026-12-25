@@ -1,0 +1,268 @@
+[
+ {
+  "pmid": "34853114",
+  "title": "Psilocybin-assisted therapy for the treatment of resistant major depressive disorder (PsiDeR): protocol for a randomised, placebo-controlled feasibility trial.",
+  "year": "2021",
+  "journal_abbrev": "BMJ Open",
+  "publication_types": [
+   "Clinical Trial Protocol",
+   "Journal Article",
+   "Research Support, Non-U.S. Gov't"
+  ],
+  "mesh_terms": [
+   "COVID-19",
+   "Major Depressive Disorder",
+   "Feasibility Studies",
+   "Humans",
+   "Psilocybin",
+   "Randomized Controlled Trials as Topic",
+   "Treatment Outcome"
+  ],
+  "accession_numbers": [
+   "NCT04959253"
+  ],
+  "abstract": "INTRODUCTION: Psilocybin-assisted therapy may be a new treatment for major depressive disorder (MDD), with encouraging data from pilot trials. TRIAL REGISTRATION NUMBERS: EUDRACT2018-003573-97; NCT04959253."
+ },
+ {
+  "pmid": "43163711",
+  "title": "Associations between dimensions of the acute psilocybin experience and depressive symptoms in treatment-resistant depression: a secondary analysis of a randomised, placebo-controlled feasibility trial in the UK.",
+  "year": "2026",
+  "journal_abbrev": "EClinicalMedicine",
+  "publication_types": [
+   "Journal Article"
+  ],
+  "mesh_terms": [],
+  "accession_numbers": [],
+  "abstract": "BACKGROUND: Psilocybin-assisted therapy has shown promise for treatment-resistant depression. This strategy was adopted after data access; open-label, pooled and five-dimension/equal-weight analyses were exploratory and post-hoc. Trial registration: ClinicalTrials.gov, NCT04959253. In exploratory post-hoc pooled analyses, OBN and DED had opposing associations, and the five-dimension model outperformed the equal-weight index (F(4,46) = 9·04, p < 0·0001). Evidence for opposing individual associations came from exploratory post-hoc analyses."
+ },
+ {
+  "pmid": "40375477",
+  "title": "Bioproduction of a Large-Scale Library of Tryptamine Derivatives for Neuropsychiatric Drug Screening.",
+  "year": "2025",
+  "journal_abbrev": "ACS Chem Biol",
+  "publication_types": [
+   "Journal Article"
+  ],
+  "mesh_terms": [
+   "Humans",
+   "Acetyltransferases",
+   "Bacillus",
+   "Drug Evaluation, Preclinical",
+   "Escherichia coli",
+   "Metabolic Engineering",
+   "Small Molecule Libraries",
+   "Tryptamines",
+   "Cytochrome P-450 Enzyme System"
+  ],
+  "accession_numbers": [
+   "NCT05733546",
+   "NCT05553691",
+   "NCT05267535"
+  ],
+  "abstract": "Drug screening programs targeting novel indolethylamines with pharmacological properties suitable for the treatment of psychiatric and central nervous system disorders benefit from the availability of large compound libraries normally prepared using synthetic chemistry."
+ },
+ {
+  "pmid": "33852780",
+  "title": "Trial of Psilocybin versus Escitalopram for Depression.",
+  "year": "2021",
+  "journal_abbrev": "N Engl J Med",
+  "publication_types": [
+   "Clinical Trial, Phase II",
+   "Comparative Study",
+   "Journal Article",
+   "Randomized Controlled Trial",
+   "Research Support, Non-U.S. Gov't"
+  ],
+  "mesh_terms": [
+   "Adult",
+   "Antidepressive Agents",
+   "Antidepressive Agents, Second-Generation",
+   "Citalopram",
+   "Major Depressive Disorder",
+   "Double-Blind Method",
+   "Female",
+   "Hallucinogens",
+   "Humans",
+   "Male",
+   "Middle Aged",
+   "Psilocybin",
+   "Self Report",
+   "Surveys and Questionnaires",
+   "Young Adult"
+  ],
+  "accession_numbers": [
+   "NCT03429075"
+  ],
+  "abstract": "BACKGROUND: Psilocybin may have antidepressant properties, but direct comparisons between psilocybin and established treatments for depression are lacking. (Funded by the Alexander Mosley Charitable Trust and Imperial College London's Centre for Psychedelic Research; ClinicalTrials.gov number, NCT03429075.)."
+ },
+ {
+  "pmid": "39764567",
+  "title": "Effect of psilocybin versus escitalopram on depression symptom severity in patients with moderate-to-severe major depressive disorder: observational 6-month follow-up of a phase 2, double-blind, randomised, controlled trial.",
+  "year": "2024",
+  "journal_abbrev": "EClinicalMedicine",
+  "publication_types": [
+   "Journal Article"
+  ],
+  "mesh_terms": [],
+  "accession_numbers": [
+   "NCT03429075"
+  ],
+  "abstract": "BACKGROUND: Psilocybin therapy (PT) produces rapid and persistent antidepressant effects in major depressive disorder (MDD). This trial is registered at ClinicalTrials.gov, NCT03429075."
+ },
+ {
+  "pmid": "38247730",
+  "title": "Assessing expectancy and suggestibility in a trial of escitalopram v. psilocybin for depression.",
+  "year": "2024",
+  "journal_abbrev": "Psychol Med",
+  "publication_types": [
+   "Journal Article",
+   "Randomized Controlled Trial",
+   "Research Support, Non-U.S. Gov't"
+  ],
+  "mesh_terms": [
+   "Humans",
+   "Psilocybin",
+   "Male",
+   "Adult",
+   "Female",
+   "Major Depressive Disorder",
+   "Suggestion",
+   "Double-Blind Method",
+   "Middle Aged",
+   "Escitalopram",
+   "Hallucinogens",
+   "Anticipation, Psychological",
+   "Treatment Outcome",
+   "Citalopram"
+  ],
+  "accession_numbers": [
+   "NCT03429075"
+  ],
+  "abstract": "BACKGROUND: To investigate the association between pre-trial expectancy, suggestibility, and response to treatment in a trial of escitalopram and investigational drug, COMP360, psilocybin, in the treatment of major depressive disorder (ClinicalTrials.gov registration: NCT03429075)."
+ },
+ {
+  "pmid": "29119217",
+  "title": "Psilocybin with psychological support for treatment-resistant depression: six-month follow-up.",
+  "year": "2018",
+  "journal_abbrev": "Psychopharmacology (Berl)",
+  "publication_types": [
+   "Clinical Trial",
+   "Journal Article",
+   "Research Support, Non-U.S. Gov't"
+  ],
+  "mesh_terms": [
+   "Adult",
+   "Antidepressive Agents",
+   "Combined Modality Therapy",
+   "Depressive Disorder, Treatment-Resistant",
+   "Double-Blind Method",
+   "Feasibility Studies",
+   "Female",
+   "Follow-Up Studies",
+   "Hallucinogens",
+   "Humans",
+   "Male",
+   "Middle Aged",
+   "Psilocybin",
+   "Psychosocial Support Systems",
+   "Time Factors",
+   "Treatment Outcome"
+  ],
+  "accession_numbers": [],
+  "abstract": "RATIONALE: Recent clinical trials are reporting marked improvements in mental health outcomes with psychedelic drug-assisted psychotherapy."
+ },
+ {
+  "pmid": "28969441",
+  "title": "The Effect of a Single Dose of Intravenous Ketamine on Suicidal Ideation: A Systematic Review and Individual Participant Data Meta-Analysis.",
+  "year": "2018",
+  "journal_abbrev": "Am J Psychiatry",
+  "publication_types": [
+   "Journal Article",
+   "Meta-Analysis",
+   "Research Support, N.I.H., Extramural",
+   "Research Support, N.I.H., Intramural",
+   "Research Support, Non-U.S. Gov't",
+   "Systematic Review"
+  ],
+  "mesh_terms": [
+   "Adult",
+   "Depression",
+   "Major Depressive Disorder",
+   "Excitatory Amino Acid Antagonists",
+   "Female",
+   "Humans",
+   "Infusions, Intravenous",
+   "Ketamine",
+   "Linear Models",
+   "Male",
+   "Middle Aged",
+   "Multilevel Analysis",
+   "Self Report",
+   "Suicidal Ideation",
+   "Treatment Outcome"
+  ],
+  "accession_numbers": [],
+  "abstract": "OBJECTIVE: Suicide is a public health crisis with limited treatment options."
+ },
+ {
+  "pmid": "15820269",
+  "title": "Dopaminergic mechanism of antidepressant action in depressed patients.",
+  "year": "2005",
+  "journal_abbrev": "J Affect Disord",
+  "publication_types": [
+   "Clinical Trial",
+   "Journal Article"
+  ],
+  "mesh_terms": [
+   "Adult",
+   "Affect",
+   "Case-Control Studies",
+   "Citalopram",
+   "Major Depressive Disorder",
+   "Dopamine Antagonists",
+   "Female",
+   "Fluoxetine",
+   "Humans",
+   "Male",
+   "Middle Aged",
+   "Motor Activity",
+   "Paroxetine",
+   "Receptors, Dopamine D2",
+   "Receptors, Dopamine D3",
+   "Selective Serotonin Reuptake Inhibitors",
+   "Sulpiride",
+   "Treatment Outcome"
+  ],
+  "accession_numbers": [],
+  "abstract": "Clinical studies have not yet determined a common mechanism of action for antidepressant drugs, which have primary sites of action on a variety of different neurotransmitter systems."
+ },
+ {
+  "pmid": "37414272",
+  "title": "Effect of Repeated Intravenous Esketamine on Adolescents With Major Depressive Disorder and Suicidal Ideation: A Randomized Active-Placebo-Controlled Trial.",
+  "year": "2024",
+  "journal_abbrev": "J Am Acad Child Adolesc Psychiatry",
+  "publication_types": [
+   "Journal Article",
+   "Randomized Controlled Trial",
+   "Research Support, Non-U.S. Gov't"
+  ],
+  "mesh_terms": [
+   "Humans",
+   "Ketamine",
+   "Adolescent",
+   "Major Depressive Disorder",
+   "Suicidal Ideation",
+   "Female",
+   "Male",
+   "Midazolam",
+   "Treatment Outcome",
+   "Antidepressive Agents",
+   "Psychiatric Status Rating Scales",
+   "Infusions, Intravenous"
+  ],
+  "accession_numbers": [
+   "ChiCTR2000041232"
+  ],
+  "abstract": "OBJECTIVE: Suicide is a major cause of death in adolescents with limited treatment options."
+ }
+]

@@ -92,6 +92,8 @@ class Library:
                 "title": self.records[pmid]["title"],
                 "year": int(self.records[pmid]["year"]),
                 "references": [int(item) for item in self.references[pmid]],
+                "journal": self.records[pmid]["journal_abbrev"],
+                "authors": [{"fullName": name} for name in self.records[pmid].get("authors", ())],
                 "cited_by": [int(item) for item, cited in self.references.items() if pmid in cited],
             }
             for pmid in pmids
@@ -233,11 +235,15 @@ def test_values_stay_on_one_line_and_unknown_is_empty_or_null(library: Library, 
 
 def test_a_retraction_is_named_with_its_notice(library: Library, shell: Any, tmp_path: Path) -> None:
     library.add("1", "A trial", RCT, "Retracted Publication")
-    library.records["1"]["comments_corrections"] = [{"ref_type": "RetractionIn", "pmid": "77"}]
+    library.records["1"]["comments_corrections"] = [
+        {"ref_type": "ErratumIn", "pmid": "78"},
+        {"ref_type": "RetractionIn", "pmid": "77"},
+    ]
     library.add("2", "A review", "Review")
 
-    out = shell("fetch", "1", "2", "--fields", "+notice_pmid")[1]
-    assert out[1].split("\t")[4] == "retracted" and out[1].split("\t")[-1] == "77"
+    out = shell("fetch", "1", "2", "--fields", "+notice_pmid,marks")[1]
+    assert out[1].split("\t")[4] == "retracted" and out[1].split("\t")[-2:] == ["77", "retracted:77|corrected:78"]
+    assert out[2].split("\t")[4] == "none_found" and out[2].split("\t")[-2:] == ["", ""]
 
     code, out, err = shell("fetch", "1", "2", "--out", "found.tsv")
     assert code == 0 and len(err) == 1
@@ -399,6 +405,96 @@ def test_an_order_with_unknown_counts_is_incomplete_even_when_the_listed_counts_
         assert "the order is not by citations" in err[0] and "INCOMPLETE" in err[-1], command
 
 
+def test_a_notice_is_cited_also_when_it_has_no_pmid(library: Library, shell: Any) -> None:
+    library.add("1", "A trial")
+    library.records["1"]["comments_corrections"] = [
+        {"ref_type": "ErratumIn", "ref_source": "J Test. 2016 Feb;74(2):394"},
+        {"ref_type": "ExpressionOfConcernIn", "ref_source": "J Test. 2025 Nov 07;104(45):e4", "pmid": "9"},
+    ]
+    row = shell("fetch", "1", "--fields", "notice_pmid,notices")[1][1].split("\t")
+    assert row[0] == "9"
+    assert "expression_of_concern: J Test. 2025 Nov 07;104(45):e4 (PMID 9)" in row[1].split("|")
+    assert "corrected: J Test. 2016 Feb;74(2):394 (no PMID)" in row[1].split("|")
+
+
+def test_a_field_name_may_be_singular_or_plural(library: Library, shell: Any) -> None:
+    library.add("1", "A trial", RCT)
+    assert shell("fetch", "1", "--fields", "pmid,types,author")[1][0] == "pmid\ttype\tauthors"
+    assert shell("fetch", "1", "--fields", "colour")[0] == 2
+
+
+def test_the_type_counts_come_with_pubmeds_tags_and_only_when_types_are_written(
+    library: Library, shell: Any, tmp_path: Path
+) -> None:
+    library.add("1", "A trial", RCT, "Multicenter Study")
+    library.add("2", "A pooled analysis", "Meta-Analysis", "Systematic Review", cited=None)
+    out, err = shell("fetch", "1", "2", "-o", str(tmp_path / "a.tsv"))[1:]
+    assert {f"PubMed tag\t{tag}\t1" for tag in (RCT, "Meta-Analysis", "Systematic Review")} <= {*out}
+    assert "1 without an iCite citation count: 2" in err[-1]
+    out = shell("fetch", "1", "2", "--fields", "pmid,title", "-o", str(tmp_path / "b.tsv"))[1]
+    assert not [line for line in out if line.startswith(("type", "PubMed tag"))]
+
+
+def test_linked_records_can_be_matched_with_a_query_and_name_their_source(
+    library: Library, shell: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for pmid in ("2", "3", "4"):
+        library.add(pmid, f"Paper {pmid}")
+
+    async def linked(pmid: str, relation: str) -> LinkedPmids:
+        return LinkedPmids(("4", "3", "2"), sources={"4": ("icite",), "3": ("pubmed", "icite"), "2": ("icite",)})
+
+    monkeypatch.setattr(library, "get_linked_pmids", linked)
+    library.add("1", "The seed")
+    _, out, err = shell("citing", "1", "--all", "--fields", "pmid,listed_by")
+    assert out[1:] == ["4\ticite\t1", "3\tpubmed|icite\t1", "2\ticite\t1"]
+    assert "2 listed by NIH iCite only" in err[-1]
+
+    library.hits["delirium"] = ["2", "3"]
+    _, out, err = shell("citing", "1", "--match", "delirium[mesh]", "--fields", "pmid")
+    assert [line.split("\t")[0] for line in out[1:]] == ["3", "2"] and "3 before the filters" in err[-1]
+    assert shell("citing", "1", "--all", "-n", "1")[0] == 2
+    # An unset variable in a script gives an empty query; all records came back as if they matched it.
+    for empty in ("", "   "):
+        code, out, err = shell("citing", "1", "--match", empty, "--fields", "pmid")
+        assert (code, out) == (2, []) and "the query is empty" in err[-1]
+
+
+def test_only_matching_records_are_counted_as_untagged(library: Library, shell: Any) -> None:
+    library.add("9", "The root")
+    library.add("1", "A trial of smell training", RCT)
+    for pmid in "234":
+        library.add(pmid, "A randomized trial of the drug")
+    for pmid in "1234":
+        library.references[pmid] = ["9"]
+    library.hits["smell"] = ["1", "3"]
+    asked = ("citing", "9", "--type", "rct", "--match", "smell", "--fields", "pmid")
+    _, out, err = shell(*asked)
+    assert out[1:] == ["1\t9"] and "1 more read as rct" in err[0] and "PubMed: 3 (--untagged" in err[0]
+    assert sorted(shell(*asked, "--untagged")[1][1:]) == ["1\t9", "3\t9"]
+
+
+def test_a_registry_number_that_is_nowhere_is_not_explained_as_words(library: Library, shell: Any) -> None:
+    """PubMed: 0 hits, translation ``NCT99999999``, "No items found."."""
+    library.hits["NCT99999999"] = []
+    said = {"quoted_phrases_not_found": ["NCT99999999"], "output_messages": ["No items found."]}
+    library.diagnostics["NCT99999999"] = {"query_translation": "NCT99999999", "provider_warnings": said}
+    err = " ".join(shell("search", "NCT99999999")[2])
+    assert "PubMed did not find term NCT99999999" in err
+    assert "separately" not in err and "mention" not in err
+
+
+def test_an_unindexed_phrase_without_a_tag_was_not_searched_as_one(library: Library, shell: Any) -> None:
+    library.add("1", "A trial")
+    said = {"quoted_phrases_not_found": ['"fell in both"']}
+    ran = "fell[All Fields] AND both[All Fields]"
+    library.diagnostics['"fell in both"'] = {"provider_warnings": said, "query_translation": ran}
+    assert "searched the words separately" in shell("search", '"fell in both"')[2][0]
+    tagged = {"quoted_phrases_not_found": ['"fell in both"[tiab]']}
+    library.diagnostics['"fell in both"[tiab]'] = {"provider_warnings": tagged}
+    assert "matched nothing" in shell("search", '"fell in both"[tiab]')[2][0]
+
+
 def test_registry_numbers_are_a_column(library: Library, shell: Any) -> None:
     library.add("1", "Paper")
     library.add("2", "Paper")
@@ -531,6 +627,18 @@ def test_the_year_filter_of_expand_says_what_it_left_out(library: Library, shell
     assert "1 of 2 records" in err[-1] and "1 more tied but outside --since/--until" in err[-1]
 
 
+def test_versions_of_a_work_are_counted_once_and_named_unless_asked_by_pmid(library: Library, shell: Any) -> None:
+    for pmid, journal in (("10", "Br J Anaesth"), ("11", "Anesthesiology")):
+        library.add(pmid, "Recommendations for the nomenclature of cognitive change after anaesthesia", year=2018)
+        library.records[pmid] |= {"journal_abbrev": journal, "authors": ["Evered, Lisbeth"]}
+    library.add("20", "Paper 20", cites=["10"])
+    library.add("21", "Paper 21", cites=["11"])
+    _, out, err = shell("shared", "20", "21", "--min", "2", "--fields", "pmid")
+    assert len(out) == 2 and {*out[1].split("\t")} >= {"2", "20|21"}
+    assert any("counted over several PMIDs" in line for line in err)
+    assert len(shell("shared", "20", "21", "--min", "2", "--fields", "pmid", "--by-pmid")[1]) == 1
+
+
 def test_papers_without_a_reference_list_share_one_line(library: Library, shell: Any) -> None:
     for pmid in range(1, 11):
         library.add(str(pmid), "Paper", cites=["99"] if pmid < 3 else [])
@@ -646,6 +754,7 @@ def test_identifiers_nobody_knows_are_named(library: Library, shell: Any) -> Non
         (("expand", "--included", "1", "--screened", "1", "--since", "2025", "--until", "2020"), "is after"),
         (("fulltext", "1", "2", "--table", "1", "--format", "tsv"), "jsonl"),
         (("fulltext", "1", "--table", "1", "--section", "methods", "--format", "tsv"), "jsonl"),
+        (("fulltext", "1", "--table", " , "), "such as 1,3 or S1, or all"),
     ],
 )
 def test_wrong_arguments_exit_2_with_one_message(
@@ -784,6 +893,89 @@ def test_parts_of_an_article(library: Library, shell: Any, article: list[Any]) -
     assert code == 0 and [json.loads(line)["section"] for line in out] == ["Methods", "Results > Table 1"]
 
 
+def test_grep_counts_the_reference_list_and_a_part_names_its_article(shell: Any, article: list[Any]) -> None:
+    code, out, err = shell("fulltext", "PMC123", "--grep", "Lancet")
+    assert (code, out) == (0, ["id\twhere\ttext"])
+    assert "1 more in the reference list (--section references)" in err[0] and "0 matches" in err[-1]
+    assert len(shell("fulltext", "PMC123", "--grep", "Lancet", "--section", "references")[1]) == 2
+
+    code, _, err = shell("fulltext", "PMC123", "--table", "9")
+    assert code == 3 and "1 of 1 articles read | a part asked for is not in the article" in err[-1]
+    assert "PMC123" in err[-1] and "source " in err[-1]
+
+
+@pytest.fixture
+def two_tables(article: list[Any], monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    more = """<table-wrap id="s1"><label>Table S1</label><caption><p>Harms</p></caption><table>
+<tr><th>Harm</th><th>n</th></tr><tr><td>Nausea</td><td>4</td></tr></table></table-wrap></sec>"""
+    head, _, rest = JATS.partition("</table-wrap></sec>")
+    monkeypatch.setattr(sys.modules[__name__], "JATS", f"{head}</table-wrap>{more}{rest}")
+    return article
+
+
+@pytest.mark.parametrize(
+    "asked", [("--table", "S1,1"), ("--table", "all"), ("--table", "1", "--table", "S1"), ("--table", "Table 1, 1,S1")]
+)
+def test_several_tables_take_one_read_of_the_article(shell: Any, two_tables: list[Any], asked: tuple[str, ...]) -> None:
+    code, out, err = shell("fulltext", "PMC123", *asked, "--format", "tsv")
+    assert code == 0 and len(err) == 1
+    assert out == [
+        "Table 1\tOutcome\tDrug\tControl",
+        "Table 1\tDelirium | any\t8.5%\t12.1%",
+        "Table 1\tDeath\t\t1%",
+        "Table S1\tHarm\tn",
+        "Table S1\tNausea\t4",
+    ]
+    assert len(two_tables) == 1
+
+    text = "\n".join(shell("fulltext", "PMC123", *asked)[1])
+    assert text.index("Results > Table 1") < text.index("Results > Table S1") and "Filler" not in text
+
+    rows = [json.loads(line) for line in shell("fulltext", "PMC123", *asked, "--format", "jsonl")[1]]
+    assert {row["section"] if "section" in row else row["table"] for row in rows} == {"Table 1", "Table S1"}
+
+
+def test_tables_the_article_lacks_are_named_once_beside_those_it_has(shell: Any, two_tables: list[Any]) -> None:
+    code, out, err = shell("fulltext", "PMC123", "--table", "1,2,3", "--format", "tsv")
+    assert code == 3
+    assert [line.split("\t")[0] for line in out] == ["Table 1"] * 3
+    assert err[0].endswith("PMC123: no Table 2, Table 3; it has: Results > Table 1; Results > Table S1")
+    assert len(err) == 2 and len(two_tables) == 1
+
+    # What is asked for beside "all" is not dropped.
+    code, out, err = shell("fulltext", "PMC123", "--table", "all,99", "--format", "tsv")
+    assert code == 3 and len(out) == 5 and "no Table 99" in err[0]
+
+    # The format follows the request, not what the article turns out to have.
+    assert shell("fulltext", "PMC123", "--table", "1", "--format", "tsv")[1][0] == "Outcome\tDrug\tControl"
+    assert shell("fulltext", "PMC123", "--table", "1,9", "--format", "tsv")[1][0].startswith("Table 1\t")
+
+
+def test_all_tables_of_an_article_without_any(shell: Any, article: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    start, end = JATS.index("<table-wrap"), JATS.index("</table-wrap>") + len("</table-wrap>")
+    monkeypatch.setattr(sys.modules[__name__], "JATS", JATS[:start] + JATS[end:])
+    code, out, err = shell("fulltext", "PMC123", "--table", "all")
+    assert (code, out) == (0, []) and "PMC123: the article has no tables" in err[0]
+    code, _, err = shell("fulltext", "PMC123", "--table", "1")
+    assert code == 3 and "no Table 1; it has no tables" in err[0]
+
+
+def test_text_from_a_pdf_is_not_said_to_have_no_tables(
+    shell: Any, article: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pubmed_search.application.fulltext import FulltextService
+    from pubmed_search.application.fulltext.sections import select_sections
+    from pubmed_search.application.fulltext.service import FulltextServiceResult
+
+    plain = {"sections": [{"title": "Extracted PDF Text", "content": "Table 1. Outcomes 8.5% 12.1%"}]}
+    result = FulltextServiceResult(pmid="1", section_selection=select_sections(plain, None, structured=False))
+    monkeypatch.setattr(FulltextService, "retrieve", AsyncMock(return_value=result))
+    for asked in ("all", "1"):
+        code, out, err = shell("fulltext", "1", "--table", asked, "--format", "tsv")
+        assert (code, out) == (3, [])
+        assert "came without table structure" in err[0] and "no tables" not in err[0]
+
+
 def test_a_retracted_article_says_so_whatever_part_is_read(library: Library, shell: Any, article: list[Any]) -> None:
     library.records["1"]["comments_corrections"] = [{"ref_type": "RetractionIn", "pmid": "77"}]
     code, _, err = shell("fulltext", "PMC123", "--section", "methods")
@@ -890,15 +1082,15 @@ def test_each_reference_gets_a_verdict(reference_shell: Any) -> None:
     listing = f"{POLACK_TEXT}\n{wrong_year}\n{WAKEFIELD_TEXT}\n{SMITHSON_TEXT}"
     code, out, err = reference_shell("check-refs", "-", stdin=listing)
     rows = [line.split("\t") for line in out]
-    assert rows[0] == ["n", "verdict", "pmid", "detail", "reference"]
+    assert rows[0] == ["n", "verdict", "pmid", "wrong_fields", "detail", "reference"]
     assert [row[:3] for row in rows[1:]] == [
         ["1", "OK", "33301246"],
         ["2", "FIX", "33301246"],
         ["3", "RETRACTED", "9500320"],
         ["4", "NOT_FOUND", ""],
     ]
-    assert rows[1][3] == "" and "year 2019 -> 2020" in rows[2][3]
-    assert "20137807" in rows[3][3] and "\\" not in rows[3][3]
+    assert rows[1][3:5] == ["", ""] and rows[2][3] == "year" and "year 2019 -> 2020" in rows[2][4]
+    assert "20137807" in rows[3][4] and "\\" not in rows[3][4]
     assert code == 1 and len(err) == 1
 
     assert reference_shell("check-refs", "-", stdin=POLACK_TEXT)[0] == 0
@@ -916,6 +1108,36 @@ def test_a_checked_reference_is_structured_in_jsonl(reference_shell: Any) -> Non
     assert not any(row["differences"] for row in rows)
     assert "20137807" in [notice["pmid"] for notice in retracted["notices"]]
     assert unknown["record"] is None and not unknown["notices"]
+
+
+def test_a_wrong_field_is_named_beside_a_retraction(reference_shell: Any) -> None:
+    listing = WAKEFIELD_TEXT.replace("1998;", "1997;")
+    assert listing != WAKEFIELD_TEXT
+    _, out, err = reference_shell("check-refs", "-", stdin=listing)
+    assert out[1].split("\t")[1:4] == ["RETRACTED", "9500320", "year"]
+    assert "1 with a notice also have a wrong field" in err[-1]
+
+
+def test_a_retracted_paper_cited_as_another_work_names_the_fields_that_differ(reference_shell: Any) -> None:
+    listing = f"Pemberton MJ. Dietary zinc and wound healing in dogs. Lancet. 1998;351(9103):637-41. PMID: {WAKEFIELD['pmid']}"
+    row = json.loads(reference_shell("check-refs", "-", "--format", "jsonl", stdin=listing)[1][0])
+    assert row["verdict"] == "RETRACTED"
+    assert {"first_author", "title"} <= set(row["wrong_fields"])
+
+
+def test_two_references_on_one_line_are_unsure(reference_shell: Any) -> None:
+    code, out, _ = reference_shell("check-refs", "-", stdin=f"{POLACK_TEXT} {WAKEFIELD_TEXT}")
+    assert code == 1 and len(out) == 2
+    assert out[1].split("\t")[1] == "UNSURE" and "holds more than one reference" in out[1]
+
+
+def test_a_failed_quote_shows_what_the_record_says(library: Library, shell: Any) -> None:
+    library.add("1", "A trial")
+    library.records["1"]["abstract"] = "We gave 5 mg. Delirium fell from 12.1% to 8.5% with the drug. Costs rose."
+    listing = "1\tDelirium fell from 12.1% to 9.5% with the drug\n1\tNobody was ever asked about sleep"
+    out = shell("check-quotes", "-", stdin=listing)[1]
+    assert '"Delirium fell from 12.1% to 8.5% with the drug."' in out[1]
+    assert "nothing there is like it" in out[2]
 
 
 def test_values_of_an_unconfirmed_match_are_no_corrections(reference_shell: Any) -> None:
@@ -955,7 +1177,7 @@ def test_a_line_that_starts_with_a_doi_is_no_numbered_item(reference_shell: Any)
     assert code == 1
     rows = [line.split("\t") for line in out[1:]]
     assert [row[:3] for row in rows[:2]] == [["1", "OK", "33301246"], ["2", "RETRACTED", "9500320"]]
-    assert [row[4] for row in rows[2:]] == ["10.1056/NEJMoa2034577"]
+    assert [row[5] for row in rows[2:]] == ["10.1056/NEJMoa2034577"]
 
 
 def test_an_invalid_reference_is_named_by_its_line_before_any_check(reference_shell: Any) -> None:

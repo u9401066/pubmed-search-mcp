@@ -558,7 +558,7 @@ def test_all_tool_explorer_examples_use_runtime_parameter_names() -> None:
 def test_runtime_tool_hints_use_concrete_schema_valid_examples() -> None:
     mcp_root = REPO_ROOT / "src/pubmed_search/presentation/mcp_server"
     hint_paths = [
-        mcp_root / "instructions.py",
+        mcp_root / "agent_guide.py",
         mcp_root / "prompts.py",
         mcp_root / "session_tools.py",
         mcp_root / "tools/europe_pmc.py",

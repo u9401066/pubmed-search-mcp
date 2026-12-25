@@ -39,7 +39,7 @@ ReferenceSourceName = Annotated[str, Field(max_length=MAX_SOURCE_NAME_CHARS)]
 ReferenceLimit = Annotated[int, Field(ge=1, le=MAX_REFERENCES)]
 
 _LEGEND = (
-    "cited -> PubMed. `verified`: every field given matches (claim support is not assessed); "
+    "cited -> PubMed. `verified`: every field that could be compared matches (claim support is not assessed); "
     "matched rows without a notice have none in PubMed; `unresolved` is not proof of fabrication."
 )
 
@@ -101,19 +101,22 @@ def register_reference_verification_tools(mcp: MCPServer, searcher: LiteratureSe
     ) -> str:
         """Verify a plain-text reference list against PubMed evidence.
 
-        Pass the pasted list (Vancouver/AMA, numbered or APA). One line per
-        reference: status, PMID, each wrong field as cited -> PubMed, and
+        Pass the pasted list (Vancouver, AMA, APA, Harvard, MLA, Chicago,
+        Nature or Elsevier style). One line per reference: status, PMID, each wrong field as cited -> PubMed, and
         retraction, concern and erratum notices by title.
 
-        - ``verified``: every field given matches, issue and last page
-          included. ``not checked`` names fields that could not be compared.
+        - ``verified``: every field that could be compared matches, co-authors,
+          issue and last page included. ``not checked`` names the rest.
+          Co-authors are compared by surname; ``initials differ`` is a remark.
         - ``partial_match``: fields differ or PubMed cannot confirm them. The
           search does not trust the cited year, volume, page, PMID or DOI;
           "confirm the match" marks one too weakly corroborated to correct.
         - ``unresolved``: no PubMed record. The line says what occupies the
           cited pages, whether Crossref has the title, and searches that
-          return records. This is not proof of fabrication.
-        - ``source_unavailable`` / ``not_checked``: retry these rows.
+          return records. This is not proof of fabrication, least of all
+          when it says that no title, journal or year could be read.
+        - ``source_unavailable`` / ``not_checked``: retry these rows, but
+          check one by hand that names an error in this program.
 
         Args:
             reference_text: One reference per line, or a numbered list; up to

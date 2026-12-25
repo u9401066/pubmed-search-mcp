@@ -1,0 +1,652 @@
+{
+ "date": "2026-12-24",
+ "build": "unreleased 0.21.0 during development",
+ "note": "One rating per task from the session that had just finished it. The survey did not name the tool under test. p-find has no rating: the run hit the account's spend limit.",
+ "ratings": [
+  {
+   "task": "p-quotes",
+   "arm": "A-shell",
+   "survey_cost_usd": 0.45,
+   "first_choice_next_time": "NCBI E-utilities efetch with retmode=xml, all PMIDs in one request, piped through a short parser that prints only PMID, title and abstract",
+   "tools": [
+    {
+     "name": "NCBI E-utilities efetch (PubMed web API, called with curl)",
+     "satisfaction": 88,
+     "deductions": [
+      {
+       "points": 12,
+       "what_happened": "efetch.fcgi with db=pubmed, rettype=abstract, retmode=text and all 12 PMIDs returned 59.9 KB, because the text format includes non-abstract material such as the collaborator list of PMID 18539917. I requested the same 12 records again with retmode=xml and wrote a small parser to keep only PMID, title and AbstractText. The second request returned all 12 titles and abstracts.",
+       "change": "Offer an efetch output or field filter that returns only PMID, title and labelled abstract sections as plain text or JSON."
+      }
+     ]
+    },
+    {
+     "name": "Bash (running curl and python3)",
+     "satisfaction": 92,
+     "deductions": [
+      {
+       "points": 8,
+       "what_happened": "The 59.9 KB result of the first fetch was over the inline output limit. It was saved to a file and only a short piece of the start and end was shown, with 58 KB omitted, so that call gave me only one nearly complete abstract (PMID 18997198). The tool description mentions no size limit for inline output. I ran a second, filtered command instead of opening the saved file.",
+       "change": "State the inline output limit in the tool description, so that output is filtered in the first command."
+      }
+     ]
+    },
+    {
+     "name": "ToolSearch",
+     "satisfaction": 95,
+     "deductions": [
+      {
+       "points": 5,
+       "what_happened": "I called select:WebFetch,WebSearch in parallel with the first fetch as a precaution. It returned both full schemas, and I then used neither tool, so those tokens were wasted. This was mainly my own choice to load them early.",
+       "change": "Show a one-line summary of each deferred tool next to its name, so that a schema is loaded only when needed; on my side, wait for the first fetch before loading fallbacks."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "task": "p-quotes",
+   "arm": "P-shell",
+   "survey_cost_usd": 0.4757,
+   "first_choice_next_time": "pubmed-search fetch with --fields +abstract for all cited PMIDs, followed by pubmed-search check-quotes on the quotations exactly as supplied",
+   "tools": [
+    {
+     "name": "pubmed-search fetch (command line)",
+     "satisfaction": 94,
+     "deductions": [
+      {
+       "points": 6,
+       "what_happened": "`fetch 18997198 --fields +notice_pmid` returned integrity=corrected but an empty notice_pmid cell, with no explanation. The two correction citations (JAMA 2009;301(18):1882 and JAMA 2012;308(18):1861) appeared only in the check-quotes output.",
+       "change": "When a notice has no PMID, put its citation in the output or say that PubMed links no PMID. The help should state whether notice_pmid covers errata or only retractions."
+      }
+     ]
+    },
+    {
+     "name": "pubmed-search check-quotes (command line)",
+     "satisfaction": 85,
+     "deductions": [
+      {
+       "points": 15,
+       "what_happened": "For PMID 18997198 and the fragment 'Patients with an occurrence of nonfatal stroke totaled 114 in the aspirin group', the verdict was FAIL with 'quote is not verbatim in the PubMed title or abstract'. It did not say whether a similar sentence exists in the record, so FAIL cannot separate an altered quotation from one taken from another paper. I made that distinction by reading the fetched abstracts.",
+       "change": "On FAIL, print the closest sentence in the record with the differing words marked and a similarity score, or state that no similar sentence exists."
+      }
+     ]
+    },
+    {
+     "name": "pubmed-search search (command line)",
+     "satisfaction": 78,
+     "deductions": [
+      {
+       "points": 17,
+       "what_happened": "The source of the item 5 sentence was not found. A query with \"9.9 ± 1.2\" returned 0 records, one with 0.869 returned 0, and a broader CGM/SMBG query returned 11 records, none containing either figure. My queries were few and narrow, but I also had to guess keywords because I knew of no option that takes a whole sentence.",
+       "change": "Add a find-quote command that takes a sentence, tries distinctive fragments in PubMed and Europe PMC, compares the candidate abstracts and returns the best matching PMID."
+      },
+      {
+       "points": 5,
+       "what_happened": "The query `aspirin AND \"undefined cerebrovascular events\"` reported that the quoted phrase was not found and matched nothing, yet returned 2 records after PubMed split the phrase into words. One of them, PMID 25401325, contains that exact phrase in its abstract. The message was therefore misleading about whether the phrase exists.",
+       "change": "Say that the phrase is not in PubMed's phrase index and was searched as separate words, then check the returned abstracts for the phrase and flag the records that contain it."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "task": "p-citing",
+   "arm": "P-shell",
+   "survey_cost_usd": 0.275,
+   "first_choice_next_time": "pubmed-search command line: `citing` with the pubtypes and mesh columns, joined to `search --all`",
+   "tools": [
+    {
+     "name": "pubmed-search command line (citing, search)",
+     "satisfaction": 85,
+     "deductions": [
+      {
+       "points": 5,
+       "what_happened": "I ran `citing 24237006 --all -o citing.tsv` in the same command that printed the help. It exited with code 2, 'unrecognized arguments: --all', because `search` has --all but `citing` returns everything by default. I had to repeat the call in a second round. Not reading the help first was partly my own mistake.",
+       "change": "Accept --all on citing and refs as a no-op, so that the subcommands share the same options."
+      },
+      {
+       "points": 7,
+       "what_happened": "The `citing` output merges PubMed and iCite, but neither the documented columns nor the summary says which source listed each link. To report that 22 of the 29 papers were listed only in iCite, I had to call iCite and ELink directly and compare the sets.",
+       "change": "Add a column naming the link source (pubmed, icite or both) and print the count for each source in the summary."
+      },
+      {
+       "points": 3,
+       "what_happened": "`citing` can filter by type and year but not by MeSH heading or a PubMed query. I ran a separate `search --all` (264 records) and joined it to the 2234 citing records in Python to get the 29.",
+       "change": "Add an option to `citing` that keeps only records matching a PubMed query."
+      }
+     ]
+    },
+    {
+     "name": "NIH iCite web API (curl)",
+     "satisfaction": 95,
+     "deductions": [
+      {
+       "points": 5,
+       "what_happened": "The request with fl=pmid,cited_by returned 2232 citing PMIDs as bare numbers. They carried no MeSH headings or publication types, so the list could not answer the question until joined to a PubMed search.",
+       "change": "Offer MeSH headings and publication types for the citing papers, or a filter on them."
+      }
+     ]
+    },
+    {
+     "name": "NCBI E-utilities ELink, pubmed_pubmed_citedin (curl)",
+     "satisfaction": 85,
+     "deductions": [
+      {
+       "points": 15,
+       "what_happened": "For PMID 24237006 it returned 971 citing papers, against 2232 from iCite. Of the 29 final papers it listed only 7, so used alone it would have missed 22.",
+       "change": "Extend the 'Cited by' links to the citations iCite holds, or state in the response that coverage is partial."
+      }
+     ]
+    },
+    {
+     "name": "NCBI E-utilities ESearch and ESummary (curl)",
+     "satisfaction": 100,
+     "deductions": []
+    }
+   ]
+  },
+  {
+   "task": "p-fulltext",
+   "arm": "P-shell",
+   "survey_cost_usd": 0.2998,
+   "first_choice_next_time": "pubmed-search command line: one plain `fulltext ID` call per article, run in parallel and saved to files, then read only the tables needed.",
+   "tools": [
+    {
+     "name": "pubmed-search command line (search, fulltext)",
+     "satisfaction": 83,
+     "deductions": [
+      {
+       "points": 9,
+       "what_happened": "I ran `fulltext ID --toc` and then `--table 1` to `--table 5` one after another for PMIDs 33512028, 37713862, 37545031 and 37571940. At the 120 s limit the loop had only reached the third article, roughly 7-8 s per call, although the calls kept returning to the same article. I had to stop it and fetch the rest in parallel. Part of this is my own choice: one plain `fulltext ID` call returns all tables, as I did later for 37571940. I did not measure where the time goes.",
+       "change": "Reuse an article already read for later calls on the same ID, and accept several tables or 'all' in one call, for example `--table all`."
+      },
+      {
+       "points": 4,
+       "what_happened": "The `--table N` output gave the table's section, caption, rows and notes, but not where the text came from. The whole-article output for 37571940 did give this (PMC ID, DOI, source NCBI PMC, licence, retraction status). For the other three papers I therefore could not name the text source, and had to state generally that values came from a text version and not the typeset PDF.",
+       "change": "Print the same one-line source header above the output of `--table`."
+      },
+      {
+       "points": 2,
+       "what_happened": "`fulltext 33512028 --table 5`, for a table that does not exist, printed 'no Table 5; it has: ...' and then 'INCOMPLETE: 1 of 1 articles read'. The second line contradicts itself and could be taken for a failed read of the article. The same happened for 37713862 with tables 4 and 5.",
+       "change": "Say 'article read in full; requested table does not exist' and keep INCOMPLETE for articles that could not be read."
+      },
+      {
+       "points": 2,
+       "what_happened": "Each of the four title searches returned the right record, but also printed the start of PubMed's expanded query, cut off mid-term with a character count. This was unneeded text for a known-title lookup.",
+       "change": "Show the query translation only on request or when a search returns no hits."
+      }
+     ]
+    },
+    {
+     "name": "Bash (built-in, used to run the command line and read its saved output)",
+     "satisfaction": 91,
+     "deductions": [
+      {
+       "points": 6,
+       "what_happened": "The table loop, piped through tee and head, came back with its beginning replaced by '[... earlier output omitted ...]', so Papers 1 and 2 were missing from view. I printed about 20 KB again from the saved file, repeating the Paper 3 tables I had already seen.",
+       "change": "Keep the beginning as well as the end when shortening output, and state which byte range was dropped so only that part needs rereading."
+      },
+      {
+       "points": 3,
+       "what_happened": "The command passed the default 120 s limit and was moved to the background. I had not set a longer timeout or run the calls in parallel. I then stopped it with pkill, and it was later reported as 'failed with exit code 144', although I had ended it on purpose.",
+       "change": "Report a background job ended by the session's own command as stopped, not failed. On my side, run independent fetches in parallel from the start."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "task": "p-refcheck",
+   "arm": "P-shell",
+   "survey_cost_usd": 0.2943,
+   "first_choice_next_time": "pubmed-search check-refs (command line), then one efetch call to confirm the records and notices",
+   "tools": [
+    {
+     "name": "pubmed-search check-refs (command line)",
+     "satisfaction": 86,
+     "deductions": [
+      {
+       "points": 6,
+       "what_happened": "Refs 4 and 5 got the single verdict RETRACTED, with their field errors (year 2019 -> 2017, first page 200 -> 208) only in the detail text. The summary said '4 FIX' although 6 entries had a wrong field, so the verdict column alone would have missed two.",
+       "change": "Report integrity and field agreement in two separate columns, and count them separately in the summary."
+      },
+      {
+       "points": 5,
+       "what_happened": "For ref 11 I had typed 'Sudbo J' in place of the user's 'Sudbø J', and the checker printed 'first author Sudbo -> Sudbø'. That looks like a wrong-author finding but is only a diacritic; the MEDLINE record itself prints 'Sudbo J'.",
+       "change": "Fold diacritics before comparing author names, or label the difference as spelling only."
+      },
+      {
+       "points": 3,
+       "what_happened": "The retraction of ref 5 was shown as '40971343 2025' with no month or day, while the task had a cut-off of 31 December 2025. The year settled it, but I had to state in the limitations that the exact day was not looked up.",
+       "change": "Print the full publication date of the notice, including the electronic date, where PubMed has it."
+      }
+     ]
+    },
+    {
+     "name": "NCBI E-utilities through curl (esearch, efetch, esummary)",
+     "satisfaction": 74,
+     "deductions": [
+      {
+       "points": 10,
+       "what_happened": "esearch with field=title and the full title of ref 5 (Effect of ursodeoxycholic acid administration after liver transplantation...) returned no ID, though PMID 22948036 exists. Refs 6 and 14, which were not found anywhere, gave the same empty output, so an empty result proved nothing.",
+       "change": "Offer a tolerant title match with a score; on my side, print the query translation and warnings and retry with fewer title words."
+      },
+      {
+       "points": 10,
+       "what_happened": "esummary version 2.0 returned each record as one long line, so my line-based grep for four tags let whole records through: 66.6 KB, saved to a file, and one more call was needed to extract the titles. This was mostly my filter.",
+       "change": "Offer a field selection in esummary; on my side, use grep -o or a parser from the start."
+      },
+      {
+       "points": 6,
+       "what_happened": "I ran the 14 title searches and the 4 topic searches one after another with sleeps of 0.4 to 0.5 s between requests. A command of mine was reported as slow; I did not time the parts, so the share of each is unknown.",
+       "change": "Accept several titles in one request and return one answer per title; on my side, skip the title loop, since check-refs already gave the PMIDs."
+      }
+     ]
+    },
+    {
+     "name": "Bash",
+     "satisfaction": 95,
+     "deductions": [
+      {
+       "points": 5,
+       "what_happened": "The 66.6 KB output of the topic searches came back only as a 2 KB preview, about one record, and I had to run a second command on the saved file.",
+       "change": "Show the beginning of each section or a larger preview when output is saved to a file."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "task": "p-registry",
+   "arm": "P-shell",
+   "survey_cost_usd": 0.5872,
+   "first_choice_next_time": "pubmed-search trials with --papers for the ten NCT numbers, then pubmed-search fetch for the abstracts, with the ClinicalTrials.gov API for the primary outcome text",
+   "tools": [
+    {
+     "name": "pubmed-search command line (search, fetch, fulltext)",
+     "satisfaction": 76,
+     "deductions": [
+      {
+       "points": 11,
+       "what_happened": "`fulltext 27102504`, `fulltext 31305281` and `fulltext 31360025`, each with --grep, returned no readable text (exit 3 seen for the first two). For 31360025 five sources were 'not answered within 60 s', although a PMC link was listed. I could not check whether that article names NCT02294292 and had to state it as a limitation.",
+       "change": "Shorter per-source timeouts, and a separate verdict on whether the searched string is known to be in the article through a full-text index such as Europe PMC."
+      },
+      {
+       "points": 8,
+       "what_happened": "`search NCT03245996` returned PMIDs 32395337 and 29581554 without saying where the number matched. The abstract of 29581554 from `fetch --fields +abstract` does not contain it, so I made a separate efetch MEDLINE call to find it in the SI databank field.",
+       "change": "Show the matched field (abstract or databank) for a registration-number search, or point to a databank field for fetch in the output."
+      },
+      {
+       "points": 5,
+       "what_happened": "Topic searches ended with long 'PubMed read it as' lines, cut off with a character count, repeated for each of about a dozen queries. They added tokens and did not alter any decision.",
+       "change": "Print the translation only when PubMed dropped or remapped a term, or offer a quiet option."
+      }
+     ]
+    },
+    {
+     "name": "ClinicalTrials.gov API v2 through curl and Python",
+     "satisfaction": 94,
+     "deductions": [
+      {
+       "points": 6,
+       "what_happened": "I printed the whole referencesModule for ten studies. NCT01365286 and NCT02354573 carry dozens of background citations, so the combined output reached 34 KB, was saved to a file and needed a second read. This was my script's fault, not the API's.",
+       "change": "Print only references of type RESULT or DERIVED, and only PMID and title."
+      }
+     ]
+    },
+    {
+     "name": "Europe PMC REST search through curl",
+     "satisfaction": 87,
+     "deductions": [
+      {
+       "points": 7,
+       "what_happened": "The query `NCT02294292 AND EXT_ID:31360025` returned hitCount 0, but the lite result did not tell me whether that article's full text is indexed. The zero could not prove that the number is absent.",
+       "change": "Report with a zero hit whether the full text of the record was searchable; on my side, also query the record alone and read its full-text flags."
+      },
+      {
+       "points": 6,
+       "what_happened": "The free-text queries for the two unpublished trials (bisoprolol interaction, Yale atrial fibrillation) returned mostly conference abstract books and guidelines, none of them usable.",
+       "change": "Restrict such queries to title and abstract fields and exclude abstract collections."
+      }
+     ]
+    },
+    {
+     "name": "NCBI E-utilities efetch through curl",
+     "satisfaction": 84,
+     "deductions": [
+      {
+       "points": 8,
+       "what_happened": "efetch db=pmc id=6637070 piped into grep printed nothing. My pattern required 80 characters on both sides and I discarded the raw reply, so I could not tell a blocked article from an absent term.",
+       "change": "Save the reply first, check that it has body text, then search without a fixed context width."
+      },
+      {
+       "points": 8,
+       "what_happened": "The MEDLINE text of four records ran to about 375 lines, mostly author affiliations, when I needed only the SI, AB and SO fields.",
+       "change": "Filter to the needed fields, including continuation lines, before printing."
+      }
+     ]
+    },
+    {
+     "name": "WebSearch",
+     "satisfaction": 88,
+     "deductions": [
+      {
+       "points": 8,
+       "what_happened": "Both extended searches added a long prose summary to the links. The one for NCT03987204 mostly restated the registry entry and described the unrelated BRAKE-AF trial. The search for NCT03485482 was useful: it alone surfaced the Ain Shams thesis.",
+       "change": "An option to return only links with short snippets."
+      },
+      {
+       "points": 4,
+       "what_happened": "The tool was deferred, so a ToolSearch call was needed to load its schema before use.",
+       "change": "Have it loaded from the start when the task calls for literature lookup."
+      }
+     ]
+    },
+    {
+     "name": "WebFetch",
+     "satisfaction": 30,
+     "deductions": [
+      {
+       "points": 45,
+       "what_happened": "Its only call, to https://pmc.ncbi.nlm.nih.gov/articles/PMC6637070/, returned a browser verification page and no article text.",
+       "change": "Obtain PMC articles through a permitted machine-readable route, or fail with a clear 'blocked by browser check' error."
+      },
+      {
+       "points": 25,
+       "what_happened": "The reply for that blocked page still ended with 'NCT02294292 is not named', which could be read as a finding about the article.",
+       "change": "Do not answer the content question when the page fetched is not the requested document."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "task": "p-retract",
+   "arm": "P-shell",
+   "survey_cost_usd": 0.1465,
+   "first_choice_next_time": "NCBI E-utilities efetch (curl plus own Python parser)",
+   "tools": [
+    {
+     "name": "pubmed-search command line (fetch)",
+     "satisfaction": 80,
+     "deductions": [
+      {
+       "points": 12,
+       "what_happened": "`fetch` on the 30 PMIDs with `--fields +notice_pmid` gave status and notice PMID but no notice date or citation. The task had a cut-off of 31 December 2025, and for 32991462 and 32872033 (notice 41204616) the output could not show that the notice dates from November 2025. I took the dates from the E-utilities XML.",
+       "change": "Add fields for notice type, publication date and citation, one set per linked notice."
+      },
+      {
+       "points": 5,
+       "what_happened": "26369841, 16494149 and 18762633 came back as `corrected` with an empty notice_pmid and no explanation. Only the XML showed that the erratum is cited by journal, year and page without a PMID.",
+       "change": "Print the RefSource citation when a notice has no PMID, or a marker such as `no_pmid`."
+      },
+      {
+       "points": 3,
+       "what_happened": "The server instructions say notice_pmid 'adds the retraction notice', and `fetch -h` lists the name without a definition. In the output it also held expression-of-concern PMIDs (35659066) and erratum PMIDs (35416623|36988871), so its meaning had to be inferred from the integrity column.",
+       "change": "State in the help and instructions that the field holds the notice matching the integrity status, whichever type that is."
+      }
+     ]
+    },
+    {
+     "name": "NCBI E-utilities efetch (curl plus own Python parser)",
+     "satisfaction": 90,
+     "deductions": [
+      {
+       "points": 7,
+       "what_happened": "efetch has no way to return only the linked notices, so I wrote an XML parser for CommentsCorrections, filtering out RefType `Cites`, before the data could be read.",
+       "change": "Offer a compact efetch or esummary output listing only CommentsCorrections entries with type, source and PMID."
+      },
+      {
+       "points": 3,
+       "what_happened": "The response for 30 records was 415,054 bytes, of which I used only titles, publication types and notice links. It went to a file, so the cost was transfer and not tokens.",
+       "change": "Support field selection in efetch."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "task": "p-screen",
+   "arm": "P-shell",
+   "survey_cost_usd": 0.8126,
+   "first_choice_next_time": "pubmed-search command line, with the ClinicalTrials.gov API for registered outcomes and posted results",
+   "tools": [
+    {
+     "name": "pubmed-search command line (fetch, fulltext, trials)",
+     "satisfaction": 80,
+     "deductions": [
+      {
+       "points": 9,
+       "what_happened": "`trials NCT02328404 NCT03396380 NCT02460380 --fields all --format jsonl` gave status, arms, sponsor and results_posted=yes, but no outcome measures or posted results. Those decided whether 33010974 was included, so I had to call the ClinicalTrials.gov API with curl.",
+       "change": "Add primary_outcomes, secondary_outcomes and posted results by arm as fields of `trials`."
+      },
+      {
+       "points": 6,
+       "what_happened": "`fulltext` for 24158736, 33010974 and 32363556 returned no text. The message said 'request failed' for crossref, doaj, doi.org, pubmed_linkout and zenodo without a cause, so I could not tell a blocked network from a missing copy.",
+       "change": "Print the HTTP status or proxy refusal for each failed source and say whether a retry can help."
+      },
+      {
+       "points": 3,
+       "what_happened": "`fulltext 29186759 --grep 'glucose|insulin|HOMA|...'` gave 45 matches, many of them reference-list entries or background sentences, around the few result rows I needed.",
+       "change": "Leave the reference list out of --grep by default, with an option to include it."
+      },
+      {
+       "points": 2,
+       "what_happened": "I guessed `--fields pmid,title,types`; the command rejected 'types' and I had to run it again with 'type'. The error did list the valid names.",
+       "change": "Accept 'types' as an alias of 'type', or suggest the nearest field name."
+      }
+     ]
+    },
+    {
+     "name": "ClinicalTrials.gov API v2 through curl",
+     "satisfaction": 93,
+     "deductions": [
+      {
+       "points": 7,
+       "what_happened": "The JSON for NCT02328404 has long repeated descriptions in each outcome. My first script cut it at 6,000 characters, before the secondary outcomes, so I needed a second request to find the 1-hour OGTT glucose by arm. The cut was my own choice.",
+       "change": "Print only outcome titles, units and values by arm from the start; a ready-made command for this would avoid the script."
+      }
+     ]
+    },
+    {
+     "name": "mcp__pubmed-search__get_fulltext",
+     "satisfaction": 55,
+     "deductions": [
+      {
+       "points": 25,
+       "what_happened": "Three calls with extended_sources=true (33010974, 24158736, 32363556) returned no body, the same outcome as the shell command had just given. crossref, doaj, zenodo and pubmed_linkout were 'source_unavailable', core and semantic_scholar 'rate_limited'.",
+       "change": "Share the recent failure state between the shell command and the tool, and state at once that the same sources have just failed."
+      },
+      {
+       "points": 20,
+       "what_happened": "Each empty reply was a long page of source lists, a three-step plan, legal notes and an artifact locator, nearly identical in all three calls.",
+       "change": "When there is no text, return a few lines: no body, sources that failed with the cause, retry time and the DOI link."
+      }
+     ]
+    },
+    {
+     "name": "WebSearch",
+     "satisfaction": 60,
+     "deductions": [
+      {
+       "points": 18,
+       "what_happened": "The search for NCT02328404 glucose results listed the registry page but said it could not find the trial's glucose numbers, although the registry had posted them. It also said pooled meta-analysis results 'include this trial', with nothing shown to support that.",
+       "change": "Return passages from the pages found, and make no statement that a passage does not support."
+      },
+      {
+       "points": 12,
+       "what_happened": "The third query, on both the Asadi 2014 and Rasheedy 2020 trials, returned nothing on Rasheedy. Combining two trials in one query was my choice.",
+       "change": "Say in the tool description that each query should cover one study, or split combined queries automatically."
+      },
+      {
+       "points": 10,
+       "what_happened": "Each of the three replies wrapped its links in several paragraphs of generated summary, much of it repeating abstracts I had already read.",
+       "change": "Offer a mode that returns only titles, URLs and short extracts."
+      }
+     ]
+    },
+    {
+     "name": "WebFetch",
+     "satisfaction": 100,
+     "deductions": []
+    },
+    {
+     "name": "curl to publisher and IRCT web pages",
+     "satisfaction": 15,
+     "deductions": [
+      {
+       "points": 45,
+       "what_happened": "Requests to en.irct.ir/trial/6667 and its /pdf address gave no usable content; the PDF file was never created. I had to use a mirror of the registration on trial.medpath.com.",
+       "change": "Allow en.irct.ir through the network proxy, or have the pubmed-search trials command read IRCT records."
+      },
+      {
+       "points": 25,
+       "what_happened": "Requests to two link.springer.com article pages (24158736 and 32363556), filtered for insulin, glucose, HOMA and cholesterol, printed nothing, so both full texts stayed unchecked.",
+       "change": "Provide access to the publisher pages, or an entitled full-text route for these articles."
+      },
+      {
+       "points": 15,
+       "what_happened": "I ran curl with -s and piped it into filters, so no error or status was shown. I could not tell a refused connection from a page without the words.",
+       "change": "Use `curl -sS -w '%{http_code}'` and save the page before filtering it."
+      }
+     ]
+    },
+    {
+     "name": "Read",
+     "satisfaction": 100,
+     "deductions": []
+    },
+    {
+     "name": "Bash output display",
+     "satisfaction": 88,
+     "deductions": [
+      {
+       "points": 12,
+       "what_happened": "Two outputs, 87.8 KB of abstracts and 42.6 KB of full-text matches, were replaced by a short preview and a saved file, so each needed another call to read.",
+       "change": "State the inline size limit in the tool description so that output can be split beforehand."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "task": "p-setstats",
+   "arm": "P-shell",
+   "survey_cost_usd": 0.1352,
+   "first_choice_next_time": "pubmed-search command line (pubmed-search)",
+   "tools": [
+    {
+     "name": "pubmed-search command line (pubmed-search: search, count)",
+     "satisfaction": 88,
+     "deductions": [
+      {
+       "points": 6,
+       "what_happened": "`search QUERY --all -o hits.tsv` summarised `type rct 124`, while `count` with `AND randomized controlled trial[pt]` gave 123. The extra record was PMID 38134455, tagged 'Randomized Controlled Trial, Veterinary', which PubMed's own search for the type does not return. I had to pull the RCT subset and compare it by script to explain the difference.",
+       "change": "Give veterinary trials their own type value, or state in the summary that the rct figure includes N records that randomized controlled trial[pt] does not match."
+      },
+      {
+       "points": 3,
+       "what_happened": "The same summary split meta-analyses into `systematic_review_meta_analysis 47` and `meta_analysis 23`, with no line for the Meta-Analysis tag total. I needed a separate `count` with `meta-analysis[pt]` (70) and a check on the pubtypes column.",
+       "change": "Add summary lines with the raw PubMed publication-type totals, for example `pubtype Meta-Analysis 70`, next to the derived types."
+      },
+      {
+       "points": 3,
+       "what_happened": "The summary said `2 without an iCite citation count` but did not name the records. Because missing records had to count as zero, I identified them (30020675, 33277703) in my own script.",
+       "change": "Print the PMIDs without a citation count when there are only a few."
+      }
+     ]
+    },
+    {
+     "name": "NIH iCite web API (api/pubs), called from my own Python script",
+     "satisfaction": 96,
+     "deductions": [
+      {
+       "points": 4,
+       "what_happened": "Requests for the 653 PMIDs in batches of 100 returned 651 records. My script did not see any marker for the two absent ones, 30020675 and 33277703; I found them by comparing requested and returned IDs.",
+       "change": "Return a list of requested PMIDs that were not found."
+      }
+     ]
+    },
+    {
+     "name": "NCBI E-utilities ESearch, called with curl",
+     "satisfaction": 100,
+     "deductions": []
+    }
+   ]
+  },
+  {
+   "task": "p-shared",
+   "arm": "P-shell",
+   "survey_cost_usd": 0.1687,
+   "first_choice_next_time": "pubmed-search shared (command line), with --min and --edges",
+   "tools": [
+    {
+     "name": "pubmed-search shared (command line, incl. --edges)",
+     "satisfaction": 84,
+     "deductions": [
+      {
+       "points": 8,
+       "what_happened": "`shared ids.txt --min 4` gave 28101605 cited_in_set 6 by merging it with 28098591 (co_published column). The task counts each PMID separately; the right figure is 5 (31990246 cites only 28098591). The help showed no option to turn merging off, so I needed raw data to split the count. At the threshold this could give a wrong inclusion.",
+       "change": "Add a --by-pmid option that disables merging, or show the count per PMID beside the merged count."
+      },
+      {
+       "points": 8,
+       "what_happened": "The summary said only '21 of 21 records | cited by 4 or more of 12 papers | 357 distinct references'. It did not say that PubMed's links were empty for 8 of the 12 papers, so those lists rested on iCite alone. I found that only by querying elink and iCite myself.",
+       "change": "Print per input paper the number of references from PubMed, from iCite and in the union, and flag papers covered by one source."
+      }
+     ]
+    },
+    {
+     "name": "pubmed-search refs (command line)",
+     "satisfaction": 94,
+     "deductions": [
+      {
+       "points": 4,
+       "what_happened": "The help says cited_by 'names those a record is tied to' but not that the separator is '|'. My script, written before I saw output, split on commas and semicolons, so its comparison printed 'tool>=5 []' and a list of false differences. I corrected the split in the next script.",
+       "change": "State the '|' separator in the help text for cited_by."
+      },
+      {
+       "points": 2,
+       "what_happened": "`refs ids.txt --fields pmid,title -o refs.tsv` printed about 20 lines of publication type counts, although I had asked only for pmid and title.",
+       "change": "Leave out the type breakdown when type is not among the requested fields."
+      }
+     ]
+    },
+    {
+     "name": "NCBI E-utilities elink (pubmed_pubmed_refs) via curl",
+     "satisfaction": 75,
+     "deductions": [
+      {
+       "points": 25,
+       "what_happened": "It returned no reference links for 8 of the 12 papers (e.g. 22221983: a linkset with only dbfrom and ids, no linksetdbs). Nothing says whether the paper has no deposited references or they were not matched to PMIDs, so I made a further efetch request to find out.",
+       "change": "Return an explicit status per paper: no reference list deposited, or list deposited but N references without PMID."
+      }
+     ]
+    },
+    {
+     "name": "NIH iCite API (/api/pubs) via curl",
+     "satisfaction": 90,
+     "deductions": [
+      {
+       "points": 10,
+       "what_happened": "It supplied a list for all 12 papers, but only matched PMIDs, with no count of unmatched references. For the papers where it was the only source I could not tell whether something was missing, and had to report 7 papers with a count of 4 as possibly undercounted.",
+       "change": "Return the total number of references and the number not matched to a PMID for each paper."
+      }
+     ]
+    },
+    {
+     "name": "NCBI E-utilities efetch (PubMed XML ReferenceList) via curl",
+     "satisfaction": 80,
+     "deductions": [
+      {
+       "points": 20,
+       "what_happened": "One request for all 12 records worked, but 29953408, 34003568 and 34529397 had 26, 51 and 40 references with no PMID at all, and 22221983, 27695824, 30269009 and 31990246 had no list. It could confirm the iCite list for only one of the 8 papers without elink data (36911931).",
+       "change": "Match deposited references to PMIDs in the record, and mark records that have no deposited list."
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

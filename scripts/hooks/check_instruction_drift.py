@@ -3,10 +3,11 @@
 Pre-commit hook: Detect potential instruction drift.
 
 When MCP tool docstrings or parameters change, the hand-written sections
-of instructions.py may become stale. This hook computes a fingerprint
+of agent_guide.py (resource pubmed://guide) may become stale. This hook computes a fingerprint
 of tool signatures and compares it against a stored baseline. If the
 fingerprint changes, it emits a **warning** reminding the developer to
-review instructions.py.
+review agent_guide.py. The short instructions.py is checked by
+tests/test_session_start_cost.py.
 
 Workflow:
 1. Scan all @mcp.tool() functions in tools/*.py for signature + docstring.
@@ -36,7 +37,7 @@ if sys.stdout.encoding and sys.stdout.encoding.lower().startswith("cp"):
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 TOOLS_DIR = ROOT / "src" / "pubmed_search" / "presentation" / "mcp_server" / "tools"
-INSTRUCTIONS_FILE = ROOT / "src" / "pubmed_search" / "presentation" / "mcp_server" / "instructions.py"
+GUIDE_FILE = ROOT / "src" / "pubmed_search" / "presentation" / "mcp_server" / "agent_guide.py"
 FINGERPRINT_FILE = ROOT / ".instruction_drift_fingerprint"
 
 
@@ -133,11 +134,11 @@ def main() -> int:
     print(f"   Current  fingerprint: {current_fp}")
     print()
     print("   👉 Please review and update the hand-written sections of:")
-    print(f"      {INSTRUCTIONS_FILE.relative_to(ROOT)}")
+    print(f"      {GUIDE_FILE.relative_to(ROOT)}")
     print()
     print("   The auto-synced tool list is handled by tool-count-sync,")
     print("   but strategy guides, usage examples, and feature descriptions")
-    print("   in instructions.py must be updated manually.")
+    print("   in agent_guide.py must be updated manually.")
     print()
     print("   Also consider updating .github/copilot-instructions.md")
     print()

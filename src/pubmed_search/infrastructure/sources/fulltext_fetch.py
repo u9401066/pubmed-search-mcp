@@ -16,12 +16,14 @@ from __future__ import annotations
 import logging
 import re
 import time
+from dataclasses import dataclass, replace
 from html.parser import HTMLParser
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from pubmed_search.application.fulltext.coverage import PDF_NOT_READABLE, PDF_PREVIEW, PDF_TOO_SLOW, PDF_WITHOUT_TEXT
 from pubmed_search.infrastructure.http.safe_outbound import (
     AddressResolver,
     OutboundResponseTooLargeError,
@@ -38,12 +40,30 @@ from pubmed_search.shared.async_utils import (
     parse_retry_after,
 )
 
-from .fulltext_models import DownloadResult, PDFSource
+from .fulltext_models import DownloadResult, PDFSource, Transfer
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    #: Given a PDF and what the page that links to it says, the reason not to take it, or None.
+    RefusePdf = Callable[[bytes, "LinkingPage"], Awaitable[str | None]]
+
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class LinkingPage:
+    """What a page says about the PDF it links to.
+
+    Attributes:
+        titles: What the page calls its article.
+        declares_pdf: Whether the metadata of the page names this PDF as that of the article.
+        article_pages: How many pages the article has in its journal, when the metadata says so.
+    """
+
+    titles: tuple[str, ...] = ()
+    declares_pdf: bool = False
+    article_pages: int | None = None
 
 
 def _normalize_candidate_url(base_url: str, candidate_url: str) -> str | None:
@@ -56,6 +76,23 @@ def _normalize_candidate_url(base_url: str, candidate_url: str) -> str | None:
 def _has_explicit_pdf_signal(candidate_url: str) -> bool:
     normalized = candidate_url.lower()
     return any(signal in normalized for signal in (".pdf", "/pdf", "pdf=", "articlepdf", "full.pdf"))
+
+
+def may_be_preview(url: str) -> bool:
+    """Whether an address has a word for the first pages of an article.
+
+    The address proves nothing: file names hold the title of an article, and some repositories serve every
+    file below "/preview/". It is a reason to compare the number of pages.
+    """
+    return re.search(r"preview|first-?page", urlsplit(url).path, re.IGNORECASE) is not None
+
+
+def pages_in_range(first: str, last: str) -> int | None:
+    """How many pages an article has in its journal; None when the numbers do not tell, as in "1307-13" or "e5"."""
+    if not (first.isdecimal() and last.isdecimal()):
+        return None
+    pages = int(last) - int(first) + 1
+    return pages if pages > 0 else None
 
 
 def _looks_like_pdf_candidate(candidate_url: str, context: str = "") -> bool:
@@ -77,21 +114,51 @@ class _LandingPageCandidateParser(HTMLParser):
         super().__init__(convert_charrefs=True)
         self._base_url = base_url
         self._candidates: list[tuple[int, str]] = []
+        self._heading: list[str] | None = None
+        #: The links the page's metadata names as the PDF of its article; any other link is a guess.
+        self.declared: set[str] = set()
+        #: What the page calls its article: titles in the metadata and main headings.
+        self.titles: list[str] = []
+        self._first_page = self._last_page = ""
 
-    def _add_candidate(self, candidate_url: str, priority: int) -> None:
+    def about(self, candidate_url: str) -> LinkingPage:
+        pages = pages_in_range(self._first_page, self._last_page)
+        return LinkingPage(tuple(self.titles), candidate_url in self.declared, pages)
+
+    def _add_candidate(self, candidate_url: str, priority: int) -> str | None:
         normalized = _normalize_candidate_url(self._base_url, candidate_url)
         if normalized:
             self._candidates.append((priority, normalized))
+        return normalized
+
+    def handle_data(self, data: str) -> None:
+        if self._heading is not None:
+            self._heading.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"h1", "title"} and self._heading is not None:
+            self.titles.append("".join(self._heading))
+            self._heading = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = {str(key).lower(): str(value) for key, value in attrs if key and value}
+
+        if tag in {"h1", "title"}:
+            self._heading = []
+            return
 
         if tag == "meta":
             name = (attributes.get("name") or attributes.get("property") or "").lower()
             content = attributes.get("content", "").strip()
             priority = self._META_PRIORITIES.get(name)
-            if content and priority is not None:
-                self._add_candidate(content, priority)
+            if content and priority is not None and (declared := self._add_candidate(content, priority)):
+                self.declared.add(declared)
+            elif name in {"citation_title", "dc.title"}:
+                self.titles.append(content)
+            elif name == "citation_firstpage":
+                self._first_page = content
+            elif name == "citation_lastpage":
+                self._last_page = content
             return
 
         if tag not in {"a", "link"}:
@@ -119,7 +186,13 @@ class _LandingPageCandidateParser(HTMLParser):
     def get_candidates(self) -> list[str]:
         ordered: list[str] = []
         seen: set[str] = set()
-        for _, candidate in sorted(self._candidates, key=lambda item: (item[0], item[1])):
+        host = httpx.URL(self._base_url).host
+
+        def rank(item: tuple[int, str]) -> tuple[int, bool, bool]:
+            # Within one kind the page's own files come first, and what is named a supplement comes last.
+            return item[0], urlsplit(item[1]).hostname != host, "suppl" in item[1].lower()
+
+        for _, candidate in sorted(self._candidates, key=rank):
             if candidate in seen:
                 continue
             seen.add(candidate)
@@ -171,8 +244,10 @@ class FulltextFetchPhase:
         preview = content[:2000].lower()
         return "html" in content_type.lower() or b"<html" in preview or b"<!doctype html" in preview
 
-    def extract_pdf_candidates_from_html(self, base_url: str, html_text: str) -> list[str]:
-        parser = _LandingPageCandidateParser(base_url)
+    def extract_pdf_candidates_from_html(
+        self, base_url: str, html_text: str, *, parser: _LandingPageCandidateParser | None = None
+    ) -> list[str]:
+        parser = parser or _LandingPageCandidateParser(base_url)
         try:
             parser.feed(html_text)
         except Exception as exc:
@@ -186,11 +261,29 @@ class FulltextFetchPhase:
                 candidates.append(normalized)
         return candidates[:5]
 
-    async def download_with_retry(self, url: str, source: PDFSource, headers: dict | None = None) -> DownloadResult:
+    async def download_with_retry(
+        self,
+        url: str,
+        source: PDFSource,
+        headers: dict | None = None,
+        transfer: Transfer | None = None,
+        deadline: float | None = None,
+        refuse: RefusePdf | None = None,
+    ) -> DownloadResult:
+        """Download one candidate, again after a transient refusal.
+
+        With a *deadline* one request may last until then as long as the host is not silent for the
+        request timeout. Without one it ends after the request timeout and is asked again, which starts
+        a slow file from the beginning.
+        """
         policy = self._build_execution_policy()
+        if deadline is not None:
+            policy = replace(policy, timeout=None)
 
         async def perform_download() -> DownloadResult:
-            result = await self.download_from_url_impl(url, source, headers)
+            result = await self.download_from_url_impl(
+                url, source, headers, deadline=deadline, transfer=transfer, refuse=refuse
+            )
             if result.success:
                 return result
 
@@ -218,8 +311,15 @@ class FulltextFetchPhase:
         depth: int = 0,
         visited: frozenset[str] | None = None,
         deadline: float | None = None,
+        transfer: Transfer | None = None,
+        refuse: RefusePdf | None = None,
+        found_on: LinkingPage | None = None,
     ) -> DownloadResult:
         """Fetch a PDF candidate through the fail-closed outbound HTTP kernel.
+
+        A page has links to other PDFs too: instructions for authors, cited reports, a certificate, the
+        first pages of the article. *found_on* holds what the page says about the article, and *refuse*
+        tells from the file why it is not to be taken.
 
         The same absolute deadline is carried through HTML-discovered candidates,
         preventing recursive landing-page resolution from multiplying the request
@@ -244,15 +344,22 @@ class FulltextFetchPhase:
             if "ncbi.nlm.nih.gov" in url:
                 req_headers["Accept"] = "application/pdf"
 
+            def note_transfer(response: httpx.Response) -> None:
+                content_type = response.headers.get("Content-Type", "").lower()
+                if transfer is not None and response.status_code == 200:
+                    transfer.receiving = "pdf" in content_type or "octet-stream" in content_type
+
             fetched = await fetch_public_url(
                 url,
                 policy=SafeFetchPolicy(
                     max_bytes=self._max_pdf_size,
                     total_timeout=min(remaining, 120.0),
+                    silence_timeout=self._request_timeout,
                 ),
                 headers=req_headers,
                 resolver=self._address_resolver,
                 client=client,
+                on_response=note_transfer,
             )
             response = fetched.response
             resolved_url = str(response.url)
@@ -268,6 +375,8 @@ class FulltextFetchPhase:
             content_type = response.headers.get("Content-Type", "")
             content = response.content
             if content[:4] == b"%PDF":
+                if refuse is not None and found_on is not None and (reason := await refuse(content, found_on)):
+                    return DownloadResult(success=False, error=reason, url=resolved_url, source=source)
                 return DownloadResult(
                     success=True,
                     content=content,
@@ -288,8 +397,10 @@ class FulltextFetchPhase:
                     )
 
                 html_text = content[:500000].decode("utf-8", errors="ignore")
-                candidate_urls = self.extract_pdf_candidates_from_html(resolved_url, html_text)
+                page = _LandingPageCandidateParser(resolved_url)
+                candidate_urls = self.extract_pdf_candidates_from_html(resolved_url, html_text, parser=page)
                 unsafe_candidate_error: DownloadResult | None = None
+                unread: DownloadResult | None = None
                 for candidate_url in candidate_urls:
                     if candidate_url in visited_urls:
                         continue
@@ -305,17 +416,25 @@ class FulltextFetchPhase:
                         depth=depth + 1,
                         visited=frozenset(visited_urls),
                         deadline=effective_deadline,
+                        transfer=transfer,
+                        refuse=refuse,
+                        # A link without proof stays without it on the pages that follow.
+                        found_on=page.about(candidate_url) if found_on is None or found_on.declares_pdf else found_on,
                     )
                     if candidate_result.success and candidate_result.is_pdf:
                         return candidate_result
                     if candidate_result.error and candidate_result.error.startswith("Unsafe outbound URL"):
                         unsafe_candidate_error = candidate_result
+                    if candidate_result.error in {PDF_WITHOUT_TEXT, PDF_NOT_READABLE, PDF_TOO_SLOW, PDF_PREVIEW}:
+                        unread = unread or candidate_result
                     status_code = self.extract_status_code(candidate_result.error)
                     if status_code in self._retryable_status_codes:
                         return candidate_result
 
                 if unsafe_candidate_error is not None:
                     return unsafe_candidate_error
+                if unread is not None:
+                    return unread
                 return DownloadResult(
                     success=False,
                     error="Received HTML instead of PDF (landing page with no direct PDF link)",
@@ -348,4 +467,4 @@ class FulltextFetchPhase:
             return DownloadResult(success=False, error="PDF download failed", url=url, source=source)
 
 
-__all__ = ["FulltextFetchPhase"]
+__all__ = ["FulltextFetchPhase", "LinkingPage", "may_be_preview", "pages_in_range"]

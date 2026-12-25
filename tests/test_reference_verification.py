@@ -217,7 +217,10 @@ class TestReferenceVerificationService:
                     "issue": "1",
                     "pages": "12-18",
                     "authors": ["Smith John", "Doe Alice"],
-                    "authors_full": [{"last_name": "Smith", "fore_name": "John"}],
+                    "authors_full": [
+                        {"last_name": "Smith", "fore_name": "John"},
+                        {"last_name": "Doe", "fore_name": "Alice"},
+                    ],
                 }
             ]
         )
@@ -543,7 +546,7 @@ class TestReferenceVerificationTool:
     ],
 )
 def test_a_list_is_split_without_hiding_an_entry(text: str, entries: list[str]) -> None:
-    from pubmed_search.application.reference_verification.parsing import split_reference_list
+    from pubmed_search.application.reference_verification.reference_list import split_reference_list
 
     assert split_reference_list(text) == entries
 
@@ -566,7 +569,7 @@ def test_a_list_is_split_without_hiding_an_entry(text: str, entries: list[str]) 
     ],
 )
 def test_a_heading_is_no_reference(heading: str) -> None:
-    from pubmed_search.application.reference_verification.parsing import split_reference_list
+    from pubmed_search.application.reference_verification.reference_list import split_reference_list
 
     assert split_reference_list(f"{heading}\n\n1. Lee\n   wrapped\n2. Wu") == ["Lee wrapped", "Wu"]
     assert split_reference_list(f"{heading}\nLee\nWu") == ["Lee", "Wu"]
@@ -576,7 +579,7 @@ def test_a_heading_is_no_reference(heading: str) -> None:
 def test_a_wrapped_numbered_list_is_split_at_its_numbers_at_any_width(mark: str) -> None:
     from textwrap import wrap
 
-    from pubmed_search.application.reference_verification.parsing import split_reference_list
+    from pubmed_search.application.reference_verification.reference_list import split_reference_list
 
     references = [
         f"Lee {letter}, Wu B. Remimazolam (CNS 7056) in adults aged 65. J Anesth. 2020 Aug;34({number}):54{number}-553. "

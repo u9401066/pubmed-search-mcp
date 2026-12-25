@@ -17,6 +17,7 @@ import pytest
 from Bio import Entrez
 
 from pubmed_search.application.evidence_ledger.purposes import recipe
+from pubmed_search.application.records import record_values
 from pubmed_search.application.reference_verification.matching import build_comparison, title_tokens
 from pubmed_search.application.reference_verification.parsing import ParsedReference
 from pubmed_search.application.search.query_materials import build_fallback_query_materials, topic_terms
@@ -27,6 +28,7 @@ from pubmed_search.domain.services.study_design import classify_study_design
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 from pubmed_search.infrastructure.ncbi.citation_exporter import NCBICitationExporter
 from pubmed_search.infrastructure.ncbi.strategy import SearchStrategyGenerator
+from pubmed_search.presentation.mcp_server.tools.tool_response import format_search_results
 from pubmed_search.shared.article_identity import normalize_article_title, plain_title
 
 _HEADER = (
@@ -77,6 +79,16 @@ WHOLE_BOOK = """<PubmedBookArticle><BookDocument><PMID Version="1">20301295</PMI
 <Book><Publisher><PublisherName>University of Washington, Seattle</PublisherName></Publisher>
 <BookTitle book="gene">GeneReviews<sup>&#xae;</sup></BookTitle><PubDate><Year>1993</Year></PubDate></Book>
 <Language>eng</Language><PublicationType UI="D016454">Review</PublicationType></BookDocument></PubmedBookArticle>"""
+
+
+# PMID 36315677, as sent on 2026-12-24.
+CHAPTER = """<PubmedBookArticle><BookDocument><PMID Version="1">36315677</PMID>
+<ArticleIdList><ArticleId IdType="bookaccession">NBK585558</ArticleId></ArticleIdList>
+<Book><Publisher><PublisherName>Springer</PublisherName></Publisher>
+<BookTitle book="spr9783030564179">Arts and Health Promotion</BookTitle><PubDate><Year>2021</Year></PubDate></Book>
+<ArticleTitle book="spr9783030564179" part="ch6">Work to Address Trauma</ArticleTitle>
+<Pagination><StartPage>85</StartPage><EndPage>102</EndPage></Pagination><Language>eng</Language>
+</BookDocument></PubmedBookArticle>"""
 
 
 def _efetch(*records: str) -> Any:
@@ -139,8 +151,8 @@ async def test_csl_export_returns_a_list_for_one_or_many_pmids() -> None:
     ("raw", "expected"),
     [
         ("of <i>Terminalia spinosa</i> Engl.", "of Terminalia spinosa Engl."),
-        ("Q factor to 8.28 × 10<sup>9</sup> for", "Q factor to 8.28 × 10(9) for"),
-        ("CO<sub><i>n</i></sub> uptake", "CO(n) uptake"),
+        ("Q factor to 8.28 × 10<sup>9</sup> for", "Q factor to 8.28 × 10^9 for"),
+        ("CO<sub><i>n</i></sub> uptake", "COn uptake"),
         # Europe PMC escapes the same tags.
         ("of &lt;i&gt;Terminalia spinosa&lt;/i&gt; Engl.", "of Terminalia spinosa Engl."),
         ("Mortality in patients aged <65 & >80 years", "Mortality in patients aged <65 & >80 years"),
@@ -193,6 +205,18 @@ def test_book_records_are_parsed_in_request_order_with_articles() -> None:
     assert chapter["book_accession"] == "NBK268647"
     assert (book["title"], book["year"]) == ("GeneReviews", "1993")
     assert article_from_pubmed(study_guide).article_type == ArticleType.BOOK_CHAPTER
+    # Shown as a book, so that nobody counts it as a journal; citations use the bare title.
+    assert [record_values(row)["journal"] for row in rows] == [
+        "book: GeneReviews",
+        "Pak J Biol Sci",
+        "book",
+        "book: StatPearls",
+    ]
+    assert (article_from_pubmed(chapter).container, article_from_pubmed(chapter).journal) == (
+        "book: GeneReviews",
+        "GeneReviews",
+    )
+    assert "Journal: book: GeneReviews (2015)" in format_search_results([chapter])
 
 
 async def test_search_page_returns_books_and_names_ids_without_a_record() -> None:
@@ -259,10 +283,10 @@ def test_retracted_and_republished_links_name_the_other_version() -> None:
     current = assess_integrity([("pubmed", replacement)])
 
     assert (withdrawn.status, withdrawn.caution) == ("retracted", True)
-    assert withdrawn.badge == "[RETRACTED: replaced by PMID 42084873]"
+    assert withdrawn.badge == "[RETRACTED: retracted and republished in PMID 42084873]"
     # The replacement is a normal, citable article, not a notice record.
     assert (current.status, current.caution, current.is_notice) == ("updated", False, False)
-    assert current.badge == "[UPDATED: replaces PMID 40314950]"
+    assert current.badge == "[UPDATED: republished from PMID 40314950]"
 
 
 def test_counter_evidence_notices_arm_uses_the_indexed_type_name() -> None:
@@ -393,3 +417,14 @@ async def test_summary_rows_take_the_pmcid_from_article_ids() -> None:
         rows = await searcher.quick_fetch_summary(["33782057"])
 
     assert rows[0]["pmc_id"] == "PMC8005924"
+
+
+def test_a_book_chapter_has_its_page_range() -> None:
+    chapter, whole = _rows(CHAPTER, WHOLE_BOOK, pmids=["36315677", "20301295"])
+    assert (chapter["pages"], chapter["year"]) == ("85-102", "2021")
+    assert whole["pages"] == ""
+
+
+def test_only_a_chapter_with_a_date_of_its_own_is_dated_by_its_revision() -> None:
+    rows = _rows(GENEREVIEWS, STATPEARLS, CHAPTER, WHOLE_BOOK, pmids=["25577942", "30137847", "36315677", "20301295"])
+    assert [row["year_of_revision"] for row in rows] == [True, True, False, False]

@@ -39,7 +39,7 @@ from itertools import pairwise
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
-from .mesh_phrase_matching import lookup_variants, normalize_term, term_key
+from .mesh_phrase_matching import lookup_variants, normalize_term, plain_spelling, term_key
 from .pubmed_boolean import boolean_operator, resembles_operator
 
 if TYPE_CHECKING:
@@ -162,6 +162,12 @@ _QUALIFIER_BY_FORM = {qualifier_form(name): name for name in MESH_QUALIFIERS} | 
 def canonical_qualifier(text: str) -> str | None:
     """Full MeSH qualifier name for a written name or two-letter abbreviation; None if it is not one."""
     return _QUALIFIER_BY_FORM.get(qualifier_form(text))
+
+
+def subheading(text: str) -> str | None:
+    """The MeSH subheading *text* names in full, which is no heading; abbreviations are too short to tell."""
+    form = qualifier_form(text)
+    return next((name for name in MESH_QUALIFIERS if qualifier_form(name) == form), None)
 
 
 def qualifier_spelling(written: str) -> str:
@@ -492,8 +498,13 @@ def find_mesh_terms(query: str) -> tuple[TaggedMeshTerm, ...]:
     return tuple(terms)
 
 
+def _folded(text: str) -> str:
+    """Case, spacing, diacritics and Greek letters folded: PubMed reports ``TNF-α`` as ``TNF-alpha``."""
+    return " ".join(plain_spelling(text).casefold().split())
+
+
 def _clause_key(clause: str) -> str:
-    collapsed = " ".join(clause.casefold().split())
+    collapsed = _folded(clause)
     return re.sub(r"\s*([\[\]:])\s*", r"\1", collapsed)
 
 
@@ -505,7 +516,7 @@ def flag_unresolved_terms(terms: Sequence[TaggedMeshTerm], diagnostics: PubMedQu
     names the term, or for unquoted multi-word input, the word PubMed tried).
     """
     quoted = {_clause_key(entry): entry for entry in diagnostics.quoted_phrases_not_found}
-    missing = {" ".join(entry.casefold().split()): entry for entry in diagnostics.phrases_not_found}
+    missing = {_folded(entry): entry for entry in diagnostics.phrases_not_found}
     flagged: list[FlaggedTerm] = []
     for term in terms:
         if term.quoted:
@@ -513,11 +524,19 @@ def flag_unresolved_terms(terms: Sequence[TaggedMeshTerm], diagnostics: PubMedQu
             if entry is not None:
                 flagged.append(FlaggedTerm(term, f"NCBI WarningList.QuotedPhraseNotFound: {entry}"))
             continue
-        candidates = [" ".join(term.text.casefold().split()), *(word.casefold() for word in term.text.split())]
+        candidates = [_folded(term.text), *map(_folded, term.text.split())]
         hit = next((missing[key] for key in candidates if key in missing), None)
         if hit is not None:
             flagged.append(FlaggedTerm(term, f"NCBI ErrorList.PhraseNotFound: {hit}"))
     return flagged
+
+
+def unresolved_mesh_terms(query: str, diagnostics: PubMedQueryDiagnostics) -> list[TaggedMeshTerm]:
+    """The MeSH clauses PubMed did not find: those of *query*, and any it reports in words the query does not have."""
+    terms = [flagged.term for flagged in flag_unresolved_terms(find_mesh_terms(query), diagnostics)]
+    known = {_clause_key(term.clause) for term in terms}
+    reported = [term for entry in diagnostics.quoted_phrases_not_found for term in find_mesh_terms(entry)]
+    return [*terms, *(term for term in reported if _clause_key(term.clause) not in known)]
 
 
 def not_found_clauses(text: str, diagnostics: PubMedQueryDiagnostics) -> list[str]:
@@ -742,7 +761,9 @@ __all__ = [
     "rank_descriptors",
     "score_descriptor",
     "split_qualifier",
+    "subheading",
     "text_word_block",
     "text_word_clauses",
     "text_word_variants",
+    "unresolved_mesh_terms",
 ]

@@ -733,7 +733,7 @@ uv run python scripts/count_mcp_tools.py --update-docs
 ```
 
 此腳本自動更新以下 6 個文件：
-- `instructions.py` — SERVER_INSTRUCTIONS 工具列表
+- `agent_guide.py` — 長指南（資源 `pubmed://guide`）的工具列表
 - `.github/copilot-instructions.md` — Tool Categories 表格
 - `.claude/skills/pubmed-mcp-tools-reference/SKILL.md` — 完整工具參考
 - `TOOLS_INDEX.md` — 工具索引

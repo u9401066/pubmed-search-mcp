@@ -21,6 +21,8 @@ from urllib.error import HTTPError
 
 from Bio import Entrez
 
+from pubmed_search.domain.services.mathml import plain_formulas
+from pubmed_search.shared.article_identity import plain_title
 from pubmed_search.shared.async_utils import (
     CircuitBreakerPolicy,
     RateLimitPolicy,
@@ -399,6 +401,14 @@ class EntrezBase:
     def api_key(self) -> str | None:
         """Get configured API key."""
         return self._api_key
+
+
+def article_title(article_data: dict[str, Any]) -> str:
+    """The title of a PubMed article; the original one when PubMed prints ``[Not Available].`` for the translation."""
+    title = str(article_data.get("ArticleTitle", "No title"))
+    if title.strip(" .") == "[Not Available]":
+        title = str(article_data.get("VernacularTitle") or title)
+    return plain_title(plain_formulas(title))
 
 
 def _derive_total_timeout(timeout: float, max_attempts: int) -> float:

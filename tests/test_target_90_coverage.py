@@ -51,17 +51,6 @@ class TestStrategyGeneratorPaths:
             assert isinstance(result, dict)
 
 
-class TestServerModulePaths:
-    """Cover paths in server.py."""
-
-    async def test_server_instructions_content(self):
-        """Test server instructions are defined."""
-        from pubmed_search.presentation.mcp_server.server import SERVER_INSTRUCTIONS
-
-        assert len(SERVER_INSTRUCTIONS) > 0
-        assert "PubMed" in SERVER_INSTRUCTIONS or "search" in SERVER_INSTRUCTIONS.lower()
-
-
 class TestCommonModuleEdgeCases:
     """Cover edge cases in _common.py."""
 

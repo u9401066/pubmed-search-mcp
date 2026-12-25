@@ -65,6 +65,17 @@ class FulltextDeadline:
             return None
         return max(0.0, self._expires_at - self._clock())
 
+    def capped(self, seconds: float) -> FulltextDeadline:
+        """A deadline *seconds* from now that never outlasts this one; unbounded when this one is."""
+        remaining = self.remaining()
+        if remaining is None:
+            return FulltextDeadline(None, clock=self._clock)
+        return FulltextDeadline(max(MIN_USEFUL_BUDGET_SECONDS, min(seconds, remaining)), clock=self._clock)
+
+    def extend_to(self, other: FulltextDeadline) -> None:
+        """Wait as long as *other* allows from here on, also in waits that already use this deadline."""
+        self.seconds, self._expires_at = other.seconds, other._expires_at
+
     @property
     def expired(self) -> bool:
         """True once too little budget remains to start or keep waiting on a source."""
@@ -111,6 +122,7 @@ async def run_hedged(
     hedge_after: float,
     deadline: FulltextDeadline,
     on_start: Callable[[str], Awaitable[None]] | None = None,
+    until: asyncio.Event | None = None,
 ) -> list[HedgedOutcome[T]]:
     """Run attempts in order with hedging; return one outcome per attempt.
 
@@ -120,11 +132,13 @@ async def run_hedged(
     The first usable answer cancels the rest (``stopped="superseded"``). When
     the deadline elapses, running attempts are cancelled
     (``stopped="deadline"``) and unstarted ones are ``skipped_by_deadline``.
+    Setting ``until`` ends the race from outside, as if another attempt had won.
     """
     outcomes = [HedgedOutcome[T](source=attempt.source) for attempt in attempts]
     pending: dict[asyncio.Future[T], int] = {}
     next_index = 0
     winner: int | None = None
+    ended = asyncio.ensure_future(until.wait()) if until is not None else None
 
     async def start_next() -> None:
         nonlocal next_index
@@ -139,7 +153,7 @@ async def run_hedged(
         if attempts and not deadline.expired:
             await start_next()
         while pending:
-            if deadline.expired:
+            if deadline.expired or (ended is not None and ended.done()):
                 break
             remaining = deadline.remaining()
             can_hedge = next_index < len(attempts)
@@ -149,7 +163,9 @@ async def run_hedged(
                 can_hedge and attempts[next_index].start_on_hedge and (remaining is None or hedge_after < remaining)
             )
             timeout = hedge_after if hedge_bound else remaining
-            done, _ = await asyncio.wait(pending, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+            watched: set[asyncio.Future[Any]] = set(pending) if ended is None else {*pending, ended}
+            finished, _ = await asyncio.wait(watched, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+            done = [task for task in pending if task in finished]
             for task in done:
                 index = pending.pop(task)
                 try:
@@ -161,7 +177,7 @@ async def run_hedged(
                 outcomes[index].value = value
                 if winner is None and usable(value):
                     winner = index
-            if winner is not None or deadline.expired:
+            if winner is not None or deadline.expired or (ended is not None and ended.done()):
                 break
             # A running attempt answered unusably or failed, or the hedge delay
             # elapsed: bring in the next source while still accepting a late
@@ -169,7 +185,10 @@ async def run_hedged(
             if can_hedge and (done or hedge_bound):
                 await start_next()
     finally:
-        reason: Literal["superseded", "deadline"] = "superseded" if winner is not None else "deadline"
+        superseded = winner is not None or (ended is not None and ended.done())
+        if ended is not None:
+            ended.cancel()
+        reason: Literal["superseded", "deadline"] = "superseded" if superseded else "deadline"
         for task, index in pending.items():
             task.cancel()
             outcomes[index].stopped = reason
@@ -184,7 +203,7 @@ async def run_hedged(
                         _retrieve_outcome(task)
                     else:
                         _reap_when_done(task, outcomes[index].source)
-        if winner is None:
+        if not superseded:
             for outcome in outcomes[next_index:]:
                 outcome.skipped_by_deadline = deadline.expired
     return outcomes

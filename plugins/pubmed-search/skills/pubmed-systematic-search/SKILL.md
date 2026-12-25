@@ -1,9 +1,25 @@
 ---
 name: pubmed-systematic-search
-description: "Bounded, reproducible review-seed search using generate_search_queries and unified_search. Triggers: 系統性搜尋, 完整搜尋, 文獻回顧, systematic search, comprehensive, MeSH expansion, 同義詞"
+description: "Every matching record with a reproducible MeSH/Boolean strategy: 系統性搜尋, 完整搜尋, 文獻回顧, 同義詞, systematic or comprehensive search."
 ---
 
 # 系統性回顧種子搜尋
+
+有 shell 時，用指令取得完整集合、比對、存檔，不必自己寫 E-utilities 腳本。與 MCP 工具同一套服務，每筆一行、不截斷；`--all` 也能取回超過 ESearch 9,999 筆上限的集合；結果不完整時結束碼是 3（已安裝套件時省略 `uvx --from pubmed-search-mcp@0.21.0`）：
+
+```bash
+# 詞的 MeSH 標題、同義詞與上下位標題；只有部分相符時列出候選
+uvx --from pubmed-search-mcp@0.21.0 pubmed-search mesh 'Clostridioides difficile Infections' 'heart attack'
+# 每一行：筆數、PubMed 沒有採用的詞、漏掉的已知文獻（檔案每行 `名稱: 查詢`，可用 #名稱 引用）
+uvx --from pubmed-search-mcp@0.21.0 pubmed-search count --file strategy.txt --seeds known.txt
+uvx --from pubmed-search-mcp@0.21.0 pubmed-search search "$QUERY" --all -o hits.tsv
+# 納入與已讀清單進，查詢式漏掉的候選出
+uvx --from pubmed-search-mcp@0.21.0 pubmed-search expand --included included.tsv --screened hits.tsv -o more.tsv
+# 已註冊的試驗與各自的論文：link 是連結來源，role 是論文自述的角色（mentioned 只在利益衝突等處提到，多半是別的研究）；不指定主要結果
+uvx --from pubmed-search-mcp@0.21.0 pubmed-search trials --condition depression --intervention psilocybin --allocation randomized --all --papers -o trials.tsv
+```
+
+需要 PRISMA-S 紀錄、篩選紀錄或多人分工時，仍用 pipeline 與 `evidence_ledger`：指令不保存狀態。
 
 ## 描述
 這個 workflow 用來建立可重現、可稽核的系統性回顧搜尋種子，而不是宣稱已找完所有文獻。核心做法是先用 `generate_search_queries` 取得 MeSH、同義詞與建議查詢，再由 Agent 或使用者組裝 Boolean 查詢。要找出 PubMed 中**所有**符合查詢的紀錄時，用 `retrieval: exhaustive` 的 saved pipeline 取得完整集合（見下節）；`unified_search(options="systematic")` 只對 OpenAlex／Semantic Scholar 做有界檢索，不含 PubMed。
@@ -50,20 +66,6 @@ unified_search(query=query, sources="pubmed", filters="year:-2014", options="all
 - `screen`：`pipeline_screening` 的待篩佇列（附摘要，每頁 15 筆），用 `action: "record"` 寫回決定；每一筆都有決定，交付的清單才可能完整。
 
 一般排序搜尋若 `limit` ≥ 20 而 PubMed 命中數多於回傳數，JSON 的 `completeness.full_set.calls` 與 Markdown 第一行 **Not the complete set** 都會給出這個呼叫。
-
-## 有 shell 時：用指令取得、比對、存檔
-
-與 MCP 工具同一套服務，每筆一行、不截斷；結果不完整時結束碼是 3（已安裝套件時省略 `uvx --from pubmed-search-mcp`）：
-
-```bash
-# 每一行：筆數、PubMed 沒有採用的詞、漏掉的已知文獻（檔案每行 `名稱: 查詢`，可用 #名稱 引用）
-uvx --from pubmed-search-mcp pubmed-search count --file strategy.txt --seeds known.txt
-uvx --from pubmed-search-mcp pubmed-search search "$QUERY" --all -o hits.tsv
-# 納入與已讀清單進，查詢式漏掉的候選出
-uvx --from pubmed-search-mcp pubmed-search expand --included included.tsv --screened hits.tsv -o more.tsv
-```
-
-需要 PRISMA-S 紀錄、篩選紀錄或多人分工時，仍用 pipeline 與 `evidence_ledger`：指令不保存狀態。
 
 ## 交付前檢查
 

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from pubmed_search.domain.services.publication_integrity import (
     CAUTION_STATUSES,
+    MARK_NOTICE_RECORD,
     STATUS_NONE_FOUND,
     STATUS_SEVERITY,
     assess_integrity,
@@ -77,6 +78,9 @@ async def add_notice_titles(
 
 def _notice(notice: dict[str, Any]) -> str:
     where = notice.get("pmid") or notice.get("doi") or notice["source"]
+    if version := notice.get("version"):
+        # Another version of the article: neither a notice nor a reason to doubt it.
+        where = f"{version.replace('_', ' ')} {notice.get('pmid') or ''}".rstrip()
     parts = [str(where), str(notice.get("year") or notice.get("date") or "")]
     if title := notice.get("title"):
         parts.append(f'"{title}"')
@@ -92,7 +96,10 @@ def integrity_text(integrity: dict[str, Any], escape: Callable[[str], str] = str
     """
     groups = []
     for status in STATUS_SEVERITY:
-        notices = [notice for notice in integrity["notices"] if notice["status"] == status]
+        notices = sorted(
+            (notice for notice in integrity["notices"] if notice["status"] == status),
+            key=lambda notice: "version" in notice,
+        )
         if not notices:
             continue
         label = status.replace("_", " ")
@@ -103,7 +110,9 @@ def integrity_text(integrity: dict[str, Any], escape: Callable[[str], str] = str
             + more
         )
     if integrity.get("is_notice"):
-        groups.append("NOTICE RECORD: a published retraction or erratum notice, not a study")
+        links = [escape(_notice(notice)) for notice in integrity["notices"] if notice["status"] == MARK_NOTICE_RECORD]
+        about = "NOTICE RECORD: a published retraction, concern or erratum notice, not a study"
+        groups.append("; ".join([about, *links]))
     return " | ".join(groups)
 
 

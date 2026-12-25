@@ -1,0 +1,60 @@
+{"id": "count-001", "family": "count", "input": {"query": "\"Mitotic Index\"[mh]"}}
+{"id": "count-002", "family": "count", "input": {"query": "\"DNA\"[mh:noexp]", "since": 1987, "until": 1999}}
+{"id": "count-003", "family": "count", "input": {"query": "\"Breast Neoplasms\"[majr] AND \"Neoplasm Staging\"[mh]"}}
+{"id": "count-004", "family": "count", "input": {"query": "\"Adenoviridae\"[mh] AND \"Cells, Cultured\"[mh:noexp]", "since": 2004}}
+{"id": "count-005", "family": "count", "input": {"query": "(\"Amyloid\"[mh] OR \"higher-order prion\"[tiab]) AND (\"Prions\"[mh] OR accumulation[tiab])"}}
+{"id": "count-006", "family": "count", "input": {"query": "(\"Lipoproteins\"[mh] OR macropha*[tiab]) NOT (animals[mh] NOT humans[mh])", "since": 1987, "until": 1996}}
+{"id": "count-007", "family": "count", "input": {"query": "structu*[tiab] AND accur*[tiab]"}}
+{"id": "count-008", "family": "count", "input": {"query": "visualized[tiab] AND (emission[tiab] OR computed[ti])", "until": 2011}}
+{"id": "count-009", "family": "count", "input": {"query": "\"canine brain\"[tiab]"}}
+{"id": "count-010", "family": "count", "input": {"query": "hospice terminal", "since": 1974, "until": 1985}}
+{"id": "count-011", "family": "count", "input": {"query": "\"Glycated Hemoglobin/analysis\"[mh]"}}
+{"id": "count-012", "family": "count", "input": {"query": "\"Magnetic Resonance Spectroscopy\"[mh] AND \"J Org Chem\"[ta]", "since": 2000}}
+{"id": "count-013", "family": "count", "input": {"query": "\"Carboplatin\"[mh] AND chemotherapy[tw] AND humans[mh] AND english[la]"}}
+{"id": "count-014", "family": "count", "input": {"query": "\"Body Mass Index\"[majr] AND 2018/01/01:2023/08/28[dp]", "since": 2015, "until": 2024}}
+{"id": "count-015", "family": "count", "input": {"query": "Pizzi WJ[au] NOT \"Glutamates\"[mh]"}}
+{"id": "count-016", "family": "count", "input": {"query": "\"Phosphocreatine\"[nm] AND normalization[tiab]", "until": 2002}}
+{"id": "count-017", "family": "count", "input": {"query": "\"healthy venezuelans\"[tiab:~5]"}}
+{"id": "count-018", "family": "count", "input": {"query": "\"Calcium\"[mh] AND hasabstract NOT (letter[pt] OR editorial[pt] OR comment[pt])", "since": 2004, "until": 2022}}
+{"id": "count-019", "family": "count", "input": {"query": "((\"Mice, Inbred C57BL\"[mh] AND raphe[tiab]) OR (\"Dorsal Raphe Nucleus\"[mh] AND transmission[tiab])) NOT review[pt]"}}
+{"id": "count-020", "family": "count", "input": {"query": "\"Formate-Tetrahydrofolate Ligase\"[mh]", "since": 1979}}
+{"id": "count-021", "family": "count", "input": {"query": "\"Heart Rate\"[mh:noexp]"}}
+{"id": "count-022", "family": "count", "input": {"query": "\"Family Health\"[majr] AND \"Consanguinity\"[mh]", "since": 1996, "until": 2005}}
+{"id": "count-023", "family": "count", "input": {"query": "\"Anemia, Sickle Cell\"[mh] AND \"Reactive Oxygen Species\"[mh:noexp]"}}
+{"id": "count-024", "family": "count", "input": {"query": "(\"Postoperative Complications\"[mh] OR \"mechanical power\"[tiab]) AND (\"Lung Diseases\"[mh] OR repeat[tiab])", "until": 2026}}
+{"id": "count-025", "family": "count", "input": {"query": "(\"Base Sequence\"[mh] OR cleav*[tiab]) NOT (animals[mh] NOT humans[mh])"}}
+{"id": "count-026", "family": "count", "input": {"query": "molec*[tiab] AND adhes*[tiab]", "since": 1987, "until": 2003}}
+{"id": "count-027", "family": "count", "input": {"query": "activity[tiab] AND (synthesis[tiab] OR biological[ti])"}}
+{"id": "count-028", "family": "count", "input": {"query": "\"injury induced\"[tiab]", "since": 2024}}
+{"id": "count-029", "family": "count", "input": {"query": "chains light"}}
+{"id": "count-030", "family": "count", "input": {"query": "\"Kidney Transplantation/methods\"[mh]", "since": 1989, "until": 1997}}
+{"id": "count-031", "family": "count", "input": {"query": "\"Virus Replication\"[mh] AND \"Virology\"[ta]"}}
+{"id": "count-032", "family": "count", "input": {"query": "\"Contraception\"[mh] AND research[tw] AND humans[mh] AND english[la]", "until": 2020}}
+{"id": "count-033", "family": "count", "input": {"query": "\"Emergency Service, Hospital\"[majr] AND 2022/01/01:2024/02/28[dp]"}}
+{"id": "count-034", "family": "count", "input": {"query": "Fulop G[au] NOT \"Alcoholism\"[mh]", "since": 1988, "until": 2002}}
+{"id": "count-035", "family": "count", "input": {"query": "\"DNA Primers\"[nm] AND tuberculosis[tiab]"}}
+{"id": "count-036", "family": "count", "input": {"query": "\"hemorrhagic anticoagulation\"[tiab:~6]", "since": 2005}}
+{"id": "count-037", "family": "count", "input": {"query": "\"Lupus Erythematosus, Systemic\"[mh] AND hasabstract NOT (letter[pt] OR editorial[pt] OR comment[pt])"}}
+{"id": "count-038", "family": "count", "input": {"query": "((\"Minor Lymphocyte Stimulatory Antigens\"[mh] AND self-reactive[tiab]) OR (\"Antigens, Differentiation, T-Lymphocyte\"[mh] AND neonatal[tiab])) NOT review[pt]", "since": 1983, "until": 1995}}
+{"id": "count-039", "family": "count", "input": {"query": "\"Psychotic Disorders\"[mh]"}}
+{"id": "count-040", "family": "count", "input": {"query": "\"Piperazines\"[mh:noexp]", "until": 2012}}
+{"id": "count-041", "family": "count", "input": {"query": "\"Incidence\"[majr] AND \"Plant Preparations\"[mh]"}}
+{"id": "count-042", "family": "count", "input": {"query": "\"Enzyme Inhibitors\"[mh] AND \"Cardiovascular Diseases\"[mh:noexp]", "since": 2012, "until": 2026}}
+{"id": "count-043", "family": "count", "input": {"query": "(\"History, 19th Century\"[mh] OR \"cuban women\"[tiab]) AND (\"Military Nursing\"[mh] OR women[tiab])"}}
+{"id": "count-044", "family": "count", "input": {"query": "(\"Family Practice\"[mh] OR general*[tiab]) NOT (animals[mh] NOT humans[mh])", "since": 1986}}
+{"id": "count-045", "family": "count", "input": {"query": "cardiovascu*[tiab] AND resista*[tiab]"}}
+{"id": "count-046", "family": "count", "input": {"query": "promotes[tiab] AND (enhancing[tiab] OR placental[ti])", "since": 2014, "until": 2019}}
+{"id": "count-047", "family": "count", "input": {"query": "\"social status\"[tiab]"}}
+{"id": "count-048", "family": "count", "input": {"query": "aldosteronism diagnosis", "until": 1991}}
+{"id": "count-049", "family": "count", "input": {"query": "\"Intraoperative Complications/surgery\"[mh]"}}
+{"id": "count-050", "family": "count", "input": {"query": "\"Varicocele\"[mh] AND \"J Endocrinol Invest\"[ta]", "since": 2001, "until": 2011}}
+{"id": "count-051", "family": "count", "input": {"query": "\"DNA, Bacterial\"[mh] AND isolated[tw] AND humans[mh] AND english[la]"}}
+{"id": "count-052", "family": "count", "input": {"query": "\"Aging\"[majr] AND 2023/01/01:2026/11/28[dp]", "since": 2021}}
+{"id": "count-053", "family": "count", "input": {"query": "Weiss RL[au] NOT \"Neurospora\"[mh]"}}
+{"id": "count-054", "family": "count", "input": {"query": "\"Streptokinase\"[nm] AND occluded[tiab]", "since": 1992, "until": 2002}}
+{"id": "count-055", "family": "count", "input": {"query": "\"cardiac hypertensive\"[tiab:~3]"}}
+{"id": "count-056", "family": "count", "input": {"query": "\"Receptors, Proteinase-Activated\"[mh] AND hasabstract NOT (letter[pt] OR editorial[pt] OR comment[pt])", "until": 2014}}
+{"id": "count-057", "family": "count", "input": {"query": "((\"Perceptual Disorders\"[mh] AND aphasia[tiab]) OR (\"Hallucinations\"[mh] AND manifestation[tiab])) NOT review[pt]"}}
+{"id": "count-058", "family": "count", "input": {"query": "\"Subcellular Fractions\"[mh]", "since": 1978, "until": 1987}}
+{"id": "count-059", "family": "count", "input": {"query": "\"Electroencephalography\"[mh:noexp]"}}
+{"id": "count-060", "family": "count", "input": {"query": "\"Genetic Markers\"[majr] AND \"Iran\"[mh]", "since": 2009}}

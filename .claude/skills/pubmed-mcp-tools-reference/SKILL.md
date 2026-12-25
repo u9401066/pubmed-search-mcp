@@ -1,18 +1,23 @@
 ---
 name: pubmed-mcp-tools-reference
-description: "Complete reference for all 46 PubMed Search MCP tools. Triggers: 工具列表, all tools, 完整功能, tool reference, 有哪些工具"
+description: "All 46 tools and the shell command: 工具列表, 有哪些工具, 完整功能, tool reference."
 ---
 
 # PubMed Search MCP 工具完整參考
+
+有 shell，而且要存檔、過濾或串接整批結果時，用指令，不必自己寫 E-utilities 或 iCite 腳本（已安裝則直接用 `pubmed-search`）：
+
+```bash
+uvx --from pubmed-search-mcp pubmed-search search 'remimazolam[tiab] AND delirium[tiab]' --all -o hits.tsv
+```
+
+其他子指令：`count`、`fetch`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`trials`、`mesh`、`check-refs`、`check-quotes`（各有 `-h`）。與工具同一套服務，每筆一行、不截斷。
 
 ## 描述
 所有 46 個 MCP 工具的完整參考，包含參數說明和使用範例。
 
 能力導向使用請先看 `docs/guides/TOOLS_USAGE_GUIDE.zh-TW.md`。
 PMID 格式、JSON 容器字串與整批驗證，依該指南的「輸入格式與防呆」共用契約。
-
-有 shell 時，要把整批結果存檔、過濾或串接，用 `uvx --from pubmed-search-mcp pubmed-search -h`（已安裝則直接用 `pubmed-search`）：
-`search`、`count`、`fetch`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`check-refs`、`check-quotes`，與工具同一套服務，每筆一行、不截斷。
 
 > **⚠️ 注意**：此文件由 `scripts/count_mcp_tools.py --update-docs` 自動生成。
 > 手動修改會在下次執行時被覆蓋。

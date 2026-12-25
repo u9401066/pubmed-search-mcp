@@ -47,7 +47,7 @@ uv run python scripts/count_mcp_tools.py --update-docs
 - README.md / README.zh-TW.md（工具數量）
 - copilot-instructions.md（工具數量 + 列表）
 - TOOLS_INDEX.md（完整工具索引）
-- instructions.py（MCP Server 內嵌工具列表）
+- agent_guide.py（長指南的工具列表）
 - pubmed-mcp-tools-reference SKILL（完整工具參考）
 
 ### 3. 保持區塊

@@ -11,6 +11,7 @@ from pubmed_search.application.fulltext import FulltextRequest
 from pubmed_search.application.fulltext.explain import version_note, why_no_text
 from pubmed_search.application.fulltext.sections import (
     find_sections,
+    find_tables,
     reference_section,
     render_sections,
     search_sections,
@@ -18,6 +19,7 @@ from pubmed_search.application.fulltext.sections import (
 from pubmed_search.application.fulltext.service import DEFAULT_STRUCTURED_HEDGE_SECONDS
 from pubmed_search.application.integrity_report import integrity_text, pubmed_integrity
 from pubmed_search.application.records import failure_reason, read_articles, resolve_pmids
+from pubmed_search.infrastructure.http.safe_outbound import untrusted_proxy_in_use
 from pubmed_search.infrastructure.sources import get_core_client, get_europe_pmc_client, get_unpaywall_client
 from pubmed_search.infrastructure.sources.fulltext_builder import build_fulltext_service
 from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
@@ -31,7 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Sequence
 
     from pubmed_search.application.fulltext import FulltextService, FulltextServiceResult
-    from pubmed_search.application.fulltext.sections import FulltextSection
+    from pubmed_search.application.fulltext.sections import FulltextSection, SectionSelection
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
 #: Articles read at once; the clients keep their own rate limits.
@@ -56,7 +58,11 @@ async def fulltext(args: argparse.Namespace, searcher: LiteratureSearcher) -> Ou
         raise PublicRequestError("--format tsv needs --toc, --table or --grep; an article is text or jsonl")
     given = read_identifiers(args.ids)
     if args.format == "tsv" and args.table and (args.section or len(given.values) > 1):
-        raise PublicRequestError("--table with --format tsv prints one table of one article; use --format jsonl")
+        raise PublicRequestError(
+            "--table with --format tsv prints the tables of one article, without --section; use --format jsonl"
+        )
+    if args.table and not any(name.strip() for request in args.table for name in request.split(",")):
+        raise PublicRequestError("--table needs table numbers or labels, such as 1,3 or S1, or all")
     batch = len(given.values) > 1
     service = build_fulltext_service(
         load_settings(),
@@ -122,12 +128,20 @@ async def _printed(
             names = dict(zip(selection.outline, selection.available, strict=True))
             if references := reference_section(article.result.references):
                 names[references] = references.title
-            sections, missing = _asked_for(args, list(names))
+            sections, missing = _asked_for(args, selection, list(names))
             problems += missing
+            if form == "table" and not sections and not missing:
+                output.problems.append(f"{identifier}: the article has no tables")
             rows: list[dict[str, Any]] = []
             if pattern:
-                rows = [{"where": where, "text": text} for where, text in search_sections(pattern, sections)]
+                cited = [section for section in sections if section is references and not args.section]
+                rows = [
+                    {"where": where, "text": text}
+                    for where, text in search_sections(pattern, [item for item in sections if item not in cited])
+                ]
                 matches += len(rows)
+                if left := len(search_sections(pattern, cited)):
+                    output.problems.append(f"{identifier}: {left} more in the reference list (--section references)")
             elif form == "toc":
                 rows = [
                     {
@@ -138,9 +152,14 @@ async def _printed(
                     for section in sections
                 ]
             elif form == "table" and args.format != "text":
-                if any(not section.rows for section in sections):
-                    problems.append("the source has no cells for this table, only the text of --table")
-                rows = [{"cells": list(cells)} for section in sections for cells in section.rows]
+                if without := [section.title for section in sections if not section.rows]:
+                    problems.append(
+                        f"no cells from the source for {'; '.join(without)} (perhaps an image there); --format text prints its text"
+                    )
+                titles = _short_titles(sections)
+                rows = [
+                    {"table": titles[section], "cells": list(cells)} for section in sections for cells in section.rows
+                ]
             elif args.format == "jsonl":
                 rows = [
                     {"section": section.title, "text": section.content, "rows": list(section.rows) or None}
@@ -149,7 +168,14 @@ async def _printed(
             output.problems += [f"{identifier}: {problem}" for problem in problems]
             if problems or not article.checked:
                 output.code = EXIT_INCOMPLETE
-            output.done = f"{done} of {len(identifiers)} articles read" + (f" | {matches} matches" if pattern else "")
+            output.done = " | ".join(
+                [
+                    f"{done} of {len(identifiers)} articles read",
+                    *([f"{matches} matches"] if pattern else []),
+                    *(["a part asked for is not in the article"] if missing else []),
+                    *([] if batch else _provenance(article.result)),
+                ]
+            )
             if pattern:
                 output.summary = [f"matches\t{matches}"]
             else:
@@ -160,7 +186,9 @@ async def _printed(
                 if args.format == "jsonl":
                     printed = table(_COLUMNS[form], rows, "jsonl")
                 elif form == "table":
-                    printed = [tsv_line(row["cells"]) for row in rows]
+                    # Tables differ in their columns, so rows of several say which one they belong to.
+                    several = _names_several_tables(args.table)
+                    printed = [tsv_line([row["table"], *row["cells"]] if several else row["cells"]) for row in rows]
                 else:
                     printed = [tsv_line(row[name] for name in _COLUMNS[form]) for row in rows]
                 for line in printed:
@@ -179,7 +207,7 @@ async def _printed(
 _COLUMNS = {
     "grep": ("id", "where", "text"),
     "toc": ("id", "section", "chars", "table_rows"),
-    "table": ("id", "cells"),
+    "table": ("id", "table", "cells"),
     "sections": ("id", "section", "text", "rows"),
 }
 
@@ -195,19 +223,34 @@ def _pattern(regex: str | None) -> re.Pattern[str] | None:
         raise PublicRequestError(f"--grep {regex!r} is not a regular expression: {exc}") from None
 
 
-def _asked_for(args: argparse.Namespace, outline: Sequence[FulltextSection]) -> tuple[list[FulltextSection], list[str]]:
+def _names_several_tables(requests: Sequence[str]) -> bool:
+    """Whether more than one table is asked for; what the article has does not change the format."""
+    names = [name.strip().lower() for request in requests for name in request.split(",") if name.strip()]
+    return len(names) > 1 or "all" in names
+
+
+def _short_titles(sections: Sequence[FulltextSection]) -> dict[FulltextSection, str]:
+    """The label of each table, or its whole path where two tables share a label."""
+    labels = [section.path[-1] for section in sections]
+    return {section: section.title if labels.count(section.path[-1]) > 1 else section.path[-1] for section in sections}
+
+
+def _asked_for(
+    args: argparse.Namespace, selection: SectionSelection, outline: Sequence[FulltextSection]
+) -> tuple[list[FulltextSection], list[str]]:
     """The requested sections in article order, and what the article has instead of a request it lacks."""
     if not (args.table or args.section):
         return list(outline), []
     chosen: set[FulltextSection] = set()
     missing: list[str] = []
     if args.table:
-        label = args.table if re.match(r"\D{3}", args.table) else f"Table {args.table}"
-        found = [section for section in find_sections(label, outline) if section.is_table]
-        chosen.update(found)
-        if not found:
-            tables = "; ".join(section.title for section in outline if section.is_table)
-            missing.append(f"no {label}; " + (f"it has: {tables}" if tables else "it has no tables"))
+        tables, absent = find_tables(args.table, outline)
+        chosen.update(tables)
+        if not selection.structured:
+            missing.append("this text came without table structure, so its tables cannot be picked out; use --grep")
+        elif absent:
+            titles = "; ".join(section.title for section in outline if section.is_table)
+            missing.append(f"no {', '.join(absent)}; " + (f"it has: {titles}" if titles else "it has no tables"))
     for name in args.section or ():
         found = find_sections(name, outline)
         chosen.update(found)
@@ -218,7 +261,9 @@ def _asked_for(args: argparse.Namespace, outline: Sequence[FulltextSection]) -> 
 
 
 async def _read(searcher: LiteratureSearcher, service: FulltextService, identifier: str, *, explicit: bool) -> _Article:
-    result = await service.retrieve(FulltextRequest(identifier=identifier, explicit_article_read=explicit))
+    # Links are printed only for an article without text, which gets them anyway.
+    request = FulltextRequest(identifier=identifier, explicit_article_read=explicit, include_pdf_links=False)
+    result = await service.retrieve(request)
     if not result.has_retrieved_text:
         return _Article(result)
     try:
@@ -239,15 +284,24 @@ async def _read(searcher: LiteratureSearcher, service: FulltextService, identifi
     return _Article(result, integrity_text(pubmed_integrity(record)), version=version_note(result.title, record))
 
 
-def _heading(identifier: str, article: _Article) -> str:
-    result = article.result
+def _provenance(result: FulltextServiceResult) -> list[str]:
+    """Which article the text is of, and where it came from."""
     license_info = result.fulltext_license or {}
+    extracted = ", text extracted from the PDF" if result.fulltext_provenance == "derived" else ""
     facts = [
         f"PMID {result.pmid}" if result.pmid else "",
         result.pmcid or "",
         f"doi {result.doi}" if result.doi else "",
-        f"source {result.fulltext_source_name}" if result.fulltext_source_name else "",
+        f"source {result.fulltext_source_name}{extracted}" if result.fulltext_source_name else "",
         f"license {license_info.get('type') or license_info.get('url') or 'see text'}" if license_info else "",
+    ]
+    return [fact for fact in facts if fact]
+
+
+def _heading(identifier: str, article: _Article) -> str:
+    result = article.result
+    facts = [
+        *_provenance(result),
         article.version,
         article.notice or "no retraction or correction notice in PubMed",
     ]
@@ -257,6 +311,10 @@ def _heading(identifier: str, article: _Article) -> str:
 def _why_not(result: FulltextServiceResult) -> str:
     """What stands between the reader and this article."""
     parts = ["no readable full text", *why_no_text(result)]
+    if untrusted_proxy_in_use():
+        parts.append(
+            "a proxy is set, and web pages and PDFs are not read through it unless PUBMED_TRUST_OUTBOUND_PROXY=true"
+        )
     if result.pdf_links:
         parts.append("links: " + " ".join(dict.fromkeys(str(link.get("url")) for link in result.pdf_links)))
     return "; ".join(parts)

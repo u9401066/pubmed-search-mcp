@@ -349,15 +349,43 @@ This lets the tool format once, regardless of how the content was found.
 - NCBI's "publisher does not allow downloading of the full text in XML form"
   record is `front_matter_only`: no sections, a PMC landing-page link, and the
   ordinary PDF fallback still runs. The restriction applies to NCBI's XML copy
-  only, so a Europe PMC attempt already running is not cancelled by it; it
-  answers, fails or stops at the deadline (the XML cache bounds a foreground
-  Europe PMC fetch at 45 s) and is reported accordingly. The restriction is
+  only, so a Europe PMC attempt already running is not cancelled by it (the XML
+  cache bounds a foreground Europe PMC fetch at 45 s). The restriction is
   detected in the main article's text and comments only
+- Europe PMC serves XML of its open-access articles only and answers HTTP 500
+  for the others, after 0.5 to 32 s (18 articles checked on 2026-12-24: 14 not
+  open access, author manuscripts included, all refused; 4 open ones all
+  served, one after 36 s). After 1.5 s without an answer its record is
+  consulted: "not open access" ends the wait as `not_open_access`, "open access" lets
+  the request use the whole deadline, and an unavailable record changes nothing
+- a refusal takes about 15 s at most (`DEFAULT_REFUSAL_SECONDS`): by then every
+  source that has shown no sign of a copy is stopped and reported as
+  `deadline_exceeded`, never as "no copy". The rest of the request deadline is
+  for an article that is open by Europe PMC's record, a PDF that is already
+  arriving, and a direct PDF that a source lists as open and that has already
+  been asked for: a repository was seen to take 22 to 48 s for a copy it does
+  have. Such a host may be silent for 30 s, so a refusal that depends on one
+  takes about 35 to 45 s. Landing pages, links of unknown access and the
+  Europe PMC PDF address, which is built from the PMCID, keep the 15 s
+- when links were not waited for, the download step itself is
+  `deadline_exceeded` with their hosts, not completed; the reply lists them in
+  `unanswered_hosts` beside `waited_seconds`
+- to fit, sources overlap instead of adding up. Once every XML copy is unusable
+  the article page gets 1.5 s before Unpaywall, institutional access, CORE and
+  the PDF fallback are asked, each 1.5 s after the previous one; the first text
+  ends that race. It has no sections or tables and can be a mere abstract page,
+  so it is held back while the article page or an XML copy is still being read,
+  15 s at most unless the article is open. An article that its first sources hand out promptly costs no
+  further request.
+  The downloader tries the first links while slow link sources are still being
+  asked, starts the next candidate after 1.5 s, and never asks one host twice
+  at a time
 - one request deadline (`PUBMED_FULLTEXT_DEADLINE_SECONDS`, default 60 s) bounds
   every stage; a source cancelled by it is `deadline_exceeded`, a source never
   started is listed in `sources_skipped`. The PDF/extended downloader receives
-  the remaining budget (minus at most 1 s) as its own end-to-end timeout, so it
-  returns the links it already found instead of being cancelled with none
+  what is left of the 15 s and of the deadline (minus at most 1 s) as its own
+  timeouts, so it returns the links it already found instead of being cancelled
+  with none
 - `PUBMED_FULLTEXT_NCBI_PMC_FALLBACK=false` disables the NCBI route
 
 ### Source status contract
@@ -379,8 +407,10 @@ importing infrastructure:
 
 `FulltextCache` re-raises the adapter's own sanitized exception; it never
 rewrites an upstream failure as a cache error. `source_notices` holds
-`no_body`, `front_matter_only`, `superseded` and `supplied_not_verified`; none
-of the first three is fulltext, and the last marks text registered by the host
+`no_body`, `not_open_access`, `front_matter_only`, `abstract_page_only`,
+`publisher_page_undecided`, `no_pdf_reader`, `pdf_without_text`, `pdf_preview`,
+`superseded` and `supplied_not_verified`; none
+of the first eight is fulltext, and the last marks text registered by the host
 agent or user.
 
 ### Phase 6: Single-article PMC page, acquisition plan and supplied text (v0.12.0)

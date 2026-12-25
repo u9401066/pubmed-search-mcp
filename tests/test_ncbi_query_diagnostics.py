@@ -12,17 +12,16 @@ import copy
 import json
 import logging
 import pickle
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from unittest.mock import patch
+
+import pytest
 
 from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
 from pubmed_search.infrastructure.ncbi.batch import _parse_esearch_snapshot
 from pubmed_search.infrastructure.ncbi.diagnostics import parse_esearch_diagnostics
 from pubmed_search.infrastructure.ncbi.search import ESearchIdList, SearchMixin
 from pubmed_search.presentation.mcp_server.tools.unified_runner import run_unified_search
-
-if TYPE_CHECKING:
-    import pytest
 
 SEARCH = "pubmed_search.infrastructure.ncbi.search"
 BAD_MESH_QUERY = '"Post-Anesthesia Care Units"[Mesh] AND delirium[tiab]'
@@ -135,6 +134,54 @@ def test_diagnostics_round_trip_and_tolerate_malformed_payloads() -> None:
     assert malformed.translation_set == ()
     assert parse_esearch_diagnostics(None) == PubMedQueryDiagnostics()
     assert PubMedQueryDiagnostics.from_dict({"warning_list": [], "translation_set": "x"}) == PubMedQueryDiagnostics()
+
+
+@pytest.mark.parametrize(
+    ("phrase", "translation", "found", "says"),
+    [
+        # Live answers of PubMed in December 2026.
+        ("NCT99999999", "NCT99999999", False, "did not find term NCT99999999; that clause matched nothing"),
+        (
+            '"zzqxfoo barqqz"',
+            '("remimazolam"[Supplementary Concept] OR "remimazolam"[All Fields]) AND "zzqxfoo barqqz"[All Fields]',
+            False,
+            'did not find quoted phrase "zzqxfoo barqqz"; that clause matched nothing',
+        ),
+        ('"zzqxfoo barqqz"', '"aspirin"[MeSH Terms] OR "aspirin"[All Fields]', True, "that clause matched nothing"),
+        (
+            '"awake craniotomy bleeding zz"',
+            '("awake"[All Fields] OR "awaked"[All Fields]) AND "craniotomy"[All Fields] AND "bleeding"[All Fields]',
+            True,
+            "searched the words separately, so a hit need not contain it",
+        ),
+        # Neither the operator nor the clause with a field tag is a word of the phrase.
+        ('"zzqxfoo and barqqz"', '"aspirin"[Title] AND "headache"[Title]', True, "that clause matched nothing"),
+        ('"zzqxfoo title"', '"aspirin"[Title]', True, "that clause matched nothing"),
+        ('"zzqxfoo and barqqz"', '"signs and symptoms"[MeSH Terms]', True, "that clause matched nothing"),
+        (
+            '"title zzqfoo"',
+            '("title"[All Fields] OR "titled"[All Fields] OR "titles"[All Fields]) AND "aspirin"[Title]',
+            True,
+            "searched the words separately",
+        ),
+        (
+            '"smith ja zzqfoo"',
+            "smith, ja[Author] OR smith ja[Author] OR smith ja[Investigator]",
+            True,
+            "searched the words separately",
+        ),
+    ],
+)
+def test_words_are_said_to_be_searched_only_when_pubmed_did(
+    phrase: str, translation: str, found: bool, says: str
+) -> None:
+    diagnostics = PubMedQueryDiagnostics(
+        query_translation=translation,
+        quoted_phrases_not_found=(phrase,),
+        output_messages=() if found else ("No items found.",),
+    )
+    (message,) = diagnostics.issue_messages()
+    assert says in message
 
 
 def test_missing_terms_are_counted_in_full_and_listed_in_part() -> None:

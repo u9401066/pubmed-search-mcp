@@ -1,0 +1,60 @@
+{"id": "set-001", "family": "set", "input": {"query": "\"Hemoglobins, Abnormal\"[majr] AND \"Leucine\"[mh]"}}
+{"id": "set-002", "family": "set", "input": {"query": "\"Dizocilpine Maleate\"[mh] AND \"Cerebral Cortex\"[mh:noexp]", "since": 1987, "until": 2003}}
+{"id": "set-003", "family": "set", "input": {"query": "(\"Theta Rhythm\"[mh] OR \"essential tremor\"[tiab]) AND (\"Thalamus\"[mh] OR enhanced[tiab])"}}
+{"id": "set-004", "family": "set", "input": {"query": "decapre*[tiab] AND propo*[tiab]", "since": 2005}}
+{"id": "set-005", "family": "set", "input": {"query": "entry[tiab] AND (instruction[tiab] OR template-based[ti])"}}
+{"id": "set-006", "family": "set", "input": {"query": "\"inflammatory reaction\"[tiab]", "since": 1986, "until": 1996}}
+{"id": "set-007", "family": "set", "input": {"query": "adversity corticolimbic"}}
+{"id": "set-008", "family": "set", "input": {"query": "\"Paramecium/ultrastructure\"[mh]", "until": 1993}}
+{"id": "set-009", "family": "set", "input": {"query": "\"Hormones\"[mh] AND \"Eur J Clin Invest\"[ta]"}}
+{"id": "set-010", "family": "set", "input": {"query": "\"Circadian Rhythm\"[mh] AND sulphatoxymelatonin[tw] AND humans[mh] AND english[la]", "since": 1998, "until": 2008}}
+{"id": "set-011", "family": "set", "input": {"query": "\"Genetic Markers\"[majr] AND 1997/01/01:2000/02/28[dp]"}}
+{"id": "set-012", "family": "set", "input": {"query": "Xiang W[au] NOT \"Models, Theoretical\"[mh]", "since": 2017}}
+{"id": "set-013", "family": "set", "input": {"query": "\"Chelating Agents\"[nm] AND spleen[tiab]"}}
+{"id": "set-014", "family": "set", "input": {"query": "\"spectroscopy cerebral\"[tiab:~5]", "since": 2015, "until": 2021}}
+{"id": "set-015", "family": "set", "input": {"query": "\"Scavenger Receptors, Class E\"[mh] AND hasabstract NOT (letter[pt] OR editorial[pt] OR comment[pt])"}}
+{"id": "set-016", "family": "set", "input": {"query": "((\"Myocardium\"[mh] AND printing[tiab]) OR (\"Heart\"[mh] AND biohybrid[tiab])) NOT review[pt]", "until": 2026}}
+{"id": "set-017", "family": "set", "input": {"query": "\"Hyperlipidemia, Familial Combined\"[mh]"}}
+{"id": "set-018", "family": "set", "input": {"query": "\"Prostheses and Implants\"[mh:noexp]", "since": 2020, "until": 2021}}
+{"id": "set-019", "family": "set", "input": {"query": "\"RNA, Messenger\"[majr] AND \"Hydroxylation\"[mh]"}}
+{"id": "set-020", "family": "set", "input": {"query": "\"Plant Diseases\"[mh] AND \"Proteomics\"[mh:noexp]", "since": 2011}}
+{"id": "set-021", "family": "set", "input": {"query": "(\"Nucleic Acid Conformation\"[mh] OR \"methylase-trna recognition\"[tiab]) AND (\"Liver\"[mh] OR methylase-trna[tiab])"}}
+{"id": "set-022", "family": "set", "input": {"query": "stude*[tiab] AND needlest*[tiab]", "since": 1984, "until": 2003}}
+{"id": "set-023", "family": "set", "input": {"query": "immunochemical[tiab] AND (glycosylation[tiab] OR products[ti])"}}
+{"id": "set-024", "family": "set", "input": {"query": "\"atherogenic index\"[tiab]", "until": 2026}}
+{"id": "set-025", "family": "set", "input": {"query": "complamine peripheral"}}
+{"id": "set-026", "family": "set", "input": {"query": "\"Aflatoxin B1/analysis\"[mh]", "since": 2004, "until": 2015}}
+{"id": "set-027", "family": "set", "input": {"query": "\"Severity of Illness Index\"[mh] AND \"Clin Exp Rheumatol\"[ta]"}}
+{"id": "set-028", "family": "set", "input": {"query": "\"Cockroaches\"[mh] AND functional[tw] AND humans[mh] AND english[la]", "since": 2006}}
+{"id": "set-029", "family": "set", "input": {"query": "\"Adenocarcinoma\"[majr] AND 1979/01/01:1979/01/28[dp]"}}
+{"id": "set-030", "family": "set", "input": {"query": "Watanabe K[au] NOT \"Thyroxine\"[mh]", "since": 1991, "until": 1998}}
+{"id": "set-031", "family": "set", "input": {"query": "\"PDE5A protein, human\"[nm] AND inhibitor[tiab]"}}
+{"id": "set-032", "family": "set", "input": {"query": "\"rhythm block\"[tiab:~7]", "until": 1992}}
+{"id": "set-033", "family": "set", "input": {"query": "\"Nasal Cartilages\"[mh] AND hasabstract NOT (letter[pt] OR editorial[pt] OR comment[pt])"}}
+{"id": "set-034", "family": "set", "input": {"query": "((\"Bone Diseases, Developmental\"[mh] AND trochlear[tiab]) OR (\"Growth Plate\"[mh] AND radiological[tiab])) NOT review[pt]", "since": 2007, "until": 2016}}
+{"id": "set-035", "family": "set", "input": {"query": "\"Porpoises\"[mh]"}}
+{"id": "set-036", "family": "set", "input": {"query": "\"Chromosome Aberrations\"[mh:noexp]", "since": 2021}}
+{"id": "set-037", "family": "set", "input": {"query": "\"Aorta, Abdominal\"[majr] AND \"Signal Processing, Computer-Assisted\"[mh]"}}
+{"id": "set-038", "family": "set", "input": {"query": "\"Software\"[mh] AND \"Genome\"[mh:noexp]", "since": 1996, "until": 2007}}
+{"id": "set-039", "family": "set", "input": {"query": "(\"Neurotic Disorders\"[mh] OR \"sickness insurance\"[tiab]) AND (\"Substance-Related Disorders\"[mh] OR statutory[tiab])"}}
+{"id": "set-040", "family": "set", "input": {"query": "continge*[tiab] AND contract*[tiab]", "until": 1988}}
+{"id": "set-041", "family": "set", "input": {"query": "blood[tiab] AND (humour[tiab] OR taken[ti])"}}
+{"id": "set-042", "family": "set", "input": {"query": "\"resistant cells\"[tiab]", "since": 1993, "until": 2005}}
+{"id": "set-043", "family": "set", "input": {"query": "isoprinosine multiple"}}
+{"id": "set-044", "family": "set", "input": {"query": "\"Algeria/epidemiology\"[mh]", "since": 2008}}
+{"id": "set-045", "family": "set", "input": {"query": "\"Cell Movement\"[mh] AND \"Dev Biol\"[ta]"}}
+{"id": "set-046", "family": "set", "input": {"query": "\"Angiotensin II\"[mh] AND transport[tw] AND humans[mh] AND english[la]", "since": 1967, "until": 1976}}
+{"id": "set-047", "family": "set", "input": {"query": "\"Models, Genetic\"[majr] AND 1986/01/01:1989/11/28[dp]"}}
+{"id": "set-048", "family": "set", "input": {"query": "Thompson JR[au] NOT \"Neoplasms\"[mh]", "until": 2018}}
+{"id": "set-049", "family": "set", "input": {"query": "\"Serotonin\"[nm] AND inner[tiab]"}}
+{"id": "set-050", "family": "set", "input": {"query": "\"simple high-throughput\"[tiab:~2]", "since": 2020, "until": 2026}}
+{"id": "set-051", "family": "set", "input": {"query": "\"Coccidioidomycosis\"[mh] AND hasabstract NOT (letter[pt] OR editorial[pt] OR comment[pt])"}}
+{"id": "set-052", "family": "set", "input": {"query": "((\"Iris\"[mh] AND decentered[tiab]) OR (\"Foreign-Body Migration\"[mh] AND haptic[tiab])) NOT review[pt]", "since": 1996}}
+{"id": "set-053", "family": "set", "input": {"query": "\"Hair\"[majr] AND \"Sequence Analysis, DNA\"[mh]"}}
+{"id": "set-054", "family": "set", "input": {"query": "\"Molecular Structure\"[mh] AND \"Spectrometry, Fluorescence\"[mh:noexp]", "since": 2021, "until": 2026}}
+{"id": "set-055", "family": "set", "input": {"query": "(\"Trust\"[mh] OR \"trustful resource\"[tiab]) AND (\"Computers\"[mh] OR things[tiab])"}}
+{"id": "set-056", "family": "set", "input": {"query": "format*[tiab] AND cortac*[tiab]", "until": 2026}}
+{"id": "set-057", "family": "set", "input": {"query": "cleft[tiab] AND (branchial[tiab] OR sinus[ti])"}}
+{"id": "set-058", "family": "set", "input": {"query": "\"zurich neuromotor\"[tiab]", "since": 2005, "until": 2020}}
+{"id": "set-059", "family": "set", "input": {"query": "repertoire remodeling"}}
+{"id": "set-060", "family": "set", "input": {"query": "\"Haemophilus influenzae/classification\"[mh]", "since": 1980}}

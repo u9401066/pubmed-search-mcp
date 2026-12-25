@@ -11,7 +11,7 @@ Features:
 - Reading list management
 
 Architecture:
-- instructions.py: SERVER_INSTRUCTIONS for AI agents
+- instructions.py: the short text every session starts with; agent_guide.py: the long one, a resource
 - tool_registry.py: Centralized tool registration
 - tools/: Individual tool implementations by category
 - container: DI container for service lifecycle
@@ -35,7 +35,7 @@ from pubmed_search.container import ApplicationContainer
 from pubmed_search.shared.settings import DEFAULT_DATA_DIR, DEFAULT_EMAIL, load_settings
 
 from .auth import build_auth
-from .instructions import CORE_SERVER_INSTRUCTIONS, SERVER_INSTRUCTIONS
+from .instructions import PUBLISHED_COMMAND, local_shell_command, server_instructions
 from .tenancy import build_tenancy_middleware
 from .tool_contracts import PubMedMCPServer
 from .tool_registry import apply_tool_profile, build_pipeline_runtime, register_all_mcp_tools
@@ -250,6 +250,7 @@ def create_server(
     mode: ServerMode | None = None,
     allow_container_bind: bool | None = None,
     default_tool_profile: Literal["core", "full"] = "full",
+    client_on_this_machine: bool = False,
 ) -> PubMedMCPServer:
     """
     Create and configure the PubMed Search MCP server.
@@ -274,6 +275,10 @@ def create_server(
         allow_container_bind: Permit a local-mode all-interface bind only when
             a container port is published to host loopback.
         default_tool_profile: Tools to publish when ``PUBMED_TOOL_PROFILE`` is unset.
+        client_on_this_machine: The client's shell can run this installation (stdio).
+            An unreleased installation then names its own ``pubmed-search`` in the
+            instructions; otherwise they name the published version, which any
+            machine can run.
 
     Returns:
         Configured MCPServer instance. Transport-level options are recorded on the
@@ -375,7 +380,9 @@ def create_server(
     # ── Create MCP server with lifespan ─────────────────────────────────
     mcp = PubMedMCPServer(
         name,
-        instructions=CORE_SERVER_INSTRUCTIONS if tool_profile == "core" else SERVER_INSTRUCTIONS,
+        instructions=server_instructions(
+            tool_profile, local_shell_command() if client_on_this_machine else PUBLISHED_COMMAND
+        ),
         version=__version__,
         lifespan=_make_lifespan(container, pipeline_runtime, source_runtime),
         token_verifier=token_verifier,
@@ -501,6 +508,7 @@ def main():
         mode="local",
         # Many stdio hosts put every tool definition into the model's context.
         default_tool_profile="core",
+        client_on_this_machine=True,
     )
 
     # Run stdio MCP server (blocks)

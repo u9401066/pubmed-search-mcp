@@ -3,10 +3,12 @@
 A record's integrity status is assembled from provider metadata that each
 source already returns, so no extra request is needed:
 
-* PubMed ``PublicationType`` (``Retracted Publication``, ``Expression of
-  Concern`` ...), which marks the original article.
+* PubMed ``PublicationType``: ``Retracted Publication`` marks the article;
+  ``Retraction Notice``, ``Published Erratum`` and ``Expression of Concern``
+  mark the notice.
 * PubMed ``CommentsCorrectionsList`` links (``RetractionIn``, ``ErratumIn``,
-  ``ExpressionOfConcernIn``, ``UpdateIn`` ...), which name the notice PMID.
+  ``ExpressionOfConcernIn`` ...), which name the notice PMID, or another
+  version of the article (``RetractedandRepublishedIn``, ``UpdateIn`` ...).
 * OpenAlex ``is_retracted``.
 * Crossref ``updated-by`` (Crossmark and Retraction Watch notices attached to
   the original DOI).
@@ -15,6 +17,9 @@ The status is a statement about indexing, not about scientific validity: a
 ``none_found`` result means no provider recorded a notice, never that the
 article is sound. A notice record itself (an erratum or a retraction notice)
 is reported as ``is_notice`` so it is not mistaken for the article it updates.
+It is retracted only when PubMed retracts the record itself, and an article
+that was corrected and republished is a study even when PubMed also types it as
+an erratum. ``status`` is the most serious mark; ``marks`` names every one.
 """
 
 from __future__ import annotations
@@ -43,6 +48,9 @@ STATUS_SEVERITY: tuple[str, ...] = (
     STATUS_NONE_FOUND,
 )
 
+#: The label of a published notice that has no mark itself, and the status of its link to the republished article.
+MARK_NOTICE_RECORD = "notice_record"
+
 #: Statuses that should stop an agent from citing the work without comment.
 CAUTION_STATUSES = frozenset({STATUS_RETRACTED, STATUS_PARTIALLY_RETRACTED, STATUS_EXPRESSION_OF_CONCERN})
 
@@ -63,19 +71,36 @@ _PUBMED_INBOUND_REFTYPES: Mapping[str, str] = {
     "correctedandrepublishedfrom": STATUS_UPDATED,
     "republishedfrom": STATUS_UPDATED,
 }
-# Links whose PMID is the other version of the article rather than a notice.
-_PUBMED_VERSION_LINK_LABELS: Mapping[str, str] = {
-    "retractedandrepublishedin": "replaced by PMID",
-    "retractedandrepublishedfrom": "replaces PMID",
-    "correctedandrepublishedfrom": "replaces PMID",
-    "republishedfrom": "republished from PMID",
+_REPUBLISHED_LINKS = frozenset({"retractedandrepublishedin", "retractedandrepublishedfrom"})
+# Links whose PMID is another version of the article rather than a notice. A
+# republished article may link to its notice as well, so "from" is all they say.
+# "Retracted and republished in" is the replacement when the record also names
+# the retraction; alone it may be the notice (JAMA), so PubMed's words stay.
+_PUBMED_VERSION_LINKS: Mapping[str, str] = {
+    "retractedandrepublishedin": "retracted_and_republished_in",
+    "correctedandrepublishedin": "replaced_by",
+    "updatein": "newer_version",
+    "republishedin": "republished_in",
+    "retractedandrepublishedfrom": "republished_from",
+    "correctedandrepublishedfrom": "republished_from",
+    "republishedfrom": "republished_from",
 }
+_REPUBLISHED_FROM_LINKS = frozenset(kind for kind, word in _PUBMED_VERSION_LINKS.items() if word == "republished_from")
+# On a notice, the later version is that of the article the notice is about.
+_NOTICE_VERSION_LINKS: Mapping[str, str] = {
+    "retractedandrepublishedin": "republished_article",
+    "correctedandrepublishedin": "republished_article",
+    "republishedin": "republished_article",
+    "updatein": "newer_version",
+}
+_ERRATUM_TYPE = "published erratum"
+_ERRATUM_REFTYPE = "erratumfor"
 _PUBMED_NOTICE_REFTYPES = frozenset(
     {
         "retractionof",
         "partialretractionof",
         "expressionofconcernfor",
-        "erratumfor",
+        _ERRATUM_REFTYPE,
     }
 )
 # The article that supersedes a preprint or an earlier edition: an ordinary record.
@@ -84,13 +109,12 @@ _PUBMED_UPDATE_REFTYPES = frozenset({"updateof"})
 #: Every RefType the parser keeps; comments and reviews are not integrity links.
 PUBMED_INTEGRITY_REFTYPES = frozenset(_PUBMED_INBOUND_REFTYPES) | _PUBMED_NOTICE_REFTYPES | _PUBMED_UPDATE_REFTYPES
 
-_PUBMED_STATUS_TYPES: Mapping[str, str] = {
-    "retracted publication": STATUS_RETRACTED,
-    "expression of concern": STATUS_EXPRESSION_OF_CONCERN,
-}
+_RETRACTED_TYPE = "retracted publication"
 # NLM renamed "Retraction of Publication" to "Retraction Notice"; cached and
 # Europe PMC records may still carry the old name.
-_PUBMED_NOTICE_TYPES = frozenset({"retraction notice", "retraction of publication", "published erratum"})
+_PUBMED_NOTICE_TYPES = frozenset(
+    {"retraction notice", "retraction of publication", _ERRATUM_TYPE, "expression of concern"}
+)
 
 # Crossref ``updated-by[].type`` (Crossmark / Retraction Watch vocabulary), with
 # the publisher spellings and misspellings seen live. Other live types, such as
@@ -138,6 +162,11 @@ _NOTICE_TITLE_RE = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 
+# Of a record that PubMed links to a republished article.
+_REPUBLICATION_TITLE_RE = re.compile(r"\bretraction\s+and\s+re(?:publication|placement)\b", re.IGNORECASE)
+# "Withdrawal: TITLE" heads the withdrawn article's own record as well, which has an abstract.
+_WITHDRAWAL_TITLE_RE = re.compile(r"^\W*withdrawal\s*:", re.IGNORECASE)
+
 
 @dataclass(frozen=True)
 class IntegrityNotice:
@@ -150,10 +179,12 @@ class IntegrityNotice:
     doi: str | None = None
     citation: str | None = None
     date: str | None = None
+    #: How the linked work relates to this one when it is another version, not a notice.
+    version: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {"status": self.status, "source": self.source, "kind": self.kind}
-        for key in ("pmid", "doi", "citation", "date"):
+        for key in ("version", "pmid", "doi", "citation", "date"):
             value = getattr(self, key)
             if value:
                 payload[key] = value
@@ -182,22 +213,62 @@ class PublicationIntegrity:
     @property
     def label(self) -> str:
         """One-word status that tells a notice record apart from a clean article."""
-        return "notice_record" if self.is_notice and self.status == STATUS_NONE_FOUND else self.status
+        return MARK_NOTICE_RECORD if self.is_notice and self.status == STATUS_NONE_FOUND else self.status
+
+    @property
+    def notice_pmids(self) -> tuple[str, ...]:
+        """The notices behind the status; another version of the article is none."""
+        return tuple(self._linked(self.status, None))
+
+    @property
+    def marks(self) -> tuple[str, ...]:
+        """Every mark, most serious first: ``retracted:38552648``, ``replaced_by:38548406``, ``corrected``."""
+        found: list[str] = []
+        for status, version, pmids in self._groups():
+            word = version or status
+            found += [f"{word}:{pmid}" for pmid in pmids] or [word]
+        return tuple(found)
+
+    @property
+    def notice_texts(self) -> tuple[str, ...]:
+        """Every notice and other version with PubMed's citation of it, which has its date: ``retracted: Lancet. 2020 ...``."""
+        return tuple(
+            f"{notice.version or notice.status}: {notice.citation or 'PubMed names none'}"
+            f" ({f'PMID {notice.pmid}' if notice.pmid else 'no PMID'})"
+            for notice in self.notices
+        )
 
     @property
     def badge(self) -> str | None:
-        """Short Markdown-safe label, or ``None`` when nothing was found."""
-        if self.status == STATUS_NONE_FOUND:
-            return "[NOTICE RECORD]" if self.is_notice else None
-        label = self.status.replace("_", " ").upper()
-        linked: dict[str, list[str]] = {}
-        for notice in self.notices:
-            if notice.pmid and notice.status == self.status:
-                relation = _PUBMED_VERSION_LINK_LABELS.get(notice.kind.casefold(), "notice PMID")
-                linked.setdefault(relation, []).append(notice.pmid)
-        if linked:
-            label += ": " + "; ".join(f"{name} {', '.join(dict.fromkeys(pmids))}" for name, pmids in linked.items())
-        return f"[{label}]"
+        """Every mark in one Markdown-safe label, or ``None`` when nothing was found."""
+        labels: dict[str, list[str]] = {}
+        for status, version, pmids in self._groups():
+            linked = labels.setdefault(status, [])
+            if pmids:
+                linked.append(f"{version.replace('_', ' ') if version else 'notice'} PMID {', '.join(pmids)}")
+        parts = [
+            status.replace("_", " ").upper() + (f": {'; '.join(linked)}" if linked else "")
+            for status, linked in labels.items()
+        ]
+        return f"[{' / '.join(parts)}]" if parts else None
+
+    def _linked(self, status: str, version: str | None) -> dict[str, None]:
+        return dict.fromkeys(
+            notice.pmid
+            for notice in self.notices
+            if notice.pmid and notice.status == status and notice.version == version
+        )
+
+    def _groups(self) -> list[tuple[str, str | None, list[str]]]:
+        """``(status, version, PMIDs)`` of the notices, then of the other versions, per status, most serious first."""
+        groups: list[tuple[str, str | None, list[str]]] = []
+        for status in (*STATUS_SEVERITY, MARK_NOTICE_RECORD):
+            versions = dict.fromkeys(notice.version for notice in self.notices if notice.status == status)
+            if (versions and status != STATUS_UPDATED) or (self.is_notice and status == MARK_NOTICE_RECORD):
+                # "retracted" is said even when only the replacement is known.
+                versions = {None: None, **versions}
+            groups += [(status, version, list(self._linked(status, version))) for version in versions]
+        return groups
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -207,6 +278,8 @@ class PublicationIntegrity:
             "notices": [notice.to_dict() for notice in self.notices],
             "checked_sources": list(self.checked_sources),
         }
+        if marks := self.marks:
+            payload["marks"] = list(marks)
         if self.is_notice:
             payload["is_notice"] = True
         if self.status == STATUS_NONE_FOUND:
@@ -218,27 +291,68 @@ def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else str(value).strip() if value is not None else ""
 
 
+def _names_doi(text: object, doi: str) -> bool:
+    return doi in {found.casefold().rstrip(".),") for found in _DOI_RE.findall(_text(text))}
+
+
+def _is_republished_article(types: set[str], kinds: set[str], raw: Mapping[str, Any]) -> bool:
+    """Whether a record that PubMed also types as an erratum is the corrected article, published again."""
+    return (
+        not kinds.isdisjoint(_REPUBLISHED_FROM_LINKS)
+        and types & _PUBMED_NOTICE_TYPES <= {_ERRATUM_TYPE}
+        and kinds & _PUBMED_NOTICE_REFTYPES <= {_ERRATUM_REFTYPE}
+        and not _has_notice_title(raw)
+    )
+
+
+def _is_untyped_notice(kinds: set[str], raw: Mapping[str, Any]) -> bool:
+    """Whether a record with a republication link is the notice of it, which PubMed often files as an article."""
+    if kinds.isdisjoint(_REPUBLISHED_LINKS):
+        return False
+    title = _text(raw.get("title"))
+    return _has_notice_title(raw) or (
+        "retractedandrepublishedin" in kinds
+        and (
+            _REPUBLICATION_TITLE_RE.search(title) is not None
+            or (_WITHDRAWAL_TITLE_RE.search(title) is not None and not _text(raw.get("abstract")))
+        )
+    )
+
+
 def _pubmed_notices(raw: Mapping[str, Any]) -> tuple[list[IntegrityNotice], bool]:
-    notices: list[IntegrityNotice] = []
-    is_notice = False
-    for publication_type in raw.get("publication_types") or ():
-        key = _text(publication_type).casefold()
-        if key in _PUBMED_STATUS_TYPES:
-            notices.append(
-                IntegrityNotice(status=_PUBMED_STATUS_TYPES[key], source="pubmed", kind=f"publication_type:{key}")
-            )
-        elif key in _PUBMED_NOTICE_TYPES:
-            is_notice = True
-    for link in raw.get("comments_corrections") or ():
-        if not isinstance(link, Mapping):
-            continue
-        ref_type = _text(link.get("ref_type")).casefold()
-        if ref_type in _PUBMED_NOTICE_REFTYPES:
-            is_notice = True
-            continue
-        status = _PUBMED_INBOUND_REFTYPES.get(ref_type)
+    types = {_text(value).casefold() for value in raw.get("publication_types") or ()}
+    links = [
+        (_text(link.get("ref_type")).casefold(), link)
+        for link in raw.get("comments_corrections") or ()
+        if isinstance(link, Mapping)
+    ]
+    kinds = {kind for kind, _ in links}
+    own_doi = _text(raw.get("doi")).casefold().rstrip(".),")
+    own_links = [
+        kind == "retractedandrepublishedin" and _names_doi(link.get("ref_source"), own_doi) for kind, link in links
+    ]
+    typed_notice = not types.isdisjoint(_PUBMED_NOTICE_TYPES) or not kinds.isdisjoint(_PUBMED_NOTICE_REFTYPES)
+    # "Retracted and republished" where the link or the withdrawal statement names
+    # this record's own DOI: the record is the withdrawn article, whatever its title.
+    withdrawn_itself = any(own_links) or (
+        "retractedandrepublishedin" in kinds and not typed_notice and _names_doi(raw.get("abstract"), own_doi)
+    )
+    retracted = _RETRACTED_TYPE in types or "retractionin" in kinds or withdrawn_itself
+    is_notice = (typed_notice and not _is_republished_article(types, kinds, raw)) or (
+        not retracted and _is_untyped_notice(kinds, raw)
+    )
+
+    notices = []
+    for (kind, link), own in zip(links, own_links, strict=True):
+        status, version = _PUBMED_INBOUND_REFTYPES.get(kind), _PUBMED_VERSION_LINKS.get(kind)
         if status is None:
             continue
+        if is_notice and version and not own:
+            if kind not in _NOTICE_VERSION_LINKS:
+                continue
+            status, version = MARK_NOTICE_RECORD, _NOTICE_VERSION_LINKS[kind]
+        elif retracted and kind == "retractedandrepublishedin" and not own:
+            version = "replaced_by"
         notices.append(
             IntegrityNotice(
                 status=status,
@@ -246,19 +360,17 @@ def _pubmed_notices(raw: Mapping[str, Any]) -> tuple[list[IntegrityNotice], bool
                 kind=_text(link.get("ref_type")),
                 pmid=_text(link.get("pmid")) or None,
                 citation=_text(link.get("ref_source")) or None,
+                version=version,
             )
         )
-    # A notice record that is itself typed "Expression of Concern" is not an
-    # expression of concern *about* itself.
-    if is_notice:
-        notices = [notice for notice in notices if not notice.kind.startswith("publication_type:")]
-    # A linked notice (with its PMID) supersedes the bare publication type.
-    linked_statuses = {notice.status for notice in notices if notice.pmid}
-    notices = [
-        notice
+    # The link to the retraction, with its PMID or citation, says more than the bare publication type.
+    if _RETRACTED_TYPE in types and not any(
+        notice.status == STATUS_RETRACTED and (notice.pmid or notice.citation) and not notice.version
         for notice in notices
-        if not (notice.kind.startswith("publication_type:") and notice.status in linked_statuses)
-    ]
+    ):
+        notices.insert(
+            0, IntegrityNotice(status=STATUS_RETRACTED, source="pubmed", kind=f"publication_type:{_RETRACTED_TYPE}")
+        )
     return notices, is_notice
 
 

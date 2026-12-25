@@ -1,6 +1,6 @@
 ---
 name: pipeline-persistence
-description: "Pipeline persistence — save, load, and reuse structured search plans, including exhaustive systematic-review searches with PRISMA-S records, full-set export and screening. Triggers: pipeline, 管道, search plan, 搜尋計畫, 重複搜尋, saved search, 排程, schedule, workflow, DAG, systematic review, meta-analysis, 統合分析, PRISMA, screening, 篩選"
+description: "Save, rerun and schedule searches; PRISMA reviews: 搜尋計畫, 重複搜尋, 排程, pipeline, systematic review, 統合分析, meta-analysis, screening."
 ---
 
 # Pipeline 持久化 — 結構化搜尋計畫管理

@@ -1,0 +1,40 @@
+{"id": "types-001", "family": "types", "input": {"query": "\"Fees and Charges\"[mh]", "type": "rct"}}
+{"id": "types-002", "family": "types", "input": {"query": "\"Sensitivity and Specificity\"[mh:noexp]", "type": "systematic_review"}}
+{"id": "types-003", "family": "types", "input": {"query": "\"Radial Artery\"[majr] AND \"Coronary Angiography\"[mh]", "type": "meta_analysis"}}
+{"id": "types-004", "family": "types", "input": {"query": "\"Amino Acid Sequence\"[mh] AND \"Acetylcholine\"[mh:noexp]", "type": "review"}}
+{"id": "types-005", "family": "types", "input": {"query": "(\"Mitral Valve\"[mh] OR \"pulsed doppler\"[tiab]) AND (\"Echocardiography\"[mh] OR transesophageal[tiab])", "type": "case_reports"}}
+{"id": "types-006", "family": "types", "input": {"query": "(\"Shear Strength\"[mh] OR adhes*[tiab]) NOT (animals[mh] NOT humans[mh])", "type": "rct"}}
+{"id": "types-007", "family": "types", "input": {"query": "persist*[tiab] AND paren*[tiab]", "type": "systematic_review"}}
+{"id": "types-008", "family": "types", "input": {"query": "chordoma[tiab] AND (recurrence[tiab] OR skull[ti])", "type": "meta_analysis"}}
+{"id": "types-009", "family": "types", "input": {"query": "\"health institution\"[tiab]", "type": "review"}}
+{"id": "types-010", "family": "types", "input": {"query": "encephalopathy deficiency", "type": "case_reports"}}
+{"id": "types-011", "family": "types", "input": {"query": "\"Intubation, Intratracheal/methods\"[mh]", "type": "rct"}}
+{"id": "types-012", "family": "types", "input": {"query": "\"Combined Modality Therapy\"[mh] AND \"Cancer\"[ta]", "type": "systematic_review"}}
+{"id": "types-013", "family": "types", "input": {"query": "\"Oxidative Stress\"[mh] AND oxidative-stress[tw] AND humans[mh] AND english[la]", "type": "meta_analysis"}}
+{"id": "types-014", "family": "types", "input": {"query": "\"Transfection\"[majr] AND 2013/01/01:2013/02/28[dp]", "type": "review"}}
+{"id": "types-015", "family": "types", "input": {"query": "Aomura D[au] NOT \"Mice, Inbred C57BL\"[mh]", "type": "case_reports"}}
+{"id": "types-016", "family": "types", "input": {"query": "\"Anticoagulants\"[nm] AND acute[tiab]", "type": "rct"}}
+{"id": "types-017", "family": "types", "input": {"query": "\"compliance children\"[tiab:~4]", "type": "systematic_review"}}
+{"id": "types-018", "family": "types", "input": {"query": "\"Microscopy, Electron\"[mh]", "type": "meta_analysis"}}
+{"id": "types-019", "family": "types", "input": {"query": "\"Mitochondria, Heart\"[mh:noexp]", "type": "review"}}
+{"id": "types-020", "family": "types", "input": {"query": "\"High-Throughput Nucleotide Sequencing\"[majr] AND \"Membrane Proteins\"[mh]", "type": "case_reports"}}
+{"id": "types-021", "family": "types", "input": {"query": "\"Cholagogues and Choleretics\"[mh] AND \"Liver\"[mh:noexp]", "type": "rct"}}
+{"id": "types-022", "family": "types", "input": {"query": "(\"Photorefractive Keratectomy\"[mh] OR \"recurrent granular\"[tiab]) AND (\"Lasers, Excimer\"[mh] OR phototherapeutic[tiab])", "type": "systematic_review"}}
+{"id": "types-023", "family": "types", "input": {"query": "(\"Exercise Test\"[mh] OR syndr*[tiab]) NOT (animals[mh] NOT humans[mh])", "type": "meta_analysis"}}
+{"id": "types-024", "family": "types", "input": {"query": "implant-suppor*[tiab] AND protoc*[tiab]", "type": "review"}}
+{"id": "types-025", "family": "types", "input": {"query": "proteins[tiab] AND (antimicrobial[tiab] OR iron-binding[ti])", "type": "case_reports"}}
+{"id": "types-026", "family": "types", "input": {"query": "\"brain delivery\"[tiab]", "type": "rct"}}
+{"id": "types-027", "family": "types", "input": {"query": "trends shock", "type": "systematic_review"}}
+{"id": "types-028", "family": "types", "input": {"query": "\"Motor Activity/physiology\"[mh]", "type": "meta_analysis"}}
+{"id": "types-029", "family": "types", "input": {"query": "\"Gram-Negative Bacteria\"[mh] AND \"Curr Pharm Biotechnol\"[ta]", "type": "review"}}
+{"id": "types-030", "family": "types", "input": {"query": "\"Antifungal Agents\"[mh] AND etiology[tw] AND humans[mh] AND ita[la]", "type": "case_reports"}}
+{"id": "types-031", "family": "types", "input": {"query": "\"Mental Disorders\"[majr] AND 1990/01/01:1993/10/28[dp]", "type": "rct"}}
+{"id": "types-032", "family": "types", "input": {"query": "Nilsson A[au] NOT \"Gene Expression Regulation\"[mh]", "type": "systematic_review"}}
+{"id": "types-033", "family": "types", "input": {"query": "\"disrupting endocrine\"[tiab:~7]", "type": "meta_analysis"}}
+{"id": "types-034", "family": "types", "input": {"query": "\"Intraocular Pressure\"[mh]", "type": "review"}}
+{"id": "types-035", "family": "types", "input": {"query": "\"Microscopy, Electron\"[mh:noexp]", "type": "case_reports"}}
+{"id": "types-036", "family": "types", "input": {"query": "\"Prejudice\"[majr] AND \"United States\"[mh]", "type": "rct"}}
+{"id": "types-037", "family": "types", "input": {"query": "\"Neoplasms\"[mh] AND \"Insurance Coverage\"[mh:noexp]", "type": "systematic_review"}}
+{"id": "types-038", "family": "types", "input": {"query": "(\"Aorta, Thoracic\"[mh] OR \"myocardial bridging\"[tiab]) AND (\"Endothelium\"[mh] OR dysfunction[tiab])", "type": "meta_analysis"}}
+{"id": "types-039", "family": "types", "input": {"query": "(\"Pneumococcal Infections\"[mh] OR pneumoco*[tiab]) NOT (animals[mh] NOT humans[mh])", "type": "review"}}
+{"id": "types-040", "family": "types", "input": {"query": "tempo*[tiab] AND patte*[tiab]", "type": "case_reports"}}

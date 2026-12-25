@@ -414,3 +414,15 @@ def test_every_work_of_every_reference_list_is_kept_once() -> None:
         source="test",
     )
     assert [(row["label"], row["text"]) for row in parsed["references"]] == [("1", "A"), ("1", "B"), ("2", "C")]
+
+
+def test_the_foot_of_a_table_stands_below_its_data_wherever_the_source_puts_it() -> None:
+    """PMC11001591: ``thead``, ``tfoot``, ``tbody``."""
+    parsed = _parse(
+        "<article><body><sec><title>Results</title><table-wrap><label>Table 1</label><table>"
+        "<thead><tr><th>Genotype</th><th>OR</th></tr></thead><tfoot><tr><td colspan='2'>Adjusted for age.</td></tr></tfoot>"
+        "<tbody><tr><td>TG</td><td>1.29</td></tr></tbody></table></table-wrap></sec></body></article>"
+    )
+    lines = _content(parsed, "Results").split("\n")
+    assert lines[1:3] == ["Genotype | OR", "TG | 1.29"]
+    assert lines[3].startswith("Adjusted for age.")

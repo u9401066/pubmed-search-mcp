@@ -33,6 +33,7 @@ Security model:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -54,35 +55,18 @@ from pubmed_search.infrastructure.http.safe_outbound import (
 from pubmed_search.shared.article_identity import doi_resolver_url
 from pubmed_search.shared.settings import load_settings
 
+from .institutional_extract import PROBE_BYTES, read_page
+
 logger = logging.getLogger(__name__)
 
 _MAX_REDIRECTS = 8
 _DEFAULT_TIMEOUT = 15.0
-_PROBE_BYTES = 96 * 1024  # only sniff first 96KB for content classification
 _MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 _USER_AGENT = (
     "Mozilla/5.0 (compatible; PubMed-Search-MCP/institutional-fetch; +https://github.com/u9401066/pubmed-search-mcp)"
 )
 
-# Heuristics for response classification. Order matters: paywall signals win
-# over fulltext signals because publishers often render fulltext-looking
-# snippets above the paywall.
-_PAYWALL_PHRASES: tuple[str, ...] = (
-    "purchase access",
-    "purchase pdf",
-    "buy this article",
-    "subscribe to access",
-    "subscribe to read",
-    "sign in to read",
-    "institutional access required",
-    "your institution does not have access",
-    "access through your institution",
-    "you do not currently have access",
-    "this article is available to subscribers",
-    "rent or purchase",
-    "register for free access",
-)
-
+# Phrases of a page without the article that asks its reader to log in.
 _LOGIN_PHRASES: tuple[str, ...] = (
     "shibboleth",
     "openathens",
@@ -93,21 +77,8 @@ _LOGIN_PHRASES: tuple[str, ...] = (
     "saml/login",
 )
 
-_FULLTEXT_PHRASES: tuple[str, ...] = (
-    "full text",
-    "fulltext",
-    "<section",
-    'class="article-body"',
-    'id="article-body"',
-    'class="fulltext"',
-    "doi.org/10.",
-    "references</",
-    "acknowledgments</",
-    "<article",
-)
-
 ContentClass = str  # one of: "fulltext_html", "paywall", "login_required",
-# "pdf", "unknown", "empty"
+# "abstract_page", "undecided_page", "pdf", "unknown", "empty"
 
 
 # ---------------------------------------------------------------------------
@@ -276,10 +247,10 @@ def load_cookies(cookie_file: str = "", cookie_string: str = "", *, target_url: 
 def classify_content(content_type: str, body: bytes) -> ContentClass:
     """Heuristically classify a fetched response.
 
-    Returns one of ``fulltext_html``, ``paywall``, ``login_required``, ``pdf``,
-    ``unknown``, or ``empty``. The classification is deliberately conservative:
-    paywall signals beat fulltext signals because publishers commonly render
-    the abstract + 'Buy access' on the same page.
+    Returns one of ``fulltext_html``, ``paywall``, ``login_required``,
+    ``abstract_page``, ``undecided_page``, ``pdf``, ``unknown``, or ``empty``. ``fulltext_html`` needs
+    the article body itself on the page. Its length or a word such as "full text"
+    says nothing, and open articles too have links to log in or to buy reprints.
     """
     ct = (content_type or "").lower()
     if not body:
@@ -289,15 +260,16 @@ def classify_content(content_type: str, body: bytes) -> ContentClass:
     if "html" not in ct and not body[:1024].lower().lstrip().startswith(b"<"):
         return "unknown"
 
-    text = body[:_PROBE_BYTES].decode("utf-8", errors="ignore").lower()
+    text = body[:PROBE_BYTES].decode("utf-8", errors="ignore").lower()
 
-    if any(phrase in text for phrase in _PAYWALL_PHRASES):
+    page = read_page(body)
+    if page.shows == "article":
+        return "fulltext_html"
+    if page.sells_access:
         return "paywall"
     if any(phrase in text for phrase in _LOGIN_PHRASES):
         return "login_required"
-    if any(phrase in text for phrase in _FULLTEXT_PHRASES) and len(text) >= 4000:
-        return "fulltext_html"
-    return "unknown"
+    return {"abstract": "abstract_page", "undecided": "undecided_page"}.get(page.shows, "unknown")
 
 
 # ---------------------------------------------------------------------------
@@ -499,9 +471,8 @@ async def probe_direct(
         )
         return result
 
-    sniff = response.content[:_PROBE_BYTES] if response.content else b""
     content_type = response.headers.get("content-type", "")
-    content_class = classify_content(content_type, sniff)
+    content_class = await asyncio.to_thread(classify_content, content_type, response.content)
     result.resolved_url = str(response.url)
     result.final_url = redact_url_for_log(response.url)
     result.status_code = response.status_code
@@ -525,6 +496,16 @@ async def probe_direct(
             "Publisher demands SSO/Shibboleth login. Either authenticate in a "
             "browser first and export the cookie for EZproxy mode, or use the "
             "OpenURL handoff."
+        )
+    elif content_class == "abstract_page":
+        result.advice = (
+            "The publisher's page shows only an abstract or a preview. The article may be in a linked PDF, or "
+            "readable through VPN or EZproxy."
+        )
+    elif content_class == "undecided_page":
+        result.advice = (
+            "The publisher's page has text, but it could not be told whether that is the whole article. "
+            "Open the page to see."
         )
     else:
         result.advice = (
@@ -604,9 +585,8 @@ async def probe_ezproxy(
         )
         return result
 
-    sniff = response.content[:_PROBE_BYTES] if response.content else b""
     content_type = response.headers.get("content-type", "")
-    content_class = classify_content(content_type, sniff)
+    content_class = await asyncio.to_thread(classify_content, content_type, response.content)
     result.resolved_url = str(response.url)
     result.final_url = redact_url_for_log(response.url)
     result.status_code = response.status_code

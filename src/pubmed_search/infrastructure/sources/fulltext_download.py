@@ -23,6 +23,16 @@ from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
+import httpx
+
+from pubmed_search.application.fulltext.coverage import (
+    LINK_NOT_REACHED,
+    OTHER_DOCUMENT,
+    PDF_PREVIEW,
+    PDF_READER_MISSING,
+    PDF_WITHOUT_TEXT,
+    PdfTextError,
+)
 from pubmed_search.domain.value_objects import preprint_server_for_doi
 from pubmed_search.shared.article_identity import doi_resolver_url
 from pubmed_search.shared.async_utils import RequestExecutionPolicy, create_async_http_client, get_transport_kernel
@@ -32,13 +42,15 @@ from pubmed_search.shared.source_contracts import (
     SourceAdapterResult,
     SourceExecutionSettings,
     build_request_execution_policy,
+    execute_source_adapter_call,
     gather_source_adapter_calls,
 )
 
 from .fulltext_discovery import FulltextDiscoveryPhase
-from .fulltext_extract import FulltextExtractPhase
-from .fulltext_fetch import FulltextFetchPhase
+from .fulltext_extract import FulltextExtractPhase, is_text_of_article
+from .fulltext_fetch import FulltextFetchPhase, LinkingPage, may_be_preview
 from .fulltext_models import (
+    OPEN_ACCESS_TYPES,
     AccessType,
     DownloadResult,
     FulltextResult,
@@ -46,14 +58,37 @@ from .fulltext_models import (
     PDFLink,
     PDFLinkDiscoveryResult,
     PDFSource,
+    Transfer,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Iterable
 
-    import httpx
+    from .fulltext_fetch import RefusePdf
 
 logger = logging.getLogger(__name__)
+
+#: Reading a PDF ends this long before the deadline, so that the reason still reaches the reader.
+_PDF_REPORT_SECONDS = 0.5
+#: How long to ask for the page numbers of an article whose PDF may be a preview.
+_PAGE_NUMBERS_SECONDS = 5.0
+
+
+class _LinkSearch:
+    """The answers of the link sources so far, and an event for each new one."""
+
+    def __init__(self) -> None:
+        self.answers: list[SourceAdapterResult[PDFLink]] = []
+        self.news = asyncio.Event()
+
+    def follow(self, call: SourceAdapterCall[PDFLink]) -> SourceAdapterCall[PDFLink]:
+        async def execute() -> SourceAdapterResult[PDFLink]:
+            answer = await execute_source_adapter_call(call)
+            self.answers.append(answer)
+            self.news.set()
+            return answer
+
+        return replace(call, execute=execute)
 
 
 class FulltextDownloader:
@@ -66,6 +101,10 @@ class FulltextDownloader:
     MAX_RETRIES = 3
     RETRY_BASE_DELAY = 1.0
     RETRY_MAX_DELAY = 30.0
+    #: Seconds the link sources get before the best link known so far is tried.
+    DISCOVERY_HEAD_START = 1.5
+    #: Seconds a candidate gets before the next one is tried as well.
+    CANDIDATE_HEDGE = 1.5
     RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
     USER_AGENT = "Mozilla/5.0 (compatible; PubMed-Search-MCP/1.0; mailto:research@example.com)"
 
@@ -324,8 +363,12 @@ class FulltextDownloader:
         *,
         total_timeout: float | None = None,
         deadline: float | None = None,
+        found: _LinkSearch | None = None,
     ) -> PDFLinkDiscoveryResult:
-        """Discover candidate links without hiding partial source failures."""
+        """Discover candidate links without hiding partial source failures.
+
+        *found* receives the answer of each source as it arrives.
+        """
         effective_total_timeout = total_timeout if total_timeout is not None else self._derive_end_to_end_timeout()
         effective_deadline = deadline if deadline is not None else self._build_deadline(effective_total_timeout)
         per_call_timeout = max(5.0, min(self._timeout, 15.0))
@@ -336,11 +379,13 @@ class FulltextDownloader:
                 total_timeout=effective_total_timeout,
                 phase="link discovery",
             )
-            per_call_timeout = max(0.05, min(per_call_timeout, remaining))
+            # A slow source is reported on its own before the shared deadline would discard every answer.
+            per_call_timeout = max(0.05, min(per_call_timeout, remaining * 0.9))
 
+        calls = self._build_link_source_calls(pmid, pmcid, doi)
         source_results = await self._await_with_deadline(
             lambda: gather_source_adapter_calls(
-                self._build_link_source_calls(pmid, pmcid, doi),
+                [found.follow(call) for call in calls] if found is not None else calls,
                 per_call_timeout=per_call_timeout,
             ),
             deadline=effective_deadline,
@@ -522,12 +567,18 @@ class FulltextDownloader:
         allow_browser_session: bool | None = None,
         *,
         total_timeout: float | None = None,
+        transfer_timeout: float | None = None,
     ) -> FulltextResult:
+        """Find links of an article and, unless only links are wanted, read the first that yields text.
+
+        After *total_timeout* seconds nothing new is started. Only a file that is already arriving, or a
+        copy already asked for that a source lists as open, is waited for, up to *transfer_timeout* seconds.
+        """
         if strategy not in {"links_only", "download_best", "extract_text", "try_all"}:
             raise ValueError("Unsupported fulltext strategy")
         result = FulltextResult(pmid=pmid, pmcid=pmcid, doi=doi)
         effective_total_timeout = total_timeout if total_timeout is not None else self._derive_end_to_end_timeout()
-        deadline = self._build_deadline(effective_total_timeout)
+        deadline = self._build_deadline(effective_total_timeout) or math.inf
 
         try:
             if strategy == "links_only":
@@ -558,19 +609,19 @@ class FulltextDownloader:
                         result.word_count = len(result.text_content.split())
                     return result
 
-            result.link_discovery = await self.get_pdf_links(
-                pmid,
-                pmcid,
-                doi,
-                total_timeout=effective_total_timeout,
-                deadline=deadline,
-            )
-            if not result.link_discovery.links:
-                result.content_type = "none"
-                result.error = "No PDF links found for this article"
-                return result
-
             if strategy == "download_best":
+                result.link_discovery = await self.get_pdf_links(
+                    pmid,
+                    pmcid,
+                    doi,
+                    total_timeout=effective_total_timeout,
+                    deadline=deadline,
+                )
+                if not result.link_discovery.links:
+                    result.content_type = "none"
+                    result.error = "No PDF links found for this article"
+                    return result
+
                 download = await self.download_pdf(
                     pmid,
                     pmcid,
@@ -587,69 +638,193 @@ class FulltextDownloader:
                 self._apply_download_result(result, download)
                 return result
 
-            article_metadata = self._build_article_metadata(pmid=pmid, pmcid=pmcid, doi=doi)
-            best_pdf_download: DownloadResult | None = None
-            failed_sources: list[str] = []
-
-            for link in self._order_links_for_download(list(result.link_discovery.links)):
-                self._raise_if_budget_exhausted(
-                    deadline=deadline,
-                    total_timeout=effective_total_timeout,
-                    phase="pdf candidate download",
-                )
-                download = await self._download_candidate(
-                    link,
-                    article_metadata=article_metadata,
-                    allow_browser_session=allow_browser_session,
-                    deadline=deadline,
-                    total_timeout=effective_total_timeout,
-                )
-                if not download.success or not download.is_pdf:
-                    failed_sources.append(link.source.source_id)
-                    result.failed_links.append((link.url, download.error or "not a PDF"))
-                    logger.debug("Fulltext candidate retrieval failed source=%s", link.source.source_id)
-                    continue
-
-                if best_pdf_download is None:
-                    best_pdf_download = download
-
-                text = await self._await_with_deadline(
-                    partial(self._extract_phase.extract_pdf_text, download.content),
-                    deadline=deadline,
-                    total_timeout=effective_total_timeout,
-                    phase="pdf text extraction",
-                )
-                if text:
-                    self._apply_download_result(result, download)
-                    result.text_content = text
-                    result.extraction_method = "pdf_extraction"
-                    result.word_count = len(text.split())
-                    return result
-
-                failed_sources.append(link.source.source_id)
-                result.failed_links.append((link.url, "no text in the PDF"))
-                logger.debug("PDF text extraction failed source=%s", link.source.source_id)
-
-            if best_pdf_download is not None:
-                self._apply_download_result(result, best_pdf_download)
-                result.error = "PDF downloaded successfully, but text extraction failed across all candidate sources"
-                return result
-
-            if failed_sources:
-                source_keys = ", ".join(dict.fromkeys(failed_sources))
-                result.error = f"All fulltext candidates failed (sources: {source_keys})"
-            else:
-                result.error = "All fulltext candidates failed"
+            await self._read_first_text(
+                result,
+                allow_browser_session=allow_browser_session,
+                total_timeout=effective_total_timeout,
+                deadline=deadline,
+                transfer_deadline=self._build_deadline(transfer_timeout) or deadline,
+            )
             return result
         except asyncio.TimeoutError:
             result.error = self._budget_message("fulltext retrieval", effective_total_timeout)
             tried = {url for url, _ in result.failed_links}
             result.failed_links += [
-                (link.url, "not reached in time")
+                (link.url, LINK_NOT_REACHED)
                 for link in (result.link_discovery.links if result.link_discovery else ())
                 if link.url not in tried
             ]
             return result
+
+    async def _read_first_text(
+        self,
+        result: FulltextResult,
+        *,
+        allow_browser_session: bool | None,
+        total_timeout: float,
+        deadline: float,
+        transfer_deadline: float,
+    ) -> None:
+        """Read the first candidate that yields text, without letting one slow host hold up the others.
+
+        Candidates start in download order: the next one as soon as one fails, or after
+        ``CANDIDATE_HEDGE`` seconds, but never two on one host at a time. The first links are tried
+        while slower link sources are still being asked.
+        """
+        ids = {"pmid": result.pmid, "pmcid": result.pmcid, "doi": result.doi}
+        found = _LinkSearch()
+        search = asyncio.create_task(
+            self.get_pdf_links(**ids, total_timeout=total_timeout, deadline=deadline, found=found)
+        )
+        reading: asyncio.Task[tuple[DownloadResult, str | None]]
+        running: dict[asyncio.Task[tuple[DownloadResult, str | None]], tuple[PDFLink, Transfer]] = {}
+        started: set[str] = set()
+        first_pdf: DownloadResult | None = None
+        next_start = time.monotonic() + self.DISCOVERY_HEAD_START
+        try:
+            while True:
+                if search.done():
+                    result.link_discovery = search.result()
+                else:
+                    result.link_discovery = self._compose_link_discovery_result(found.answers)
+                now = time.monotonic()
+                late = now >= deadline
+                if late:
+                    # Some repositories take half a minute to hand out a copy that they do have.
+                    for task, (link, transfer) in list(running.items()):
+                        if now >= transfer_deadline or not (transfer.receiving or link.is_listed_open_copy):
+                            task.cancel()
+                            del running[task]
+                    read = {url for url, _ in result.failed_links}
+                    if not running and any(link.url not in read for link in result.link_discovery.links):
+                        raise asyncio.TimeoutError
+                busy = {httpx.URL(link.url).host for link, _ in running.values()}
+                ordered = self._order_links_for_download(list(result.link_discovery.links))
+                waiting = [link for link in ordered if link.url not in started]
+                startable = [] if late else [link for link in waiting if httpx.URL(link.url).host not in busy]
+                if startable and (now >= next_start or (search.done() and not started)):
+                    link, transfer = startable[0], Transfer()
+                    started.add(link.url)
+                    reading = asyncio.create_task(
+                        self._candidate_text(link, transfer, ids, allow_browser_session, transfer_deadline)
+                    )
+                    running[reading] = (link, transfer)
+                    next_start = now + self.CANDIDATE_HEDGE
+                    continue
+                if not running and (late or (search.done() and not waiting)):
+                    break
+                wake = transfer_deadline if late else min(deadline, next_start) if startable else deadline
+                await self._until_news(search, running, found, timeout=wake - now)
+                for task in [task for task in running if task.done()]:
+                    link, _ = running.pop(task)
+                    next_start = time.monotonic()
+                    download, text = task.result()
+                    if text:
+                        self._apply_download_result(result, download)
+                        result.text_content = text
+                        result.extraction_method = "pdf_extraction"
+                        result.word_count = len(text.split())
+                        return
+                    if download.success and download.is_pdf:
+                        first_pdf = first_pdf or download
+                    reason = PDF_WITHOUT_TEXT if text is not None else download.error or "not a PDF"
+                    result.failed_links.append((link.url, reason))
+                    logger.debug("Fulltext candidate gave no text source=%s", link.source.source_id)
+        finally:
+            search.cancel()
+            for reading in running:
+                reading.cancel()
+            await asyncio.gather(search, *running, return_exceptions=True)
+
+        if first_pdf is not None:
+            self._apply_download_result(result, first_pdf)
+            result.error = "PDF downloaded successfully, but text extraction failed across all candidate sources"
+        elif not result.failed_links:
+            result.content_type = "none"
+            result.error = "No PDF links found for this article"
+        else:
+            failed = {url for url, _ in result.failed_links}
+            sources = dict.fromkeys(link.source.source_id for link in result.link_discovery.links if link.url in failed)
+            result.error = f"All fulltext candidates failed (sources: {', '.join(sources)})"
+
+    @staticmethod
+    async def _until_news(
+        search: asyncio.Task[PDFLinkDiscoveryResult],
+        running: Iterable[asyncio.Task[Any]],
+        found: _LinkSearch,
+        *,
+        timeout: float,
+    ) -> None:
+        """Wait until a candidate finishes, a link source answers or *timeout* seconds pass."""
+        found.news.clear()
+        news = asyncio.create_task(found.news.wait())
+        try:
+            watched = {news, *running} if search.done() else {news, search, *running}
+            await asyncio.wait(watched, timeout=max(0.0, timeout), return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            news.cancel()
+
+    async def _candidate_text(
+        self,
+        link: PDFLink,
+        transfer: Transfer,
+        article_metadata: dict[str, Any],
+        allow_browser_session: bool | None,
+        deadline: float,
+    ) -> tuple[DownloadResult, str | None]:
+        """Download one candidate and extract its text: empty for a PDF without text, None for no or an unread PDF."""
+
+        def time_left() -> float:
+            return max(0.0, deadline - time.monotonic() - _PDF_REPORT_SECONDS)
+
+        #: Of each PDF that was read here, the number of pages and the text.
+        checked: list[tuple[int, str]] = []
+
+        async def refuse(content: bytes, page: LinkingPage) -> str | None:
+            try:
+                pages, text = await self._extract_phase.read_pdf(content, timeout=time_left())
+            except PdfTextError as exc:
+                # Without a reader every PDF fails alike, and that is the reason to report.
+                return None if str(exc) == PDF_READER_MISSING else str(exc)
+            if not text:
+                return PDF_WITHOUT_TEXT
+            if not page.declares_pdf and not is_text_of_article(
+                text, titles=page.titles, doi=article_metadata.get("doi")
+            ):
+                return OTHER_DOCUMENT
+            if page.article_pages is not None and pages < page.article_pages:
+                return PDF_PREVIEW
+            checked.append((pages, text))
+            return None
+
+        download = await self._download_candidate(
+            link,
+            article_metadata=article_metadata,
+            allow_browser_session=allow_browser_session,
+            deadline=deadline,
+            total_timeout=None,
+            transfer=transfer,
+            refuse=refuse,
+        )
+        if not download.success or not download.is_pdf:
+            return download, None
+        transfer.receiving = True
+        if any(may_be_preview(url) for url in (link.url, download.url or "")):
+            # No page may have told how long the article is: a source can list the file itself.
+            printed = await self._discovery_phase.get_article_pages(
+                article_metadata.get("doi"), timeout=min(_PAGE_NUMBERS_SECONDS, time_left())
+            )
+            if printed and not checked:
+                await refuse(download.content or b"", LinkingPage(declares_pdf=True))
+            if printed and checked and checked[-1][0] < printed:
+                return DownloadResult(success=False, error=PDF_PREVIEW, url=download.url, source=download.source), None
+        if checked:
+            return download, checked[-1][1]
+        try:
+            text = await self._extract_phase.extract_pdf_text(download.content, timeout=time_left())
+        except PdfTextError as exc:
+            return replace(download, error=str(exc)), None
+        return download, text or ""
 
     async def _download_candidate(
         self,
@@ -659,14 +834,28 @@ class FulltextDownloader:
         allow_browser_session: bool | None,
         deadline: float | None,
         total_timeout: float | None,
+        transfer: Transfer | None = None,
+        refuse: RefusePdf | None = None,
     ) -> DownloadResult:
-        """Download a candidate link, with optional browser-session fallback."""
+        """Download a candidate link, with optional browser-session fallback.
+
+        A caller that follows the *transfer* lets one request last until the *deadline*.
+        """
+        request_deadline = deadline if transfer is not None else None
+        transfer = transfer or Transfer()
         browser_enabled = self._browser_session_allowed(allow_browser_session)
         request_headers = self._build_candidate_headers(link, article_metadata)
 
         if link.is_direct_pdf and link.access_type != "institutional":
             result = await self._await_with_deadline(
-                lambda: self._fetch_phase.download_with_retry(link.url, link.source, headers=request_headers),
+                lambda: self._fetch_phase.download_with_retry(
+                    link.url,
+                    link.source,
+                    headers=request_headers,
+                    transfer=transfer,
+                    deadline=request_deadline,
+                    refuse=refuse,
+                ),
                 deadline=deadline,
                 total_timeout=total_timeout,
                 phase=f"direct PDF download from {link.source.display_name}",
@@ -678,7 +867,14 @@ class FulltextDownloader:
                 return result
         elif not link.is_direct_pdf:
             result = await self._await_with_deadline(
-                lambda: self._fetch_phase.download_with_retry(link.url, link.source, headers=request_headers),
+                lambda: self._fetch_phase.download_with_retry(
+                    link.url,
+                    link.source,
+                    headers=request_headers,
+                    transfer=transfer,
+                    deadline=request_deadline,
+                    refuse=refuse,
+                ),
                 deadline=deadline,
                 total_timeout=total_timeout,
                 phase=f"landing-page PDF resolution from {link.source.display_name}",
@@ -695,6 +891,8 @@ class FulltextDownloader:
                 source=link.source,
             )
 
+        # The user's own browser works at its own pace.
+        transfer.receiving = True
         browser_result = await self._await_with_deadline(
             lambda: self._download_with_browser_session(link, article_metadata),
             deadline=deadline,
@@ -765,7 +963,7 @@ class FulltextDownloader:
         Open-access links are tried before unknown links, which are tried before
         subscription/institutional landing pages.
         """
-        if access_type in {"open_access", "diamond", "gold", "green", "green_oa", "bronze", "hybrid"}:
+        if access_type in OPEN_ACCESS_TYPES:
             return 0
         if access_type == "unknown":
             return 1

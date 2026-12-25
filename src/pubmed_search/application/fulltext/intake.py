@@ -46,6 +46,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
+from .coverage import PDF_EXTRA, PDF_READER_MISSING, PdfTextError
 from .supplied import (
     MAX_SUPPLIED_TEXT_CHARS,
     ContentFormat,
@@ -137,7 +138,9 @@ class FulltextContentParser(Protocol):
 
     def parse_html(self, html: str) -> dict[str, Any]: ...
 
-    async def extract_pdf_text(self, data: bytes) -> str | None: ...
+    async def extract_pdf_text(self, data: bytes) -> str | None:
+        """The text of a PDF, ``None`` when it has none; ``PdfTextError`` when it cannot be read."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -506,8 +509,7 @@ class FulltextIntakeService:
         if not sections and not abstract:
             code = "extraction_failed" if content_format == "pdf" else "empty_content"
             message = (
-                "No text could be extracted from the PDF (it may be scanned or no PDF text backend is installed). "
-                "Use asset-aware-mcp OCR/ingest, or send the text as content."
+                "The PDF has no text, as a scan has none. Use asset-aware-mcp OCR/ingest, or send the text as content."
                 if content_format == "pdf"
                 else "The supplied content contained no article text."
             )
@@ -572,7 +574,16 @@ class FulltextIntakeService:
 
     async def _parse_file(self, data: bytes, content_format: ContentFormat) -> dict[str, Any]:
         if content_format == "pdf":
-            text = await self._parser.extract_pdf_text(data)
+            try:
+                text = await self._parser.extract_pdf_text(data)
+            except PdfTextError as exc:
+                missing = str(exc) == PDF_READER_MISSING
+                raise SuppliedFulltextError(
+                    "extraction_failed",
+                    f"No PDF reader is installed; {PDF_EXTRA} adds one. Or send the text as content."
+                    if missing
+                    else f"No text could be extracted: {exc}. Send the text as content.",
+                ) from None
             return await self._off_loop(lambda: split_text_sections(_clean_text(text or "")))
         return await self._off_loop(self._parse_inline, data.decode("utf-8-sig", errors="replace"), content_format)
 

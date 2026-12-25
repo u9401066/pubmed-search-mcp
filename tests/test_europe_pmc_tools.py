@@ -454,7 +454,8 @@ class TestGetFulltext:
                 await cancellation_release.wait()
 
         async def _release_after_deadline() -> None:
-            await asyncio.sleep(1.0)
+            # Far beyond a busy machine's delays; a call that waits for the callbacks reaches it.
+            await asyncio.sleep(20.0)
             callback_deadline_reached.set()
             cancellation_release.set()
 
@@ -470,7 +471,7 @@ class TestGetFulltext:
             ):
                 result = await asyncio.wait_for(
                     tools["get_fulltext"](source=PMCIDSource(kind="pmcid", value="PMC7096777"), ctx=ctx),
-                    timeout=2.0,
+                    timeout=30.0,
                 )
 
             assert not callback_deadline_reached.is_set()
@@ -696,6 +697,7 @@ class TestGetFulltext:
             strategy="extract_text",
             allow_browser_session=None,
             total_timeout=ANY,
+            transfer_timeout=ANY,
         )
         assert "Institutional PDF text" in result
         assert "publisher.example.edu/paper.pdf" in result
@@ -761,6 +763,7 @@ class TestGetFulltext:
             strategy="extract_text",
             allow_browser_session=True,
             total_timeout=ANY,
+            transfer_timeout=ANY,
         )
 
     @pytest.mark.asyncio

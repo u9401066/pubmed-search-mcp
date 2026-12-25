@@ -89,14 +89,6 @@ class TestSessionToolsResourceFunction:
 class TestServerMainLines:
     """Test server.py lines 213-235, 239 - main entry point."""
 
-    async def test_server_instructions_content(self):
-        """Test SERVER_INSTRUCTIONS has correct content."""
-        from pubmed_search.presentation.mcp_server.server import SERVER_INSTRUCTIONS
-
-        # Should contain key workflow information
-        assert "PubMed" in SERVER_INSTRUCTIONS
-        assert "search" in SERVER_INSTRUCTIONS.lower()
-
     async def test_default_data_dir_value(self):
         """Test DEFAULT_DATA_DIR is properly set."""
         from pubmed_search.presentation.mcp_server.server import DEFAULT_DATA_DIR

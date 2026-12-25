@@ -10,6 +10,302 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-25
+
+### Changed
+
+- **A session starts with less text.** Clients resend the server instructions
+  with every request. In the full profile they shrink from 24,257 to 1,896
+  characters, in the core profile from 2,219 to 1,887. Claude Code cuts
+  instructions at 4,096 characters, so it never showed most of the old text.
+  The new text leads with the choice an agent has to make: the `pubmed-search`
+  line that replaces a script over a whole result set, many identifiers or
+  citation links, or the tool that answers one question.
+- **The long guide is a resource.** `pubmed://guide` holds the former
+  instructions, read only on demand. `scripts/count_mcp_tools.py` keeps its
+  tool list current in `agent_guide.py`.
+- **Shorter skill descriptions.** The descriptions of the 13 plugin skills,
+  also sent in every session, shrink from 3,247 to 1,637 bytes and keep trigger
+  words in both languages. The skills for quick search, systematic search,
+  paper exploration, full text and the tool reference open with the command
+  line for their task.
+- The skills in the plugin pin the command to the plugin's version, so uvx
+  reuses the environment the server runs in.
+- **An unreleased server names its own command.** A stdio server installed from
+  a checkout, a local file or git names the path of its own `pubmed-search` in
+  the instructions, because the published version may lack its subcommands. The
+  skills of a plugin built with `--dev-output` run the command from the checkout.
+
+- **An article nobody hands out is refused within about 15 seconds**, in
+  `pubmed-search fulltext` and `get_fulltext`; it took up to a minute. Europe
+  PMC's own record now ends the wait for a text it does not serve, slow sources
+  overlap instead of adding up, and one host is asked one thing at a time. The
+  reply names what was not waited for (`unanswered_hosts` and `waited_seconds`
+  in the JSON of `get_fulltext`), apart from what failed and from what has no
+  copy. What may still use the whole deadline: an article that Europe PMC lists
+  as open access, a PDF that is arriving, and a PDF that a source lists as open,
+  unless its host stays silent for 30 seconds. A slower page or a link of
+  unknown access is no longer waited for.
+- A slow PDF is read in one request instead of being cut off after 30 seconds
+  and asked for again from the beginning.
+- Text without sections or tables, such as a publisher page, is used only when
+  no structured copy of the article is still being read.
+- `trials` and the other ClinicalTrials.gov lookups, the MCP tools included,
+  leave 1.2 seconds between requests to the registry, which refuses faster
+  readers after ten pages.
+- **Titles print super- and subscripts as PubMed's page does**, like abstracts:
+  `CD14+FCN1hi`, not `CD14(+)FCN1(hi)`. Where two numbers would run together a
+  mark stays (`10^5`, `IL-12_70`).
+- **Books are named as books.** The journal column reads `book: TITLE` for a
+  chapter and `book` for a whole book. Citation exports keep the book title.
+- A record typed "Expression of Concern" is the notice, not the article it is
+  about, and reads `notice_record`.
+- The **Integrity** line of the MCP detail output names every mark of a record,
+  not only the most serious one.
+- Records cached by an earlier version are read from PubMed again, because the
+  new rows hold other titles.
+
+### Added
+
+- **`pubmed-search trials`.** Searches ClinicalTrials.gov by condition,
+  intervention, sponsor, status, allocation, phase, posted results and dates,
+  with the registry's total and every page (`--all`), or reads given NCT
+  numbers. `result_pmids` holds only references the sponsor entered as results
+  that are not older than the trial; the others are in `doubtful_pmids`.
+- **`trials --papers`.** One row per trial and paper, with every source of the
+  link and the role the paper itself states (protocol, secondary analysis,
+  trial report and others). No paper is called the primary report.
+- **`pubmed-search fulltext --table 1,3` or `--table all`.** Several tables of
+  an article in one read. In TSV each line then starts with the label of its
+  table, and in jsonl every row has a `table` key. Numbers the article lacks are
+  named once, beside the tables it has. Text from a PDF is said to have no table
+  structure instead of no tables.
+- **`pubmed-search mesh`.** The MeSH heading of a term with its search clause,
+  entry terms, tree numbers and neighbours, or candidates when only part of the
+  term matches. Uses the installed vocabulary, or NCBI's MeSH database when
+  there is none.
+- **`marks`, every integrity mark of a record** with the PMID behind it, as an
+  optional column (`--fields +marks`), a field of `fetch_article_details` and
+  in the JSON `integrity` block. A replacement or another version has its own
+  word (`replaced_by`, `republished_from`), and a notice names the article's new
+  version (`republished_article`). `-h` and the guide explain every
+  word of `integrity` and their order.
+- `pubmed-search count` names the right heading, or the closest ones, when a
+  MeSH clause does not exist.
+- **`pubmed-search citing/refs/similar --match QUERY`** keeps the linked records
+  that a PubMed query also finds, also in the count of untagged records, and
+  refuses an empty query. `listed_by` says whether PubMed, NIH
+  iCite or both list the citation.
+- **`notices`**, an optional column that cites every notice of a record, also
+  one without a PMID; **`primary_outcomes` and `secondary_outcomes`** of a
+  registration; **`shared --by-pmid`**, which counts each version of a work on
+  its own.
+- **The optional extra `pubmed-search-mcp[pdf]`** adds a PDF reader. The standard
+  installation has none, and said "no text in the PDF" about every PDF. Now a
+  missing reader, a PDF without text, a damaged one and one that takes too long
+  are told apart, in the command, in `get_fulltext` (`no_pdf_reader`,
+  `pdf_without_text`) and in `register_fulltext`. PyMuPDF is used when it is
+  installed. A PDF is read in a process of its own with limits on time and
+  memory, column by column, and its text stays labelled as extracted.
+- **`PUBMED_TRUST_OUTBOUND_PROXY`**, off by default. Behind a forward proxy the
+  server could read no publisher page or PDF, because it connects only to the
+  address it has checked. The setting lets the proxy resolve the name; URLs and
+  addresses are still checked first, and a host in `NO_PROXY`, in any spelling the
+  HTTP client accepts, is still reached at the checked address. `fulltext` says
+  when this is the reason.
+- A test fails when the instructions of either profile or the skill
+  descriptions exceed their limit, or name a tool the profile does not publish
+  or a subcommand or option that does not exist, or leave out a subcommand.
+
+### Fixed
+
+- **A publisher page counts as the article only when it shows the article.** A page
+  with only the abstract was counted as read and searched for words of the
+  article. It is now named as such (`abstract_page_only`), with its link; the PDFs
+  are still tried, and without any text the command ends with exit code 3. The
+  abstract is recognized without a heading too, from the metadata of the page, and
+  addresses of authors do not count as text. A short letter with its references is
+  read, also when the page cuts its title short, and from 1,000 characters on when
+  it opens with "To the Editor" or the like. A page that may or may not be
+  complete is named `publisher_page_undecided`, not an abstract, unless it has
+  little text and offers the article for sale.
+  The source of a page that is read is called `Publisher page`.
+- The notes at the foot of a table stand below its data, also where the source
+  stores them first, and tables labelled in Chinese or Japanese (`表1`) keep that
+  label and can be asked for by it or as `Table 1`.
+- **A PDF found on a page must be the article.** Of the PDFs a page links to, the
+  first was taken: a certificate, a cited report or the instructions for authors.
+  Unless the page itself names the PDF of its article, the text must have the DOI
+  or the title. A preview PDF, which has fewer pages than the article, is refused
+  and named as such (`pdf_preview`); the word "preview" in its address is no proof.
+- An open copy that Unpaywall knows only by its address, not as a PDF, is tried
+  too; it was reported as no copy.
+- **An untagged quoted phrase that PubMed does not index is no longer said to
+  match nothing** when PubMed searched its words separately. Hits then need not
+  contain the phrase, and stderr says that. A single code or name, and a phrase
+  of unknown words, did match nothing, also when another clause of the query has
+  one of the words.
+- **Reference checking compares the authors after the first.** A cited name that
+  is not among the authors of the PubMed record is a wrong field (`authors`),
+  also before "et al.". Other spellings, double surnames, study groups and
+  left-out authors are accepted; another order is only mentioned; "other
+  authors" is listed as not checked where PubMed's own list is shortened. The
+  surname decides: initials that fit no author with that surname are mentioned
+  (`initials differ: Chen QK (PubMed Chen L)`), and the row stays OK. Records
+  cached by an earlier version are read again for this.
+- **`check-refs` names wrong fields beside a notice.** The verdict of a
+  retracted or corrected paper hid that its year or pages were also wrong; the
+  new `wrong_fields` column lists them.
+- **A quote may not begin or end inside a word.** "significant change" was found in
+  "a nonsignificant change" and passed as verbatim, in `check-quotes`,
+  `evidence_check` and the evidence ledger. It now fails, also for
+  "non-significant", and the reply names the whole word. The label of a section
+  that PubMed prints against the next word ("BackgroundThe", "METHODSCT scans") is
+  no part of it: a quote may begin after it.
+- **The words before a colon in a quote are checked.** Any words before the first
+  colon counted as a section label and were ignored, so "Aspirin for migraine: a
+  systematic review" passed for a review of another subject. Now only a real label
+  ("RESULTS:", "Main Outcomes and Measures:") is ignored.
+- **A quote may not cut a number that is printed with a space, a comma or a raised
+  point.** "more than 100" was found in "more than 100 000 deaths", "75" in "75,0",
+  "3" in "3·5" and "5 kg" in "−5 kg". These quotes now fail and the reply names the
+  whole number, also for a minus sign after an abbreviation in brackets
+  ("(MD) -2.3"), a minus sign with a space after it ("MD = - 0.24"), before a bare
+  decimal point ("r = -.29") or before a currency ("-$62"), and an amount against its
+  currency ("ZAR13 548"). `0.7` and `0·7` count as the same number. A dash between two
+  numbers is a range ("20 - 30"). Every other dash before a number counts as its
+  sign, so a quote that begins right after the dash of "nurses - 30% of the staff" fails
+  too, until the dash is added. A minus sign after two dashes in a row ("-0.2--0.1") can
+  still be left out without notice.
+- A quote that fails is shown with the closest passage of the record, or with the
+  part of it that is there and the part that is not. A sentence from another place
+  in the record counts as there. The parts around an ellipsis are judged one by one.
+- `notices` no longer says that PubMed names no notice beside one that PubMed
+  names without a PMID.
+- `fulltext --grep` no longer mixes matches from the reference list into the
+  text; they are counted on stderr. Reading one part names the article, source
+  and licence, and a missing table no longer counts the article as unread.
+- The type counts after `-o` appear only when types were written, and come with
+  the number of records that carry PubMed's own tag.
+- Book chapters have their page range.
+- `--fields` accepts singular and plural names (`author`, `types`).
+- **Quotes match in every spelling of a superscript or subscript**: `CD8+`,
+  `CD8(+)`, `CD8^+`, `CD8^{+}`, markup and Unicode, in `check-quotes`,
+  `evidence_check` and the evidence ledger. A quote with `105` for `10^5` fails
+  and the reason says so; a quote may no longer cut a number short.
+- **`notice_pmid` no longer lists the replacement article** of a retracted and
+  republished paper as its retraction notice.
+- **A retraction notice is not called retracted** because PubMed links it to the
+  republished article. Notices of retraction and replacement that PubMed files
+  as plain articles are recognized by that link and their title. The withdrawn
+  article's own record stays `retracted`, and a corrected article published
+  again is `updated`, not a notice, when PubMed also types it as an erratum.
+- **A reference without its number no longer disappears.** In a numbered list,
+  and after its last number, `check-refs` and `verify_reference_list` joined it
+  to the entry before and answered for that one only. It is now an entry of its
+  own, also a report, a web page or a paper without volume and pages. An entry
+  that still seems to hold two references is never correct, whatever stands
+  between them, also when the second one has no year ("Submitted.").
+- **More wrong references are found.** Words added in front of the real title
+  ("Erratum:", "No benefit.") and a lost decimal point (25 mg for 2.5 mg) are
+  title errors. A retracted paper cited with another title or author names these
+  fields in `wrong_fields`.
+- **Fewer correct references are called wrong.** `33 Suppl 1` is read once, not
+  as "Suppl 1 Suppl 1"; italic and bold marks (`*63*`, `**336**`, `<i>`) are not
+  read as part of a journal or volume; a year after the pages (IEEE style) is
+  the year. What follows the pages is left out in every style: "Accessed March 3,
+  2023", "[Google Scholar] [CrossRef]", "Article CAS PubMed", "Epub ...",
+  "eCollection ...", "Review.", "Chinese.", "Comment in ...", "Erratum in: ...".
+  Other words there are quoted as not read (`text_not_read`) and change no field;
+  five or more, or any with names, a year or a link of their own, could be another
+  reference, and the entry is `UNSURE`.
+  The kind of hyphen in a title does not matter, nor `½` for `1/2`, `12.500` for
+  `12,500` or a Greek letter for its name.
+- **References as PubMed's Cite button prints them are read**, in NLM, AMA, APA
+  and MLA form (`vol. 14,3 (1985): 8-12.`), with `[Preprint]` behind the journal,
+  and with the original title in front of the bracketed English one; PubMed has
+  only the latter, so the original title is listed as not checked. Also read are
+  original titles of one word, issues such as `93,5 Pt 1`, dates that run into the
+  next month or year (`2005 Feb 26-Mar 4`), arXiv numbers, chapters of StatPearls
+  and other books, initials such as `Mdo C`, and last pages that include a printed
+  discussion or reply. The year may be that of the article or of its yearly
+  collection; PubMed cites the former. A test runs the four forms of 315 PubMed
+  records and 26 styles of publishers, with common additions and with errors.
+- **Elsevier's numbered style is read**: `K.A. Chan, M. Hauben, Title, J. Abbrev.
+  14 (2005) 597-599`. So are journals whose name ends in "Suppl"
+  (`Kidney Int. Suppl. 79, S20-S23`), and titles that end in a number and a type
+  of article ("Tailgut cyst: 2 case reports") are no longer cut there.
+- **An invented co-author named Du, Le, Di, Den or Lo is a wrong field.** These
+  names were passed over because they are also parts of longer surnames. "Garcia
+  Lopez ZQ" is no longer accepted for Lopez AD, nor D'Costa for Costa Benavente.
+- An entry on which the program itself fails is `NOT_CHECKED` with that reason; it
+  was reported as a source that did not answer.
+- **Article numbers are compared** (`2021;21(10):3479`). They were "none in
+  PubMed", so correct references were `UNSURE` and wrong numbers were not found.
+  Records cached by an earlier version are read again for this.
+- A journal name that PubMed cannot read, such as a Chinese or Japanese one, is
+  no longer answered with an article of another journal at the cited place.
+- **A lost space before a bracket is no title error in `check-refs`**, and a
+  title is right in any spelling of its scripts together with such a loss:
+  `sclerosis(ALS)`, `T(reg)`, `CO(2)`.
+- **The verdict on a reference no longer depends on recognizing its style.** Once
+  a candidate is found, the cited text is divided by the title, authors, journal,
+  volume, issue, pages and year of the PubMed record, in whatever order and with
+  whatever marks they stand; each number and name counts once, and volume, issue
+  and pages must keep their order. Only a part that stands in the place of a field
+  and differs from it is an error. Text that fits no field is quoted as not read,
+  and the entry is not called wrong for it. So the forms of PNAS and Science
+  (`X. Qu et al., Title. J. Abbrev. 43, 2541-2550 (2024)`), the Journal of
+  Clinical Oncology (`Blood 140:1345-1377, 2022`), the American Physiological
+  Society, the Royal Society, ACM and GOST are no longer answered with `FIX`.
+- **Also no longer called wrong:** `Proc Natl Acad Sci`, `Angew. Chem. Int. Ed.`,
+  `Chem. Eur. J.` and `Proc. R. Soc. B`; `Wikswo, J. P. Jr`; a hyphen between two
+  surnames; a title without PubMed's section heading; `2108431` for `e2108431`;
+  volumes such as `312 ( Pt 1)`; and labels that PubMed lacks as pages
+  (`ISCB Comm J-998`). A DOI that PubMed does not have for the article is listed
+  as not checked when title, journal, year and first page agree.
+- Further forms that are read: `Issue 12. Art. No.: CD008367` (Cochrane),
+  `Acta Cryst. D73, 469-477` without a title, `5608-5621, e18` (Cell), names
+  without commas or with slashes between them, a volume that touches the journal,
+  `EFSA Journal`, `MMWR Surveillance Summaries`, the full names of the journals of
+  the Royal Society, `P. Natl. Acad. Sci. USA`, issue `3` where PubMed has `Pt 3`,
+  capital Greek letters, and authors with more initials than PubMed gives.
+- **Words added behind a title are a title error**, also when they look like
+  a remark: "(in women)", ": meta-analysis", ": systematic review". Between title
+  and journal only a note on the language, `[Internet]` and the like, or a sentence
+  "Review." is passed over.
+- **A number behind the volume is the page unless it is marked as the issue**, so
+  `2022;14:1` is an error for an article in issue 1 on page 9. A number between the
+  first and the last page is quoted as not read, and the entry is `UNSURE`.
+- An entry whose title belongs to another paper is no longer `OK` with "not
+  checked: title" when no mark divides the title from the names.
+- **A second page range is an error** (`184-8, 999-1004`), and so is a comparison
+  sign that was turned round in a title (`<` for `>`).
+- Still called wrong although a reader would accept them: names of journals that
+  are cut off (`IEEE T. Geosci. Remote`), and given names cited as surnames.
+- Articles whose title PubMed gives as `[Not Available]` now carry their original
+  title, in searches and in reference checking. Cached records are read again.
+- **Reference checking reads every common style.** `check-refs` and
+  `verify_reference_list` now divide Harvard, MLA, Chicago and Nature entries
+  as well as Vancouver, AMA and APA, also with question marks, colons, periods
+  or quotations inside the title. Before, most correct Harvard, MLA and Chicago
+  references were answered with `NOT_FOUND` or with an error that was not there.
+- **`NOT_FOUND` needs more evidence.** Before it, the longest clauses of the
+  entry and the first author, each with two of year, volume and page, and the
+  plain words are searched too. A text in which no title, journal or year can be read
+  gets `UNSURE`, with the reason; the JSON lists them in `unread_fields`.
+- A full journal name is no longer an error when PubMed's title goes on with a
+  subtitle, a society, a place or a parallel title (European Spine Journal,
+  Radiotherapy and Oncology), nor are the initials of a journal (PNAS).
+- Another paper at the cited place, which PubMed's citation matcher returns for
+  a wrong page, is no longer taken for the cited work.
+- MeSH lookups, in the command and in the MCP tools, prefer a term as it is
+  spelled over another plural or hyphenation (Insulin, Pharmacy, Retin-A), and
+  read diacritics and Greek letters as PubMed does.
+- The guides and the chronicle skill showed `check` claims with argument names
+  the tool refuses: `precedes` takes `earlier` and `later`, `builds_on` takes
+  `pmid` and `on`.
+
 ## [0.20.0] - 2026-12-24
 
 Makes the tools worth choosing for an agent that can also write its own

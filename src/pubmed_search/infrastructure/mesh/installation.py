@@ -98,6 +98,10 @@ class MeshInstallation:
             path=path, production_year=int(meta["production_year"]), built_at=meta["built_at"], meta=meta
         )
 
+    def unreadable(self) -> bool:
+        """Whether a version was published here but cannot be used: its file is missing, damaged or of another schema."""
+        return self.current_file.is_file() and self.current() is None
+
     def reader(self) -> MeshStoreReader | None:
         """A reader for the published version, reopened when the pointer changes."""
         try:

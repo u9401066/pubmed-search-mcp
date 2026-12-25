@@ -14,6 +14,7 @@ Maintenance:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -21,6 +22,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlsplit
 
 from pubmed_search.domain.value_objects.article_identifiers import (
     IdentifierValidationError,
@@ -32,9 +34,14 @@ from pubmed_search.domain.value_objects.article_identifiers import (
     try_normalize_pmcid,
     try_normalize_pmid,
 )
+from pubmed_search.shared.article_identity import doi_resolver_url
 from pubmed_search.shared.exceptions import ParseError
 
 from .coverage import (
+    LINK_NOT_REACHED,
+    PDF_PREVIEW,
+    PDF_READER_MISSING,
+    PDF_WITHOUT_TEXT,
     FulltextSkippedSource,
     FulltextSkipReason,
     FulltextSourceError,
@@ -70,11 +77,36 @@ LogCallback = Callable[[LogLevel, str], Awaitable[None]]
 DEFAULT_FULLTEXT_DEADLINE_SECONDS = 60.0
 # Wait this long for the preferred structured source before also asking the fallback.
 DEFAULT_STRUCTURED_HEDGE_SECONDS = 6.0
+# An article for which no source has shown a text by now is refused; what is still running is named.
+# What a source lists as open (an article by Europe PMC's record, a file being asked for) and a file that is
+# arriving may use the whole deadline.
+DEFAULT_REFUSAL_SECONDS = 15.0
+# After this long without an answer the next optional source is asked too.
+_OPTIONAL_HEDGE_SECONDS = 1.5
+# Silent XML sources keep the optional ones waiting no longer than this.
+_XML_LEAD_SECONDS = 8.0
+# Europe PMC serves the XML it has within a moment as a rule; after that its record is consulted.
+_RECORD_CHECK_SECONDS = 1.5
 # Request budget kept back from the downloader so it can return and clean up in time.
 _DOWNLOADER_RESERVE_SECONDS = 1.0
 _STRUCTURED_SOURCES = frozenset({"europe_pmc", "ncbi_pmc", "pmc_html"})
 _MAX_PAGE_DOCUMENT_CHARS = 8 * 1024 * 1024
 _METADATA_SOURCES = ("europe_pmc_metadata", "ncbi_metadata")
+# What belongs to one retrieved text and must come from a single source.
+_TEXT_FIELDS = (
+    "title",
+    "section_selection",
+    "content_sections",
+    "fulltext_content",
+    "references",
+    "reference_count",
+    "fulltext_source_name",
+    "fulltext_canonical_host",
+    "fulltext_provenance",
+    "fulltext_license",
+    "fulltext_retrieval",
+    "fulltext_origin",
+)
 
 
 @dataclass(frozen=True)
@@ -151,6 +183,8 @@ class FulltextDownloadNotice:
     retrieved_url: str | None
     has_text: bool
     error: bool
+    cut_off: bool = False
+    """Some links had not answered when the retrieval was stopped."""
 
 
 @dataclass
@@ -195,6 +229,8 @@ class FulltextServiceResult:
     extended_sources_attempted: bool = False
     fallback_notice: FulltextDownloadNotice | None = None
     deadline_seconds: float | None = None
+    waited_seconds: float | None = None
+    """How long a source without any sign of the text was waited for; the reader is told what was cut off."""
 
     def __post_init__(self) -> None:
         for field_name, sources in (
@@ -219,6 +255,13 @@ class FulltextServiceResult:
         if any(skipped.source in attempted for skipped in self.sources_skipped):
             msg = "Skipped fulltext sources cannot also be attempted"
             raise ValueError(msg)
+
+    @property
+    def unanswered_hosts(self) -> list[str]:
+        """Hosts of download links that were not waited for; they neither refused nor failed."""
+        return sorted(
+            {urlsplit(url).hostname or url for url, reason in self.failed_links if reason == LINK_NOT_REACHED}
+        )
 
     @property
     def has_retrieved_text(self) -> bool:
@@ -307,12 +350,67 @@ class _StructuredDocument:
     """PMC article-page facts: url, retrieved_at, pdf_url, courtesy_note."""
     pdf_only: bool = False
     """A PMC page that shows no body text, only a PDF (for example a scanned record)."""
+    not_open: bool = False
+    """The source's record rules out a text there, so its answer was not waited for."""
 
     @property
     def has_body(self) -> bool:
         if not self.parsed or self.restricted:
             return False
         return any(str(section.get("content") or "").strip() for section in self.parsed.get("sections", []))
+
+
+class _StructuredProgress:
+    """How far the structured PMC copies are, for the sources that would be asked next."""
+
+    def __init__(self) -> None:
+        self.open_access = False
+        self._xml_left = 0
+        self._no_xml = asyncio.Event()
+        self._ended = asyncio.Event()
+
+    def follow_xml(
+        self, read: Callable[[], Awaitable[_StructuredDocument]]
+    ) -> Callable[[], Awaitable[_StructuredDocument]]:
+        self._xml_left += 1
+
+        async def follow() -> _StructuredDocument:
+            has_body = False
+            try:
+                document = await read()
+                has_body = document.has_body
+                return document
+            finally:
+                self._xml_left -= 1
+                if not self._xml_left and not has_body:
+                    self._no_xml.set()
+
+        return follow
+
+    def end(self) -> None:
+        self._no_xml.set()
+        self._ended.set()
+
+    async def ended(self) -> None:
+        """Return when no structured copy is being read any more, at the latest when the patience is over."""
+        await self._ended.wait()
+
+    async def leaves_room(self) -> None:
+        """Return when the next sources should be asked, or when the structured copies are done."""
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self._no_xml.wait(), _XML_LEAD_SECONDS)
+        if self.open_access:
+            await self._no_xml.wait()
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self._ended.wait(), _OPTIONAL_HEDGE_SECONDS)
+
+
+@dataclass(frozen=True, slots=True)
+class _Stage:
+    """One further source of an article without structured text."""
+
+    collect: Callable[[FulltextServiceResult], Awaitable[None]]
+    limit: FulltextDeadline | None = None
 
 
 class FulltextService:
@@ -338,6 +436,7 @@ class FulltextService:
         access_context: FulltextAccessContext | None = None,
         deadline_seconds: float | None = DEFAULT_FULLTEXT_DEADLINE_SECONDS,
         structured_hedge_seconds: float = DEFAULT_STRUCTURED_HEDGE_SECONDS,
+        refusal_seconds: float = DEFAULT_REFUSAL_SECONDS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if (
@@ -366,6 +465,7 @@ class FulltextService:
         )
         self._deadline_seconds = deadline_seconds
         self._hedge_seconds = float(structured_hedge_seconds)
+        self._refusal_seconds = refusal_seconds
         self._clock = clock
 
     async def retrieve(
@@ -403,12 +503,13 @@ class FulltextService:
             return result
         noted = supplied
         known = set(_request_identifiers(request))
-        request, metadata_outcomes = await self._resolve_identifiers(request, log, deadline)
+        patience = deadline.capped(self._refusal_seconds)
+        request, metadata_outcomes = await self._resolve_identifiers(request, log, patience)
         resolved = [pair for pair in _request_identifiers(request) if pair not in known]
         supplied = await self._lookup_supplied(request, resolved) if resolved else None
         if supplied is not None and supplied.has_body:
             result = self._new_result(request, "registered_fulltext", deadline)
-            await self._record_hedged_outcomes(result, metadata_outcomes, log, deadline)
+            await self._record_hedged_outcomes(result, metadata_outcomes, log, patience)
             self._apply_supplied(supplied, request, result)
             result.fulltext_plan, result.fulltext_plan_reason = build_fulltext_plan(
                 result, request, self._access_context
@@ -429,66 +530,20 @@ class FulltextService:
             policy_key=policy.key,
             deadline_seconds=deadline.seconds,
         )
-        await self._record_hedged_outcomes(result, metadata_outcomes, log, deadline)
+        await self._record_hedged_outcomes(result, metadata_outcomes, log, patience)
         if noted is not None:
             result.record_source_attempted("registered_fulltext")
             result.record_source_completed("registered_fulltext")
             result.record_source_notice("registered_fulltext", "supplied_no_body")
             result.supplied_fulltext = noted.note_summary()
 
-        structured_done = False
-        for source in policy.sources:
-            if source in _STRUCTURED_SOURCES:
-                if not structured_done and request.pmcid:
-                    structured_done = True
-                    await self._collect_structured(request, result, policy.sources, progress, log, deadline)
-                    self._note_other_version(result, metadata_outcomes)
-            elif source == "unpaywall" and request.doi and (request.include_pdf_links or not result.has_retrieved_text):
-                await self._report_progress(progress, 3, 6, "Checking Unpaywall open-access locations...")
-                await self._run_bounded(
-                    source, result, deadline, partial(self._collect_unpaywall, request, result, log)
-                )
-            elif (
-                source == "institutional"
-                and request.doi
-                and not result.has_retrieved_text
-                and self._institutional_client_factory is not None
-            ):
-                await self._report_progress(progress, 3, 6, "Trying institutional direct/EZproxy fetch...")
-                await self._run_bounded(
-                    source, result, deadline, partial(self._collect_institutional, request, result, log)
-                )
-            elif source == "core" and request.doi and not result.has_retrieved_text:
-                await self._report_progress(progress, 4, 6, "Trying CORE fallback...")
-                await self._run_bounded(source, result, deadline, partial(self._collect_core, request, result, log))
-            elif source == "extended" and request.extended_sources:
-                await self._report_progress(progress, 5, 6, "Checking extended fulltext sources...")
-                await self._run_bounded(
-                    source,
-                    result,
-                    deadline,
-                    partial(self._collect_download, request, result, log, source="extended", deadline=deadline),
-                    before=partial(setattr, result, "extended_sources_attempted", True),
-                )
-            elif (
-                source == "pdf_retrieval_fallback"
-                and not result.has_retrieved_text
-                and not result.extended_sources_attempted
-            ):
-                await self._report_progress(progress, 5.5, 6, "Trying multi-source PDF retrieval fallback...")
-                await self._run_bounded(
-                    source,
-                    result,
-                    deadline,
-                    partial(
-                        self._collect_download,
-                        request,
-                        result,
-                        log,
-                        source="pdf_retrieval_fallback",
-                        deadline=deadline,
-                    ),
-                )
+        parts = await self._find_text(
+            request, result, policy.sources, metadata_outcomes, progress, log, patience, deadline
+        )
+        self._merge_parts(result, parts)
+        result.waited_seconds = patience.seconds
+        if result.has_retrieved_text:
+            await self._add_links(request, result, policy.sources, progress, log, deadline)
 
         if request.include_figures and request.pmcid and self._figure_client_factory is not None:
             await self._run_bounded(
@@ -498,6 +553,193 @@ class FulltextService:
         result.pdf_links = self._deduplicate_link_rows(result.pdf_links)
         result.fulltext_plan, result.fulltext_plan_reason = build_fulltext_plan(result, request, self._access_context)
         return result
+
+    async def _find_text(
+        self,
+        request: FulltextRequest,
+        result: FulltextServiceResult,
+        policy_sources: tuple[str, ...],
+        metadata_outcomes: list[HedgedOutcome[dict[str, Any] | None]],
+        progress: ProgressCallback | None,
+        log: LogCallback | None,
+        patience: FulltextDeadline,
+        deadline: FulltextDeadline,
+    ) -> list[FulltextServiceResult]:
+        """Ask the sources for the text, each on its own part of the result, until one has it.
+
+        The structured PMC copies have precedence: the other sources are asked once every XML copy
+        turned out unusable and the article page needs longer than the others would wait, or when the
+        XML sources stay silent. From then on each source gets a short lead over the next, so that one
+        slow host does not add its whole timeout to the answer. What they find has no sections or tables
+        and can be a mere abstract page, so it is used only when no structured copy is being read any more.
+        """
+        parts: list[FulltextServiceResult] = []
+        settled = asyncio.Event()
+        structured = _StructuredProgress()
+
+        def new_part() -> FulltextServiceResult:
+            parts.append(self._new_result(request, str(result.policy_key), deadline))
+            return parts[-1]
+
+        async def read_structured() -> None:
+            part = new_part()
+            record = next((o.value for o in metadata_outcomes if o.source == "europe_pmc_metadata"), None)
+            try:
+                await self._collect_structured(
+                    request, part, policy_sources, record, structured, progress, log, patience, deadline, settled
+                )
+                self._note_other_version(part, metadata_outcomes)
+            finally:
+                structured.end()
+            if part.has_retrieved_text:
+                settled.set()
+
+        async def read_others() -> None:
+            await structured.leaves_room()
+            if settled.is_set():
+                return
+            stages = self._optional_stages(request, policy_sources, progress, log, patience, deadline)
+            by_source: dict[str, FulltextServiceResult] = {}
+
+            async def run(source: str, stage: _Stage) -> bool:
+                part = by_source[source] = new_part()
+                await self._run_bounded(source, part, patience, partial(stage.collect, part), limit=stage.limit)
+                return part.has_retrieved_text
+
+            outcomes = await run_hedged(
+                [HedgedAttempt(source, partial(run, source, stage)) for source, stage in stages.items()],
+                usable=bool,
+                hedge_after=_OPTIONAL_HEDGE_SECONDS,
+                deadline=deadline,
+                until=settled,
+            )
+            for outcome in outcomes:
+                if outcome.error is not None:
+                    raise outcome.error
+                if outcome.skipped_by_deadline or outcome.stopped is not None:
+                    part = by_source.get(outcome.source) or new_part()
+                    await self._record_hedged_outcomes(part, [outcome], log, deadline)
+            if any(outcome.value for outcome in outcomes):
+                await structured.ended()
+                settled.set()
+
+        readers = [read_others()]
+        if request.pmcid and _STRUCTURED_SOURCES.intersection(policy_sources):
+            readers.insert(0, read_structured())
+        else:
+            structured.end()
+        tasks = [asyncio.ensure_future(reader) for reader in readers]
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                task.cancel()
+        return parts
+
+    def _optional_stages(
+        self,
+        request: FulltextRequest,
+        policy_sources: tuple[str, ...],
+        progress: ProgressCallback | None,
+        log: LogCallback | None,
+        patience: FulltextDeadline,
+        deadline: FulltextDeadline,
+    ) -> dict[str, _Stage]:
+        """The sources to ask for an article without structured text, in policy order."""
+
+        def stage(step: float, message: str, collect: Callable[[FulltextServiceResult], Awaitable[None]]) -> _Stage:
+            async def announced(part: FulltextServiceResult) -> None:
+                await self._report_progress(progress, step, 6, message)
+                await collect(part)
+
+            return _Stage(announced)
+
+        def download(source: Literal["extended", "pdf_retrieval_fallback"]) -> _Stage:
+            async def collect(part: FulltextServiceResult) -> None:
+                extended = source == "extended"
+                part.extended_sources_attempted = extended
+                message = "Checking extended fulltext sources" if extended else "Trying multi-source PDF retrieval"
+                await self._report_progress(progress, 5 if extended else 5.5, 6, f"{message}...")
+                await self._collect_download(request, part, log, source=source, patience=patience, deadline=deadline)
+
+            # The downloader keeps to the patience itself, and may finish a file that is arriving.
+            return _Stage(collect, limit=deadline)
+
+        stages: dict[str, _Stage] = {}
+        for source in policy_sources:
+            if source == "unpaywall" and request.doi:
+                stages[source] = stage(
+                    3, "Checking Unpaywall open-access locations...", partial(self._collect_unpaywall, request, log=log)
+                )
+            elif source == "institutional" and request.doi and self._institutional_client_factory is not None:
+                stages[source] = stage(
+                    3,
+                    "Trying institutional direct/EZproxy fetch...",
+                    partial(self._collect_institutional, request, log=log),
+                )
+            elif source == "core" and request.doi:
+                stages[source] = stage(4, "Trying CORE fallback...", partial(self._collect_core, request, log=log))
+            elif source == "extended" and request.extended_sources:
+                stages[source] = download("extended")
+            elif source == "pdf_retrieval_fallback" and not request.extended_sources:
+                stages[source] = download("pdf_retrieval_fallback")
+        return stages
+
+    async def _add_links(
+        self,
+        request: FulltextRequest,
+        result: FulltextServiceResult,
+        policy_sources: tuple[str, ...],
+        progress: ProgressCallback | None,
+        log: LogCallback | None,
+        deadline: FulltextDeadline,
+    ) -> None:
+        """Collect the links the caller wants besides a text that has been read."""
+        if (
+            "unpaywall" in policy_sources
+            and request.doi
+            and request.include_pdf_links
+            and "unpaywall" not in result.sources_tried
+        ):
+            await self._report_progress(progress, 3, 6, "Checking Unpaywall open-access locations...")
+            await self._run_bounded(
+                "unpaywall", result, deadline, partial(self._collect_unpaywall, request, result, log=log)
+            )
+        if "extended" in policy_sources and request.extended_sources and not result.extended_sources_attempted:
+            await self._report_progress(progress, 5, 6, "Checking extended fulltext sources...")
+            collect = partial(
+                self._collect_download, request, result, log, source="extended", patience=deadline, deadline=deadline
+            )
+            result.extended_sources_attempted = not deadline.expired
+            await self._run_bounded("extended", result, deadline, collect)
+
+    @staticmethod
+    def _merge_parts(result: FulltextServiceResult, parts: list[FulltextServiceResult]) -> None:
+        """Bring together what each source reported; the text comes from the first part that has one."""
+        text = next((part for part in parts if part.has_retrieved_text), None)
+        if text is None:
+            text = next((part for part in parts if part.section_selection is not None), None)
+        if text is not None:
+            for name in _TEXT_FIELDS:
+                setattr(result, name, getattr(text, name))
+        for part in parts:
+            result.title = result.title or part.title
+            for source in part.sources_tried:
+                result.record_source_attempted(source)
+            for source in part.sources_completed:
+                result.record_source_completed(source)
+            for error in part.source_errors:
+                result.record_source_error(error.source, error)
+            for notice in part.source_notices:
+                result.record_source_notice(notice.source, notice.code, notice.message)
+            result.sources_without_copy += part.sources_without_copy
+            result.failed_links += part.failed_links
+            result.pdf_links += part.pdf_links
+            result.fallback_notice = result.fallback_notice or part.fallback_notice
+            result.extended_sources_attempted |= part.extended_sources_attempted
+        for skipped in (skipped for part in parts for skipped in part.sources_skipped):
+            if skipped.source not in result.sources_tried:
+                result.record_source_skipped(skipped.source, skipped.reason)
 
     @staticmethod
     def _note_other_version(
@@ -569,16 +811,23 @@ class FulltextService:
         deadline: FulltextDeadline,
         operation: Callable[[], Awaitable[None]],
         *,
-        before: Callable[[], object] | None = None,
+        limit: FulltextDeadline | None = None,
     ) -> None:
-        """Run one optional source inside the remaining request budget."""
+        """Run one optional source inside the remaining budget.
+
+        Args:
+            source: Its key in the coverage report.
+            result: Where its fate is recorded.
+            deadline: After it the source is not started.
+            operation: Collects from the source.
+            limit: How long a started source may run, when that is longer than *deadline*.
+        """
         if deadline.expired:
             result.record_source_skipped(source)
             return
-        remaining = deadline.remaining()
+        limit = limit or deadline
+        remaining = limit.remaining()
         result.record_source_attempted(source)
-        if before is not None:
-            before()
         try:
             if remaining is None:
                 await operation()
@@ -588,7 +837,7 @@ class FulltextService:
             # Collectors classify their own provider failures; only the
             # request deadline escapes them as a timeout here.
             logger.warning("Fulltext source %s stopped at the request deadline", source)
-            result.record_source_error(source, deadline_exceeded(source, deadline.seconds))
+            result.record_source_error(source, deadline_exceeded(source, limit.seconds))
 
     async def _resolve_identifiers(
         self,
@@ -692,9 +941,13 @@ class FulltextService:
         request: FulltextRequest,
         result: FulltextServiceResult,
         policy_sources: tuple[str, ...],
+        record: dict[str, Any] | None,
+        state: _StructuredProgress,
         progress: ProgressCallback | None,
         log: LogCallback | None,
+        patience: FulltextDeadline,
         deadline: FulltextDeadline,
+        settled: asyncio.Event,
     ) -> None:
         """Race the PMC-family structured sources and apply the first usable body.
 
@@ -705,14 +958,24 @@ class FulltextService:
         be running then (for example a slow Europe PMC after NCBI answered
         front matter only); the first usable body wins and the slower attempt
         is reported as superseded.
+
+        The patience for sources that show no sign of the article grows to the
+        whole deadline once Europe PMC's record says that the text is open:
+        its answer can then take longer than a refusal should.
         """
         pmcid = str(request.pmcid)
+
+        def is_open() -> None:
+            state.open_access = True
+            patience.extend_to(deadline)
+
         attempts: list[HedgedAttempt[_StructuredDocument]] = []
         for source in policy_sources:
             if source == "europe_pmc":
-                attempts.append(HedgedAttempt(source, partial(self._fetch_europe_pmc_document, pmcid)))
+                read = partial(self._fetch_europe_pmc_document, pmcid, record, is_open)
+                attempts.append(HedgedAttempt(source, state.follow_xml(read)))
             elif source == "ncbi_pmc" and self._ncbi_pmc_client_factory is not None:
-                attempts.append(HedgedAttempt(source, partial(self._fetch_ncbi_pmc_document, pmcid)))
+                attempts.append(HedgedAttempt(source, state.follow_xml(partial(self._fetch_ncbi_pmc_document, pmcid))))
             elif source == "pmc_html" and request.explicit_article_read and self._article_page_fetcher is not None:
                 attempts.append(
                     HedgedAttempt(
@@ -747,10 +1010,11 @@ class FulltextService:
             # reported as "superseded" by an answer that had no body.
             usable=lambda document: document.has_body,
             hedge_after=self._hedge_seconds,
-            deadline=deadline,
+            deadline=patience,
             on_start=on_start,
+            until=settled,
         )
-        await self._record_hedged_outcomes(result, outcomes, log, deadline)
+        await self._record_hedged_outcomes(result, outcomes, log, patience)
 
         chosen: tuple[str, _StructuredDocument] | None = None
         chosen_rank = 0
@@ -764,7 +1028,7 @@ class FulltextService:
                 result.record_source_notice(outcome.source, "pdf_only")
                 self._add_page_pdf_link(document, result)
             elif not document.has_body:
-                result.record_source_notice(outcome.source, "no_body")
+                result.record_source_notice(outcome.source, "not_open_access" if document.not_open else "no_body")
             # Prefer the first body; then a publisher restriction (it decides
             # the links shown); then the first parsed record (title,
             # abstract-only XML) exactly as before the fallback existed.
@@ -782,7 +1046,48 @@ class FulltextService:
             # The page would have been read now, but no operator contact is set.
             result.record_source_skipped("pmc_html", "not_configured")
 
-    async def _fetch_europe_pmc_document(self, pmcid: str) -> _StructuredDocument:
+    async def _fetch_europe_pmc_document(
+        self, pmcid: str, record: dict[str, Any] | None, is_open: Callable[[], None]
+    ) -> _StructuredDocument:
+        """Read Europe PMC's copy, but do not wait for one its own record rules out.
+
+        Europe PMC offers the XML of its open-access articles only. For the others it returns a server
+        error, after anything from half a second to half a minute; its record answers at once.
+        """
+        if record is not None and record.get("is_open_access") is True:
+            is_open()
+        reading = asyncio.ensure_future(self._read_europe_pmc_document(pmcid))
+        lookup: asyncio.Future[bool | None] | None = None
+        try:
+            await asyncio.wait({reading}, timeout=_RECORD_CHECK_SECONDS)
+            if not reading.done():
+                lookup = asyncio.ensure_future(self._open_in_europe_pmc(pmcid, record))
+                await asyncio.wait({reading, lookup}, return_when=asyncio.FIRST_COMPLETED)
+                if not reading.done():
+                    if lookup.result() is False:
+                        return _StructuredDocument(None, not_open=True)
+                    if lookup.result():
+                        is_open()
+            return await reading
+        finally:
+            started = [task for task in (reading, lookup) if task is not None]
+            for task in started:
+                task.cancel()
+            await asyncio.gather(*started, return_exceptions=True)
+
+    async def _open_in_europe_pmc(self, pmcid: str, record: dict[str, Any] | None) -> bool | None:
+        """Whether Europe PMC's record lists the article as open access; None when that is unknown."""
+        if record is None:
+            try:
+                found = await self._europe_pmc_client_factory().search(f"PMCID:{pmcid}", limit=1)
+                record = next(row for row in found["results"] if try_normalize_pmcid(row.get("pmc_id")) == pmcid)
+            except Exception as exc:
+                logger.info("Europe PMC record of the article not available (%s)", type(exc).__name__)
+                return None
+        open_access = record.get("is_open_access")
+        return open_access if isinstance(open_access, bool) else None
+
+    async def _read_europe_pmc_document(self, pmcid: str) -> _StructuredDocument:
         client = self._europe_pmc_client_factory()
         xml = (
             await self._structured_xml_fetcher(pmcid)
@@ -1014,33 +1319,40 @@ class FulltextService:
             return
 
         result.record_source_completed(source)
+        page_link = {
+            # The DOI and not the address read: that one can carry the token of a session.
+            "url": doi_resolver_url(request.doi),
+            "type": "landing_page",
+        }
+        page_shows = getattr(outcome, "page_shows", None)
+        if page_shows in {"abstract", "undecided"}:
+            result.record_source_notice(
+                source, "abstract_page_only" if page_shows == "abstract" else "publisher_page_undecided"
+            )
+            result.pdf_links.append({"source": "Publisher page", "access": "unknown", **page_link})
         if not getattr(outcome, "success", False):
             return
         text = getattr(outcome, "text", None)
         if not text:
             return
 
-        self._apply_plain_text("Publisher Article (institutional)", text, request, result)
+        self._apply_plain_text("Publisher Page Text", text, request, result)
         title = getattr(outcome, "title", None)
         if title and not result.title:
             result.title = title
 
-        source_used = getattr(outcome, "source_used", None) or "direct"
-        result.fulltext_source_name = f"Institutional ({source_used})"
-        result.fulltext_canonical_host = "Publisher (institutional access)"
+        through_library = getattr(outcome, "source_used", None) == "ezproxy"
+        result.fulltext_source_name = "Publisher page (EZproxy)" if through_library else "Publisher page"
+        result.fulltext_canonical_host = "Publisher (institutional access)" if through_library else "Publisher"
         result.fulltext_provenance = "direct"
         result.fulltext_origin = "provider"
-
-        final_url = getattr(outcome, "final_url", None)
-        if final_url:
-            result.pdf_links.append(
-                {
-                    "source": result.fulltext_source_name,
-                    "url": final_url,
-                    "type": "landing_page",
-                    "access": "institutional",
-                }
-            )
+        result.pdf_links.append(
+            {
+                "source": result.fulltext_source_name,
+                "access": "institutional" if through_library else "unknown",
+                **page_link,
+            }
+        )
 
     async def _collect_core(
         self,
@@ -1098,23 +1410,28 @@ class FulltextService:
         log: LogCallback | None,
         *,
         source: Literal["extended", "pdf_retrieval_fallback"],
+        patience: FulltextDeadline,
         deadline: FulltextDeadline,
     ) -> None:
         """Share discovery, extraction, coverage, and cleanup across both policies.
 
-        The downloader receives what is left of the request budget (minus a
-        small reserve for wrap-up and cleanup) as its own end-to-end timeout.
-        It then stops on its own and returns the links it already found,
-        instead of being cancelled by the request deadline with nothing.
+        The downloader receives what is left of the patience (minus a small
+        reserve for wrap-up and cleanup) as its own end-to-end timeout, and
+        what is left of the deadline for a file that is already arriving or a
+        copy that is listed as open. It then stops on its own and returns the
+        links it already found, instead of being cancelled with nothing.
         """
         downloader: Any | None = None
         try:
             downloader = self._downloader_factory()
             budget: dict[str, float] = {}
-            remaining = deadline.remaining()
-            if remaining is not None:
-                reserve = min(_DOWNLOADER_RESERVE_SECONDS, remaining * 0.25)
-                budget["total_timeout"] = max(MIN_USEFUL_BUDGET_SECONDS, remaining - reserve)
+            for name, remaining in (
+                ("total_timeout", patience.remaining()),
+                ("transfer_timeout", deadline.remaining()),
+            ):
+                if remaining is not None:
+                    reserve = min(_DOWNLOADER_RESERVE_SECONDS, remaining * 0.25)
+                    budget[name] = max(MIN_USEFUL_BUDGET_SECONDS, remaining - reserve)
             extended_result = await downloader.get_fulltext(
                 pmid=request.pmid,
                 pmcid=request.pmcid,
@@ -1124,6 +1441,15 @@ class FulltextService:
                 **budget,
             )
             link_discovery = extended_result.require_link_discovery()
+            result.failed_links += extended_result.failed_links
+            reasons = {reason for _, reason in extended_result.failed_links}
+            if PDF_READER_MISSING in reasons:
+                result.record_source_notice(source, "no_pdf_reader")
+            if PDF_WITHOUT_TEXT in reasons:
+                result.record_source_notice(source, "pdf_without_text")
+            if PDF_PREVIEW in reasons:
+                result.record_source_notice(source, "pdf_preview")
+            unanswered_hosts = [] if extended_result.text_content else result.unanswered_hosts
             if source == "pdf_retrieval_fallback":
                 result.fallback_notice = FulltextDownloadNotice(
                     source=extended_result.source_used.source_id if extended_result.source_used else None,
@@ -1131,6 +1457,7 @@ class FulltextService:
                     retrieved_url=extended_result.retrieved_url,
                     has_text=bool(extended_result.text_content),
                     error=bool(extended_result.error),
+                    cut_off=bool(unanswered_hosts),
                 )
 
             for attempted_source in link_discovery.attempted_sources:
@@ -1138,7 +1465,6 @@ class FulltextService:
             for completed_source in link_discovery.completed_sources:
                 result.record_source_completed(completed_source)
             result.sources_without_copy += link_discovery.empty_sources
-            result.failed_links += extended_result.failed_links
             for source_error in link_discovery.source_errors:
                 result.record_source_error(
                     source_error.source,
@@ -1177,7 +1503,9 @@ class FulltextService:
                         "license": ext_link.license,
                     }
                 )
-            if link_discovery.coverage_status != "unavailable" or extended_result.text_content:
+            if unanswered_hosts:
+                result.record_source_error(source, deadline_exceeded(source, patience.seconds, unanswered_hosts))
+            elif link_discovery.coverage_status != "unavailable" or extended_result.text_content:
                 result.record_source_completed(source)
         except Exception as exc:
             await self._record_failure(result, source, exc, log)

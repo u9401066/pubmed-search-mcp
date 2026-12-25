@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
+from contextlib import closing
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -120,6 +122,19 @@ async def test_a_new_server_process_reuses_the_cache_file(tmp_path: Path) -> Non
     await PublicRecordCache(path, ttl_seconds=3600).get_many(["1"], upstream)
 
     assert upstream.calls == [["1"]]
+
+
+async def test_rows_an_older_version_wrote_are_read_again(tmp_path: Path) -> None:
+    path = tmp_path / "records.sqlite"
+    upstream = Upstream()
+    cache = PublicRecordCache(path, ttl_seconds=3600)
+    await cache.get_many(["1", "2"], upstream)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("""UPDATE records SET payload = '{"pmid": "1", "title": "A(2)"}' WHERE pmid = '1'""")
+    rows = await cache.get_many(["1", "2"], upstream)
+
+    assert upstream.calls == [["1", "2"], ["1"]]
+    assert rows == [{"pmid": "1", "title": "Record 1"}, {"pmid": "2", "title": "Record 2"}]
 
 
 def test_the_cache_can_be_switched_off(tmp_path: Path) -> None:

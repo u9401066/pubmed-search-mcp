@@ -1,5 +1,13 @@
 # Active Context
 
+## Release record — v0.21.0 unprompted use and corrections (2026-12-24)
+
+`presentation/mcp_server/instructions.py` holds the text clients resend with
+every request (limit 1,900 characters, tested); the long guide is the resource
+`pubmed://guide`. Benchmark tasks that produced a fix are spent: measure again
+on new ones. Evidence: `docs/reports/noninferiority_pilot_2026-12-24.md` (pilot
+and satisfaction) and `docs/reports/tool_vs_script_2026-12-24.md` (600 probes).
+
 ## Release record — v0.20.0 shell command (2026-12-24)
 
 `presentation/cli/` is a thin argparse layer over the application services the

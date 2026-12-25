@@ -4,25 +4,56 @@ from __future__ import annotations
 
 import json
 import runpy
+import shlex
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from jsonschema import Draft202012Validator
 from mcp.client import Client
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from scripts.build_agent_plugin import build_development_plugin
 
+from pubmed_search import __version__
+from pubmed_search.presentation.cli.options import build_parser
 from tests.fixtures.release_support import smoke_env
 from tests.test_all_tools_mcp_acceptance import PIPELINE_CONFIG
 from tests.test_release_transport_smoke import result_text
 
 ROOT = Path(__file__).resolve().parents[1]
 FIND_DRIFT = runpy.run_path(str(ROOT / "scripts/build_agent_plugin.py"))["find_drift"]
+SKILLS = sorted((ROOT / "plugins/pubmed-search/skills").glob("*/SKILL.md"))
+SHELL_LINE = f"uvx --from pubmed-search-mcp@{__version__} pubmed-search "
 
 
 def test_plugin_and_registry_metadata_match_skills_and_release_version() -> None:
     assert FIND_DRIFT() == []
+
+
+def test_skill_descriptions_which_every_session_pays_for_are_short() -> None:
+    sizes = {}
+    for path in SKILLS:
+        frontmatter = path.read_text(encoding="utf-8").split("---\n")[1]
+        sizes[path.parent.name] = len(yaml.safe_load(frontmatter)["description"].encode())
+    assert len(sizes) == 13
+    assert {name: size for name, size in sizes.items() if size > 220} == {}
+    assert sum(sizes.values()) <= 1_900
+
+
+def test_shell_lines_in_skills_run_in_the_servers_environment() -> None:
+    opening = {}
+    for path in SKILLS:
+        text = path.read_text(encoding="utf-8")
+        assert "--from pubmed-search-mcp" not in text.replace(f"--from pubmed-search-mcp@{__version__}", ""), path
+        for line in text.splitlines():
+            if SHELL_LINE in line:
+                command = line.partition(SHELL_LINE)[2].partition("`")[0]
+                assert build_parser(__version__).parse_args(shlex.split(command)).command, line
+        opening[path.parent.name] = text.partition("## ")[0]
+    # A task an agent would script starts with the line that replaces the script.
+    for name in ("quick-search", "systematic-search", "paper-exploration", "fulltext-access", "mcp-tools-reference"):
+        assert SHELL_LINE in opening[f"pubmed-{name}"], name
 
 
 def test_pypi_readme_carries_registry_ownership_marker() -> None:
@@ -38,6 +69,9 @@ def test_development_plugin_runs_checkout_and_preserves_customized_skills(tmp_pa
     assert launcher["command"] == "uv"
     assert launcher["args"] == ["run", "--project", str(ROOT), "--frozen", "pubmed-search-mcp"]
     assert not (target / "server.json").exists()
+    skills = "\n".join(path.read_text(encoding="utf-8") for path in target.glob("skills/*/SKILL.md"))
+    assert "uvx --from pubmed-search-mcp" not in skills  # a release may lack this checkout's subcommands
+    assert f"{shlex.join([launcher['command'], *launcher['args'][:-1]])} pubmed-search search " in skills
     assert build_development_plugin(target) == target
     skill = target / "skills/pubmed-research-workspace/SKILL.md"
     assert skill.is_file()

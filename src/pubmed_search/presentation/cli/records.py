@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.records import (
@@ -21,8 +22,8 @@ from pubmed_search.domain.value_objects.publication_types import publication_typ
 from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
 
 from .inputs import read_identifiers
-from .options import DEFAULT_FIELDS, DEFAULT_PAGE, FIELDS, RELATION_FIELDS
-from .output import EXIT_INCOMPLETE, EXIT_OK, Output, record_summary, some, table
+from .options import DEFAULT_FIELDS, DEFAULT_PAGE, FIELDS, OPTIONAL_FIELDS, RELATION_FIELDS
+from .output import EXIT_INCOMPLETE, EXIT_OK, Output, chosen_columns, record_summary, some, table
 
 if TYPE_CHECKING:
     import argparse
@@ -40,28 +41,10 @@ _LINKS: dict[str, tuple[LinkRelation, str]] = {
 }
 
 
+_NCT_RE = re.compile(r"NCT\d{8}(?:\[\w+\])?", re.IGNORECASE)
+
 #: Columns read from a key that records cached by an earlier version lack.
 _NEWER_KEYS = {"epub_year": "epub_date", "language": "languages", "registry": "accession_numbers"}
-
-
-def _columns(requested: str | None, extra: Sequence[str]) -> list[str]:
-    """The columns ``--fields`` names, ``+a,b`` in addition to the default ones.
-
-    The *extra* ones say how a record is tied to the articles asked about, which is what the command
-    was run for, so they are always there.
-    """
-    default = [*DEFAULT_FIELDS, *extra]
-    if requested is None:
-        return default
-    names = [name.strip().lower() for name in requested.removeprefix("+").split(",") if name.strip()]
-    known = [*FIELDS, *extra]
-    if names == ["all"]:
-        return known
-    if unknown := [name for name in names if name not in known]:
-        raise PublicRequestError(f"unknown field {', '.join(unknown)}; choose from {', '.join(known)}, or all")
-    if not names:
-        raise PublicRequestError("--fields names no field")
-    return list(dict.fromkeys([*default, *names] if requested.startswith("+") else [*names, *extra]))
 
 
 async def record_output(
@@ -81,7 +64,8 @@ async def record_output(
 
     *types* replaces the type of records that were included for what their text states.
     """
-    columns = _columns(args.fields, RELATION_FIELDS.get(args.command, ()))
+    known = (*FIELDS, *OPTIONAL_FIELDS.get(args.command, ()))
+    columns = chosen_columns(args.fields, DEFAULT_FIELDS, known, RELATION_FIELDS.get(args.command, ()))
     wants_article = any(name in FIELDS and name not in METRIC_FIELDS and name != "pmid" for name in columns)
     wants_metrics = any(name in METRIC_FIELDS for name in columns)
 
@@ -111,9 +95,9 @@ async def record_output(
         if metrics.failed:
             problems.append(f"NIH iCite did not answer for {len(metrics.failed)} records ({metrics.reason})")
             incomplete = True
-        without = sum(1 for pmid in written if citation_count(metrics.rows.get(pmid)) is None)
+        without = [pmid for pmid in written if citation_count(metrics.rows.get(pmid)) is None]
         if without and not metrics.failed:
-            facts.append(f"{without} without an iCite citation count")
+            facts.append(f"{len(without)} without an iCite citation count: {some(without)}")
     rows = [
         {
             **(
@@ -130,7 +114,7 @@ async def record_output(
     return Output(
         table(columns, rows, args.format),
         " | ".join([f"{len(written)} of {total} records", *facts]),
-        summary=record_summary(rows),
+        summary=record_summary(rows, columns),
         problems=problems,
         code=EXIT_INCOMPLETE if incomplete else EXIT_OK,
     )
@@ -247,6 +231,10 @@ async def search(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
     total = snapshot["count"]
     problems = PubMedQueryDiagnostics.from_snapshot(snapshot).issue_messages(query, examples=5)
     facts = interpretation(snapshot)
+    if total and _NCT_RE.fullmatch(query.strip()):
+        problems.append(
+            "a hit names this trial in its abstract or databank list: --fields +registry,abstract shows which"
+        )
     untagged = Untagged()
     if wording(terms):
         untagged = await untagged_hits(
@@ -292,25 +280,39 @@ async def search(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
 async def links(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
     """``citing``, ``refs`` and ``similar``: the union over the articles asked about."""
     from pubmed_search.application.citation_network.listing import LinkSelection, list_linked
+    from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
 
+    from .strategy import checked_query
+
+    match = checked_query(args.match) if args.match is not None else None
     relation, verb = _LINKS[args.command]
     (column,) = RELATION_FIELDS[args.command]
     seeds, unknown, problems = await _pmids(searcher, args.ids)
     incomplete = bool(unknown)
+    if args.all and args.limit:
+        raise PublicRequestError("give --all or -n, not both")
     selection = LinkSelection(
         min_year=args.since,
         max_year=args.until,
         publication_type=",".join(_publication_types(args)) or None,
         records=False,
         include_untagged=args.untagged,
+        match=match,
     )
+    unread_clauses: dict[str, None] = {}
+
+    def check(snapshot: dict[str, Any]) -> None:
+        messages = PubMedQueryDiagnostics.from_snapshot(snapshot).issue_messages(match or "", examples=5)
+        unread_clauses.update(dict.fromkeys(messages))
+
     tied: dict[str, list[str]] = {}
     linked: set[str] = set()
+    sources: dict[str, set[str]] = {}
     untagged: list[Untagged] = []
     without = []
     for seed in seeds:
         try:
-            found = await list_linked(searcher, seed, relation, selection)
+            found = await list_linked(searcher, seed, relation, selection, check=check)
         except PubMedSearchError as exc:
             incomplete = True
             problems.append(f"the articles {verb} PMID {seed} could not be read ({failure_reason(exc)})")
@@ -319,6 +321,7 @@ async def links(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
         untagged.append(found.untagged)
         for pmid in found.pmids:
             tied.setdefault(pmid, []).append(seed)
+            sources.setdefault(pmid, set()).update(found.linked.sources.get(pmid, ()))
         if found.linked.icite_unavailable:
             incomplete = True
             problems.append(f"NIH iCite did not answer for PMID {seed}; only the links PubMed has are listed")
@@ -342,6 +345,7 @@ async def links(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
         problems += _untagged_problems(args, merged)
         incomplete = incomplete or any(item.failed for item in untagged)
         stated = merged.types if args.untagged else {}
+    problems += [f"--match: {message}" for message in unread_clauses]
     pmids = list(tied)
     metrics = None
     if args.sort == "citations":
@@ -352,13 +356,19 @@ async def links(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
     facts = [f"{verb} {f'PMID {seeds[0]}' if len(seeds) == 1 else f'{len(seeds)} articles'}"]
     if selection.filtered:
         facts.append(f"{len(linked)} before the filters")
+    for name, label in (("icite", "NIH iCite"), ("pubmed", "PubMed")):
+        if only := sum(sources[pmid] == {name} for pmid in pmids):
+            facts.append(f"{only} listed by {label} only")
     return await record_output(
         searcher,
         args,
         pmids[: args.limit],
         total=len(pmids),
         facts=facts,
-        extra={pmid: {column: ties} for pmid, ties in tied.items()},
+        extra={
+            pmid: {column: ties, "listed_by": [name for name in ("pubmed", "icite") if name in sources[pmid]] or None}
+            for pmid, ties in tied.items()
+        },
         types=stated,
         metrics=metrics,
         problems=problems,
@@ -375,7 +385,7 @@ async def shared(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
     if len(papers) < 2:
         raise PublicRequestError("shared needs at least two papers; use refs for the references of one")
     # No list of references is longer; the cut below is by how many papers cite a work.
-    found = await shared_references(searcher, papers, limit=10**9, records=False)
+    found = await shared_references(searcher, papers, limit=10**9, records=False, merge_versions=not args.by_pmid)
     if found.without_references:
         without = found.without_references
         problems.append(f"{len(without)} of {len(papers)} papers have no reference list: {some(without)}")
@@ -383,6 +393,20 @@ async def shared(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
         why = "PubMed did not answer" if found.links_failed else "read only in smaller sets"
         problems.append(f"{found.icite_only} reference lists are NIH iCite's alone, without PubMed's links ({why})")
         incomplete = incomplete or found.links_failed
+    alone = {
+        name: [pmid for pmid, counts in found.listed.items() if counts[side] and not counts[1 - side]]
+        for side, name in enumerate(("PubMed", "NIH iCite"))
+    }
+    problems += [
+        f"the reference lists of {len(only)} of {len(papers)} papers come from {name} only: {some(only)}"
+        for name, only in alone.items()
+        if only
+    ]
+    if merged := [record for record in found.records if record.versions and len(record.cited_by) >= args.min]:
+        problems.append(
+            f"{len(merged)} works are counted over several PMIDs, which co_published names (--by-pmid counts each): "
+            f"{some([record.pmid for record in merged])}"
+        )
     if args.edges:
         pairs = [{"citing": citing, "cited": cited} for citing, rows in found.set_edges.items() for cited in rows]
         return Output(

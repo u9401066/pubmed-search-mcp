@@ -8,7 +8,14 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from pubmed_search.application.fulltext import FulltextRequest, FulltextService
-from pubmed_search.application.fulltext.coverage import FulltextSkippedSource, FulltextSourceError, make_notice
+from pubmed_search.application.fulltext.coverage import (
+    PDF_PREVIEW,
+    PDF_READER_MISSING,
+    PDF_WITHOUT_TEXT,
+    FulltextSkippedSource,
+    FulltextSourceError,
+    make_notice,
+)
 from pubmed_search.application.fulltext.explain import version_note, why_no_text
 from pubmed_search.application.fulltext.service import FulltextServiceResult
 from pubmed_search.infrastructure.sources.europe_pmc import EuropePMCClient
@@ -41,12 +48,34 @@ def test_absent_refused_failed_and_unasked_are_told_apart() -> None:
     assert why_no_text(result) == [
         "the publisher does not allow text download from PMC",
         "no copy at core, doaj, europe_pmc, unpaywall",
-        "refused by a.example (HTTP 403), pmc_html",
+        "refused by a.example (HTTP 403), pmc_html (HTTP 403)",
         "rate limited, retry later: semantic_scholar",
-        "request failed: b.example, c.example (Download timeout), crossref",
-        "not answered within 60 s: d.example, zenodo",
+        "request failed: b.example, c.example (Download timeout)",
+        "no answer within 60 s, not waited for: crossref, d.example, zenodo",
     ]
     assert why_no_text(FulltextServiceResult()) == []
+
+
+def test_an_abstract_page_and_an_unread_pdf_are_named_with_what_to_do() -> None:
+    result = FulltextServiceResult(
+        doi="10.1234/x",
+        sources_tried=["institutional", "pdf_retrieval_fallback"],
+        sources_without_copy=["institutional"],
+        source_notices=[make_notice("institutional", "abstract_page_only")],
+        failed_links=[("https://a.example/x.pdf", PDF_READER_MISSING), ("https://b.example/x.pdf", PDF_WITHOUT_TEXT)],
+    )
+    assert why_no_text(result) == [
+        "the publisher's page shows only an abstract or a preview: https://doi.org/10.1234/x",
+        "a PDF was found, but no PDF reader is installed (pubmed-search-mcp[pdf] adds one): a.example",
+        "the PDF has no text, as a scan has none: b.example",
+    ]
+    result.source_notices = [make_notice("institutional", "publisher_page_undecided")]
+    result.failed_links = [("https://a.example/x.pdf", PDF_PREVIEW)]
+    assert why_no_text(result) == [
+        "could not tell whether the publisher's page holds the whole article; open it to see: "
+        "https://doi.org/10.1234/x",
+        "the PDF is only a preview, the first pages of the article: a.example",
+    ]
 
 
 def test_a_source_that_failed_is_not_also_without_a_copy() -> None:
@@ -112,3 +141,18 @@ def test_the_mark_for_a_covered_column_is_explained_only_where_it_stands() -> No
     assert "\u2190 = covered by the heading to its left" in _format_body_header_markdown(result, [], [])
     result = FulltextServiceResult(fulltext_content=f"A \u2190 B is a reaction.\n{plain}")
     assert "covered by" not in _format_body_header_markdown(result, [], [])
+
+
+def test_sources_that_failed_alike_share_a_line_and_legal_notes_are_said_once() -> None:
+    from pubmed_search.presentation.mcp_server.tools import europe_pmc
+
+    down = {"code": "source_unavailable", "message": "The upstream source was unavailable during this request."}
+    text = europe_pmc._outcomes_markdown(
+        [{"source": "crossref", **down}, {"source": "zenodo", **down}, {**down, "source": "doaj", "status_code": 503}],
+        "code",
+    )
+    assert text == f"- `source_unavailable`: crossref, zenodo, doaj (HTTP 503). {down['message']}"
+
+    plan = [{"order": order, "step": "read", "why": "why", "legal": "Own copies only."} for order in (1, 2)]
+    text = europe_pmc._format_fulltext_plan_markdown(plan, None)
+    assert text.count("Own copies only.") == 1 and "- Step 1, 2: Own copies only." in text

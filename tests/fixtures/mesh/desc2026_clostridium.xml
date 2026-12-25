@@ -1,0 +1,1260 @@
+<?xml version="1.0"?>
+<DescriptorRecordSet LanguageCode = "eng">
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D001906</DescriptorUI>
+  <DescriptorName>
+   <String>Botulism</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2019</Year>
+   <Month>06</Month>
+   <Day>17</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1966</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <Annotation>coordinate IM with specific Clostridium botulinum type (IM) if pertinent
+  </Annotation>
+  <NLMClassificationNumber>WC 268</NLMClassificationNumber>
+  <TreeNumberList>
+   <TreeNumber>C01.150.252.410.222.151</TreeNumber>
+   <TreeNumber>C10.668.758.200</TreeNumber>
+   <TreeNumber>C10.720.150</TreeNumber>
+   <TreeNumber>C25.723.415.151</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0002845</ConceptUI>
+    <ConceptName>
+     <String>Botulism</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0002845</Concept1UI>
+     <Concept2UI>M0335649</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0002845</Concept1UI>
+     <Concept2UI>M0525127</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0002845</Concept1UI>
+     <Concept2UI>M0537949</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T005423</TermUI>
+      <String>Botulism</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1966)</ThesaurusID>
+       <ThesaurusID>ORD (2010)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000909257</TermUI>
+      <String>Clostridium botulinum Infection</String>
+      <DateCreated>
+       <Year>2016</Year>
+       <Month>10</Month>
+       <Day>11</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2018)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000909257</TermUI>
+      <String>Clostridium botulinum Infections</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000909257</TermUI>
+      <String>Infection, Clostridium botulinum</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T369320</TermUI>
+      <String>Botulism, Toxico-Infectious</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>11</Month>
+       <Day>03</Day>
+      </DateCreated>
+      <EntryVersion>BOTULISM TOXICO INFECT</EntryVersion>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2000)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T369320</TermUI>
+      <String>Botulism, Toxico Infectious</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T369321</TermUI>
+      <String>Toxico-Infectious Botulism</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>11</Month>
+       <Day>03</Day>
+      </DateCreated>
+      <EntryVersion>TOXICO INFECT BOTULISM</EntryVersion>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2000)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T369321</TermUI>
+      <String>Toxico Infectious Botulism</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0335649</ConceptUI>
+    <ConceptName>
+     <String>Botulism, Infantile</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0002845</Concept1UI>
+     <Concept2UI>M0335649</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T369322</TermUI>
+      <String>Botulism, Infantile</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>11</Month>
+       <Day>03</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2000)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T369322</TermUI>
+      <String>Infantile Botulism</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T782670</TermUI>
+      <String>Infant Botulism</String>
+      <DateCreated>
+       <Year>2010</Year>
+       <Month>12</Month>
+       <Day>22</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2012)</ThesaurusID>
+       <ThesaurusID>ORD (2010)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T782670</TermUI>
+      <String>Botulism, Infant</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T782670</TermUI>
+      <String>Infant Botulisms</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0525127</ConceptUI>
+    <ConceptName>
+     <String>Foodborne Botulism</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0002845</Concept1UI>
+     <Concept2UI>M0525127</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T782671</TermUI>
+      <String>Foodborne Botulism</String>
+      <DateCreated>
+       <Year>2010</Year>
+       <Month>12</Month>
+       <Day>22</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2012)</ThesaurusID>
+       <ThesaurusID>ORD (2010)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T782671</TermUI>
+      <String>Botulism, Foodborne</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T782671</TermUI>
+      <String>Foodborne Botulisms</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0537949</ConceptUI>
+    <ConceptName>
+     <String>Wound Botulism</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0002845</Concept1UI>
+     <Concept2UI>M0537949</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T782672</TermUI>
+      <String>Wound Botulism</String>
+      <DateCreated>
+       <Year>2010</Year>
+       <Month>12</Month>
+       <Day>22</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2012)</ThesaurusID>
+       <ThesaurusID>ORD (2010)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T782672</TermUI>
+      <String>Botulism, Wound</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T782672</TermUI>
+      <String>Wound Botulisms</String>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D003015</DescriptorUI>
+  <DescriptorName>
+   <String>Clostridium Infections</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2026</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1968</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <Annotation>general or unspecified; prefer specifics
+  </Annotation>
+  <HistoryNote>68; HEMOGLOBINURIA, BACILLARY was heading 1968-81
+  </HistoryNote>
+  <OnlineNote>use CLOSTRIDIUM INFECTIONS /VE to search HEMOGLOBINURIA, BACILLARY 1968-81
+  </OnlineNote>
+  <PublicMeSHNote>68; HEMOGLOBINURIA, BACILLARY was heading 1968-81
+  </PublicMeSHNote>
+  <TreeNumberList>
+   <TreeNumber>C01.150.252.410.222</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0004637</ConceptUI>
+    <ConceptName>
+     <String>Clostridium Infections</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0004637</Concept1UI>
+     <Concept2UI>M000622251</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0004637</Concept1UI>
+     <Concept2UI>M000622567</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0004637</Concept1UI>
+     <Concept2UI>M000622569</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0004637</Concept1UI>
+     <Concept2UI>M000622571</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="REL">
+     <Concept1UI>M0004637</Concept1UI>
+     <Concept2UI>M000681759</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T008763</TermUI>
+      <String>Clostridium Infections</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <EntryVersion>CLOSTRIDIUM INFECT</EntryVersion>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1968)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T008763</TermUI>
+      <String>Clostridium Infection</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T008763</TermUI>
+      <String>Infection, Clostridium</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000995057</TermUI>
+      <String>Clostridioides sordellii Infection</String>
+      <DateCreated>
+       <Year>2019</Year>
+       <Month>10</Month>
+       <Day>25</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2021)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000995057</TermUI>
+      <String>Infection, Clostridioides sordellii</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M000622251</ConceptUI>
+    <ConceptName>
+     <String>Clostridium difficile Infections</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0004637</Concept1UI>
+     <Concept2UI>M000622251</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001008865</TermUI>
+      <String>Clostridium difficile Infections</String>
+      <DateCreated>
+       <Year>2020</Year>
+       <Month>02</Month>
+       <Day>28</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2021)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001008865</TermUI>
+      <String>Infection, Clostridium difficile</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000995055</TermUI>
+      <String>Clostridioides difficile Infection</String>
+      <DateCreated>
+       <Year>2019</Year>
+       <Month>10</Month>
+       <Day>25</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2021)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000995055</TermUI>
+      <String>Clostridioides difficile Infections</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000995055</TermUI>
+      <String>difficile Infection, Clostridioides</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000995055</TermUI>
+      <String>Infection, Clostridioides difficile</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000908402</TermUI>
+      <String>Clostridium difficile Infection</String>
+      <DateCreated>
+       <Year>2016</Year>
+       <Month>09</Month>
+       <Day>30</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2018)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M000622567</ConceptUI>
+    <ConceptName>
+     <String>Clostridium perfringens Infections</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0004637</Concept1UI>
+     <Concept2UI>M000622567</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000909047</TermUI>
+      <String>Clostridium perfringens Infections</String>
+      <DateCreated>
+       <Year>2016</Year>
+       <Month>10</Month>
+       <Day>07</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2018)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000909047</TermUI>
+      <String>Clostridium perfringens Infection</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000995056</TermUI>
+      <String>Clostridioides perfringens Infections</String>
+      <DateCreated>
+       <Year>2019</Year>
+       <Month>10</Month>
+       <Day>25</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2021)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000995056</TermUI>
+      <String>Clostridioides perfringens Infection</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000995056</TermUI>
+      <String>Infection, Clostridioides perfringens</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001145824</TermUI>
+      <String>Clostridium plagarum Infections</String>
+      <DateCreated>
+       <Year>2024</Year>
+       <Month>10</Month>
+       <Day>17</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2025)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001145824</TermUI>
+      <String>Clostridium plagarum Infection</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001145824</TermUI>
+      <String>Infection, Clostridium plagarum</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M000622569</ConceptUI>
+    <ConceptName>
+     <String>Clostridium perfringens Food Poisoning</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0004637</Concept1UI>
+     <Concept2UI>M000622569</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000909051</TermUI>
+      <String>Clostridium perfringens Food Poisoning</String>
+      <DateCreated>
+       <Year>2016</Year>
+       <Month>10</Month>
+       <Day>07</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2018)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000995058</TermUI>
+      <String>Clostridioides perfringens Food Poisoning</String>
+      <DateCreated>
+       <Year>2019</Year>
+       <Month>10</Month>
+       <Day>25</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2021)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001145823</TermUI>
+      <String>Clostridium plagarum Food Poisoning</String>
+      <DateCreated>
+       <Year>2024</Year>
+       <Month>10</Month>
+       <Day>17</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2025)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M000622571</ConceptUI>
+    <ConceptName>
+     <String>Clostridium sordellii Infections</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0004637</Concept1UI>
+     <Concept2UI>M000622571</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001008866</TermUI>
+      <String>Clostridium sordellii Infections</String>
+      <DateCreated>
+       <Year>2020</Year>
+       <Month>02</Month>
+       <Day>28</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2021)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001008866</TermUI>
+      <String>Infection, Clostridium sordellii</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001145963</TermUI>
+      <String>Clostridial Infection</String>
+      <DateCreated>
+       <Year>2024</Year>
+       <Month>11</Month>
+       <Day>04</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2026)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001145963</TermUI>
+      <String>Clostridial Infections</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001145963</TermUI>
+      <String>Infection, Clostridial</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000909054</TermUI>
+      <String>Clostridium sordellii Infection</String>
+      <DateCreated>
+       <Year>2016</Year>
+       <Month>10</Month>
+       <Day>07</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2018)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001145825</TermUI>
+      <String>Paeniclostridium sordellii Infections</String>
+      <DateCreated>
+       <Year>2024</Year>
+       <Month>10</Month>
+       <Day>17</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2025)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001145825</TermUI>
+      <String>Infection, Paeniclostridium sordellii</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001145825</TermUI>
+      <String>Paeniclostridium sordellii Infection</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001145826</TermUI>
+      <String>Paraclostridium sordelli Infections</String>
+      <DateCreated>
+       <Year>2024</Year>
+       <Month>10</Month>
+       <Day>17</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2025)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001145826</TermUI>
+      <String>Infection, Paraclostridium sordelli</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T001145826</TermUI>
+      <String>Paraclostridium sordelli Infection</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M000681759</ConceptUI>
+    <ConceptName>
+     <String>Clostridioides Infections</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="REL">
+     <Concept1UI>M0004637</Concept1UI>
+     <Concept2UI>M000681759</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000995059</TermUI>
+      <String>Clostridioides Infections</String>
+      <DateCreated>
+       <Year>2019</Year>
+       <Month>10</Month>
+       <Day>25</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2021)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000995059</TermUI>
+      <String>Clostridioides Infection</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000995059</TermUI>
+      <String>Infection, Clostridioides</String>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D004761</DescriptorUI>
+  <DescriptorName>
+   <String>Enterocolitis, Pseudomembranous</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2019</Year>
+   <Month>06</Month>
+   <Day>17</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1985</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <Annotation>coord IM with specific Clostridium species (IM)
+  </Annotation>
+  <HistoryNote>85; was ENTEROCOLITIS, ACUTE 1963-84
+  </HistoryNote>
+  <NLMClassificationNumber>WI 420</NLMClassificationNumber>
+  <OnlineNote>use ENTEROCOLITIS, PSEUDOMEMBRANOUS to search ENTEROCOLITIS, ACUTE 1966-84
+  </OnlineNote>
+  <PublicMeSHNote>85; was ENTEROCOLITIS, ACUTE 1963-84
+  </PublicMeSHNote>
+  <TreeNumberList>
+   <TreeNumber>C01.150.252.410.222.310</TreeNumber>
+   <TreeNumber>C06.405.205.596.800</TreeNumber>
+   <TreeNumber>C06.405.469.363.800</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0007479</ConceptUI>
+    <ConceptName>
+     <String>Enterocolitis, Pseudomembranous</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0007479</Concept1UI>
+     <Concept2UI>M0007480</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0007479</Concept1UI>
+     <Concept2UI>M0443801</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0007479</Concept1UI>
+     <Concept2UI>M0443802</Concept2UI>
+     </ConceptRelation>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0007479</Concept1UI>
+     <Concept2UI>M0443803</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T014556</TermUI>
+      <String>Enterocolitis, Pseudomembranous</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1966)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T528868</TermUI>
+      <String>Pseudomembranous Enterocolitis</String>
+      <DateCreated>
+       <Year>2002</Year>
+       <Month>12</Month>
+       <Day>19</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2004)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0007480</ConceptUI>
+    <ConceptName>
+     <String>Antibiotic-Associated Colitis</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0007479</Concept1UI>
+     <Concept2UI>M0007480</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T014558</TermUI>
+      <String>Antibiotic-Associated Colitis</String>
+      <DateCreated>
+       <Year>1984</Year>
+       <Month>04</Month>
+       <Day>06</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>UNK (19XX)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T014558</TermUI>
+      <String>Antibiotic Associated Colitis</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T014558</TermUI>
+      <String>Colitis, Antibiotic-Associated</String>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0443801</ConceptUI>
+    <ConceptName>
+     <String>Colitis, Pseudomembranous</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0007479</Concept1UI>
+     <Concept2UI>M0443801</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T014555</TermUI>
+      <String>Colitis, Pseudomembranous</String>
+      <DateCreated>
+       <Year>1976</Year>
+       <Month>12</Month>
+       <Day>31</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>UNK (19XX)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T528869</TermUI>
+      <String>Pseudomembranous Colitis</String>
+      <DateCreated>
+       <Year>2002</Year>
+       <Month>12</Month>
+       <Day>19</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2004)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0443802</ConceptUI>
+    <ConceptName>
+     <String>Clostridium Enterocolitis</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0007479</Concept1UI>
+     <Concept2UI>M0443802</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T014554</TermUI>
+      <String>Clostridium Enterocolitis</String>
+      <DateCreated>
+       <Year>1984</Year>
+       <Month>04</Month>
+       <Day>06</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>UNK (19XX)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0443803</ConceptUI>
+    <ConceptName>
+     <String>Enteritis, Pseudomembranous</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="NRW">
+     <Concept1UI>M0007479</Concept1UI>
+     <Concept2UI>M0443803</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T014557</TermUI>
+      <String>Enteritis, Pseudomembranous</String>
+      <DateCreated>
+       <Year>1990</Year>
+       <Month>01</Month>
+       <Day>13</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1991)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T528870</TermUI>
+      <String>Pseudomembranous Enteritis</String>
+      <DateCreated>
+       <Year>2002</Year>
+       <Month>12</Month>
+       <Day>19</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2004)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D007239</DescriptorUI>
+  <DescriptorName>
+   <String>Infections</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2019</Year>
+   <Month>10</Month>
+   <Day>15</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1960</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <Annotation>general only; prefer specifics; /prev = INFECTION CONTROL but see note there
+  </Annotation>
+  <HistoryNote>2020; was Infection 1963-2019; /prevention &amp; control was INFECTION/prevention &amp; control 1966-91
+  </HistoryNote>
+  <OnlineNote>use INFECTION CONTROL to search INFECTION/prevention &amp; control 1966-91
+  </OnlineNote>
+  <PublicMeSHNote>2020; see Infection 1963-2019; /prevention &amp; control was INFECTION/prevention &amp; control 1966-91
+  </PublicMeSHNote>
+  <EntryCombinationList>
+   <EntryCombination>
+    <ECIN>
+     <DescriptorReferredTo>
+      <DescriptorUI>D007239</DescriptorUI>
+      <DescriptorName>
+       <String>Infections</String>
+      </DescriptorName>
+     </DescriptorReferredTo>
+     <QualifierReferredTo>
+      <QualifierUI>Q000517</QualifierUI>
+      <QualifierName>
+       <String>prevention &amp; control</String>
+      </QualifierName>
+     </QualifierReferredTo>
+    </ECIN>
+    <ECOUT>
+     <DescriptorReferredTo>
+      <DescriptorUI>D017053</DescriptorUI>
+      <DescriptorName>
+       <String>Infection Control</String>
+      </DescriptorName>
+     </DescriptorReferredTo>
+    </ECOUT>
+   </EntryCombination>
+  </EntryCombinationList>
+  <TreeNumberList>
+   <TreeNumber>C01</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0011294</ConceptUI>
+    <ConceptName>
+     <String>Infections</String>
+    </ConceptName>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T000948028</TermUI>
+      <String>Infections</String>
+      <DateCreated>
+       <Year>2018</Year>
+       <Month>10</Month>
+       <Day>30</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2020)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T021695</TermUI>
+      <String>Infection</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <EntryVersion>INFECT</EntryVersion>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1963)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000960259</TermUI>
+      <String>Infection and Infestation</String>
+      <DateCreated>
+       <Year>2019</Year>
+       <Month>06</Month>
+       <Day>11</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2020)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000960259</TermUI>
+      <String>Infestation and Infection</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000963129</TermUI>
+      <String>Infections and Infestations</String>
+      <DateCreated>
+       <Year>2019</Year>
+       <Month>07</Month>
+       <Day>03</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2020)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000963129</TermUI>
+      <String>Infestations and Infections</String>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D013742</DescriptorUI>
+  <DescriptorName>
+   <String>Tetanus</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2019</Year>
+   <Month>06</Month>
+   <Day>17</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1966</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <Annotation>caused by Clostridium tetani; do not confuse with TETANY; do not use for tonic spasm of muscle ( = SPASM) or for tetanic contraction ( = MUSCLE CONTRACTION)
+  </Annotation>
+  <NLMClassificationNumber>WC 370</NLMClassificationNumber>
+  <TreeNumberList>
+   <TreeNumber>C01.150.252.410.222.864</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0021200</ConceptUI>
+    <ConceptName>
+     <String>Tetanus</String>
+    </ConceptName>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T040363</TermUI>
+      <String>Tetanus</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>ORD (2010)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000908793</TermUI>
+      <String>Clostridium tetani Infection</String>
+      <DateCreated>
+       <Year>2016</Year>
+       <Month>10</Month>
+       <Day>04</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (2018)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000908793</TermUI>
+      <String>Clostridium tetani Infections</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000908793</TermUI>
+      <String>Infection, Clostridium tetani</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T000908793</TermUI>
+      <String>Infections, Clostridium tetani</String>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D016908</DescriptorUI>
+  <DescriptorName>
+   <String>Gram-Positive Bacterial Infections</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2019</Year>
+   <Month>06</Month>
+   <Day>17</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1992</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <Annotation>general or unspecified; prefer specifics
+  </Annotation>
+  <HistoryNote>92
+  </HistoryNote>
+  <PublicMeSHNote>92
+  </PublicMeSHNote>
+  <TreeNumberList>
+   <TreeNumber>C01.150.252.410</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0025728</ConceptUI>
+    <ConceptName>
+     <String>Gram-Positive Bacterial Infections</String>
+    </ConceptName>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T050626</TermUI>
+      <String>Gram-Positive Bacterial Infections</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <EntryVersion>GRAM POS BACT INFECT</EntryVersion>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1992)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T050626</TermUI>
+      <String>Gram Positive Bacterial Infections</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T050624</TermUI>
+      <String>Infections, Gram-Positive Bacterial</String>
+      <DateCreated>
+       <Year>1991</Year>
+       <Month>04</Month>
+       <Day>05</Day>
+      </DateCreated>
+      <EntryVersion>INFECT GRAM POS BACT</EntryVersion>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1992)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T050624</TermUI>
+      <String>Bacterial Infection, Gram-Positive</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T050624</TermUI>
+      <String>Gram-Positive Bacterial Infection</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T050624</TermUI>
+      <String>Infection, Gram-Positive Bacterial</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T050624</TermUI>
+      <String>Infections, Gram Positive Bacterial</String>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T050625</TermUI>
+      <String>Bacterial Infections, Gram-Positive</String>
+      <DateCreated>
+       <Year>1991</Year>
+       <Month>04</Month>
+       <Day>18</Day>
+      </DateCreated>
+      <EntryVersion>BACT INFECT GRAM POS</EntryVersion>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1992)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T050625</TermUI>
+      <String>Bacterial Infections, Gram Positive</String>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+<DescriptorRecord DescriptorClass = "1">
+  <DescriptorUI>D019114</DescriptorUI>
+  <DescriptorName>
+   <String>Remote Consultation</String>
+  </DescriptorName>
+  <LastUpdated>
+   <Year>2023</Year>
+   <Month>06</Month>
+   <Day>02</Day>
+  </LastUpdated>
+  <DateIntroduced>
+   <Year>1996</Year>
+   <Month>01</Month>
+   <Day>01</Day>
+  </DateIntroduced>
+  <Annotation>usually for diagnosis &amp; therapy but not restricted to medicine
+  </Annotation>
+  <HistoryNote>96
+  </HistoryNote>
+  <NLMClassificationNumber>W 83</NLMClassificationNumber>
+  <PublicMeSHNote>96
+  </PublicMeSHNote>
+  <TreeNumberList>
+   <TreeNumber>L01.462.500.847.652.550</TreeNumber>
+   <TreeNumber>N04.452.758.849.550</TreeNumber>
+   <TreeNumber>N04.590.374.800.550</TreeNumber>
+  </TreeNumberList>
+  <ConceptList>
+   <Concept PreferredConceptYN="Y">
+    <ConceptUI>M0028523</ConceptUI>
+    <ConceptName>
+     <String>Remote Consultation</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="REL">
+     <Concept1UI>M0028523</Concept1UI>
+     <Concept2UI>M0028524</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="Y">
+      <TermUI>T057072</TermUI>
+      <String>Remote Consultation</String>
+      <DateCreated>
+       <Year>1999</Year>
+       <Month>01</Month>
+       <Day>01</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1996)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T057071</TermUI>
+      <String>Consultation, Remote</String>
+      <DateCreated>
+       <Year>1995</Year>
+       <Month>03</Month>
+       <Day>29</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1996)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+    </TermList>
+   </Concept>
+   <Concept PreferredConceptYN="N">
+    <ConceptUI>M0028524</ConceptUI>
+    <ConceptName>
+     <String>Teleconsultation</String>
+    </ConceptName>
+    <ConceptRelationList>
+     <ConceptRelation RelationName="REL">
+     <Concept1UI>M0028523</Concept1UI>
+     <Concept2UI>M0028524</Concept2UI>
+     </ConceptRelation>
+    </ConceptRelationList>
+    <TermList>
+     <Term  ConceptPreferredTermYN="Y"  IsPermutedTermYN="N"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T057073</TermUI>
+      <String>Teleconsultation</String>
+      <DateCreated>
+       <Year>1995</Year>
+       <Month>03</Month>
+       <Day>29</Day>
+      </DateCreated>
+      <ThesaurusIDlist>
+       <ThesaurusID>NLM (1996)</ThesaurusID>
+      </ThesaurusIDlist>
+     </Term>
+     <Term  ConceptPreferredTermYN="N"  IsPermutedTermYN="Y"  LexicalTag="NON"  RecordPreferredTermYN="N">
+      <TermUI>T057073</TermUI>
+      <String>Teleconsultations</String>
+     </Term>
+    </TermList>
+   </Concept>
+  </ConceptList>
+ </DescriptorRecord>
+</DescriptorRecordSet>
