@@ -18,6 +18,7 @@ from pubmed_search.domain.services.article_mapper import article_from_crossref
 from pubmed_search.domain.services.publication_integrity import assess_integrity
 from pubmed_search.shared.async_utils import RetryableOperationError
 
+from .locators import first_page_token, last_page_token
 from .matching import (
     build_comparison,
     build_corrections,
@@ -25,8 +26,8 @@ from .matching import (
     score_candidate,
     search_candidate_rejection,
 )
-from .parsing import first_page_token, last_page_token
 from .queries import author_journal_query, broader_title_queries, cited_volume_queries, first_page_clause
+from .readings import read_against
 
 if TYPE_CHECKING:
     from pubmed_search.application.search.source_models import SourceSearchPage
@@ -91,9 +92,13 @@ async def cited_place(parsed: ParsedReference, search: PubMedSearch) -> dict[str
 
 
 def _journals_read(page: SourceSearchPage[dict[str, Any]]) -> int | None:
-    """How many journals PubMed read a cited name as; ``None`` when it searched part of the name as text words."""
+    """How many journals PubMed read a cited name as; ``None`` when it searched the place without the name.
+
+    It takes part of an unknown name for text words, and drops a name it has no letters for (``中华内科杂志``).
+    """
     translation = str((page.metadata.get("query_diagnostics") or {}).get("query_translation") or "")
-    return None if "[All Fields]" in translation else translation.count("[Journal]")
+    journals = translation.count("[Journal]")
+    return None if "[All Fields]" in translation or (translation and not journals) else journals
 
 
 def place_neighbours(cited_page: str, items: list[dict[str, Any]], *, complete: bool) -> dict[str, Any]:
@@ -139,19 +144,20 @@ async def crossref_work(parsed: ParsedReference, crossref: CrossrefTitleSearch |
         rate_limited = isinstance(exc, RetryableOperationError) and exc.status_code == HTTPStatus.TOO_MANY_REQUESTS
         return {"status": "unavailable", "reason": "rate limited" if rate_limited else "lookup failed"}
     matches = [
-        (score_candidate(parsed, record, comparison), work, record, comparison)
+        (score_candidate(reading, record, comparison), work, record, reading, comparison)
         for work, record in candidates
-        for comparison in [build_comparison(parsed, record)]
-        if search_candidate_rejection(parsed, record, comparison) is None
+        for reading in [read_against(parsed, record)]
+        for comparison in [build_comparison(reading, record)]
+        if search_candidate_rejection(reading, record, comparison) is None
     ]
     if not matches:
         return {"status": "no_match"}
-    _score, work, record, comparison = max(matches, key=lambda match: match[0])
+    _score, work, record, reading, comparison = max(matches, key=lambda match: match[0])
     return {
         "status": "found",
         "work": {key: value for key, value in record.items() if key != "authors_full"},
         "agreeing": [field for field, matched in comparison.items() if matched],
-        "differences": build_corrections(parsed, record, comparison, source="crossref"),
+        "differences": build_corrections(reading, record, comparison, source="crossref"),
         "integrity": assess_integrity([("crossref", work)]).to_dict(),
     }
 
@@ -169,6 +175,8 @@ def _crossref_record(work: dict[str, Any]) -> dict[str, Any]:
         "issue": article.issue or "",
         "pages": article.pages or "",
         "authors_full": [{"last_name": author.family_name} for author in article.authors if author.family_name],
+        # Publishers often deposit the first author only.
+        "authors_complete": False,
     }
 
 

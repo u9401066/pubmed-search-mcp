@@ -22,12 +22,15 @@ import asyncio
 import math
 import re
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pubmed_search.shared.async_utils import RetryableOperationError
 from pubmed_search.shared.exceptions import ParseError, RateLimitError
 
 from .cache import FulltextCacheError
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 _SOURCE_KEY_RE = re.compile(r"^[a-z0-9]+(?:_[a-z0-9]+)*$")
 
@@ -45,14 +48,37 @@ FulltextSourceErrorCode = Literal[
 ]
 FulltextSourceNoticeCode = Literal[
     "no_body",
+    "not_open_access",
     "front_matter_only",
     "superseded",
     "supplied_not_verified",
     "supplied_no_body",
     "pdf_only",
     "other_version",
+    "abstract_page_only",
+    "publisher_page_undecided",
+    "no_pdf_reader",
+    "pdf_without_text",
+    "pdf_preview",
 ]
 FulltextSkipReason = Literal["deadline", "not_configured"]
+
+#: Why a download link gave no text when it was not waited for; every other reason is an answer or a failure.
+LINK_NOT_REACHED = "not reached in time"
+#: Why a PDF that was there gave no text. Only the second says something about the PDF's contents.
+PDF_READER_MISSING = "no PDF reader is installed"
+PDF_WITHOUT_TEXT = "no text in the PDF"
+PDF_NOT_READABLE = "the PDF could not be read"
+PDF_TOO_SLOW = "reading the PDF took too long"
+OTHER_DOCUMENT = "the PDF is another document"
+PDF_PREVIEW = "the PDF is only a preview"
+#: What to install for :data:`PDF_READER_MISSING`.
+PDF_EXTRA = "pubmed-search-mcp[pdf]"
+
+
+class PdfTextError(RuntimeError):
+    """A PDF was there but not read; the message is one of the reasons above."""
+
 
 _GENERIC_UNAVAILABLE = "The upstream source was unavailable during this request."
 
@@ -119,6 +145,10 @@ class FulltextSkippedSource:
 
 NOTICE_MESSAGES: dict[FulltextSourceNoticeCode, str] = {
     "no_body": "Completed, but this source provided no article body.",
+    "not_open_access": (
+        "Not waited for: this source's record does not list the article as open access, so its text is not "
+        "offered for download there. It may still be readable on the source's website."
+    ),
     "front_matter_only": (
         "The publisher does not allow XML download from PMC; only front matter was returned, "
         "so it is not presented as fulltext."
@@ -134,6 +164,16 @@ NOTICE_MESSAGES: dict[FulltextSourceNoticeCode, str] = {
     ),
     "pdf_only": "The PMC article page shows no body text, only a PDF (for example a scanned article).",
     "other_version": "This text is not the version the PubMed record describes.",
+    "abstract_page_only": (
+        "The publisher's page was read, but it shows only an abstract or a preview, not the article."
+    ),
+    "publisher_page_undecided": (
+        "The publisher's page was read, but it could not be told whether its text is the whole article; "
+        "open the page to see."
+    ),
+    "no_pdf_reader": f"A PDF was found, but this installation has no PDF reader; install {PDF_EXTRA} to read PDFs.",
+    "pdf_without_text": "A PDF was found, but it has no text, as a scan has none.",
+    "pdf_preview": "A PDF was found, but it holds only the first pages of the article, so it is not presented as fulltext.",
 }
 
 SKIP_MESSAGES: dict[FulltextSkipReason, str] = {
@@ -155,13 +195,16 @@ def make_notice(source: str, code: FulltextSourceNoticeCode, message: str = "") 
     return FulltextSourceNotice(source=source, code=code, message=message or NOTICE_MESSAGES[code])
 
 
-def deadline_exceeded(source: str, deadline_seconds: float | None) -> FulltextSourceError:
-    """Report a source cancelled by the overall request deadline."""
-    budget = f" ({_seconds(deadline_seconds)}s)" if deadline_seconds is not None else ""
+def deadline_exceeded(
+    source: str, waited_seconds: float | None, unanswered_hosts: Sequence[str] = ()
+) -> FulltextSourceError:
+    """Report a source that was not waited for any longer, with the hosts it was still asking."""
+    waited = f" after {_seconds(waited_seconds)}s" if waited_seconds is not None else ""
+    hosts = f" No answer yet from: {', '.join(unanswered_hosts)}." if unanswered_hosts else ""
     return FulltextSourceError(
         source=source,
         code="deadline_exceeded",
-        message=f"Stopped at the get_fulltext deadline{budget} before this source finished.",
+        message=f"get_fulltext stopped waiting{waited}, before this source finished.{hosts}",
     )
 
 
@@ -308,11 +351,19 @@ def _seconds(value: float | None) -> str:
 
 
 __all__ = [
+    "LINK_NOT_REACHED",
+    "PDF_EXTRA",
+    "PDF_NOT_READABLE",
+    "PDF_PREVIEW",
+    "PDF_READER_MISSING",
+    "PDF_TOO_SLOW",
+    "PDF_WITHOUT_TEXT",
     "FulltextSkippedSource",
     "FulltextSourceError",
     "FulltextSourceErrorCode",
     "FulltextSourceNotice",
     "FulltextSourceNoticeCode",
+    "PdfTextError",
     "classify_link_discovery_error",
     "classify_source_failure",
     "deadline_exceeded",

@@ -14,7 +14,7 @@ from pubmed_search.domain.services.publication_integrity import (
     STATUS_NONE_FOUND,
     assess_integrity,
 )
-from pubmed_search.domain.value_objects.publication_types import count_publication_types
+from pubmed_search.domain.value_objects.publication_types import book_label, count_publication_types
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -49,7 +49,7 @@ def record_row(row: Mapping[str, Any]) -> dict[str, Any]:
         "pmid": str(row.get("pmid")),
         "title": str(row.get("title") or "")[:300],
         "year": str(row.get("year") or ""),
-        "journal": str(row.get("journal") or ""),
+        "journal": book_label(row) or str(row.get("journal") or ""),
         "doi": str(row.get("doi") or ""),
         "publication_types": study_types(row),
         "integrity": integrity_status(row),

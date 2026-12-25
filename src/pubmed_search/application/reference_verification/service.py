@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import math
 import re
 from dataclasses import dataclass
@@ -29,10 +30,14 @@ from pubmed_search.shared.article_identity import normalize_article_doi
 from pubmed_search.shared.bounded_tasks import BoundedTaskSupervisor
 from pubmed_search.shared.exceptions import PublicRequestError
 
+from .authors import check_co_authors
 from .matching import (
     AMBIGUITY_SCORE_MARGIN,
+    LAST_REVISION_ONLY,
     MIN_CORROBORATING_FIELDS,
+    NOT_IN_CITATION,
     NOT_IN_RECORD,
+    NOT_JUDGED,
     IdentityEvidence,
     article_first_author,
     build_comparison,
@@ -44,8 +49,10 @@ from .matching import (
     score_candidate,
     search_candidate_rejection,
 )
-from .parsing import ParsedReference, fold_ascii, parse_reference_text, split_reference_list
-from .queries import metadata_query, title_word_query
+from .parsing import ParsedReference, fold_ascii, parse_reference_text
+from .queries import author_title_query, clause_query, locator_query, metadata_query, raw_text_query, title_word_query
+from .readings import clauses, read_against
+from .reference_list import cites_work, holds_several_works, split_reference_list
 from .unresolved import cited_place, crossref_work, pending_follow_up, retry_queries
 
 if TYPE_CHECKING:
@@ -55,6 +62,8 @@ if TYPE_CHECKING:
 
     from .unresolved import CrossrefTitleSearch
 
+logger = logging.getLogger(__name__)
+
 ReferenceStatus = Literal[
     "verified",
     "partial_match",
@@ -63,7 +72,16 @@ ReferenceStatus = Literal[
     "source_unavailable",
     "not_checked",
 ]
-ResolutionMethod = Literal["pmid", "doi_search", "ecitmatch", "title_search", "metadata_search"]
+ResolutionMethod = Literal[
+    "pmid",
+    "doi_search",
+    "ecitmatch",
+    "title_search",
+    "metadata_search",
+    "clause_search",
+    "locator_search",
+    "text_search",
+]
 
 MAX_REFERENCE_TEXT_CHARS = 200_000
 MAX_REFERENCE_TEXT_BYTES = 400_000
@@ -82,6 +100,8 @@ DEFAULT_TOTAL_TIMEOUT_SECONDS = 60.0
 FOLLOW_UP_TIMEOUT_SECONDS = 15.0
 SEARCH_CANDIDATE_LIMIT = 10
 MAX_ALTERNATIVE_NOTES = 3
+SEVERAL_REFERENCES = "This entry seems to hold more than one reference; put each on a line of its own"
+UNREADABLE = "This entry could not be read because of an error in this program; check it by hand"
 _T = TypeVar("_T")
 
 _UNSAFE_SOURCE_NAME_RE = re.compile(r"[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
@@ -94,6 +114,9 @@ _STRATEGY_LABELS: dict[str, str] = {
     "ecitmatch": "NCBI citation match (ECitMatch)",
     "title_search": "title-word search without a year restriction",
     "metadata_search": "first-author + journal + volume/first-page search without a year restriction",
+    "clause_search": "title-word search with a clause of the text and two of year, volume and first page",
+    "locator_search": "first-author search with two of year, volume and first page",
+    "text_search": "search with the words of the whole text in any field",
 }
 _STRATEGY_REQUIREMENTS: dict[str, str] = {
     "ecitmatch": "needs a journal and year",
@@ -107,6 +130,9 @@ _LOOKUP_KEY_LABELS: dict[str, str] = {
     "ecitmatch": "journal and year matched by ECitMatch",
     "title_search": "title words it was found by",
     "metadata_search": "first author, journal and volume/first page it was found by",
+    "clause_search": "title words it was found by",
+    "locator_search": "first author and two of year, volume and first page it was found by",
+    "text_search": "words it was found by",
 }
 
 
@@ -360,7 +386,9 @@ class ReferenceVerificationService:
                     try:
                         results_by_index[parsed.index] = task.result()
                     except Exception:
-                        results_by_index[parsed.index] = self._source_unavailable_row(parsed, ("PubMed verification",))
+                        # The lookups report a source that fails themselves, so no source is to blame here.
+                        logger.exception("Reference %s could not be checked", parsed.index)
+                        results_by_index[parsed.index] = self._recordless_row(parsed, "not_checked", [UNREADABLE])
             finally:
                 for task in tasks:
                     if not task.done():
@@ -403,8 +431,8 @@ class ReferenceVerificationService:
         is_partial = bool(unavailable_count or degraded_sources)
         report_status = "ok"
         if assessed_count == 0:
-            report_status = "timeout" if summary["not_checked"] else "source_unavailable"
-        elif is_partial:
+            report_status = "timeout" if timed_out else "source_unavailable"
+        if is_partial and (assessed_count or not (timed_out or summary["source_unavailable"])):
             report_status = "partial"
         integrity_alerts = [
             {
@@ -573,12 +601,22 @@ class ReferenceVerificationService:
 
         article = outcome.article
         method = outcome.method
+        if article is not None:
+            parsed = read_against(parsed, article)
         comparison = build_comparison(parsed, article)
+        several_works = holds_several_works(
+            parsed.cleaned_text, title=parsed.title if comparison["title"] is True else ""
+        ) or cites_work(parsed.remark, parsed.cleaned_text)
         matched_fields = [field for field, matched in comparison.items() if matched is True]
         mismatched_fields = [field for field, matched in comparison.items() if matched is False]
         unchecked = fields_not_checked(parsed, article, comparison) if article is not None else {}
         status = self._determine_status(article, comparison, unchecked)
+        if (several_works or parsed.unread) and status == "verified":
+            status = "partial_match"
         corrections, withheld_reason = self._corrections_for(parsed, outcome, comparison, status)
+        if several_works:
+            corrections = []
+            withheld_reason = "only the first of its references was compared" if article is not None else ""
 
         notes = self._build_notes(
             parsed,
@@ -605,6 +643,19 @@ class ReferenceVerificationService:
             "notes": notes,
             "review_required": status in {"partial_match", "unresolved"},
         }
+        if article is not None and (unread := parsed.unread or parsed.remark):
+            result["text_not_read"] = unread
+        if several_works:
+            result["holds_several_references"] = True
+            notes.insert(0, SEVERAL_REFERENCES)
+        if article is not None:
+            authors = check_co_authors(parsed.authors_text, article)
+            if authors.reordered:
+                result["author_order_differs"] = True
+            if authors.other_initials:
+                result["author_initials_differ"] = [
+                    {"cited": cited, "pubmed": recorded} for cited, recorded in authors.other_initials
+                ]
         if article is not None and withheld_reason:
             result["corrections_withheld_reason"] = withheld_reason
             result["differences"] = build_corrections(parsed, article, comparison)
@@ -820,6 +871,9 @@ class ReferenceVerificationService:
         first page). A wrong year is the most common citation error, so the
         year-tolerant searches let a real but mis-cited record be found and
         reported with field-level corrections instead of looking fabricated.
+        Three more searches do not depend on where the parser put the title,
+        the journal and the authors. When records match equally, the remaining
+        searches are used to tell them apart.
 
         A cited PMID/DOI is only a lookup key. When the record it resolves to
         conflicts with the other cited fields and fewer than two of them agree,
@@ -855,9 +909,10 @@ class ReferenceVerificationService:
                 return True
             if str(article.get("pmid") or "") == str(identifier_check.article.get("pmid") or ""):
                 return False
-            comparison = build_comparison(parsed, article)
-            evidence = identity_evidence(parsed, article, comparison, method=method)
-            return correction_blocker(parsed, article, comparison, evidence=evidence) is None
+            reading = read_against(parsed, article)
+            comparison = build_comparison(reading, article)
+            evidence = identity_evidence(reading, article, comparison, method=method)
+            return correction_blocker(reading, article, comparison, evidence=evidence) is None
 
         identifier_lookups: list[tuple[Literal["pmid", "doi_search"], str]] = []
         if parsed.pmid:
@@ -881,6 +936,9 @@ class ReferenceVerificationService:
                 return outcome(article, identifier_method)
             identifier_check = identifier_check or check
 
+        # The paper at the cited place when its title is another one: the cited work may stand elsewhere.
+        # When its first author is another one too, it is only the occupant of a wrong or invented place.
+        at_place: dict[str, Any] | None = None
         if parsed.journal and parsed.year:
             attempted.append("ecitmatch")
             try:
@@ -893,7 +951,11 @@ class ReferenceVerificationService:
                 unavailable_sources.append("NCBI ECitMatch")
                 article = None
             if article and accepts(article, "ecitmatch"):
-                return outcome(article, "ecitmatch")
+                reading = read_against(parsed, article)
+                if not reading.title or is_strong_title_match(reading.title, article.get("title", "")):
+                    return outcome(article, "ecitmatch")
+                if not reading.first_author or build_comparison(reading, article)["first_author"] is not False:
+                    at_place = article
         else:
             skipped.append("ecitmatch")
 
@@ -903,12 +965,26 @@ class ReferenceVerificationService:
         searches: tuple[tuple[ResolutionMethod, str | None, str], ...] = (
             ("title_search", title_word_query(parsed.title) if parsed.title else None, "PubMed title search"),
             ("metadata_search", metadata_query(parsed), "PubMed metadata search"),
+            ("title_search", author_title_query(parsed), "PubMed title search"),
+            # The parser may have misread the entry: ask again in ways that do not need its boundaries.
+            ("clause_search", clause_query(clauses(parsed), parsed), "PubMed title search"),
+            ("locator_search", locator_query(parsed), "PubMed metadata search"),
+            (
+                "text_search",
+                raw_text_query(f"{parsed.first_author} {parsed.title} {parsed.journal}"),
+                "PubMed text search",
+            ),
         )
+        queried: set[str] = set()
+        chosen: _ResolutionOutcome | None = None
         for method, query, source_label in searches:
-            if query is None:
-                skipped.append(method)
+            if query is None or query in queried:
+                if method not in attempted:
+                    skipped.append(method)
                 continue
-            attempted.append(method)
+            queried.add(query)
+            if method not in attempted:
+                attempted.append(method)
             try:
                 items = await self._search_candidates(query)
             except Exception:
@@ -924,7 +1000,14 @@ class ReferenceVerificationService:
                 chosen_pmid = str(selection.article.get("pmid") or "").strip()
                 chosen_method = found_by.get(chosen_pmid, method)
                 if accepts(selection.article, chosen_method):
-                    return outcome(selection.article, chosen_method, selection)
+                    chosen = outcome(selection.article, chosen_method, selection)
+                    if not selection.ambiguous:
+                        return chosen
+        # Several records matched equally in every search that could have told them apart.
+        if chosen is not None:
+            return chosen
+        if at_place is not None:
+            return outcome(at_place, "ecitmatch")
 
         if identifier_check is not None and not identifier_check.probably_wrong:
             return outcome(identifier_check.article, identifier_check.method)
@@ -937,6 +1020,7 @@ class ReferenceVerificationService:
         method: Literal["pmid", "doi_search"],
     ) -> _IdentifierCheck | None:
         """Flag an identifier record that conflicts with the citation and is not corroborated."""
+        parsed = read_against(parsed, article)
         evidence = identity_evidence(parsed, article, build_comparison(parsed, article), method=method)
         if not evidence.conflicting or (evidence.corroborated and not evidence.different_work):
             return None
@@ -1076,7 +1160,8 @@ class ReferenceVerificationService:
         for article in candidates:
             if not isinstance(article, dict) or not str(article.get("pmid") or "").strip():
                 continue
-            score = score_candidate(parsed, article, build_comparison(parsed, article))
+            reading = read_against(parsed, article)
+            score = score_candidate(reading, article, build_comparison(reading, article))
             if score > 0:
                 scored.append((score, article))
 
@@ -1097,9 +1182,10 @@ class ReferenceVerificationService:
         accepted: list[tuple[float, int, dict[str, Any]]] = []
         rejected: list[tuple[float, int, dict[str, Any], str]] = []
         for position, article in enumerate(candidates):
-            comparison = build_comparison(parsed, article)
-            score = score_candidate(parsed, article, comparison)
-            reason = search_candidate_rejection(parsed, article, comparison)
+            reading = read_against(parsed, article)
+            comparison = build_comparison(reading, article)
+            score = score_candidate(reading, article, comparison)
+            reason = search_candidate_rejection(reading, article, comparison)
             if reason is None:
                 accepted.append((score, position, article))
             else:
@@ -1126,21 +1212,32 @@ class ReferenceVerificationService:
         comparison: dict[str, bool | None],
         unchecked: dict[str, str],
     ) -> ReferenceStatus:
-        """Determine the overall status; a cited field PubMed cannot confirm rules out ``verified``."""
+        """Determine the overall status; a cited field PubMed cannot confirm rules out ``verified``.
+
+        A DOI does not when the rest identifies the article: PubMed has none for many older ones.
+        """
         if article is None:
             return "unresolved"
 
         mismatches = [field for field, matched in comparison.items() if matched is False]
         matched_fields = [field for field, matched in comparison.items() if matched is True]
 
-        if mismatches or NOT_IN_RECORD in unchecked.values():
+        # Neither the authors nor a title could be read: a wrong title may stand among the names.
+        unread = unchecked.get("authors") == NOT_JUDGED and unchecked.get("title") == NOT_IN_CITATION
+        lacking = {field for field, reason in unchecked.items() if reason == NOT_IN_RECORD}
+        if all(comparison.get(field) is True for field in ("title", "journal", "year", "first_page")):
+            lacking.discard("doi")
+        if mismatches or unread or lacking:
             return "partial_match" if matched_fields else "unresolved"
 
         if comparison.get("doi") is True or comparison.get("pmid") is True:
             return "verified"
 
+        dated = comparison.get("year") is True or (
+            unchecked.get("year") == LAST_REVISION_ONLY and comparison.get("title") is True
+        )
         if (
-            comparison.get("year") is True
+            dated
             and comparison.get("journal") is True
             and (
                 comparison.get("first_page") is True

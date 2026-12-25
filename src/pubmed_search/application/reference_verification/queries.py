@@ -16,6 +16,7 @@ This module performs no I/O.
 from __future__ import annotations
 
 import re
+from itertools import combinations
 from typing import TYPE_CHECKING
 
 from .parsing import fold_ascii
@@ -25,6 +26,9 @@ if TYPE_CHECKING:
 
 MAX_TITLE_QUERY_TERMS = 12
 MIN_TITLE_QUERY_TERMS = 2
+MAX_TEXT_QUERY_TERMS = 25
+_LOCATORS_THAT_AGREE = 2
+_CLAUSES_TRIED = 3
 _MIN_TERM_LENGTH = 2
 # How far around a cited page to look for the articles that occupy it.
 PAGES_BEFORE = 40
@@ -43,142 +47,19 @@ _UNSPECIFIC_WORD = re.compile(
 
 # PubMed's documented stopword list (https://pubmed.ncbi.nlm.nih.gov/help/#help-stopwords).
 PUBMED_STOPWORDS = frozenset(
-    [
-        "a",
-        "about",
-        "again",
-        "all",
-        "almost",
-        "also",
-        "although",
-        "always",
-        "among",
-        "an",
-        "and",
-        "another",
-        "any",
-        "are",
-        "as",
-        "at",
-        "be",
-        "because",
-        "been",
-        "before",
-        "being",
-        "between",
-        "both",
-        "but",
-        "by",
-        "can",
-        "could",
-        "did",
-        "do",
-        "does",
-        "done",
-        "due",
-        "during",
-        "each",
-        "either",
-        "enough",
-        "especially",
-        "etc",
-        "for",
-        "found",
-        "from",
-        "further",
-        "had",
-        "has",
-        "have",
-        "having",
-        "here",
-        "how",
-        "however",
-        "i",
-        "if",
-        "in",
-        "into",
-        "is",
-        "it",
-        "its",
-        "itself",
-        "just",
-        "kg",
-        "km",
-        "made",
-        "mainly",
-        "make",
-        "may",
-        "mg",
-        "might",
-        "ml",
-        "mm",
-        "most",
-        "mostly",
-        "must",
-        "nearly",
-        "neither",
-        "no",
-        "nor",
-        "obtained",
-        "of",
-        "often",
-        "on",
-        "our",
-        "overall",
-        "perhaps",
-        "pmid",
-        "quite",
-        "rather",
-        "really",
-        "regarding",
-        "seem",
-        "seen",
-        "several",
-        "should",
-        "show",
-        "showed",
-        "shown",
-        "shows",
-        "significantly",
-        "since",
-        "so",
-        "some",
-        "such",
-        "than",
-        "that",
-        "the",
-        "their",
-        "theirs",
-        "them",
-        "then",
-        "there",
-        "therefore",
-        "these",
-        "they",
-        "this",
-        "those",
-        "through",
-        "thus",
-        "to",
-        "upon",
-        "use",
-        "used",
-        "using",
-        "various",
-        "very",
-        "was",
-        "we",
-        "were",
-        "what",
-        "when",
-        "which",
-        "while",
-        "with",
-        "within",
-        "without",
-        "would",
-    ]
+    """
+    a about again all almost also although always among an and another any are as at be because been before
+    being between both but by can could did do does done due during each either enough especially etc for found
+    from further had has have having here how however i if in into is it its itself just kg km made mainly make
+    may mg might ml mm most mostly must nearly neither no nor obtained of often on our overall perhaps pmid
+    quite rather really regarding seem seen several should show showed shown shows significantly since so some
+    such than that the their theirs them then there therefore these they this those through thus to upon use
+    used using various very was we were what when which while with within without would
+    """.split()  # noqa: SIM905 - a word list reads better as text
 )
+
+# PubMed reads "or" and "not" as operators, also with a field tag, and refuses the query.
+_NOT_SEARCHED = PUBMED_STOPWORDS | {"or", "not"}
 
 # American -> British stems; each match adds the other spelling as an OR alternative.
 _SPELLING_STEMS = (
@@ -200,18 +81,19 @@ _SPELLING_PREFIXES = (("hemorrh", "haemorrh"), ("hemat", "haemat"), ("hemo", "ha
 _BRITISH_OE_RE = re.compile(r"^oe|foet|coeli|oea|oeuv")
 _IZE_RE = re.compile(r"iz(e|ed|es|ing|ation|ations)$")
 _ISE_RE = re.compile(r"(?<=[a-z]{3})is(e|ed|es|ing|ation|ations)$")
+_SENTENCE_BREAK_RE = re.compile(r"[.?!]\s+")
 _QUERY_UNSAFE_RE = re.compile(r'["\[\]()]')
 _QUERY_NAME_UNSAFE_RE = re.compile(r"[^\w\s'.-]")
 
 
-def title_search_terms(title: str) -> list[str]:
+def title_search_terms(title: str, *, limit: int = MAX_TITLE_QUERY_TERMS) -> list[str]:
     """Return distinctive lowercase title words in cited order (stopwords removed)."""
     terms: list[str] = []
     for word in re.findall(r"[a-z0-9]+", fold_ascii(title).lower()):
-        if len(word) < _MIN_TERM_LENGTH or word in PUBMED_STOPWORDS or word in terms:
+        if len(word) < _MIN_TERM_LENGTH or word in _NOT_SEARCHED or word in terms:
             continue
         terms.append(word)
-        if len(terms) >= MAX_TITLE_QUERY_TERMS:
+        if len(terms) >= limit:
             break
     return terms
 
@@ -292,6 +174,19 @@ def metadata_query(parsed: ParsedReference) -> str | None:
     return f'{author} AND "{journal}"[ta] AND {locator_clause}'
 
 
+def author_title_query(parsed: ParsedReference) -> str | None:
+    """The cited first author with the words of one sentence of the title, for a reference without a volume or page.
+
+    The author keeps a title of one word, as chapters of books have, from being lost among its namesakes.
+    """
+    author = _author_term(parsed)
+    if not author or _place_clause(parsed):
+        return None
+    sentences = [title_search_terms(part) for part in _SENTENCE_BREAK_RE.split(parsed.title)]
+    clauses = [" AND ".join(_title_clause([term]) for term in terms) for terms in sentences if terms]
+    return f"{author} AND ({' OR '.join(f'({clause})' for clause in clauses[:_CLAUSES_TRIED])})" if clauses else None
+
+
 def cited_volume_queries(parsed: ParsedReference) -> list[str]:
     """Build searches for the cited volume (or year) of the cited journal, strictest first.
 
@@ -348,3 +243,46 @@ def author_journal_query(parsed: ParsedReference) -> str | None:
     """Everything the cited first author published in the cited journal."""
     author, journal = _author_term(parsed), safe_phrase(parsed.journal)
     return f'{author} AND "{journal}"[ta]' if author and journal else None
+
+
+def locator_query(parsed: ParsedReference) -> str | None:
+    """The cited first author with any two of year, volume and first page; needs no journal name.
+
+    Two of three find the record although one of them, or the journal, is mis-cited or misread.
+    """
+    author, place = _author_term(parsed), _place_clause(parsed)
+    return f"{author} AND {place}" if author and place else None
+
+
+def clause_query(clauses: list[str], parsed: ParsedReference) -> str | None:
+    """Any of the longest clauses as title words at the cited place; without a place, the longest clause alone.
+
+    The place also keeps a short or common title from being lost among its namesakes.
+    """
+    words = [query for clause in clauses if (query := title_word_query(clause))][:_CLAUSES_TRIED]
+    place = _place_clause(parsed)
+    if not words or not place:
+        return words[0] if words else None
+    return f"({' OR '.join(f'({query})' for query in words)}) AND {place}"
+
+
+def _place_clause(parsed: ParsedReference) -> str:
+    """Any two of year, volume and first page, or nothing when fewer are cited."""
+    places = [
+        term.format(value)
+        for value, term in (
+            (parsed.year, "{}[dp]"),
+            (safe_phrase(parsed.volume), '"{}"[vi]'),
+            (safe_phrase(parsed.first_page), '"{}"[pg]'),
+        )
+        if value
+    ]
+    if len(places) < _LOCATORS_THAT_AGREE:
+        return ""
+    return f"({' OR '.join(f'({first} AND {second})' for first, second in combinations(places, 2))})"
+
+
+def raw_text_query(text: str) -> str | None:
+    """The words of a whole entry without field tags, so that PubMed itself maps names, title words and journals."""
+    terms = title_search_terms(text, limit=MAX_TEXT_QUERY_TERMS)
+    return " ".join(terms) if len(terms) >= MIN_TITLE_QUERY_TERMS else None

@@ -11,7 +11,17 @@ from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from pubmed_search.shared.article_identity import normalize_article_title
+from pubmed_search.shared.article_identity import doi_resolver_url, normalize_article_title
+
+from .coverage import (
+    LINK_NOT_REACHED,
+    PDF_EXTRA,
+    PDF_NOT_READABLE,
+    PDF_PREVIEW,
+    PDF_READER_MISSING,
+    PDF_TOO_SLOW,
+    PDF_WITHOUT_TEXT,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -20,6 +30,21 @@ if TYPE_CHECKING:
 
 #: Stands in a table column that the heading to its left also covers.
 COVERED_COLUMN = "\u2190"
+
+#: A PDF that was there, and why it gave no text.
+_PDF_REASONS = {
+    PDF_READER_MISSING: f"a PDF was found, but no PDF reader is installed ({PDF_EXTRA} adds one)",
+    PDF_WITHOUT_TEXT: "the PDF has no text, as a scan has none",
+    PDF_NOT_READABLE: "the PDF is damaged or protected and could not be read",
+    PDF_TOO_SLOW: "the PDF took too long to read",
+    PDF_PREVIEW: "the PDF is only a preview, the first pages of the article",
+}
+
+#: A publisher page that was read, and why its text is not given.
+_PAGE_REASONS: dict[str, str] = {
+    "abstract_page_only": "the publisher's page shows only an abstract or a preview",
+    "publisher_page_undecided": "could not tell whether the publisher's page holds the whole article; open it to see",
+}
 
 _REFUSALS = frozenset({401, 402, 403, 451})
 _ABSENT = frozenset({404, 410})
@@ -35,12 +60,19 @@ _SAME_TITLE = 0.6
 
 
 def why_no_text(result: FulltextServiceResult) -> list[str]:
-    """One phrase per reason: withheld, no copy, refused, rate limited, failed, not reached in time."""
+    """One phrase per reason: withheld, an unfit page, an unread PDF, no copy, refused, failed, not reached in time."""
+    pages = {
+        notice.code: notice.source
+        for notice in result.source_notices
+        if notice.code in {"abstract_page_only", "publisher_page_undecided"}
+    }
     withheld = any(notice.code == "front_matter_only" for notice in result.source_notices)
     absent = [
         *result.sources_without_copy,
         *(notice.source for notice in result.source_notices if notice.code in {"no_body", "pdf_only"}),
     ]
+    not_open = [notice.source for notice in result.source_notices if notice.code == "not_open_access"]
+    unanswered_hosts = result.unanswered_hosts
     groups: dict[str, list[str]] = {"refused": [], "rate limited": [], "failed": [], "late": [], "setup": []}
     for error in result.source_errors:
         if error.status_code in _ABSENT:
@@ -49,39 +81,46 @@ def why_no_text(result: FulltextServiceResult) -> list[str]:
             groups["rate limited"].append(error.source)
         elif error.code == "configuration_required":
             groups["setup"].append(error.source)
-        elif error.code == "deadline_exceeded":
-            groups["late"].append(error.source)
+        elif error.code in {"deadline_exceeded", "timeout"}:
+            # The hosts say more than the name of the step that asked them.
+            if not (unanswered_hosts and error.source in {"pdf_retrieval_fallback", "extended"}):
+                groups["late"].append(error.source)
         else:
-            groups["refused" if error.status_code in _REFUSALS else "failed"].append(error.source)
+            status_code = f" (HTTP {error.status_code})" if error.status_code else ""
+            groups["refused" if error.status_code in _REFUSALS else "failed"].append(error.source + status_code)
     hosts: dict[str, set[str]] = {}
     for url, reason in result.failed_links:
         hosts.setdefault(reason, set()).add(urlsplit(url).hostname or url)
     for reason, named_hosts in hosts.items():
-        if reason == "not reached in time":
-            groups["late"] += sorted(named_hosts)
+        if reason == LINK_NOT_REACHED or reason in _PDF_REASONS:
             continue
         status = _LINK_STATUS_RE.search(reason)
         refused = status is not None and int(status[1]) in _REFUSALS
         groups["refused" if refused else "failed"].append(f"{', '.join(sorted(named_hosts))} ({reason})")
+    groups["late"] += unanswered_hosts
     groups["late"] += [skipped.source for skipped in result.sources_skipped if skipped.reason == "deadline"]
     groups["setup"] += [skipped.source for skipped in result.sources_skipped if skipped.reason == "not_configured"]
     unanswered = {source for sources in groups.values() for source in sources}
-    absent = [source for source in absent if source not in unanswered]
+    absent = [source for source in absent if source not in unanswered | set(pages.values())]
 
     def named(sources: list[str]) -> str:
         return ", ".join(sorted(set(sources)))
 
-    seconds = f" within {result.deadline_seconds:.0f} s" if result.deadline_seconds else ""
+    waited = result.waited_seconds or result.deadline_seconds
+    seconds = f" within {waited:.0f} s" if waited else ""
     phrases = {
+        "not offered for download by ": not_open,
         "no copy at ": absent,
         "refused by ": groups["refused"],
         "rate limited, retry later: ": groups["rate limited"],
         "request failed: ": groups["failed"],
-        f"not answered{seconds}: ": groups["late"],
+        f"no answer{seconds}, not waited for: ": groups["late"],
         "needs NCBI_EMAIL or UNPAYWALL_EMAIL: ": groups["setup"],
     }
     return [
         *(["the publisher does not allow text download from PMC"] if withheld else []),
+        *(f"{_PAGE_REASONS[code]}: {doi_resolver_url(result.doi or '')}" for code in pages),
+        *(f"{lead}: {named(list(hosts[reason]))}" for reason, lead in _PDF_REASONS.items() if reason in hosts),
         *(lead + named(sources) for lead, sources in phrases.items() if sources),
     ]
 
