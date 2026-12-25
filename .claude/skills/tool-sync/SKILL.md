@@ -23,7 +23,7 @@ description: "Auto-sync MCP tool documentation when tools are added, removed, or
 |---|------|----------|----------|
 | 1 | `presentation/mcp_server/tool_registry.py` | `TOOL_CATEGORIES` dict | 手動 — 新增/移除工具分類 |
 | 2 | `presentation/mcp_server/tools/__init__.py` | `register_all_tools()` | 手動 — import + 呼叫 register 函數 |
-| 3 | `presentation/mcp_server/instructions.py` | SERVER_INSTRUCTIONS 工具列表 | 🤖 `--update-docs` 自動 |
+| 3 | `presentation/mcp_server/agent_guide.py` | 長指南（`pubmed://guide`）的工具列表 | 🤖 `--update-docs` 自動 |
 | 4 | `.github/copilot-instructions.md` | Tool Categories 表格 | 🤖 `--update-docs` 自動 |
 | 5 | `.claude/skills/pubmed-mcp-tools-reference/SKILL.md` | 完整工具參考 | 🤖 `--update-docs` 自動 |
 | 6 | `README.md` + `README.zh-TW.md` | 工具數量 badge | 🤖 `--update-docs` 自動 |
@@ -78,7 +78,7 @@ uv run python scripts/count_mcp_tools.py --verbose
 📝 已更新：
   ✅ tool_registry.py - 新增 "image_search" 分類
   ✅ tools/__init__.py - 新增 register_image_search_tools
-  ✅ instructions.py - 工具列表已同步
+  ✅ agent_guide.py - 工具列表已同步
   ✅ copilot-instructions.md - Tool Categories 已同步
   ✅ SKILL.md (tools-reference) - 已重新生成
   ✅ README.md - 工具數量已更新
@@ -96,7 +96,8 @@ uv run python scripts/count_mcp_tools.py --verbose
 
 ### ⚠️ 注意事項
 - `count_mcp_tools.py` 會自動偵測 `TOOL_CATEGORIES` 中所有類別（動態取得，不再硬編碼）
-- `instructions.py` 只更新工具列表區塊，搜尋策略等手寫內容不會被覆蓋
+- `agent_guide.py` 只更新工具列表區塊，搜尋策略等手寫內容不會被覆蓋
+- `instructions.py`（連線時送出的短文）為手寫；改工具名稱或 shell 子指令時由 `tests/test_session_start_cost.py` 檢查
 - `pubmed-mcp-tools-reference` SKILL 會完全重新生成
 - CHANGELOG 更新由 `changelog-updater` skill 另行處理
 

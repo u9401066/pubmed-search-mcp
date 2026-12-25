@@ -1,6 +1,6 @@
 ---
 name: pubmed-research-chronicle
-description: "Persistent, versioned research evolution with build_research_chronicle. Triggers: 研究脈絡, 研究演變, 研究編年史, research chronicle, 領域怎麼演進, 上次之後有什麼新的, 追蹤主題, 里程碑, milestone, timeline, 主題比較, 研究缺口, research gap, 種子論文, seed papers, 相關論文地圖"
+description: "How a field developed, what is new or missing: 研究脈絡, 研究演變, 編年史, 里程碑, 上次之後有什麼新的, 研究缺口, 種子論文, timeline, research gap."
 ---
 
 # 研究編年史指南
@@ -118,8 +118,8 @@ Chronicle ID 會出現在 summary 裡，後續 `read_research_chronicle` 都要�
 
 ```python
 read_research_chronicle(request={"action":"check","chronicle_id":"remimazolam-9f2b1c4d","claims":[
-  {"kind":"precedes","pmid":"17585216","other":"22190555"},        # A 早於 B
-  {"kind":"builds_on","pmid":"22190555","other":"17585216"},       # A 引用（承襲）B
+  {"kind":"precedes","earlier":"17585216","later":"22190555"},     # earlier 早於 later
+  {"kind":"builds_on","pmid":"22190555","on":"17585216"},           # pmid 引用（承襲）on
   {"kind":"on_main_path","pmid":"30292760","path":"primary_studies"},
   {"kind":"root","pmid":"..."},
   {"kind":"published_by","pmid":"...","year":2019},
@@ -216,7 +216,7 @@ read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-9f2
 read_research_chronicle(request={"action":"load","chronicle_id":"remimazolam-9f2b1c4d","recorded_on":"2026-06-30","output":"structure"})
 
 # 查核歷史主張（判定與依據；見上方「查核歷史主張」）
-read_research_chronicle(request={"action":"check","chronicle_id":"remimazolam-9f2b1c4d","claims":[{"kind":"precedes","pmid":"17585216","other":"22190555"}]})
+read_research_chronicle(request={"action":"check","chronicle_id":"remimazolam-9f2b1c4d","claims":[{"kind":"precedes","earlier":"17585216","later":"22190555"}]})
 
 # 版本比對：新增/更新/本次未觀察到的 entries、證據與分支變化
 read_research_chronicle(request={"action":"diff","chronicle_id":"remimazolam-9f2b1c4d","from_revision":1})

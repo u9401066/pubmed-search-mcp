@@ -1,6 +1,6 @@
 ---
 name: pubmed-multi-source-search
-description: "Cross-database search using unified_search across academic sources. Triggers: 跨資料庫, multi-source, Semantic Scholar, OpenAlex, CORE, Europe PMC, 綜合搜尋"
+description: "Search beyond PubMed: 跨資料庫, 綜合搜尋, multi-source, OpenAlex, Semantic Scholar, CORE, Europe PMC."
 ---
 
 # 多來源綜合搜尋

@@ -1,6 +1,6 @@
 ---
 name: pubmed-evidence-ledger
-description: "Shared evidence ledger for one research question, worked by one or several agents. Use when a set of included studies must be complete (finding studies the search missed), when screening a candidate set too large to read in one pass (hundreds to thousands of records), screening with a team of agents, building an evidence table that must cover every study, or looking for counter-evidence, conflicting results, consensus, evidence gaps or what changed. Triggers: 漏掉的研究, missed studies, snowballing, citation searching, 補漏, 篩選, 分工, 多個 agent, team screening, evidence table, counter-evidence, 反證, 衝突, consensus, 共識, gap map, 證據缺口"
+description: "Screen many records, find studies a search missed, build an evidence table, alone or as a team: 篩選, 漏掉的研究, 補漏, 分工, snowballing, 反證, 共識, consensus, 證據缺口."
 ---
 
 # Evidence ledger

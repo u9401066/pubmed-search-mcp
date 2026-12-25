@@ -1,6 +1,6 @@
 ---
 name: pubmed-export-citations
-description: "Export citations with prepare_export. Triggers: 匯出, export, RIS, BibTeX, EndNote, Zotero, Mendeley, 引用格式, reference manager"
+description: "Export citations: 匯出, 引用格式, RIS, BibTeX, EndNote, Zotero, Mendeley."
 ---
 
 # 引用匯出指南

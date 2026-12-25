@@ -1,9 +1,18 @@
 ---
 name: pubmed-quick-search
-description: "Quick literature search using unified_search. Triggers: 搜尋, 找論文, search papers, find articles, PubMed, 文獻搜尋, 快速搜尋"
+description: "Find papers on a topic in PubMed and other sources: 搜尋, 找論文, 文獻搜尋, search papers, find articles."
 ---
 
 # 快速文獻搜尋
+
+有 shell，而且要存檔、過濾或讀整批結果時，不必自己寫 E-utilities 腳本（已安裝套件時直接用 `pubmed-search`）：
+
+```bash
+uvx --from pubmed-search-mcp pubmed-search search 'remimazolam[tiab] AND delirium[tiab]' --all --type rct,meta -o hits.tsv
+cut -f1 hits.tsv | uvx --from pubmed-search-mcp pubmed-search fetch - --fields pmid,title,abstract --format jsonl
+```
+
+每筆一行，附研究類型、撤稿狀態與引用數，不截斷。`search` 只查 PubMed，照原樣執行查詢；`trials` 查 ClinicalTrials.gov，`mesh` 查詞的 MeSH 標題。要跨來源、或只想看前幾篇時，用 `unified_search`。
 
 ## 描述
 用 unified_search 做第一輪文獻探索。它會自動分析查詢、選擇來源、合併去重，適合快速確認某個主題是否有研究、有哪些代表性文章，以及是否值得進一步做系統性搜尋。
@@ -27,17 +36,6 @@ unified_search(
     output_format="markdown"
 )
 ```
-
-### 有 shell 而且要處理整批結果時
-
-要存檔、過濾、只讀需要的欄位時，用指令比逐頁讀回應快，而且不截斷（已安裝套件時直接用 `pubmed-search`）：
-
-```bash
-uvx --from pubmed-search-mcp pubmed-search search 'remimazolam[tiab] AND delirium[tiab]' --all --type rct,meta -o hits.tsv
-cut -f1 hits.tsv | uvx --from pubmed-search-mcp pubmed-search fetch - --fields pmid,title,abstract --format jsonl
-```
-
-`search` 只查 PubMed，照原樣執行查詢。要跨來源、或只想看前幾篇時，用 `unified_search`。
 
 ### 參數重點
 

@@ -1,6 +1,6 @@
 ---
 name: pubmed-pico-search
-description: "Agent-guided PICO clinical question search using validate_pico_plan handoff and unified_search. Triggers: PICO, 臨床問題, A比B好嗎, treatment comparison, clinical question, 療效比較"
+description: "Clinical comparison as PICO: 臨床問題, A比B好嗎, 療效比較, treatment comparison, clinical question."
 ---
 
 # PICO Clinical Question Search
