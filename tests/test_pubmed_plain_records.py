@@ -88,7 +88,7 @@ async def test_quotes_with_and_without_labels_or_superscript_marks_are_verbatim(
         async def fetch_details(self, pmids: list[str], **_: Any) -> list[dict[str, Any]]:
             return [{"pmid": pmid, "title": "T", "abstract": source} for pmid in pmids]
 
-    quotes = ["RESULTS: Delirium fell (P < 0.05).", "Delirium fell", "106 cells", "10<sup>6</sup> cells. RESULTS"]
+    quotes = ["RESULTS: Delirium fell (P < 0.05).", "Delirium fell", "10(6) cells", "10<sup>6</sup> cells. RESULTS"]
     report = await EvidenceCheckService(Searcher()).check([EvidenceItem("1", quote) for quote in quotes])
     assert report.passed
     assert not quote_in_source("gave 107 cells", source)

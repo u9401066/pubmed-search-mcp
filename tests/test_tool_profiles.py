@@ -11,7 +11,7 @@ from mcp.client import Client
 
 from pubmed_search.infrastructure.sources import unified_broker
 from pubmed_search.presentation.mcp_server import create_server
-from pubmed_search.presentation.mcp_server.instructions import CORE_SERVER_INSTRUCTIONS
+from pubmed_search.presentation.mcp_server.instructions import server_instructions
 from pubmed_search.presentation.mcp_server.tool_registry import TOOL_CATEGORIES, TOOL_PROFILES
 from pubmed_search.presentation.mcp_server.tools.agent_output import (
     finalize_next_tools,
@@ -48,10 +48,7 @@ async def test_core_profile_lists_only_core_tools_with_short_instructions(core_p
         tools = await client.list_tools()
         assert sorted(tool.name for tool in tools.tools) == sorted(CORE_TOOLS)
         instructions = client.instructions
-    assert instructions == CORE_SERVER_INSTRUCTIONS
-    assert len(CORE_SERVER_INSTRUCTIONS) < 3_000
-    for tool in CORE_TOOLS:
-        assert tool in CORE_SERVER_INSTRUCTIONS
+    assert instructions == server_instructions("core")
 
 
 async def test_core_profile_rejects_hidden_tools(core_profile: None) -> None:

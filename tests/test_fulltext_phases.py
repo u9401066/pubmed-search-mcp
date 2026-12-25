@@ -110,6 +110,22 @@ async def test_core_discovery_resolves_runtime_client_once(monkeypatch):
     client.search.assert_awaited_once_with('doi:"10.1000/test"', limit=1)
 
 
+async def test_an_open_copy_that_unpaywall_knows_only_by_its_address_is_tried(monkeypatch):
+    """10.1213/ANE.0000000000005234: the repository copy has no ``url_for_pdf`` and was reported as no copy."""
+    address = "https://pure.amsterdamumc.nl/files/142161064/Perioperative-cardioprotection-clinical-implications.pdf"
+    best = {"host_type": "repository", "url": address, "url_for_pdf": None, "version": "publishedVersion"}
+    client = AsyncMock()
+    client.get_oa_status.return_value = {
+        "is_oa": True,
+        "oa_status": "green",
+        "best_oa_location": best,
+        "oa_locations": [best],
+    }
+    monkeypatch.setattr("pubmed_search.infrastructure.sources.get_unpaywall_client", lambda: client)
+    (link,) = await FulltextDiscoveryPhase(AsyncMock()).get_unpaywall_links("10.1213/ANE.0000000000005234")
+    assert (link.url, link.is_direct_pdf, link.source) == (address, False, PDFSource.UNPAYWALL_REPOSITORY)
+
+
 @pytest.mark.asyncio
 async def test_discovery_propagates_sanitized_provider_failure(monkeypatch):
     from pubmed_search.infrastructure.sources.base_client import APIRequestError

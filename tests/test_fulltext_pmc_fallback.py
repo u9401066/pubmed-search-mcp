@@ -753,7 +753,7 @@ async def test_deadline_cancels_slow_optional_source_and_reports_unstarted_ones_
 
     assert result.has_retrieved_text
     assert [(error.source, error.code) for error in result.source_errors] == [("unpaywall", "deadline_exceeded")]
-    assert "get_fulltext deadline" in result.source_errors[0].message
+    assert result.source_errors[0].message == "get_fulltext stopped waiting after 0s, before this source finished."
     assert result.sources_completed == ["europe_pmc_metadata", "europe_pmc"]
     assert [skipped.to_dict() for skipped in result.sources_skipped] == [
         {

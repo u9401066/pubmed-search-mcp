@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+import pytest
 
 from pubmed_search.infrastructure.sources import institutional_fetch as ifetch
+from pubmed_search.infrastructure.sources.institutional_extract import _OutlineParser, read_page
 from pubmed_search.infrastructure.sources.institutional_fetch import (
     AccessDiagnosis,
     EZProxyConfig,
@@ -112,6 +115,10 @@ class TestLoadCookies:
         assert load_cookies(cookie_file=str(f)) == {}
 
 
+PAGES = Path(__file__).parent / "fixtures" / "publisher_pages"
+ARTICLE_PAGE = (PAGES / "article_mmwr.html").read_bytes()
+
+
 # ---------------------------------------------------------------------------
 # classify_content
 # ---------------------------------------------------------------------------
@@ -151,8 +158,161 @@ class TestClassifyContent:
         assert classify_content("text/html", body) == "unknown"
 
     def test_fulltext_html(self):
-        body = b"<html><article>" + b"x" * 5000 + b" References</section></article></html>"
-        assert classify_content("text/html", body) == "fulltext_html"
+        assert classify_content("text/html", ARTICLE_PAGE) == "fulltext_html"
+
+    def test_a_long_page_without_the_body_is_not_the_article(self):
+        """Such pages were taken for the article because of their length and a word such as "full text"."""
+        for name in ("arxiv", "cambridge"):
+            page = (PAGES / f"abstract_page_{name}.html").read_bytes()
+            page += b"<p>Full text. <a href='https://doi.org/10.1000/x'>doi.org/10.1000/x</a></p>" * 50
+            assert classify_content("text/html", page) == "abstract_page", name
+        assert classify_content("text/html", b"<p>" + b"full text references " * 500 + b"</p>") == "undecided_page"
+
+    def test_authors_and_an_abstract_without_a_heading_are_no_body(self):
+        """The page of 10.3171/2021.4.JNS21246 has 20 addresses and an abstract with four headings of its own."""
+        page = (PAGES / "abstract_page_thejns.html").read_bytes()
+        assert classify_content("text/html", page) == "abstract_page"
+
+    def test_a_title_may_begin_like_the_heading_of_a_side_section(self):
+        page = (PAGES / "article_frontiers.html").read_text(encoding="utf-8")
+        title = "Response rates in low-stakes testing"
+        assert classify_content("text/html", page.encode()) == "fulltext_html"
+        for other in (
+            "Financial literacy",
+            "Shared decisions",
+            "Reference values",
+            "Data",
+            "Access to care",
+            "Summary",
+        ):
+            assert classify_content("text/html", page.replace(title, other).encode()) == "fulltext_html", other
+
+    @pytest.mark.parametrize(
+        ("name", "kind"),
+        [
+            ("Data analysis", "body"),
+            ("Response to treatment", "body"),
+            ("Access to health care", "body"),
+            ("Reference standard", "body"),
+            ("Search strategy", "body"),
+            ("Shared decision making", "body"),
+            ("Supporting teachers", "body"),
+            ("Financial burden", "body"),
+            ("Data availability statement", "side"),
+            ("Access options", "side"),
+            ("References (35)", "side"),
+            ("Share this article", "side"),
+            ("Funding", "side"),
+            ("Ethics approval", "side"),
+            ("Cited by", "side"),
+        ],
+    )
+    def test_a_section_is_beside_the_article_by_its_whole_heading(self, name, kind):
+        parser = _OutlineParser()
+        parser.feed(f"<h2>{name}</h2>")
+        assert parser.sections[-1].kind == kind
+
+    def test_an_article_without_sections_or_abstract_is_read_and_a_short_one_is_undecided(self):
+        """The editorial 10.3389/feduc.2023.1291024 was said to be only an abstract."""
+        page = (PAGES / "editorial_frontiers.html").read_bytes()
+        assert classify_content("text/html", page) == "fulltext_html"
+        cut = page.index(b"The second paper")
+        assert classify_content("text/html", page[:cut] + page[page.index(b"<h2>Statements") :]) == "undecided_page"
+
+    def test_a_description_of_the_page_need_not_be_its_abstract(self):
+        """That of 10.3389/fpubh.2024.1516102 repeats the last paragraph of the editorial."""
+        page = (PAGES / "editorial_frontiers.html").read_text(encoding="utf-8")
+        last = page[
+            page.index("The final research article") : page.index("</p>", page.index("The final research article"))
+        ]
+        page = page.replace("<title>", f'<meta name="description" content="{last}"><title>')
+        assert classify_content("text/html", page.encode()) == "fulltext_html"
+
+    def test_a_letter_may_go_on_below_its_abstract_without_a_heading(self):
+        """As those of Emerging Infectious Diseases do, for example 10.3201/eid2912.231114."""
+        letter = b"<h3>Abstract</h3>" + b"<p>" + b"We sequenced isolates from urine in 2015. " * 12 + b"</p>"
+        rest = b"<p>" + b"Most isolates were from the south of the country. " * 20 + b"</p>"
+        assert classify_content("text/html", letter + b"<h3>References</h3>") == "abstract_page"
+        assert classify_content("text/html", letter + rest * 4 + b"<h3>References</h3>") == "fulltext_html"
+
+    def test_a_letter_may_stand_below_a_general_heading(self):
+        """As that of 10.1017/S0033291719003635, whose text follows "Information"."""
+        head = b"<h1>The benefit of directly comparing both</h1><h2>Abstract</h2>"
+        head += b"<p>An abstract is not available for this content. As you have access, full HTML is provided.</p>"
+        prose = b"<p>" + b"Diagnosis-based approaches run counter to these principles. " * 30 + b"</p>"
+        end = b"<h2>References</h2>"
+        assert classify_content("text/html", head + b"<h2>Information</h2>" + prose * 3 + end) == "fulltext_html"
+        assert classify_content("text/html", head + b"<h2>Information</h2>" + prose + end) == "undecided_page"
+
+    def test_a_short_letter_with_its_references_is_read(self):
+        """Those of 10.3171/2025.1.SPINE241670 and 10.3171/2024.3.FOCUS24174 had to be opened by hand."""
+        title = b"<title>Letter to the Editor. Michael Jackson</title><h1>Letter to the Editor. Michael Jackson</h1>"
+        texts = [b"<p>" + b"We were intrigued by this article about the spine. " * 10 + b"</p>"] * 4
+        references = b"<h2>Disclosures</h2><p>None.</p><h2>References</h2><ol><li>1</li></ol>"
+        letter = title + b"".join(texts)
+        assert classify_content("text/html", letter + references) == "fulltext_html"
+        for name, page in {
+            "without references": letter,
+            "too short": title + b"".join(texts[:2]) + references,
+            "offered for sale": letter + references + b"<a>Purchase PDF</a>",
+            "an abstract with labels": title
+            + b"".join(text.replace(b"<p>", b"<p>" + name) for text, name in zip(texts, (b"Aims: ", b"Results: ")))
+            + texts[2]
+            + references,
+            "an abstract with headings": title
+            + b"".join(b"<h2>" + name + b"</h2>" + texts[0] for name in (b"Aims", b"Methods", b"Results"))
+            + references,
+        }.items():
+            assert read_page(page).shows == "undecided", name
+
+    def test_a_title_the_page_cuts_short_is_still_the_title(self):
+        """Ovid shows 31404045 so, a whole editorial of 3,300 characters."""
+        shown = "Mobile health at critical moments: how bold is"
+        head = f'<title></title><meta property="og:title" content="{shown}... : JBI Database of Reviews"/>'
+        body = "<p>" + "There is increasing ownership of mobile phones in every country. " * 9 + "</p>"
+        rest = body * 3 + "<h2>References</h2><h2>1.</h2><h2>Related Articles</h2>"
+        assert read_page(f"{head}<h1>{shown} global health?</h1>{rest}".encode()).shows == "article"
+        assert read_page(f"{head}<h1>Mobile health</h1>{rest}".encode()).shows == "undecided"
+        cut_early = head.replace(shown, "Mobile health")
+        assert read_page(f"{cut_early}<h1>{shown} global health?</h1>{rest}".encode()).shows == "undecided"
+
+    @pytest.mark.parametrize("opening", ["To the Editor: ", "Dear Editor, ", "In Response: "])
+    def test_a_letter_to_the_editor_may_be_shorter_still(self, opening):
+        """As 38836868, with 1,323 characters, and 35730168, in a single paragraph."""
+        title = "<title>Edible gummies: reply to Goldman</title><h1>Edible gummies: reply to Goldman</h1>"
+        text = "we welcome future research on the efficacy of these standardized doses. " * 16
+        references = "<h2>References (3)</h2><ol><li>1</li></ol>"
+        assert read_page(f"{title}<p>{opening}{text}</p>{references}".encode()).shows == "article"
+        for name, page in {
+            "no salutation": f"{title}<p>{text}</p>{references}",
+            "without references": f"{title}<p>{opening}{text}</p>",
+            "too short": f"{title}<p>{opening}{text[:800]}</p>{references}",
+            "an abstract": f"{title}<h2>Abstract</h2><p>{text[:400]}</p><h2>Text</h2><p>{opening}{text}</p>{references}",
+            "offered for sale": f"{title}<p>{opening}{text}</p>{references}<a>Purchase PDF</a>",
+        }.items():
+            assert read_page(page.encode()).shows == "undecided", name
+
+    @pytest.mark.parametrize("name", ["<h2>{}</h2><p>", "<p>{}: "])
+    def test_a_page_that_sells_the_article_shows_no_more_than_an_abstract(self, name):
+        """As those of 10.1302/0301-620X.106B10.BJJ-2023-1454.R1 (headings) and of psychiatrist.com (labels)."""
+        page = "<h1>Predicting recurrence of instability</h1><h3>Abstract</h3><h2>Article</h2>"
+        for section in ("Aims", "Methods", "Results", "Conclusions"):
+            page += name.format(section) + "The rate of recurrence was high in both of the groups. " * 7 + "</p>"
+        page += "<h2>References</h2>"
+        assert read_page(page.encode()).shows == "undecided"
+        assert read_page(page.encode() + b"<a>Access through your institution</a>").shows == "abstract"
+
+    def test_an_open_article_may_have_links_to_log_in_or_buy(self):
+        page = ARTICLE_PAGE + b"<a>Sign in via your institution</a> <a>Purchase PDF</a>"
+        assert classify_content("text/html", page) == "fulltext_html"
+
+    def test_section_names_that_are_no_headings_count(self):
+        prose = b"<p>" + b"Delirium was assessed twice a day by trained staff. " * 30 + b"</p>"
+        spans = b"<h2>A trial</h2><div><span>Methods</span></div>" + prose + b"<div>Results</div>" + prose
+        assert classify_content("text/html", spans) == "undecided_page"
+        assert classify_content("text/html", spans + prose) == "fulltext_html"
+        abstract = b"<h2>Abstract</h2><h3>Methods</h3>" + prose * 2 + b"<h3>Results</h3>" + prose
+        assert classify_content("text/html", abstract) == "abstract_page"
 
     def test_non_html_unknown(self):
         assert classify_content("application/json", b'{"a":1}') == "unknown"
@@ -217,7 +377,7 @@ class TestProbeDirect:
         assert result.error == "no DOI"
 
     async def test_fulltext_success(self):
-        big_body = b"<html><article>" + b"x" * 5000 + b" References</section></article></html>"
+        big_body = ARTICLE_PAGE
         fake_resp = _make_response(status=200, body=big_body)
 
         async def fake_probe(url, *, cookies=None, timeout=15.0):
@@ -313,7 +473,7 @@ class TestProbeEzproxy:
             enabled=True,
         )
 
-        big_body = b"<html><article>" + b"x" * 5000 + b" References</section></article></html>"
+        big_body = ARTICLE_PAGE
         call_count = {"n": 0}
 
         async def fake_probe(url, *, cookies=None, timeout=15.0):
@@ -468,7 +628,7 @@ class TestFallbackAccessMode:
 
 class TestFetchDirect:
     async def test_returns_body_on_success(self):
-        body = b"<html><article>" + b"x" * 5000 + b" References</article></html>"
+        body = ARTICLE_PAGE
         fake_resp = _make_response(status=200, body=body)
 
         async def fake_probe(url, *, cookies=None, timeout=15.0):
@@ -520,7 +680,7 @@ class TestFetchEzproxy:
             enabled=True,
         )
 
-        body = b"<html><article>" + b"x" * 5000 + b" References</article></html>"
+        body = ARTICLE_PAGE
         fake_resp = _make_response(status=200, body=body)
 
         async def fake_probe(url, *, cookies=None, timeout=15.0):
@@ -567,6 +727,38 @@ class TestInstitutionalFulltextClient:
         assert outcome.source_used == "direct"
         assert outcome.text is not None
         assert "Lorem ipsum" in outcome.text
+
+    @pytest.mark.parametrize(
+        ("name", "phrase", "doi", "status", "expected"),
+        [
+            ("arxiv", "", "10.48550/arXiv.1706.03762", 200, "abstract"),
+            ("cambridge", "<p>Purchase access</p>", "10.1017/S0033291720004808", 200, "abstract"),
+            ("cambridge", "<p>Purchase access</p>", "10.1017/S0033291720004808", 403, None),
+            ("", "<p>Please log in to access 10.1234/x.</p>", "10.1234/x", 200, None),
+            (
+                "",
+                "<p>As we wrote (10.1234/x), delirium is common after surgery and rather hard to prevent.</p>" * 12,
+                "10.1234/x",
+                200,
+                "undecided",
+            ),
+            # The journal of 10.18433/jpps31197 answers with a page of such text and no DOI.
+            ("", "<p>You see this page to protect the server against programs.</p>" * 12, "10.1234/x", 200, None),
+        ],
+    )
+    async def test_a_page_that_is_not_the_whole_article_is_reported_as_such(self, name, phrase, doi, status, expected):
+        from pubmed_search.infrastructure.sources.institutional_fulltext import InstitutionalFulltextClient
+
+        page = (PAGES / f"abstract_page_{name}.html").read_bytes() if name else b""
+
+        async def fake_probe(url, *, cookies=None, timeout=15.0):
+            return _make_response(status=status, body=page + phrase.encode()), [url], None
+
+        with patch.object(ifetch, "_probe_url", side_effect=fake_probe):
+            client = InstitutionalFulltextClient(config=EZProxyConfig(proxy_host="", cookie_file="", cookie_string=""))
+            outcome = await client.get_fulltext_by_doi(doi)
+        assert outcome.success is False and outcome.text is None
+        assert outcome.page_shows == expected
 
     async def test_direct_paywall_falls_through_when_ezproxy_unconfigured(self):
         from pubmed_search.infrastructure.sources.institutional_fulltext import (

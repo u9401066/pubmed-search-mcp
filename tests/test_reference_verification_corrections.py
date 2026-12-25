@@ -187,6 +187,8 @@ PUBMED_RECORDS = [
     ),
 ]
 
+# What is tried before a reference counts as not found.
+FALLBACKS = ("clause_search", "locator_search", "text_search")
 _TITLE_CLAUSE_RE = re.compile(r"^\(?(?P<words>[a-z0-9]+\[ti\](?: OR [a-z0-9]+\[ti\])*)\)?$")
 _TITLE_WORD_RE = re.compile(r"([a-z0-9]+)\[ti\]")
 # Live ESearch returns no hits for a tagged PubMed stopword such as ``among[ti]``.
@@ -196,6 +198,7 @@ _PLACE_QUERY_RE = re.compile(
 )
 _AUTHOR_JOURNAL_QUERY_RE = re.compile(r'^(?P<author>[^\[]+)\[1au\] AND "(?P<journal>[^"]+)"\[ta\]$')
 _METADATA_QUERY_RE = re.compile(r'^(?P<author>[^\[]+)\[1au\] AND "(?P<journal>[^"]+)"\[ta\] AND (?P<locators>.+)$')
+_LOCATOR_QUERY_RE = re.compile(r"^(?P<rest>.+) AND \((?P<pairs>\([^()]+ AND [^()]+\[(?:vi|pg)\]\).*)\)$")
 _LOCATOR_TERM_RE = re.compile(r'"(?P<value>[^"]+)"\[(?P<tag>vi|pg)\]')
 _AID_QUERY_RE = re.compile(r'^"(?P<doi>[^"]+)"\[AID\]$')
 
@@ -260,7 +263,7 @@ class FakePubMed:
             and year == record["year"]
             and (not volume or volume == record["volume"])
             and (not first_page or first_page.lower() == _first_page(record["pages"]))
-            and (not author or _fold(author) == _fold(record["authors_full"][0]["last_name"]))
+            and (not author or _fold(author) == _fold(record["authors_full"][0].get("last_name", "")))
         ]
         return matches[0]["pmid"] if len(matches) == 1 else None
 
@@ -296,8 +299,22 @@ class FakePubMed:
         title_match = _title_query_matches(query, record["title"])
         if title_match is not None:
             return title_match
+        if "[" not in query:
+            # Without field tags every word has to stand somewhere in the record.
+            return set(query.split()) <= _title_words(
+                f"{record['title']} {record['journal']} {record['journal_abbrev']} {' '.join(record['authors'])}"
+                f" {record['year']} {record['volume']} {record['pages']}"
+            )
         if aid_match := _AID_QUERY_RE.match(query):
             return _fold(aid_match.group("doi")) == _fold(record["doi"])
+        if locator_match := _LOCATOR_QUERY_RE.match(query):
+            values = {f"{record['year']}[dp]", f'"{record["volume"]}"[vi]', f'"{_first_page(record["pages"])}"[pg]'}
+            if not any(set(pair.strip("()").split(" AND ")) <= values for pair in locator_match["pairs"].split(" OR ")):
+                return False
+            if locator_match["rest"].endswith("[1au]"):
+                return _fold(locator_match["rest"][:-5]) == _fold(record["authors_full"][0].get("last_name", ""))
+            clauses = locator_match["rest"].removeprefix("((").removesuffix("))").split(") OR (")
+            return any(_title_query_matches(clause, record["title"]) for clause in clauses)
         journals = {_fold(record["journal_abbrev"]), _fold(record["journal"])}
         if place_match := _PLACE_QUERY_RE.match(query):
             pages = place_match.group("pages")
@@ -311,13 +328,13 @@ class FakePubMed:
             )
         if author_match := _AUTHOR_JOURNAL_QUERY_RE.match(query):
             return (
-                _fold(author_match.group("author")) == _fold(record["authors_full"][0]["last_name"])
+                _fold(author_match.group("author")) == _fold(record["authors_full"][0].get("last_name", ""))
                 and _fold(author_match.group("journal")) in journals
             )
         metadata_match = _METADATA_QUERY_RE.match(query)
         if metadata_match is None:
             raise AssertionError(f"Unexpected PubMed query shape: {query}")
-        if _fold(metadata_match.group("author")) != _fold(record["authors_full"][0]["last_name"]):
+        if _fold(metadata_match.group("author")) != _fold(record["authors_full"][0].get("last_name", "")):
             return False
         if _fold(metadata_match.group("journal")) not in {_fold(record["journal_abbrev"]), _fold(record["journal"])}:
             return False
@@ -418,7 +435,7 @@ async def test_unfound_references_list_strategies_without_claiming_fabrication(p
         assert row["status"] == "unresolved"
         assert row["matched_article"] is None
         assert row["corrections"] == []
-        assert row["attempted_strategies"] == ["ecitmatch", "title_search", "metadata_search"]
+        assert row["attempted_strategies"] == ["ecitmatch", "title_search", "metadata_search", *FALLBACKS]
         notes = " ".join(row["notes"])
         assert "No PubMed record was found after" in notes
         assert "ECitMatch" in notes
@@ -587,7 +604,7 @@ async def test_identifier_contradicted_by_every_cited_field_without_alternative_
     assert row["matched_article"] is None
     assert row["corrections"] == []
     # The cited PMID does not short-circuit ECitMatch or the year-tolerant search.
-    assert row["attempted_strategies"] == ["pmid", "ecitmatch", "metadata_search"]
+    assert row["attempted_strategies"] == ["pmid", "ecitmatch", "metadata_search", *FALLBACKS]
     assert len(pubmed.ecitmatch_calls) == 1
     assert any("[1au]" in query for query, _kwargs in pubmed.search_calls)
     assessment = row["identifier_assessment"]
@@ -629,7 +646,7 @@ async def test_identifier_record_agreeing_on_one_field_is_kept_without_correctio
     assert row["resolution_method"] == "pmid"
     assert row["matched_article"]["pmid"] == "90000099"
     assert row["corrections"] == []
-    assert row["attempted_strategies"] == ["pmid", "ecitmatch", "metadata_search"]
+    assert row["attempted_strategies"] == ["pmid", "ecitmatch", "metadata_search", *FALLBACKS[1:]]
     assert row["identifier_assessment"]["assessment"] == "weakly_corroborated"
     assert row["identifier_assessment"]["agreeing_fields"] == ["first_author"]
     assert row["identifier_assessment"]["replaced_by_pmid"] is None
@@ -769,7 +786,7 @@ async def test_failed_year_tolerant_search_is_source_unavailable_not_unresolved(
 
     assert row["status"] == "source_unavailable"
     assert row["source_errors"] == [{"source": "PubMed metadata search", "error": "upstream source unavailable"}]
-    assert row["attempted_strategies"] == ["ecitmatch", "title_search", "metadata_search"]
+    assert row["attempted_strategies"] == ["ecitmatch", "title_search", "metadata_search", *FALLBACKS]
     assert report["summary"]["unresolved"] == 0
 
 
