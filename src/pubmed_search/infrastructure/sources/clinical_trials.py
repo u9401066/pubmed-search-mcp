@@ -66,7 +66,7 @@ _TRIAL_REPORTS = frozenset({"RESULT", "DERIVED"})
 _LISTED_PMIDS = 5
 #: Rows of a structured registry search. Kept apart from ``ROW_FIELDS``, whose rows go into unified_search replies.
 REGISTERED_FIELDS = (
-    f"{ROW_FIELDS},NCTIdAlias,StudyType,CollaboratorName,StartDateType,PrimaryCompletionDate,PrimaryCompletionDateType,"
+    f"{ROW_FIELDS},NCTIdAlias,OrgStudyId,Acronym,StudyType,CollaboratorName,StartDateType,PrimaryCompletionDate,PrimaryCompletionDateType,"
     "CompletionDate,CompletionDateType,ResultsFirstPostDate,ReferenceCitation,PrimaryOutcomeMeasure,"
     "PrimaryOutcomeTimeFrame,SecondaryOutcomeMeasure,SecondaryOutcomeTimeFrame,StudyFirstPostDate,"
     "StudyFirstSubmitDate,Keyword,SecondaryId,SecondaryIdType,DesignInterventionModel,DesignMasking,DesignWhoMasked,ArmGroupLabel,ArmGroupType,"
@@ -162,6 +162,8 @@ def _registered_study(study: dict[str, Any]) -> dict[str, Any]:
     return {
         "nct": nct,
         "aliases": module("identification").get("nctIdAliases") or [],
+        "org_study_id": (module("identification").get("orgStudyIdInfo") or {}).get("id"),
+        "acronym": module("identification").get("acronym"),
         "title": module("identification").get("briefTitle"),
         "official_title": module("identification").get("officialTitle"),
         "status": status.get("overallStatus"),

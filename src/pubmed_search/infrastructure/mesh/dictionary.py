@@ -18,6 +18,7 @@ from pubmed_search.domain.services.mesh_phrase_matching import (
     word_stem,
 )
 
+from .store import has_current_schema
 from .vocabulary import LocalMeshUnavailableError
 
 if TYPE_CHECKING:
@@ -43,7 +44,7 @@ _WHY_NOT_LOCAL = {
 
 
 class LocalMeshSource:
-    """The installed vocabulary; it does not hold the year a heading was introduced."""
+    """The installed vocabulary."""
 
     def __init__(self, vocabulary: LocalMeshVocabulary) -> None:
         self._vocabulary = vocabulary
@@ -58,15 +59,25 @@ class LocalMeshSource:
         return self._vocabulary.lookup_sync(phrases)
 
     async def neighbours(self, records: Sequence[MeshRecord]) -> dict[str, MeshNeighbours]:
-        headings, below = self._reader().tree()
+        reader = self._reader()
+        headings, below = reader.tree()
 
         def around(record: MeshRecord) -> MeshNeighbours:
             above = (headings.get(number.rpartition(".")[0]) for number in record.tree_numbers)
-            under = {name for number in record.tree_numbers for name in below.get(number, ())}
+            children = [number for own in record.tree_numbers for number in below.get(own, ())]
+            every: list[str] = []
+            step = children
+            while step:
+                every += step
+                step = [number for one in step for number in below.get(one, ())]
+            stored = reader.record(record.uid) if reader.has_history else None
             return MeshNeighbours(
                 mesh_ui=record.mesh_ui,
                 broader=tuple(dict.fromkeys(name for name in above if name)),
-                narrower=tuple(sorted(under)),
+                narrower=tuple(sorted({headings[number] for number in children})),
+                all_narrower=tuple(sorted({headings[number] for number in every})),
+                year_introduced=stored.year_introduced if stored else None,
+                previous_indexing=stored.previous_indexing if stored else None,
             )
 
         return {record.uid: around(record) for record in records}
@@ -83,12 +94,14 @@ class MeshAnswer:
     """One entry per term, and the vocabulary they come from.
 
     Attributes:
-        has_years: Whether the source knows the year a heading was introduced.
+        lacks: The values of :class:`MeshNeighbours` that the source has for no heading.
+        remedy: What to run to have them, where that is not in the name of the source.
     """
 
     entries: list[MeshEntry]
     source: str
-    has_years: bool
+    lacks: tuple[str, ...] = ()
+    remedy: str = ""
 
 
 class MeshDictionary:
@@ -114,14 +127,17 @@ class MeshDictionary:
             else:
                 version = self._policy.local.installation.current()
                 year = f" {version.production_year}" if version else ""
-                return MeshAnswer(entries, f"the installed MeSH{year} vocabulary", has_years=False)
+                name = f"the installed MeSH{year} vocabulary"
+                if version is None or has_current_schema(version.meta):
+                    return MeshAnswer(entries, name)
+                return MeshAnswer(entries, name, ("year_introduced", "previous_indexing"), UPDATE)
         entries = await look_up_terms(self._network, terms, candidates=candidates)
         why = _WHY_NOT_LOCAL.get(reason, reason)
         if reason.startswith("local store failed") or (
             reason == "local not_installed" and self._policy.local.installation.unreadable()
         ):
             why = f"the installed vocabulary could not be read: {UPDATE}"
-        return MeshAnswer(entries, f"NCBI's MeSH database ({why})", has_years=True)
+        return MeshAnswer(entries, f"NCBI's MeSH database ({why})", ("all_narrower",))
 
 
 def get_mesh_dictionary(settings: AppSettings | None = None) -> MeshDictionary:

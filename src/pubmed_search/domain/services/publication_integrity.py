@@ -76,10 +76,11 @@ _REPUBLISHED_LINKS = frozenset({"retractedandrepublishedin", "retractedandrepubl
 # republished article may link to its notice as well, so "from" is all they say.
 # "Retracted and republished in" is the replacement when the record also names
 # the retraction; alone it may be the notice (JAMA), so PubMed's words stay.
+NEWER_VERSION = "newer_version"
 _PUBMED_VERSION_LINKS: Mapping[str, str] = {
     "retractedandrepublishedin": "retracted_and_republished_in",
     "correctedandrepublishedin": "replaced_by",
-    "updatein": "newer_version",
+    "updatein": NEWER_VERSION,
     "republishedin": "republished_in",
     "retractedandrepublishedfrom": "republished_from",
     "correctedandrepublishedfrom": "republished_from",
@@ -91,8 +92,10 @@ _NOTICE_VERSION_LINKS: Mapping[str, str] = {
     "retractedandrepublishedin": "republished_article",
     "correctedandrepublishedin": "republished_article",
     "republishedin": "republished_article",
-    "updatein": "newer_version",
+    "updatein": NEWER_VERSION,
 }
+#: Links to a version that came after the record.
+_LATER_VERSION_LINKS = frozenset(kind for kind, word in _PUBMED_VERSION_LINKS.items() if word != "republished_from")
 _ERRATUM_TYPE = "published erratum"
 _ERRATUM_REFTYPE = "erratumfor"
 _PUBMED_NOTICE_REFTYPES = frozenset(
@@ -154,6 +157,10 @@ _CROSSREF_VERSION_TYPES = frozenset({"new_version", "new_edition"})
 _DOI_RE = re.compile(r"\b10\.\d{4,9}/[^\s;]+")
 # "J Am Coll Cardiol. 2014 Feb 25;63(7):746. doi: 10.1016/..."
 _CITED_PLACE_RE = re.compile(r"\s*([^;]+?)[.\s]\s*(\d{4})\b[^;:]*;\s*([^:;]+?)\s*:\s*([\w-]+)")
+# What NLM writes for an article without a PMID: "Oncotarget. 7:14605.", "Endocr Relat Cancer. 24(1):17."
+_NOTICE_SUBJECT_RE = re.compile(
+    r"(?P<journal>.+?)\.\s+(?:(?P<year>\d{4})\b[^;:]*;\s*)?(?P<volume>[^\s:;()]+)(?:\((?P<issue>[^)]*)\))?\s*:\s*(?P<page>\w+)"
+)
 _MARKUP_RE = re.compile(r"<[^>]*>")
 # Titles that only a notice carries: "Retraction: ...", "Retraction Notice",
 # "Expression of Concern: ...", "...: Retraction". An article about tissue
@@ -448,6 +455,56 @@ def pubmed_notice_subjects(raw: Mapping[str, Any]) -> set[str]:
     } - {""}
 
 
+def is_erratum_for(notice: Mapping[str, Any], article: Mapping[str, Any]) -> bool:
+    """Whether a PubMed erratum says that it is for *article*: by PMID, else by DOI, else by journal, volume and page."""
+    pmid, doi = _text(article.get("pmid")), _text(article.get("doi")).casefold()
+    for link in notice.get("comments_corrections") or ():
+        if _text(link.get("ref_type")).casefold() != _ERRATUM_REFTYPE:
+            continue
+        cited = _text(link.get("ref_source"))
+        if named := _text(link.get("pmid")):
+            if named == pmid:
+                return True
+        elif _DOI_RE.search(cited):
+            if doi and _names_doi(cited, doi):
+                return True
+        elif _is_place_of(cited, article):
+            return True
+    return False
+
+
+def _is_place_of(citation: str, article: Mapping[str, Any]) -> bool:
+    """Whether *citation* gives the journal, volume and first page of *article*, and no other issue or year."""
+
+    def plain(value: object) -> str:
+        return " ".join(_text(value).replace(".", " ").casefold().split())
+
+    match = _NOTICE_SUBJECT_RE.match(citation)
+    first_page = re.match(r"\w+", plain(article.get("pages")))
+    if match is None or first_page is None:
+        return False
+    own = {
+        "journal": plain(article.get("journal_abbrev")),
+        "volume": plain(article.get("volume")),
+        "page": first_page[0],
+    }
+    either = {"issue": plain(article.get("issue")), "year": plain(article.get("year"))}
+    return all(plain(match[part]) == value for part, value in own.items()) and all(
+        not (match[part] and value) or plain(match[part]) == value for part, value in either.items()
+    )
+
+
+def newer_versions(raw: Mapping[str, Any]) -> list[str]:
+    """The PMIDs of the versions that supersede a PubMed record; it may name several, and not only the last one."""
+    pmids = [
+        _text(link.get("pmid"))
+        for link in raw.get("comments_corrections") or ()
+        if isinstance(link, Mapping)
+        and _PUBMED_VERSION_LINKS.get(_text(link.get("ref_type")).casefold()) == NEWER_VERSION
+    ]
+    return list(dict.fromkeys(filter(str.isdecimal, pmids)))
+
+
 def preprint_versions(records: Iterable[tuple[str, Mapping[str, Any]]]) -> set[str]:
     """PMIDs and DOIs (casefolded) of the earlier versions this record states it updates.
 
@@ -463,6 +520,17 @@ def preprint_versions(records: Iterable[tuple[str, Mapping[str, Any]]]) -> set[s
             earlier.add(_text(link.get("pmid")))
             earlier.update(doi.casefold().rstrip(".") for doi in _DOI_RE.findall(_text(link.get("ref_source"))))
     return earlier - {""}
+
+
+def is_unlinked_preprint(raw: Mapping[str, Any]) -> bool:
+    """Whether a PubMed record is a preprint that names no later version; one may be published all the same."""
+    links = {
+        _text(link.get("ref_type")).casefold()
+        for link in raw.get("comments_corrections") or ()
+        if isinstance(link, Mapping)
+    }
+    types = {_text(kind).casefold() for kind in raw.get("publication_types") or ()}
+    return "preprint" in types and links.isdisjoint(_LATER_VERSION_LINKS)
 
 
 def _openalex_notices(raw: Mapping[str, Any]) -> list[IntegrityNotice]:

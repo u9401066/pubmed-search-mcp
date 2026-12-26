@@ -25,6 +25,7 @@ from typing import IO, TYPE_CHECKING, Literal, cast
 
 from defusedxml.ElementTree import iterparse
 
+from pubmed_search.application.search.mesh_lookup import introduced_year
 from pubmed_search.domain.services.mesh_phrase_matching import MeshRecord, RecordType
 
 if TYPE_CHECKING:
@@ -58,6 +59,8 @@ class VocabularyRecord:
     tree_numbers: tuple[str, ...] = ()
     allowed_qualifiers: tuple[str, ...] = ()
     last_updated: str | None = None
+    year_introduced: str | None = None
+    previous_indexing: tuple[str, ...] = ()
 
     @property
     def terms(self) -> tuple[str, ...]:
@@ -74,6 +77,8 @@ class VocabularyRecord:
                 list(self.tree_numbers),
                 list(self.allowed_qualifiers),
                 self.last_updated,
+                self.year_introduced,
+                list(self.previous_indexing),
             ],
             ensure_ascii=False,
             separators=(",", ":"),
@@ -119,6 +124,9 @@ def _reduce(record: Element, kind: SourceKind) -> VocabularyRecord:
         raise MeshSourceError("MeSH record without a valid unique ID or name")
     terms = [_text(term) for term in record.iterfind("ConceptList/Concept/TermList/Term/String")]
     entry_terms = tuple(dict.fromkeys(term for term in terms if term and term != preferred))
+    previous = tuple(
+        _qualifier_name(_text(node)) for node in record.iterfind("PreviousIndexingList/PreviousIndexing") if _text(node)
+    )
     if kind == "supplementary":
         return VocabularyRecord(
             ui=ui,
@@ -126,6 +134,7 @@ def _reduce(record: Element, kind: SourceKind) -> VocabularyRecord:
             preferred=preferred,
             entry_terms=entry_terms,
             last_updated=_date(record),
+            previous_indexing=previous,
         )
     trees = tuple(_text(node) for node in record.iterfind("TreeNumberList/TreeNumber") if _text(node))
     qualifiers = tuple(
@@ -148,6 +157,10 @@ def _reduce(record: Element, kind: SourceKind) -> VocabularyRecord:
         tree_numbers=trees,
         allowed_qualifiers=qualifiers if record_type == "descriptor" else (),
         last_updated=_date(record),
+        # DateIntroduced has 1966 or 1960 for the oldest headings and the first year for renamed ones; NCBI's
+        # MeSH database takes the year from the history note too.
+        year_introduced=introduced_year(_text(record.find("HistoryNote"))),
+        previous_indexing=previous,
     )
 
 

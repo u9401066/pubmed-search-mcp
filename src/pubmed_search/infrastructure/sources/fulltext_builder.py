@@ -92,7 +92,9 @@ def build_fulltext_service(
         deadline_seconds=settings.fulltext_deadline_seconds,
         structured_hedge_seconds=hedge_seconds,
         abstract_reader=abstract_reader,
-        image_addresses=lambda pmcid, files, on_page: get_figure_client().image_urls(pmcid, files, on_page=on_page),
+        file_addresses=lambda pmcid, images, others, on_page: get_figure_client().image_urls(
+            pmcid, images, others=others, on_page=on_page
+        ),
     )
 
 

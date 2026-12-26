@@ -35,7 +35,7 @@ import httpx
 
 from .installation import MeshInstallation, MeshUpdateBusyError, utc_now
 from .records import MeshSourceError, SourceKind
-from .store import BuildReport, MeshStoreError, build_store
+from .store import BuildReport, MeshStoreError, build_store, has_current_schema
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -132,7 +132,13 @@ class MeshUpdater:
         state = self.installation.read_state()
         with self._client_factory() as client:
             production_year, directory = self._locate(client, year)
-            same_year = current is not None and current.production_year == production_year and not force
+            # A store of an earlier schema is no base either: both files are read again in full.
+            same_year = (
+                current is not None
+                and current.production_year == production_year
+                and has_current_schema(current.meta)
+                and not force
+            )
             fetched: dict[SourceKind, _Fetched] = {}
             for kind, pattern in _SOURCE_NAMES.items():
                 name = pattern.format(year=production_year)

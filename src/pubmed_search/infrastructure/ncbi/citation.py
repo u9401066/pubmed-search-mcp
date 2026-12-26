@@ -106,6 +106,7 @@ class CitationMixin:
         get_linked_pmids: All linked PMIDs, with what each source listed
         get_linked_lists: The same for many articles
         get_pubmed_links: What PubMed alone links many articles to
+        get_reference_links: The same for references, with those left out
         get_recorded_citations: Which citations are in the PubMed records of the citing articles
     """
 
@@ -216,7 +217,11 @@ class CitationMixin:
         # iCite first: it never raises here, so a PubMed failure leaves nothing running.
         asked = field is not None and get_metrics is not None
         listed = await self._icite_links(get_metrics, ordered, field) if field and get_metrics else None
-        linked = await self.get_pubmed_links(ordered, relation)
+        misnamed: dict[str, dict[str, str]] = {}
+        if relation == "references":
+            linked, misnamed = await self.get_reference_links(ordered)
+        else:
+            linked = await self.get_pubmed_links(ordered, relation)
         lists = {}
         for pmid in ordered:
             by_pubmed, by_icite = linked[pmid], (listed or {}).get(pmid, ())
@@ -232,6 +237,7 @@ class CitationMixin:
                 icite=None if listed is None else len(by_icite),
                 icite_unavailable=asked and listed is None,
                 sources={item: tuple(name for name in LINK_SOURCES if name in known[item]) for item in merged},
+                misnamed={item: doi for item, doi in misnamed.get(pmid, {}).items() if item not in known},
             )
         return lists
 
@@ -254,7 +260,29 @@ class CitationMixin:
             ``{pmid: {linked PMID: "pubmed" or "elink"}}``; empty for an article PubMed links to none.
         """
         ordered = list(dict.fromkeys(normalize_pmid(pmid) for pmid in pmids))
+        if relation == "references":
+            return (await self.get_reference_links(ordered))[0]
         linkname, operation = _LINKS[relation]
+        links: dict[str, tuple[str, ...]] = {}
+
+        async def read_links(batch: list[str]) -> None:
+            links.update(await self._elinks(batch, linkname, operation))
+
+        try:
+            await self._overlapping((read_links, ordered, _LINK_BATCH))
+        except Exception as exc:
+            raise_ncbi_infrastructure_error(operation, exc)
+        return {pmid: dict.fromkeys(links[pmid], "pubmed") for pmid in ordered}
+
+    async def get_reference_links(
+        self, pmids: Sequence[str]
+    ) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
+        """The references of each article as :meth:`get_pubmed_links` has them, and those left out of its list.
+
+        The latter are ``{pmid: {PMID: DOI}}``, as :attr:`LinkedPmids.misnamed`, whatever ELink or iCite list.
+        """
+        ordered = list(dict.fromkeys(normalize_pmid(pmid) for pmid in pmids))
+        linkname, operation = _LINKS["references"]
         links: dict[str, tuple[str, ...]] = {}
         cited: dict[str, tuple[Reference, ...]] = {}
 
@@ -265,9 +293,6 @@ class CitationMixin:
             cited.update(await self._reference_lists(batch, operation))
 
         try:
-            if relation != "references":
-                await self._overlapping((read_links, ordered, _LINK_BATCH))
-                return {pmid: dict.fromkeys(links[pmid], "pubmed") for pmid in ordered}
             await self._overlapping((read_records, ordered, _RECORD_BATCH), (read_links, ordered, _LINK_BATCH))
             works = await self._works_by_doi({item.doi for items in cited.values() for item in items if item.doi})
             recorded = {
@@ -289,6 +314,16 @@ class CitationMixin:
             }
         except Exception as exc:
             raise_ncbi_infrastructure_error(operation, exc)
+        misnamed = {
+            pmid: {
+                work.pmid: item.doi
+                for item in cited[pmid]
+                if not item.pmid and not any(work.is_cited_as(item) for work in works.get(item.doi, ()))
+                for work in works.get(item.doi, ())
+                if work.pmid != pmid
+            }
+            for pmid in ordered
+        }
         return {
             pmid: dict.fromkeys(recorded[pmid], "pubmed")
             | {
@@ -297,7 +332,7 @@ class CitationMixin:
                 if item in known
             }
             for pmid in ordered
-        }
+        }, misnamed
 
     async def get_recorded_citations(self, citations: Mapping[str, Collection[str]]) -> dict[str, tuple[str, ...]]:
         """
@@ -406,7 +441,10 @@ class CitationMixin:
         """One EFetch request; a PMID without a record has no references."""
 
         handle = await self._linked_call(Entrez.efetch, id=batch, retmode="xml")
-        found = parse_reference_lists(await asyncio.to_thread(_read_bytes, handle), operation)
+        payload = await asyncio.to_thread(_read_bytes, handle)
+        found = parse_reference_lists(payload, operation)
+        if (keep_records := getattr(self, "_keep_records", None)) is not None:
+            await keep_records(payload, batch)
         return {pmid: found.get(pmid, ()) for pmid in batch}
 
     @staticmethod

@@ -13,7 +13,10 @@ Maintenance:
     Readers open files read-only and never see a partially written file:
     builders write a temporary file and the installation publishes it under
     a new name. Bump ``SCHEMA_VERSION`` on any table change; a reader rejects
-    another version and the installation then rebuilds.
+    an unknown version and the installation then rebuilds. A version listed in
+    ``_READABLE`` is still read, with the values it lacks unknown, until the
+    next update; it is never the base of an incremental build, so no store
+    has a column that is filled in part.
 """
 
 from __future__ import annotations
@@ -34,7 +37,9 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+#: Version 1 has neither ``year_introduced`` nor ``previous_indexing``.
+_READABLE = frozenset({"1", str(SCHEMA_VERSION)})
 _BATCH = 2_000
 _MAX_KEYS_PER_QUERY = 500
 
@@ -47,7 +52,9 @@ CREATE TABLE record(
     tree_numbers TEXT NOT NULL,
     qualifiers TEXT NOT NULL,
     last_updated TEXT,
-    content_hash TEXT NOT NULL
+    content_hash TEXT NOT NULL,
+    year_introduced TEXT,
+    previous_indexing TEXT NOT NULL
 );
 CREATE TABLE term(
     ui TEXT NOT NULL,
@@ -92,7 +99,7 @@ class BuildReport:
         }
 
 
-def _record_row(record: VocabularyRecord, digest: str) -> tuple[str, str, str, str, str, str | None, str]:
+def _record_row(record: VocabularyRecord, digest: str) -> tuple[str | None, ...]:
     return (
         record.ui,
         record.record_type,
@@ -101,6 +108,8 @@ def _record_row(record: VocabularyRecord, digest: str) -> tuple[str, str, str, s
         json.dumps(list(record.allowed_qualifiers), ensure_ascii=False),
         record.last_updated,
         digest,
+        record.year_introduced,
+        json.dumps(list(record.previous_indexing), ensure_ascii=False),
     )
 
 
@@ -135,6 +144,8 @@ def build_store(
         base_meta = read_meta(base)
         if base_meta.get("production_year") != str(production_year):
             raise MeshStoreError("Incremental base belongs to another production year")
+        if not has_current_schema(base_meta):
+            raise MeshStoreError("Incremental base has an earlier schema version")
         shutil.copyfile(base, target)
     db = sqlite3.connect(target)
     try:
@@ -194,7 +205,7 @@ def _apply_source(db: sqlite3.Connection, kind: SourceKind, path: Path, report: 
         uis = [(record.ui,) for record in upserts]
         db.executemany("DELETE FROM term WHERE ui = ?", uis)
         db.executemany(
-            "INSERT OR REPLACE INTO record VALUES(?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO record VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [_record_row(record, digest) for record, digest in zip(upserts, digests, strict=True)],
         )
         db.executemany("INSERT INTO term VALUES(?, ?, ?, ?)", [row for record in upserts for row in _term_rows(record)])
@@ -227,6 +238,11 @@ def _apply_source(db: sqlite3.Connection, kind: SourceKind, path: Path, report: 
     report.removed += len(removed)
 
 
+def has_current_schema(meta: Mapping[str, str]) -> bool:
+    """Whether a store holds every value this version writes; an earlier one is read without some."""
+    return meta.get("schema_version") == str(SCHEMA_VERSION)
+
+
 def read_meta(path: Path) -> dict[str, str]:
     """Metadata of a store file; raises :class:`MeshStoreError` when unusable."""
     try:
@@ -240,7 +256,7 @@ def read_meta(path: Path) -> dict[str, str]:
     finally:
         db.close()
     meta = {str(key): str(value) for key, value in rows}
-    if meta.get("schema_version") != str(SCHEMA_VERSION):
+    if meta.get("schema_version") not in _READABLE:
         raise MeshStoreError("MeSH store has another schema version")
     return meta
 
@@ -251,6 +267,7 @@ class MeshStoreReader:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.meta = read_meta(path)
+        self.has_history = has_current_schema(self.meta)
         self._db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
         self._lock = threading.Lock()
         self._tree: tuple[dict[str, str], dict[str, list[str]]] | None = None
@@ -280,7 +297,7 @@ class MeshStoreReader:
         return {key: [records[ui] for ui in sorted(uis) if ui in records] for key, uis in uis_by_key.items()}
 
     def tree(self) -> tuple[dict[str, str], dict[str, list[str]]]:
-        """Heading by tree number, and the headings directly below each tree number."""
+        """Heading by tree number, and the tree numbers directly below each one."""
         with self._lock:
             if self._tree is None:
                 headings: dict[str, str] = {}
@@ -290,7 +307,7 @@ class MeshStoreReader:
                 ):
                     for number in json.loads(trees):
                         headings[number] = preferred
-                        below.setdefault(number.rpartition(".")[0], []).append(preferred)
+                        below.setdefault(number.rpartition(".")[0], []).append(number)
                 self._tree = headings, below
             return self._tree
 
@@ -317,6 +334,7 @@ class MeshStoreReader:
 
     def _load(self, uis: set[str]) -> dict[str, VocabularyRecord]:
         found: dict[str, VocabularyRecord] = {}
+        history = "year_introduced, previous_indexing" if self.has_history else "NULL, '[]'"
         ordered = sorted(uis)
         for offset in range(0, len(ordered), _MAX_KEYS_PER_QUERY):
             batch = ordered[offset : offset + _MAX_KEYS_PER_QUERY]
@@ -327,8 +345,9 @@ class MeshStoreReader:
                 batch,
             ):
                 terms.setdefault(ui, []).append(text)
-            for ui, record_type, preferred, trees, qualifiers, last_updated in self._db.execute(
-                f"SELECT ui, record_type, preferred, tree_numbers, qualifiers, last_updated FROM record WHERE ui IN ({placeholders})",  # noqa: S608  # nosec B608 - bound placeholders only
+            for ui, record_type, preferred, trees, qualifiers, last_updated, introduced, previous in self._db.execute(
+                "SELECT ui, record_type, preferred, tree_numbers, qualifiers, last_updated, "  # noqa: S608  # nosec B608 - constant columns, bound placeholders
+                f"{history} FROM record WHERE ui IN ({placeholders})",
                 batch,
             ):
                 entry_terms = tuple(text for text in terms.get(ui, []) if text != preferred)
@@ -340,6 +359,8 @@ class MeshStoreReader:
                     tree_numbers=tuple(json.loads(trees)),
                     allowed_qualifiers=tuple(json.loads(qualifiers)),
                     last_updated=last_updated,
+                    year_introduced=introduced,
+                    previous_indexing=tuple(json.loads(previous)),
                 )
         return found
 
@@ -360,5 +381,6 @@ __all__ = [
     "MeshStoreError",
     "MeshStoreReader",
     "build_store",
+    "has_current_schema",
     "read_meta",
 ]

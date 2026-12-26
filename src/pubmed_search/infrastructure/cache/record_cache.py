@@ -50,7 +50,7 @@ _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS stats (name TEXT PRIMARY KEY, value INTEGER NOT NULL)",
 )
 #: Raise it when ``fetch_details`` writes other values for the same record, so cached rows are read again.
-_ROW_FORMAT = 9
+_ROW_FORMAT = 10
 _FORMAT_KEY = "_row_format"
 STAT_NAMES = ("hits", "misses", "coalesced", "upstream_calls")
 
@@ -222,6 +222,11 @@ class PublicRecordCache:
             await asyncio.to_thread(self._store, list(fetched.values()), stats)
         found = {**cached, **shared, **fetched}
         return [found[p] for p in wanted if p in found]
+
+    async def put(self, rows: Sequence[dict[str, Any]]) -> None:
+        """Keep records that were just read from PubMed for something else."""
+        if rows and self._ttl > 0:
+            await asyncio.to_thread(self._store, rows, {})
 
 
 def build_record_cache(settings: AppSettings, data_dir: str | Path) -> PublicRecordCache | None:
