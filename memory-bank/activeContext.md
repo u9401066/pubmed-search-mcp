@@ -1,5 +1,14 @@
 # Active Context
 
+## Release record — v0.24.0 gate-2 second batch (2026-12-26)
+
+Read transcripts, not only ratings: the agent never complains about a missing
+column, it writes its own API call. Count use only when data came from the
+command. A second review of a repair is needed when the repair changes how text
+is read: reading `2015;350(g7594)` as an issue passed the first review and broke
+every journal that cites a page in brackets. Evidence:
+`docs/reports/noninferiority_gate2b_2026-12-26.md`.
+
 ## Release record — v0.23.0 gate-2 first batch (2026-12-25)
 
 Twenty harder tasks on 0.22.0 were all right after two blind judges settled five
