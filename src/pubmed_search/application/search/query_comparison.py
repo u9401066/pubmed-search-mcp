@@ -12,8 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from pubmed_search.application.search.pubmed_query import (
     pubmed_query,
     require_operators_read,
-    without_misread_names,
+    reread_query,
 )
+from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
 from pubmed_search.shared.credential_sanitizer import contains_credential_material
 from pubmed_search.shared.exceptions import APIError
 
@@ -27,6 +28,8 @@ SAMPLE_SIZE = 3
 MAX_ATTEMPTS = 3
 RETRY_DELAY = 1.0
 MAX_WARNINGS_PER_BLOCK = 3
+#: How a probe names a term PubMed did not find.
+_UNFOUND = "PhraseNotFound: "
 #: Name of the optional fixed clause in ``lost_by`` and ``warnings``; no block may take it.
 SCOPE = "scope"
 
@@ -86,10 +89,12 @@ class _Meter:
                 break
             self.counted += 1
             require_operators_read(query, result["warnings"], result["translation"])
-            if not result["count"] and (reread := without_misread_names(query, result["translation"])):
+            unfound = (value.removeprefix(_UNFOUND) for value in result["warnings"] if value.startswith(_UNFOUND))
+            read = PubMedQueryDiagnostics(query_translation=result["translation"], phrases_not_found=tuple(unfound))
+            if reread := reread_query(query, result["count"], read):
                 raise ValueError(
-                    f"PubMed searched two plain words of {query} as an author's name and matched nothing. "
-                    f"Tag the terms, or leave the function word out: {reread}"
+                    f"PubMed took plain words of {query} for an author's name, or searched only a part of one. "
+                    f"Tag the terms, or write: {reread}"
                 )
             return {**observed, **result, "status": "warning" if result["warnings"] else "ok"}
         self.missing.append(name)

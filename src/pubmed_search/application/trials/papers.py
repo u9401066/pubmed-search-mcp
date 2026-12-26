@@ -50,9 +50,9 @@ from pubmed_search.domain.value_objects.trial_numbers import (
     has_digits_only,
     is_ambiguous,
     parse_trial_number,
+    record_numbers,
     registrations,
     spellings,
-    trial_numbers,
 )
 from pubmed_search.shared.exceptions import PubMedSearchError
 
@@ -183,13 +183,6 @@ async def _search(source: RecordSource, query: str) -> list[str]:
     return pmids
 
 
-def _named(article: Mapping[str, Any]) -> tuple[set[TrialNumber], set[TrialNumber]]:
-    """Registration numbers in the databank list, and in title and abstract."""
-    text = f"{article.get('title') or ''}\n{article.get('abstract') or ''}"
-    entries = (trial_numbers(entry, listed=True) for entry in article.get("databank_entries") or ())
-    return set().union(*entries), trial_numbers(text)
-
-
 def _trial_by_number(trials: Sequence[Mapping[str, Any]]) -> dict[TrialNumber, str]:
     return {
         number: trial["nct"]
@@ -255,7 +248,7 @@ async def reported_results(source: RecordSource, trials: Sequence[Mapping[str, A
     if articles.failed:
         # Which trial an unread paper belongs to is unknown.
         unread, reason = [trial["nct"] for trial in trials], articles.reason
-    named = {pmid: _named(article) for pmid, article in articles.rows.items()}
+    named = {pmid: record_numbers(article) for pmid, article in articles.rows.items()}
     starts = {trial["nct"]: started(trial) for trial in trials}
     current = _trial_by_number(trials)
     for nct, pmid, link in _ties(named, current):
@@ -317,7 +310,7 @@ async def trial_papers(
     pmids = dict.fromkeys(pmid for papers in links.values() for pmid in papers)
     pmids.update(dict.fromkeys(pmid for _batch, found in batches for pmid in found))
     articles = await read_articles(source, list(pmids), needs=["databank_entries"])
-    named = {pmid: _named(article) for pmid, article in articles.rows.items()}
+    named = {pmid: record_numbers(article) for pmid, article in articles.rows.items()}
 
     current = _trial_by_number(trials)
     for nct, pmid, link in _ties(named, current):

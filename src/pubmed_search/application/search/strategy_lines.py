@@ -9,15 +9,23 @@ from collections import Counter
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pubmed_search.application.search.query_validator import pubmed_field_tags
+from pubmed_search.domain.services.pubmed_boolean import LINE_SIGN
 from pubmed_search.shared.exceptions import PublicRequestError
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
 
 _NAMED_RE = re.compile(r"#?([A-Za-z0-9][\w-]*)\s*:\s+(\S.*)")
-_REFERENCE_RE = re.compile(r"#([A-Za-z0-9][\w-]*)")
+#: Text in quotes, which has none, or one or more references.
+_REFERENCE_RE = re.compile(rf'"[^"]*"|{LINE_SIGN}((?:#[A-Za-z0-9][\w-]*)+)')
+#: Lines joined by AND and NOT alone, where each line that has to match, or must not, can lose a record by itself.
+_CHAIN_RE = re.compile(r"\s*#([A-Za-z0-9][\w-]*)((?:\s+(?:AND|NOT)\s*#[A-Za-z0-9][\w-]*)*)\s*")
+_CHAINED_RE = re.compile(r"(AND|NOT)\s*#([\w-]+)")
 #: Where the words a line begins with end: at a field tag, a quoted phrase or an operator.
 _OPENING_END_RE = re.compile(r'[\["]|\b(?:AND|OR|NOT)\b')
+#: The distance in a tag for words near each other: ``[tiab:~0]``.
+_DISTANCE_RE = re.compile(r":~\d+(?=\])")
+WORD_WITH_SIGN = "a word that starts with # goes in quotes"
 #: So many words in front of one field tag are a title rather than a term of a strategy.
 _TITLE_WORDS = 4
 _BARE_NUMBERS_RE = re.compile(r"(?:[\s()]|\d+|\b(?:AND|OR|NOT)\b)+")
@@ -30,7 +38,15 @@ _SEED_BATCH = 200
 class CountSource(Protocol):
     """The searcher operation a strategy is tested with."""
 
-    async def esearch_snapshot(self, query: str, *, retmax: int, use_history: bool = True) -> dict[str, Any]: ...
+    async def esearch_snapshot(
+        self,
+        query: str,
+        *,
+        retmax: int,
+        min_year: int | None = None,
+        max_year: int | None = None,
+        use_history: bool = True,
+    ) -> dict[str, Any]: ...
 
 
 def parse_strategy(text: str) -> dict[str, str]:
@@ -48,22 +64,32 @@ def parse_strategy(text: str) -> dict[str, str]:
     }
 
 
-def _of_a_strategy(query: str) -> bool:
-    """Whether a field tag or a reference shows that a line belongs to a strategy and is no title."""
-    if _REFERENCE_RE.search(query):
+def _references(query: str) -> list[str]:
+    return [name for match in _REFERENCE_RE.finditer(query) if match[1] for name in match[1][1:].split("#")]
+
+
+def _is_name(name: str, query: str) -> bool:
+    """Whether what stands before a colon is the name of a line, and not the first word of a title.
+
+    A strategy has a reference, or a field tag after a few words; a title has none, or one tag at its end.
+    A single letter is no word that a search would miss.
+    """
+    if len(name) == 1 or _references(query):
         return True
-    return bool(pubmed_field_tags(query)) and len(_OPENING_END_RE.split(query)[0].split()) < _TITLE_WORDS
+    return bool(pubmed_field_tags(_DISTANCE_RE.sub("", query))) and (
+        len(_OPENING_END_RE.split(query)[0].split()) < _TITLE_WORDS
+    )
 
 
 def name_notes(named: Mapping[str, str]) -> list[str]:
     """What the names of a strategy leave in doubt: whether one is meant as a word of the query, and shared ones."""
-    referred = {name for query in named.values() for name in _REFERENCE_RE.findall(query)}
+    referred = {name for query in named.values() for name in _references(query)}
     shared = [name for name in named if " (line " in name]
     # The number of a line is no word of it.
     doubtful = [
         name
         for number, (name, query) in enumerate(named.items(), start=1)
-        if name != str(number) and not (name in referred or _of_a_strategy(query))
+        if name != str(number) and not (name in referred or _is_name(name, query))
     ]
     notes = []
     if shared:
@@ -88,12 +114,15 @@ def resolve_strategy(named: Mapping[str, str], refused: dict[str, str] | None = 
             raise PublicRequestError(f"strategy line {name} refers to itself: {' -> '.join((*above, name))}")
         if name not in done:
 
+            def query_of(other: str) -> str:
+                if other not in named:
+                    shared = any(line.startswith(f"{other} (line ") for line in named)
+                    which = "which names several lines" if shared else f"which no line defines ({WORD_WITH_SIGN})"
+                    raise PublicRequestError(f"strategy line {name} uses #{other}, {which}")
+                return f"({resolve(other, (*above, name))})"
+
             def replacement(match: re.Match[str]) -> str:
-                if match[1] not in named:
-                    shared = any(other.startswith(f"{match[1]} (line ") for other in named)
-                    which = "which names several lines" if shared else "which no line defines"
-                    raise PublicRequestError(f"strategy line {name} uses #{match[1]}, {which}")
-                return f"({resolve(match[1], (*above, name))})"
+                return "".join(map(query_of, match[1][1:].split("#"))) if match[1] else match[0]
 
             done[name] = _REFERENCE_RE.sub(replacement, named[name])
         return done[name]
@@ -111,8 +140,7 @@ def resolve_strategy(named: Mapping[str, str], refused: dict[str, str] | None = 
 
 def line_reference(query: str) -> str | None:
     """The first ``#name`` in a query that stands outside a strategy, where nothing defines it."""
-    match = _REFERENCE_RE.search(re.sub(r'"[^"]*"', "", query))
-    return match[0] if match else None
+    return next((f"#{name}" for name in _references(query)), None)
 
 
 def is_only_numbers(query: str) -> bool:
@@ -120,15 +148,44 @@ def is_only_numbers(query: str) -> bool:
     return bool(_BARE_NUMBERS_RE.fullmatch(query))
 
 
-async def found_seeds(source: CountSource, query: str, seeds: Sequence[str]) -> set[str]:
-    """The *seeds* that *query* finds."""
+async def found_seeds(source: CountSource, query: str, seeds: Sequence[str], **years: int | None) -> set[str]:
+    """The *seeds* that *query* finds, within ``min_year`` and ``max_year`` when given."""
     found: set[str] = set()
     for start in range(0, len(seeds), _SEED_BATCH):
         batch = seeds[start : start + _SEED_BATCH]
         among = " OR ".join(f"{pmid}[uid]" for pmid in batch)
-        snapshot = await source.esearch_snapshot(f"({query}) AND ({among})", retmax=len(batch), use_history=False)
+        snapshot = await source.esearch_snapshot(
+            f"({query}) AND ({among})", retmax=len(batch), use_history=False, **years
+        )
         found.update(snapshot["pmids"])
     return found
+
+
+def lost_seeds(
+    named: Mapping[str, str], found: Mapping[str, Collection[str]], seeds: Sequence[str]
+) -> dict[str, dict[str, list[str]]]:
+    """For every line that only joins others with AND and NOT, the *seeds* it misses under each line that loses them.
+
+    A line behind NOT is named as ``NOT name``. With OR, a NOT and brackets, or terms of its own a line may have no
+    single line to blame, so it is left out; the seeds it misses are known all the same.
+    """
+    lost: dict[str, dict[str, list[str]]] = {}
+    for name, query in named.items():
+        # Brackets change nothing among ANDs alone.
+        chain = _CHAIN_RE.fullmatch(query if "NOT" in query else re.sub(r"[()]", " ", query))
+        if chain is None or not chain[2] or name not in found:
+            continue
+        parts = dict.fromkeys([("AND", chain[1]), *_CHAINED_RE.findall(chain[2])])
+        if any(part not in found for _joined, part in parts):
+            continue
+        by_line = {
+            part if joined == "AND" else f"NOT {part}": [
+                seed for seed in seeds if seed not in found[name] and (seed in found[part]) == (joined == "NOT")
+            ]
+            for joined, part in parts
+        }
+        lost[name] = {part: missed for part, missed in by_line.items() if missed}
+    return {name: by_line for name, by_line in lost.items() if by_line}
 
 
 def overlap_queries(first: tuple[str, str], second: tuple[str, str]) -> dict[str, str]:
@@ -175,9 +232,11 @@ def smallest_cover(found: Mapping[str, Collection[str]]) -> tuple[list[str], boo
 
 
 __all__ = [
+    "WORD_WITH_SIGN",
     "CountSource",
     "found_seeds",
     "is_only_numbers",
+    "lost_seeds",
     "line_reference",
     "name_notes",
     "overlap_queries",

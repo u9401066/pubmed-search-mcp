@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from pubmed_search.application.fulltext.sections import search_pattern
 from pubmed_search.application.records import Reading, record_values
 from pubmed_search.domain.services.sentences import sentence_spans
-from pubmed_search.domain.services.typography import as_typed
+from pubmed_search.domain.services.typography import as_digits, as_typed, with_decimal_points
 from pubmed_search.shared.exceptions import PublicRequestError
 
 if TYPE_CHECKING:
@@ -46,16 +46,28 @@ def _pieces(values: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
             yield name, entry
 
 
-def _sentences_around(pattern: re.Pattern[str], section: str) -> list[str]:
+def _matches(pattern: re.Pattern[str], text: str) -> tuple[str, list[tuple[int, int]]]:
+    """*text* as it is shown, and where *pattern* matches it, with its numbers as printed or as typed."""
+    typed = as_typed(text)
+    if len(typed) != len(text):
+        text = typed
+    spans = {match.span() for form in {typed, with_decimal_points(typed)} for match in pattern.finditer(form)}
+    digits, places = as_digits(typed)
+    if digits != typed:
+        places.append(len(typed))
+        for match in pattern.finditer(with_decimal_points(digits)):
+            start, end = match.span()
+            spans.add((places[start], places[max(end - 1, start)] + (end > start)))
+    return text, sorted(spans)
+
+
+def _sentences_around(section: str, matches: Sequence[tuple[int, int]]) -> list[str]:
     """The sentences each match lies in, from its first to its last one."""
-    typed = as_typed(section)
-    if len(typed) != len(section):
-        section = typed
     spans = list(sentence_spans(section))
     found: dict[tuple[int, int], None] = {}
-    for match in pattern.finditer(typed):
-        first = next((start for start, end in spans if match.start() < end), 0)
-        last = next((end for _start, end in spans if match.end() <= end), len(section))
+    for match_start, match_end in matches:
+        first = next((start for start, end in spans if match_start < end), 0)
+        last = next((end for _start, end in spans if match_end <= end), len(section))
         found[first, last] = None
     return [section[start:end] for start, end in found]
 
@@ -66,12 +78,13 @@ def matching_text(pattern: re.Pattern[str], values: Mapping[str, Any]) -> list[s
     A match lies within the title, one labelled section of the abstract (all of it without labels), one heading,
     type or keyword. Of an abstract the sentences the match lies in are given.
     """
-    return [
-        f"{where}: {text}"
-        for where, piece in _pieces(values)
-        if piece and pattern.search(as_typed(piece))
-        for text in (_sentences_around(pattern, piece) if where == "abstract" else [piece])
-    ]
+    found = []
+    for where, piece in _pieces(values):
+        shown, matches = _matches(pattern, piece)
+        if matches:
+            texts = _sentences_around(shown, matches) if where == "abstract" else [piece]
+            found += [f"{where}: {text}" for text in texts]
+    return found
 
 
 @dataclass

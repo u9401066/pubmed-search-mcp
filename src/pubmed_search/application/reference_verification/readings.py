@@ -32,6 +32,7 @@ from .matching import (
     folded_word,
     is_journal_name,
     is_translated,
+    online_year,
     record_titles,
     same_words,
 )
@@ -120,6 +121,9 @@ def _article_or_chapter(parsed: ParsedReference, cited: Chapter, article: dict[s
     else:
         # A book has no issue: ``In: Annals of Surgery 51.4 (2010)`` is a wrong journal.
         is_article = not chapter.title or bool(comparison["journal"] or comparison["issue"])
+    if is_article and journal and reading.unread and not chapter.unread:
+        # ``in Adv. Exp. Med. Biol., Vol. 903, eds R. Roach and P. Hackett (Boston, MA: Springer), 247–258``
+        return replace(chapter, journal=journal, book="", series="")
     if is_article or article_title_similarity(chapter.title, article) < article_title_similarity(
         reading.title, article
     ):
@@ -284,6 +288,9 @@ def _with_authors(
     is_original = is_translated(article) and text.rstrip().endswith("[")
     words = original = ""
     year = _YEAR_BEHIND_RE.match(text, end) or _YEAR_BEHIND_RE.match(text, block)
+    if year and not titled and parsed.year and parsed.title.startswith(year["year"]):
+        # The year of ``Kirchhof P, et al. 2016 ESC Guidelines for ... Eur Heart J. 2016;37.`` stands behind the journal.
+        year = None
     if year:
         words = text[year.end() :]
     elif titled and not is_original:
@@ -397,7 +404,7 @@ def _with_place(parsed: ParsedReference, text: str, article: dict[str, Any]) -> 
     volume, issue = str(article.get("volume") or ""), str(article.get("issue") or "")
     pages = str(article.get("pages") or article.get("article_number") or "")
     entry = text[: max(0, len(text) - len(parsed.afterword))]
-    years = {str(article.get(field) or "") for field in ("year", "electronic_year")}
+    years = {str(article.get("year") or ""), str(article.get("electronic_year") or ""), online_year(article)}
     # ``12:2012``: behind a colon a year is a page.
     found_dates = (date for date in DATE_RE.finditer(text) if not _PAGE_FOLLOWS_RE.search(text[: date.start()]))
     dates = list(islice(found_dates, _MAX_DATES))

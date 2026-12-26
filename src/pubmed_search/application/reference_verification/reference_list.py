@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from itertools import pairwise
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from .afterword import (
     ADDENDUM_RE,
@@ -95,8 +95,20 @@ _WORK_START_CHARS = 700
 _PLACE_CHARS = 200
 
 
+class ListedReference(NamedTuple):
+    """One entry of a list, and the number that the list gives it: ``38``, or ``""`` without one."""
+
+    text: str
+    number: str = ""
+
+
 def split_reference_list(text: str) -> list[str]:
-    """Every entry of a plain-text list, without its heading and numbers.
+    """The text of :func:`listed_references`."""
+    return [entry.text for entry in listed_references(text)]
+
+
+def listed_references(text: str) -> list[ListedReference]:
+    """Every entry of a plain-text list, without its heading.
 
     A list that starts with a number, or in which the numbers count up from 1,
     has one entry per number (see :func:`_item_starts`); what stands before the
@@ -118,16 +130,23 @@ def split_reference_list(text: str) -> list[str]:
     lines = [line for block in blocks for line in block]
     starts = _item_starts(lines)
     if starts:
-        entries = [[line] for line in lines[: starts[0]] if _cites_work(line)]
+        entries = [("", [line]) for line in lines[: starts[0]] if _cites_work(line)]
         for start, end in pairwise([*starts, len(lines)]):
-            entries += _works([REFERENCE_MARKER_RE.sub("", lines[start], count=1), *lines[start + 1 : end]])
+            number = _item_number(lines[start])
+            works = _works([REFERENCE_MARKER_RE.sub("", lines[start], count=1), *lines[start + 1 : end]])
+            entries += [(number, works[0]), *(("", work) for work in works[1:])]
     else:
         entries = [
-            part
+            ("", part)
             for block in blocks
             for part in (_works(block) if len(blocks) > 1 and _hangs(block) else [[line] for line in block])
         ]
-    return [" ".join(map(str.strip, entry)).strip() for entry in entries]
+    return [ListedReference(" ".join(map(str.strip, entry)).strip(), number) for number, entry in entries]
+
+
+def _item_number(line: str) -> str:
+    marker = REFERENCE_MARKER_RE.match(line)
+    return str(int(re.sub(r"\D", "", marker[0]))) if marker else ""
 
 
 def _item_starts(lines: list[str]) -> list[int]:
@@ -140,7 +159,7 @@ def _item_starts(lines: list[str]) -> list[int]:
     (3, 7, 12) in which the next number never comes.
     """
     marks = [
-        (index, int(re.sub(r"\D", "", match[0])), bool(line[match.end() :].strip()))
+        (index, int(_item_number(line)), bool(line[match.end() :].strip()))
         for index, line in enumerate(lines)
         if (match := REFERENCE_MARKER_RE.match(line))
         # "35(6 Suppl" goes on with "1):51-2."
@@ -416,4 +435,4 @@ def _hangs(block: list[str]) -> bool:
     return all(indent > indents[0] for indent in indents[1:])
 
 
-__all__ = ["cites_work", "holds_several_works", "split_reference_list"]
+__all__ = ["ListedReference", "cites_work", "holds_several_works", "listed_references", "split_reference_list"]

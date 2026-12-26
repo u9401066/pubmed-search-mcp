@@ -2,9 +2,10 @@
 
 Design:
     :func:`list_linked` pages the union of PubMed's links and NIH iCite's lists
-    for one article, so a caller always knows the total behind a page. Years
-    and publication types are filtered by PubMed itself over the whole list,
-    never over the page.
+    for one article, so a caller always knows the total behind a page.
+    :func:`read_links` reads the same lists for many articles together and
+    :func:`select_linked` filters their union once. Years and publication types
+    are filtered by PubMed itself over the whole list, never over the page.
 
     :func:`shared_references` counts, over a set of papers, how many of them
     cite each reference. Versions of one paper published in several journals
@@ -13,8 +14,10 @@ Design:
     other authors, letters and replies, so versions must be in different
     journals and share a leading author; anything less stays separate. A work
     is shown by the version most of the papers cite, the lowest PMID among
-    equals. References with nearly the same title that stay separate are
-    reported with the reason, so a reader can judge what the rule missed.
+    equals. References with nearly the same title that stay separate, and those
+    by the same authors in another journal whose title mostly holds the other,
+    are reported with the reason. What of them is one work the reader knows,
+    and can say (``same_work``).
 
 Maintenance:
     Provider access goes through :class:`LinkSearcher` and the chronicle's
@@ -24,14 +27,24 @@ Maintenance:
 from __future__ import annotations
 
 import math
-from collections import Counter, defaultdict
+import re
+from collections import defaultdict
 from dataclasses import dataclass, field
+from itertools import combinations
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pubmed_search.application.chronicle.citation_source import PublicationTypeLookupError, SearcherCitationSource
-from pubmed_search.application.records import citation_count, failure_reason, found_among, most_cited_first
+from pubmed_search.application.records import (
+    Reading,
+    citation_count,
+    failure_reason,
+    found_among,
+    most_cited_first,
+    read_batches,
+    unrecorded_citations,
+)
 from pubmed_search.application.untagged import MAX_READ, Untagged, stating, wording
-from pubmed_search.domain.value_objects.publication_types import publication_type_terms
+from pubmed_search.domain.value_objects.publication_types import book_label, publication_type_terms
 from pubmed_search.shared.article_identity import normalize_article_title
 from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
 
@@ -41,19 +54,29 @@ if TYPE_CHECKING:
     from pubmed_search.application.chronicle.citation_source import CitationLinks
     from pubmed_search.domain.value_objects.linked_pmids import LinkedPmids, LinkRelation
 
-#: Up to this many papers PubMed's reference links are added to every iCite list; one request reads 20
-#: papers and takes about a second. In larger sets they are read only for papers iCite has no list for.
-PUBMED_LINKS_LIMIT = 200
+#: Up to this many papers PubMed's references are added to every iCite list, which takes about 10 s for 200
+#: papers. In larger sets they are read only for papers iCite has no list for.
+PUBMED_LINKS_LIMIT = 500
+#: Articles whose linked lists are read together: what one failed request costs, and what progress is told by.
+_LINKED_BATCH = 100
 #: Listed references whose citations of each other are reported.
 EDGE_REFERENCES = 25
 #: Shared references looked up at least, so that co-published versions meet before ranking.
 _MERGE_WINDOW = 2_000
+#: How the reason ends that keeps two references apart that are likely one work.
+SAME_AUTHORS = ", same leading authors"
 #: Shorter titles ("Postoperative delirium") name different papers of one year.
 _MIN_MERGE_WORDS = 5
 #: Authors compared between versions; one journal may list a committee before the first author.
 _LEADING_AUTHORS = 5
 #: Titles are nearly the same when they share this part of their distinct words.
 _NEAR_TITLE = 0.85
+#: Of the shorter title, for papers of the same leading authors that came out together in two journals.
+_HELD_TITLE = 0.9
+#: Shorter ones ("Temperature management after cardiac arrest") are in the titles of many papers of one group.
+_MIN_HELD_WORDS = 8
+#: Shared leading authors that make them the same, or all where a paper has fewer.
+_SAME_AUTHORS = 3
 _ROMAN = frozenset({"i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"})
 
 
@@ -62,7 +85,11 @@ class LinkSearcher(Protocol):
 
     async def get_linked_pmids(self, pmid: str, relation: LinkRelation) -> LinkedPmids: ...
 
-    async def get_pubmed_links(self, pmids: Sequence[str], relation: LinkRelation) -> dict[str, tuple[str, ...]]: ...
+    async def get_linked_lists(self, pmids: Sequence[str], relation: LinkRelation) -> dict[str, LinkedPmids]: ...
+
+    async def get_pubmed_links(self, pmids: Sequence[str], relation: LinkRelation) -> dict[str, dict[str, str]]: ...
+
+    async def get_recorded_citations(self, citations: Mapping[str, Collection[str]]) -> dict[str, tuple[str, ...]]: ...
 
     async def fetch_details(
         self, id_list: list[str], *, max_age_seconds: float | None = None
@@ -139,12 +166,14 @@ class MergedVersions:
         journals: iCite's journal per version.
         year: The year all versions have; their titles are the same.
         authors: Surnames of leading authors every version has.
+        given: The caller said that they are one work, so title and year may differ.
     """
 
     cited_by: dict[str, tuple[str, ...]]
     journals: dict[str, str]
     year: int
     authors: tuple[str, ...]
+    given: bool = False
 
 
 @dataclass(frozen=True)
@@ -152,7 +181,8 @@ class LinkedList:
     """One article's linked list after filtering, with the requested page of records.
 
     Attributes:
-        linked: The whole list and what each source contributed.
+        linked: The whole list and what each source contributed. Citing articles were looked up in their
+            records only when they are on the page.
         pmids: Every PMID that passed the filters, ordered.
         page: The requested part of ``pmids``.
         records: Records of ``page``; empty when only PMIDs were asked for.
@@ -160,6 +190,8 @@ class LinkedList:
             their title or abstract states it (not indexed yet, or typed otherwise). Part of ``pmids``
             only when the selection includes them.
         metrics_unavailable: iCite could not be read, so citation counts are unknown.
+        of_book: The articles cite a book or chapter, see :data:`BOOK_CITATIONS`.
+        unchecked: The reading of the records of citing articles, with those that could not be read.
     """
 
     linked: LinkedPmids
@@ -168,6 +200,8 @@ class LinkedList:
     records: list[LinkedRecord] = field(default_factory=list)
     untagged: Untagged = field(default_factory=Untagged)
     metrics_unavailable: bool = False
+    of_book: bool = False
+    unchecked: Reading = field(default_factory=Reading)
 
     @property
     def title_only(self) -> list[str]:
@@ -188,9 +222,10 @@ class SharedReferences:
         more: Whether references follow after the page.
         edges: Which of the first listed references cite each other.
         set_edges: Which papers of the set cite each other.
-        icite_only: Papers whose list is iCite's alone, because PubMed's links were not read for them.
-        links_failed: Those links were asked for, and PubMed did not answer.
-        listed: How many references PubMed and iCite list for each paper whose PubMed links were read.
+        icite_only: Papers whose list is iCite's alone, because their PubMed records were not read.
+        links_failed: Those records were asked for, and PubMed did not answer.
+        listed: How many references PubMed and iCite list for each paper whose PubMed record was read.
+        elink_only: The references of each paper that only ELink lists, see :data:`LINK_SOURCES`.
     """
 
     papers: int
@@ -204,6 +239,20 @@ class SharedReferences:
     icite_only: int = 0
     links_failed: bool = False
     listed: dict[str, tuple[int, int]] = field(default_factory=dict)
+    elink_only: dict[str, list[str]] = field(default_factory=dict)
+
+    def likely_versions(self) -> list[tuple[str, str]]:
+        """Pairs that count apart although their titles are nearly the same and their leading authors too."""
+        lead = {pmid: record.pmid for record in self.records for pmid in (record.pmid, *record.versions)}
+        return sorted(
+            {
+                (min(record.pmid, lead[other], key=int), max(record.pmid, lead[other], key=int))
+                for record in self.records
+                for other, reason in record.near_identical.items()
+                if other in lead and reason.endswith(SAME_AUTHORS)
+            },
+            key=lambda pair: (int(pair[0]), int(pair[1])),
+        )
 
     def only_together(self, minimum: int) -> list[tuple[str, str, str]]:
         """Look-alikes counted apart that *minimum* papers cite only when both count: ``(PMID, PMID, why apart)``."""
@@ -236,7 +285,7 @@ async def _records(
 
 
 async def _untagged(
-    searcher: LinkSearcher, pmids: Sequence[str], terms: Collection[str], selection: LinkSelection
+    searcher: LinkSearcher, pmids: Sequence[str], terms: Collection[str], selection: LinkSelection, maximum: int
 ) -> Untagged:
     """The *pmids* whose text states one of the types *terms*, dated by the rule the listing uses."""
     clause = f"({wording(terms)}) AND ({selection.match})" if selection.match else wording(terms)
@@ -244,9 +293,67 @@ async def _untagged(
         worded = await found_among(searcher, pmids, clause, min_year=selection.min_year, max_year=selection.max_year)
     except PubMedSearchError as exc:
         return Untagged(unread=None, reason=failure_reason(exc))
-    if len(worded) > MAX_READ and not selection.include_untagged:
-        return Untagged(unread=len(worded), reason=f"more than {MAX_READ:,}")
+    if len(worded) > maximum and not selection.include_untagged:
+        return Untagged(unread=len(worded), reason=f"more than {maximum:,}")
     return await stating(searcher, [item for item in pmids if item in worded], terms)
+
+
+async def read_links(searcher: LinkSearcher, pmids: Sequence[str], relation: LinkRelation) -> Reading:
+    """Everything linked to each of many articles, as :class:`LinkedPmids` by PMID, and those not answered for."""
+    return await read_batches(
+        pmids,
+        lambda batch: searcher.get_linked_lists(batch, relation),
+        what=f"lists of {relation} articles" if relation != "references" else "reference lists",
+        size=_LINKED_BATCH,
+    )
+
+
+async def select_linked(
+    searcher: LinkSearcher,
+    pmids: Sequence[str],
+    selection: LinkSelection,
+    *,
+    articles: int = 1,
+    check: Callable[[dict[str, Any]], None] | None = None,
+) -> tuple[list[str], Untagged]:
+    """The *pmids* that pass the filters of *selection*, in their order, and those of the type without its tag.
+
+    The *pmids* are linked to so many *articles*: for each of them up to :data:`MAX_READ` untagged records are read.
+    *check* sees PubMed's replies to ``selection.match`` first and may refuse them.
+    """
+    kept = list(pmids)
+    terms = publication_type_terms(selection.publication_type) if selection.publication_type else ()
+    untagged = Untagged()
+    if kept and (terms or selection.min_year is not None or selection.max_year is not None):
+        try:
+            matching = await SearcherCitationSource(searcher).matching_among(
+                kept, types=terms, min_year=selection.min_year, max_year=selection.max_year
+            )
+        except PublicationTypeLookupError:
+            named = " or ".join(repr(term) for term in terms)
+            raise PublicRequestError(f"PubMed has no publication type {named}") from None
+        if wording(terms):
+            others = [item for item in kept if item not in matching]
+            untagged = await _untagged(searcher, others, terms, selection, articles * MAX_READ)
+            if selection.include_untagged:
+                matching |= set(untagged.pmids)
+        kept = [item for item in kept if item in matching]
+    if selection.match and kept:
+        matching = await found_among(searcher, kept, selection.match, check=check)
+        kept = [item for item in kept if item in matching]
+    return kept, untagged
+
+
+def unconfirmed(linked: LinkedPmids, shown: Collection[str]) -> list[str]:
+    """The citing articles among *shown* that only PubMed's link service lists, whose records have to be read."""
+    return [pmid for pmid in linked.pmids if pmid in shown and linked.sources.get(pmid) == ("pubmed",)]
+
+
+async def _is_book(searcher: LinkSearcher, pmid: str) -> bool:
+    try:
+        return any(book_label(row) for row in await searcher.fetch_details([pmid]))
+    except PubMedSearchError:
+        return False
 
 
 async def list_linked(
@@ -254,18 +361,13 @@ async def list_linked(
     pmid: str,
     relation: LinkRelation,
     selection: LinkSelection,
-    *,
-    check: Callable[[dict[str, Any]], None] | None = None,
 ) -> LinkedList:
-    """Filter, order and page everything linked to one article.
-
-    *check* sees PubMed's replies to ``selection.match`` first and may refuse them.
-    """
-    terms = publication_type_terms(selection.publication_type) if selection.publication_type else ()
+    """Filter, order and page everything linked to one article."""
     linked = await searcher.get_linked_pmids(pmid, relation)
     pmids = list(linked.pmids)
     if not pmids:
         return LinkedList(linked)
+    of_book = relation == "citing" and await _is_book(searcher, pmid)
 
     metrics: dict[str, dict[str, Any]] = {}
     metrics_unavailable = False
@@ -281,33 +383,21 @@ async def list_linked(
 
     if selection.most_cited_first:
         await read_metrics(pmids, required=True)
-    untagged = Untagged()
-    if terms or selection.min_year is not None or selection.max_year is not None:
-        try:
-            kept = await SearcherCitationSource(searcher).matching_among(
-                pmids, types=terms, min_year=selection.min_year, max_year=selection.max_year
-            )
-        except PublicationTypeLookupError:
-            named = " or ".join(repr(term) for term in terms)
-            raise PublicRequestError(f"PubMed has no publication type {named}") from None
-        if wording(terms):
-            untagged = await _untagged(searcher, [item for item in pmids if item not in kept], terms, selection)
-            if selection.include_untagged:
-                kept |= set(untagged.pmids)
-        pmids = [item for item in pmids if item in kept]
-    if selection.match and pmids:
-        matching = await found_among(searcher, pmids, selection.match, check=check)
-        pmids = [item for item in pmids if item in matching]
+    pmids, untagged = await select_linked(searcher, pmids, selection)
     if selection.most_cited_first:
         pmids = most_cited_first(pmids, metrics)
     end = None if selection.limit is None else selection.offset + selection.limit
     page = pmids[selection.offset : end]
+    unchecked = Reading()
+    if relation == "citing" and (doubtful := unconfirmed(linked, frozenset(page))):
+        missing, unchecked = await unrecorded_citations(searcher, {item: [pmid] for item in doubtful})
+        linked = linked.without_record(missing)
     if not selection.records:
-        return LinkedList(linked, pmids, page, [], untagged, metrics_unavailable)
+        return LinkedList(linked, pmids, page, [], untagged, metrics_unavailable, of_book, unchecked)
     if not metrics and not metrics_unavailable:
         await read_metrics(page, required=False)
     records = await _records(searcher, page, metrics)
-    return LinkedList(linked, pmids, page, records, untagged, metrics_unavailable)
+    return LinkedList(linked, pmids, page, records, untagged, metrics_unavailable, of_book, unchecked)
 
 
 def _title(links: CitationLinks | None) -> str:
@@ -327,6 +417,11 @@ def _surnames(row: Mapping[str, Any]) -> dict[str, str]:
     return {name.casefold(): name for name in surnames}
 
 
+def _letters(title: str) -> str:
+    """A title without the breaks between words: ``health care`` is ``healthcare``."""
+    return re.sub(r"(?<=[^\W\d_]) (?=[^\W\d_])", "", title)
+
+
 def _difference(row: Mapping[str, Any], other: Mapping[str, Any]) -> str | None:
     """Why two papers with one title and year are not one work in two journals; unknown means they are not."""
     journals = row.get("journal"), other.get("journal")
@@ -340,28 +435,46 @@ def _difference(row: Mapping[str, Any], other: Mapping[str, Any]) -> str | None:
     return None if names[0].keys() & names[1].keys() else "other authors"
 
 
-def _near_titles(titles: Mapping[str, str]) -> list[tuple[str, str]]:
-    """Pairs of PMIDs whose titles share :data:`_NEAR_TITLE` of their words, the lower PMID first.
+def _near_titles(titles: Mapping[str, str]) -> dict[tuple[str, str], bool]:
+    """Pairs of PMIDs with similar titles, the lower PMID first, and whether they are nearly the same.
 
-    Titles that differ in a number name parts or editions, which are different works. Two sets that share
-    so many words share one of their rarest, so only papers that do are compared.
+    That is when they share :data:`_NEAR_TITLE` of their words, or have the same letters. Of the other pairs one
+    title holds :data:`_HELD_TITLE` of the other: ``Guidelines for X 2015`` and ``Guidelines for X 2015: section 5
+    of ...``. Titles that each have a number of their own name parts or editions, which are different works, and so
+    is ``part 2`` of one. A title of which another holds so much shares one of its rarest words with it, so only
+    papers that do are compared.
     """
     words = {pmid: frozenset(title.split()) for pmid, title in titles.items() if title}
-    frequency = Counter(word for own in words.values() for word in own)
     holders: dict[str, list[str]] = defaultdict(list)
-    pairs = []
+    spelled: dict[str, list[str]] = defaultdict(list)
     for pmid in sorted(words, key=int):
-        own = words[pmid]
-        rarest = sorted(own, key=lambda word: (frequency[word], word))
-        rarest = rarest[: len(own) - math.ceil(_NEAR_TITLE * len(own)) + 1]
-        for other in dict.fromkeys(item for word in rarest for item in holders[word]):
-            differing = own ^ words[other]
-            near = len(own & words[other]) >= _NEAR_TITLE * len(own | words[other])
-            if near and not any(word in _ROMAN or any(map(str.isdigit, word)) for word in differing):
-                pairs.append((other, pmid))
-        for word in rarest:
+        spelled[_letters(titles[pmid])].append(pmid)
+        for word in words[pmid]:
             holders[word].append(pmid)
+    pairs = {(one, other): True for same in spelled.values() for one, other in combinations(same, 2)}
+    for pmid, own in words.items():
+        rarest = sorted(own, key=lambda word: (len(holders[word]), word))
+        rarest = rarest[: len(own) - math.ceil(_NEAR_TITLE * len(own)) + 1]
+        for other in {item for word in rarest for item in holders[word]} - {pmid}:
+            pair = (min(pmid, other, key=int), max(pmid, other, key=int))
+            shared = len(own & words[other])
+            differing = own ^ words[other]
+            near = shared >= _NEAR_TITLE * len(own | words[other])
+            numbers = [_has_number(own - words[other]), _has_number(words[other] - own)]
+            if near and not any(numbers):
+                pairs[pair] = True
+            elif (
+                len(own) >= _MIN_HELD_WORDS
+                and shared >= _HELD_TITLE * len(own)
+                and not all(numbers)
+                and not (any(numbers) and "part" in differing)
+            ):
+                pairs.setdefault(pair, False)
     return pairs
+
+
+def _has_number(words: Collection[str]) -> bool:
+    return any(word in _ROMAN or any(map(str.isdigit, word)) for word in words)
 
 
 @dataclass(frozen=True)
@@ -371,32 +484,61 @@ class _Works:
     works: list[tuple[list[str], set[str]]]
     bylines: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     near: Mapping[str, dict[str, str]] = field(default_factory=dict)
+    given: frozenset[str] = frozenset()
 
 
 async def _merge_versions(
-    searcher: LinkSearcher, cited_by: Mapping[str, Collection[str]], links: Mapping[str, CitationLinks]
+    searcher: LinkSearcher,
+    cited_by: Mapping[str, Collection[str]],
+    links: Mapping[str, CitationLinks],
+    same_work: Sequence[Sequence[str]] = (),
 ) -> _Works:
-    """Group co-published versions; each work is ``(versions, citing papers)``.
+    """Group co-published versions and what the caller calls the *same_work*; each work is ``(versions, citing papers)``.
 
     The first version of a group is the one most of the set cites, the lowest PMID among equals.
     """
     titles = {pmid: _title(links.get(pmid)) for pmid in cited_by}
-    pairs = _near_titles(titles)
+
+    def together(one: str, other: str) -> bool:
+        """Whether two papers came out in one year or in the next one; editions lie further apart."""
+        years = links[one].year, links[other].year
+        return years[0] is not None and years[1] is not None and abs(years[0] - years[1]) <= 1
+
+    similar = _near_titles(titles)
+    pairs = [pair for pair, near in similar.items() if near or together(*pair)]
     bylines = await searcher.get_citation_metrics(
-        sorted({pmid for pair in pairs for pmid in pair}, key=int), fields=["authors", "journal"]
+        sorted({pmid for group in (*pairs, *same_work) for pmid in group}, key=int), fields=["authors", "journal"]
     )
 
     def why_apart(one: str, other: str) -> str | None:
         """What keeps two references apart; ``None`` when they are one work."""
+        difference = _difference(bylines.get(one, {}), bylines.get(other, {}))
         years = links[one].year, links[other].year
         if years[0] != years[1] or years[0] is None:
-            return f"year {years[0] or 'unknown'} and {years[1] or 'unknown'}"
-        return _difference(bylines.get(one, {}), bylines.get(other, {})) or (
-            None if titles[one] == titles[other] else "title differs"
-        )
+            reason = f"year {years[0] or 'unknown'} and {years[1] or 'unknown'}"
+        elif difference:
+            return difference
+        elif _letters(titles[one]) == _letters(titles[other]):
+            return None
+        else:
+            reason = "title differs"
+        names = _surnames(bylines.get(one, {})), _surnames(bylines.get(other, {}))
+        enough = min(_SAME_AUTHORS, *map(len, names))
+        same = difference is None and together(one, other) and len(names[0].keys() & names[1].keys()) >= enough
+        return f"{reason}{SAME_AUTHORS if same else ''}"
 
-    apart = {pair: why_apart(*pair) for pair in pairs}
+    apart = {
+        pair: reason
+        for pair in sorted(pairs, key=lambda pair: (int(pair[1]), int(pair[0])))
+        for reason in [why_apart(*pair)]
+        if similar[pair] or (reason and reason.endswith(SAME_AUTHORS))
+    }
     versions: dict[str, list[str]] = {pmid: [pmid] for pmid in cited_by}
+
+    def join(one: str, other: str) -> None:
+        joined = versions[one] + versions[other]
+        versions.update(dict.fromkeys(joined, joined))
+
     for (one, other), reason in apart.items():
         # A version has to match every other one of its work, not only the nearest.
         if (
@@ -408,8 +550,12 @@ async def _merge_versions(
                 for b in versions[other]
             )
         ):
-            joined = versions[one] + versions[other]
-            versions.update(dict.fromkeys(joined, joined))
+            join(one, other)
+    # What the caller says adds whole works to each other, so no version leaves the one it was in.
+    for first, *others in same_work:
+        for other in others:
+            if versions[first] is not versions[other]:
+                join(first, other)
 
     def citations(pmid: str) -> int:
         return links[pmid].citation_count if pmid in links else 0
@@ -423,7 +569,7 @@ async def _merge_versions(
     for (one, other), reason in apart.items():
         if versions[one] is not versions[other]:
             near[one][other] = near[other][one] = reason or "another version differs"
-    return _Works(works, bylines, near)
+    return _Works(works, bylines, near, frozenset(pmid for group in same_work for pmid in group))
 
 
 def _merged(
@@ -431,14 +577,16 @@ def _merged(
     papers: Sequence[str],
     cited_by: Mapping[str, Collection[str]],
     links: Mapping[str, CitationLinks],
-    bylines: Mapping[str, Mapping[str, Any]],
+    merging: _Works,
 ) -> MergedVersions:
+    bylines = {pmid: merging.bylines.get(pmid, {}) for pmid in group}
     names = [_surnames(bylines[pmid]) for pmid in group]
     return MergedVersions(
         cited_by={pmid: tuple(paper for paper in papers if paper in cited_by[pmid]) for pmid in group},
-        journals={pmid: str(bylines[pmid]["journal"]) for pmid in group},
+        journals={pmid: str(bylines[pmid].get("journal") or "") for pmid in group},
         year=links[group[0]].year or 0,
         authors=tuple(name for key, name in names[0].items() if all(key in other for other in names)),
+        given=not merging.given.isdisjoint(group),
     )
 
 
@@ -462,12 +610,15 @@ async def shared_references(
     limit: int = 100,
     records: bool = True,
     merge_versions: bool = True,
+    same_work: Sequence[Sequence[str]] = (),
 ) -> SharedReferences:
     """Rank the references of *papers* by how many of them cite each one.
 
-    With ``merge_versions=False`` every PMID counts for itself.
+    With ``merge_versions=False`` every PMID counts for itself. Each group of PMIDs in *same_work* counts as one
+    reference, whatever their titles and years are, together with the versions that each of them was merged with.
 
     Raises:
+        PublicRequestError: *same_work* names a PMID that none of the papers cites.
         PubMedSearchError: iCite could not be read, or PubMed for the papers iCite has no list for.
             A paper whose list was not read must not count as one without references.
     """
@@ -486,6 +637,10 @@ async def shared_references(
         except PubMedSearchError:
             links_failed = True
     contributed = {pmid: (len(found), len(references[pmid])) for pmid, found in linked.items()}
+    elink_only = {
+        pmid: [item for item, name in found.items() if name == "elink" and item not in references[pmid]]
+        for pmid, found in linked.items()
+    }
     for pmid, found in linked.items():
         references[pmid] = tuple(dict.fromkeys((*found, *references[pmid])))
 
@@ -493,11 +648,14 @@ async def shared_references(
     for pmid in papers:
         for reference in references.get(pmid, ()):
             cited_by[reference].append(pmid)
+    if unknown := [pmid for group in same_work for pmid in group if pmid not in cited_by]:
+        raise PublicRequestError(f"no paper of the set cites {', '.join(dict.fromkeys(unknown))}")
     window = sorted(cited_by, key=lambda pmid: (-len(cited_by[pmid]), int(pmid)))
     window = window[: max(_MERGE_WINDOW, 2 * (offset + limit))]
+    window += {pmid for group in same_work for pmid in group}.difference(window)
     links = await source.citation_links(window, with_cited_by=False)
     if merge_versions:
-        merging = await _merge_versions(searcher, {pmid: cited_by[pmid] for pmid in window}, links)
+        merging = await _merge_versions(searcher, {pmid: cited_by[pmid] for pmid in window}, links, same_work)
         works = merging.works
     else:
         works = [([pmid], set(cited_by[pmid])) for pmid in window]
@@ -530,7 +688,7 @@ async def shared_references(
                 in_pubmed=record.in_pubmed,
                 cited_by=tuple(pmid for pmid in papers if pmid in citing),
                 versions=tuple(group[1:]),
-                merged=_merged(group, papers, cited_by, links, merging.bylines) if len(group) > 1 else None,
+                merged=_merged(group, papers, cited_by, links, merging) if len(group) > 1 else None,
                 near_identical={
                     other: reason for pmid in group for other, reason in merging.near.get(pmid, {}).items()
                 },
@@ -549,6 +707,7 @@ async def shared_references(
         icite_only=icite_only,
         links_failed=links_failed,
         listed=contributed,
+        elink_only={pmid: found for pmid, found in elink_only.items() if found},
     )
 
 
@@ -562,5 +721,8 @@ __all__ = [
     "MergedVersions",
     "SharedReferences",
     "list_linked",
+    "read_links",
+    "select_linked",
     "shared_references",
+    "unconfirmed",
 ]

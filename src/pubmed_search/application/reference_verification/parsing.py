@@ -51,6 +51,23 @@ PMID_RE = re.compile(r"\bPMID\s*:?\s*([1-9][0-9]{0,19})\b", re.IGNORECASE)
 _URL_RE = re.compile(r"\bhttps?://\S+|\bPMCID\s*:?\s*PMC\d+|:?\s*\bS\d{4}-\d{3}[\dX]\(\d\d\)\d{5}-[\dX]", re.IGNORECASE)
 # What is left of ``(doi:10.1098/rsbl.2009.0301)``.
 _EMPTY_BRACKETS_RE = re.compile(r"\s*(?:\(\s*\)|\[\s*\])")
+_AHEAD_OF_PRINT_RE = re.compile(r"(?i)\b(?:e-?pub|online)\s+ahead\s+of\s+print\b")
+_DATE = rf"(?:(?:19|20)\d\d,?\s+{MONTH}\s+\d{{1,2}}|\d{{1,2}}\s+{MONTH},?\s+(?:19|20)\d\d)(?!\d)"
+# How a work was read, which belongs to no field and may stand anywhere: ``[Internet]``, ``[cited 2020 Jan 1]``,
+# ``[2020-01-01]``, ``[Epub ahead of print]``, and the ``[J]`` and ``[J/OL]`` of GB/T 7714 behind a title.
+_MEDIUM_RE = re.compile(
+    r"\s*\[(?:(?i:(?:[a-z ]{1,20}\son\sthe\s)?internet|(?:serial\s)?online"
+    r"|(?:cited|accessed|retrieved|viewed)\b[^\[\]]{0,40}|e-?pub\sahead\sof\sprint\b[^\[\]]{0,30})|\d{4}([-/.])\d{1,2}\1\d{1,2})\]"
+    r"|\s?\[(?:[ACDGJMNPRSZ]|CP|DB|DS|EB)(?:/(?:CD|DK|MT|OL))?\](?=\s*(?:[.,]|//|$))"
+    r"|(?:(?<=[\d.])|(?<=\d,))\s+(?i:(?:e-?pub|(?:published\s)?online)\sahead\sof\sprint)\b(?!,?\s\d)"
+    # ``2019. Epub ahead of print 3 May 2019.``
+    rf"|(?:(?<=\d)|(?<=\d[.,)])|(?<=\d\)\.))\s+(?i:e-?pub\sahead\sof\sprint)[,:]?\s{_DATE}"
+)
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_LOOKED_UP_RE = re.compile(r"(?i)\b(?:cited|accessed|retrieved|viewed)\b[^\[\];]{0,40}")
+_ACCESS_DATE_BEHIND_UPDATE_RE = re.compile(r"(?i)(?<=\d)\s*;\s*cited\b[^\[\];]{0,40}(?=\])")
+# What the address of a page has behind the DOI: ``https://www.frontiersin.org/articles/10.3389/fimmu.2019.01234/full``.
+_PAGE_OF_DOI_RE = re.compile(r"/(?:full(?:-?text)?|abstract|e?pdf|html?|meta|summary)(?:\.\w{3,4})?$", re.IGNORECASE)
 _EMPHASIS_TAG_RE = re.compile(r"</?(?:i|em|b|strong|u|italic|bold|sub|sup)(?:\s[^<>]*)?/?>", re.IGNORECASE)
 _EMPHASIS_RE = re.compile(r"(?<![\w*/.])(\*{1,3}|_{1,3})(?=[^\s*_])(.{1,1000}?)(?<=[^\s*_])\1(?![\w*])")
 
@@ -123,6 +140,7 @@ class ParsedReference:
         book: The book, when the entry is read as a chapter of it; ``journal`` has it too.
         series: The name of a record's journal where the entry gives it as the series of the book, set by a reading.
         unread: Text between the journal and the place that fits no field (see :mod:`.readings`).
+        online: For an entry that says ``ahead of print``, the date it gives: ``2015-11-28``, or the year alone.
     """
 
     index: int
@@ -148,6 +166,7 @@ class ParsedReference:
     chapter: Chapter | None = None
     book: str = ""
     series: str = ""
+    online: str = ""
 
     @property
     def unread_fields(self) -> tuple[str, ...]:
@@ -220,6 +239,7 @@ def parse_reference_text(reference_text: str, *, index: int) -> ParsedReference:
     pmid_match = PMID_RE.search(cleaned)
     # Identifier text is not bibliographic author, journal, or date evidence.
     bibliography = _EMPTY_BRACKETS_RE.sub("", _URL_RE.sub("", PMID_RE.sub("", DOI_RE.sub("", cleaned))))
+    bibliography = _MEDIUM_RE.sub("", _ACCESS_DATE_BEHIND_UPDATE_RE.sub("", bibliography))
     bibliography = _UND_ANDERE_RE.sub("et al.", bibliography.strip(" .;"), count=1)
 
     entry = _ACCESS_DATE_RE.sub("", without_afterword(bibliography))
@@ -228,7 +248,7 @@ def parse_reference_text(reference_text: str, *, index: int) -> ParsedReference:
         index=index,
         raw_text=reference_text,
         cleaned_text=cleaned,
-        doi=normalize_article_doi(doi_match.group(1)) if doi_match else "",
+        doi=normalize_article_doi(_PAGE_OF_DOI_RE.sub("", doi_match.group(1))) if doi_match else "",
         pmid=pmid_match.group(1) if pmid_match else "",
         remark=remark,
         bibliography=bibliography,
@@ -237,7 +257,18 @@ def parse_reference_text(reference_text: str, *, index: int) -> ParsedReference:
     )
     if parsed.chapter and parsed.chapter.named:
         return as_chapter(parsed)
-    return _with_fields(parsed, _read_fields(entry))
+    parsed = _with_fields(parsed, _read_fields(entry))
+    return replace(parsed, online=_online_date(cleaned, parsed.year)) if _AHEAD_OF_PRINT_RE.search(cleaned) else parsed
+
+
+def _online_date(text: str, year: str) -> str:
+    """The first full date of the cited year, as PubMed writes one (``2015-11-28``), or the year alone."""
+    for date in re.findall(_DATE, _LOOKED_UP_RE.sub("", text)):
+        month = "".join(filter(str.isalpha, date))[:3].casefold()
+        day, found = sorted(re.findall(r"\d+", date), key=len)
+        if month in _MONTHS and year in {"", found}:
+            return f"{found}-{_MONTHS.index(month) + 1:02d}-{int(day):02d}"
+    return year
 
 
 def _with_fields(parsed: ParsedReference, fields: _Fields) -> ParsedReference:

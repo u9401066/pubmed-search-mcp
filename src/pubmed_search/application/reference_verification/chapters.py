@@ -32,8 +32,11 @@ _EDITORS_RE = re.compile(
     # ``(ED)`` is an emergency department, ``International ed. in English`` a journal.
     r"[\s,]*(?:(?P<bracketed>[(\[]\s*(?:[Ee]ds?\.?|(?i:editor(?:s|es)?|hrsg\.?|coord\.?|dir\.?))\s*[)\]])|\b(?:eds?\.(?!\s+[a-z])|(?i:editor(?:s|es)?)\b\.?|eds?(?=[,:]|\s+[^\W\d_a-z])|Hrsg\.))[\s.,:]*"
 )
+# ``Book, eds R. C. Roach and P. D. Wagner (New York, NY: Springer), 201–207``, as Frontiers prints it, or ``eds Roach R. C.``
+_NAMES_FOLLOW = r"eds?\b\.?\s+(?=[^\W\d_a-z]\.|[^\W\d_a-z][\w'’-]+,?\s[^\W\d_a-z]\.)"
 _EDITED_BY_RE = re.compile(
-    r"(?P<named>\s*[,.(\[]\s*(?i:edited\s+by|ed\.\s+by)\s)|[\s,.(\[]*\b(?i:edited\s+by|ed\.\s+by|eds?\.\s+(?=[A-Z]\.))"
+    rf"(?P<named>\s*[,.(\[]\s*(?i:edited\s+by|ed\.\s+by)\s)|(?P<with_names>\s*,\s*{_NAMES_FOLLOW})"
+    r"|[\s,.(\[]*\b(?i:edited\s+by|ed\.\s+by|eds?\.\s+(?=[A-Z]\.))"
 )
 _EDITION_RE = re.compile(
     r"\b(?:\d{1,2}(?:st|nd|rd|th)|(?i:second|third|fourth|fifth|revised|rev\.?))\s+(?i:edn?|edition)\b"
@@ -52,7 +55,8 @@ _YEAR_RE = re.compile(_YEAR)
 # ``Book, K. Müller and H. Sato, eds. (Springer), pp. 171-183``: only the publisher stands behind these editors.
 _PUBLISHER_RE = re.compile(r"\([^\d()][^()]*\)\s*(?:[,.;:]|$)")
 _BOOK_END_RE = re.compile(
-    r"[.;]\s|\s+[(\[]|[(\[](?=\s*(?:\d|(?i:pp?|pages?|vol|eds?)\b))|,\s*(?:\d{1,2}(?:st|nd|rd|th)\b|(?i:pp?\b|pages?\b|vol\b|edited\b|second\b|third\b|rev))|,\s*(?=(?:1[89]|20)\d{2})|\.?$"
+    rf",\s*{_NAMES_FOLLOW}"
+    r"|[.;]\s|\s+[(\[]|[(\[](?=\s*(?:\d|(?i:pp?|pages?|vol|eds?)\b))|,\s*(?:\d{1,2}(?:st|nd|rd|th)\b|(?i:pp?\b|pages?\b|vol\b|edited\b|second\b|third\b|rev))|,\s*(?=(?:1[89]|20)\d{2})|\.?$"
 )
 # ``Proc. IEEE Int. Conf. Robot. Autom., 2018, pp. 1-8``
 _ABBREVIATED_END_RE = re.compile(r",|\s\(|$")
@@ -100,6 +104,7 @@ def read_chapter(text: str) -> Chapter | None:
             (opening["colon"] and (editors or edited_by or editions))
             or (editors and editors["bracketed"])
             or (edited_by and edited_by["named"] and not in_journal)
+            or (edited_by and edited_by["with_names"])
         )
         if not named and (in_journal or not (editors or edited_by or editions or pages)):
             continue

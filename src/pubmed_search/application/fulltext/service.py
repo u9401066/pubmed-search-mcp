@@ -37,6 +37,7 @@ from pubmed_search.shared.article_identity import doi_resolver_url
 from pubmed_search.shared.exceptions import ParseError
 
 from .article_ids import EUROPE_PMC_IDS, embargo_until, known_not_in_pmc, look_up_article_ids
+from .cited_items import tables_elsewhere
 from .coverage import (
     LINK_NOT_REACHED,
     PDF_PREVIEW,
@@ -86,6 +87,8 @@ DEFAULT_STRUCTURED_HEDGE_SECONDS = 6.0
 DEFAULT_REFUSAL_SECONDS = 15.0
 #: How long the abstract of an article without text, or the image addresses of one with text, may add.
 _EXTRA_SECONDS = 8.0
+#: Supplementary files named; an article can have dozens.
+_NAMED_FILES = 5
 # After this long without an answer the next optional source is asked too.
 _OPTIONAL_HEDGE_SECONDS = 1.5
 # Silent XML sources keep the optional ones waiting no longer than this.
@@ -641,7 +644,8 @@ class FulltextService:
             elif None in found.values():
                 alone = "not in the PMC Open Access files; read this article alone to look on its page,"
                 lines.append(f"Image: {'no address found; see' if on_page else alone} {page}")
-            return replace(section, content="\n".join([section.content, *lines]))
+            images = tuple(url or name for name, url in found.items())
+            return replace(section, content="\n".join([section.content, *lines]), images=images)
 
         changed = {section: with_images(section) for section in figures}
         result.section_selection = replace(
@@ -820,6 +824,7 @@ class FulltextService:
         if text is not None:
             for name in _TEXT_FIELDS:
                 setattr(result, name, getattr(text, name))
+            result.pmid = result.pmid or text.pmid
         for part in parts:
             if not result.references:
                 result.references, result.reference_count = part.references, part.reference_count
@@ -1304,6 +1309,7 @@ class FulltextService:
         parsed = document.parsed or {}
         selection = self._apply_sections(parsed, request, result)
         result.title = parsed.get("title") or result.title
+        result.pmid = result.pmid or (parsed.get("article_ids") or {}).get("pmid")
         result.abstract = str(parsed.get("abstract") or "").strip() or None
         if selection.body_available and (gaps := table_gap_note(parsed)):
             result.record_source_notice(source, "table_incomplete", gaps)
@@ -1313,6 +1319,8 @@ class FulltextService:
             result.record_source_notice(
                 source, "texts_left_out", f"This record also holds, not in this text: {', '.join(left_out)}."
             )
+        if selection.body_available:
+            self._record_what_is_missing(source, parsed, selection, request, result)
         if selection.body_available or parsed.get("figures"):
             result.structured_xml = document.xml
         if selection.body_available:
@@ -1364,6 +1372,29 @@ class FulltextService:
                 "access": "open_access",
             }
         )
+
+    @staticmethod
+    def _record_what_is_missing(
+        source: str,
+        parsed: Mapping[str, Any],
+        selection: SectionSelection,
+        request: FulltextRequest,
+        result: FulltextServiceResult,
+    ) -> None:
+        """Say what belongs to the article and is not in this text, so that it is not taken for absent."""
+        if files := parsed.get("supplements"):
+            more = f" and {len(files) - _NAMED_FILES} more" if len(files) > _NAMED_FILES else ""
+            result.record_source_notice(
+                source,
+                "supplements_not_read",
+                f"{len(files)} supplementary file{'s' if len(files) > 1 else ''} not read: "
+                f"{', '.join(files[:_NAMED_FILES])}{more}; at https://pmc.ncbi.nlm.nih.gov/articles/{request.pmcid}/",
+            )
+        if request.sections:
+            numbers, elsewhere = tables_elsewhere(selection.sections, selection.outline)
+            if numbers:
+                names = ", ".join(f"Table {number}" for number in numbers)
+                result.record_source_notice(source, "tables_elsewhere", f'{elsewhere}; ask for "{names}" too')
 
     @staticmethod
     def _apply_page_provenance(document: _StructuredDocument, result: FulltextServiceResult, pmc_num: str) -> None:
@@ -1432,6 +1463,7 @@ class FulltextService:
                             "url": best_loc["url"],
                             "type": "landing_page",
                             "access": oa_info.get("oa_status", "open_access"),
+                            "version": best_loc.get("version", "unknown"),
                         }
                     )
 

@@ -30,7 +30,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from pubmed_search.domain.services.pubmed_boolean import PUBMED_BOOLEAN_OPERATORS, misspelled_operator
+from pubmed_search.domain.services.pubmed_boolean import LINE_SIGN, PUBMED_BOOLEAN_OPERATORS, misspelled_operator
 
 # Maximum query length for PubMed (conservative estimate)
 MAX_QUERY_LENGTH = 4096
@@ -217,8 +217,8 @@ _OPERATOR_LOOKALIKE = re.compile(rf"{_START}(?i:and|or|not){_STOP}")
 # searches it as part of that phrase (delirium[tiab] and pacu[tiab] -> "and pacu"[tiab]).
 _GLUED_AND = re.compile(r'[\])"]\s+and\s+((?:[^\s()"\[\]]+\s+)*[^\s()"\[\]]+)\s*\[')
 
-# "#1" at the start of a word, quoted or tagged too; PubMed ignores the "#" of "#MeToo" and "C#12".
-_LINE_NUMBER = re.compile(r"(?<!\w)#\d+(?!\w)")
+# "#1" at the start of a word or behind an operator, quoted or tagged too; PubMed ignores the "#" of "#MeToo" and "C#12".
+_LINE_NUMBER = re.compile(rf"{LINE_SIGN}#\d+(?!\w)")
 
 
 def pubmed_field_tags(query: str) -> list[str]:
