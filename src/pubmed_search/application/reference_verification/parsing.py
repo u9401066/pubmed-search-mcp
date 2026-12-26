@@ -51,8 +51,16 @@ PMID_RE = re.compile(r"\bPMID\s*:?\s*([1-9][0-9]{0,19})\b", re.IGNORECASE)
 _URL_RE = re.compile(r"\bhttps?://\S+|\bPMCID\s*:?\s*PMC\d+|:?\s*\bS\d{4}-\d{3}[\dX]\(\d\d\)\d{5}-[\dX]", re.IGNORECASE)
 # AMA, between the server and the date: ``bioRxiv. Preprint posted online July 30, 2020.``
 _POSTED_RE = re.compile(rf"\bpreprint\.?\s+posted\s+online:?\s+(?={MONTH}\s+\d|\d)", re.IGNORECASE)
-# What is left of ``(doi:10.1098/rsbl.2009.0301)``.
-_EMPTY_BRACKETS_RE = re.compile(r"\s*(?:\(\s*\)|\[\s*\])")
+# ``BMJ, published online April 12.``: the day is no volume. With its year behind it the date is read as one.
+_ONLINE_DAY_RE = re.compile(
+    rf"[\s,.;]*\b(?:(?:first|article|and)\s+|e-?)?published\s+online:?\s+(?:{MONTH}\s+\d{{1,2}}|\d{{1,2}}\s+{MONTH})(?![\w–-])(?!,?\s*(?:19|20)\d\d)",
+    re.IGNORECASE,
+)
+# What is left of ``(doi:10.1098/rsbl.2009.0301)``, ``(published online March 29; doi:10.1136/bmj.n71)`` and, without
+# what stands behind the entry, ``(published online March 29; accessed April 2, 2021)``.
+_EMPTY_BRACKETS_RE = re.compile(r"\s*(?:\([\s,.;]*(?:\)|$)|\[[\s,.;]*(?:\]|$))")
+# ``[Retracted] Wansink B, Payne CR. The joy of cooking too much``
+_MARK_BEFORE_AUTHORS_RE = re.compile(r"^[\[(](?:retracted|withdrawn)(?: article)?[\])][\s:.]*", re.IGNORECASE)
 _AHEAD_OF_PRINT_RE = re.compile(r"(?i)\b(?:e-?pub|online)\s+ahead\s+of\s+print\b")
 _DATE = rf"(?:(?:19|20)\d\d,?\s+{MONTH}\s+\d{{1,2}}|\d{{1,2}}\s+{MONTH},?\s+(?:19|20)\d\d)(?!\d)"
 # How a work was read, which belongs to no field and may stand anywhere: ``[Internet]``, ``[cited 2020 Jan 1]``,
@@ -249,12 +257,15 @@ def parse_reference_text(reference_text: str, *, index: int) -> ParsedReference:
     pmid_match = PMID_RE.search(cleaned)
     # Identifier text is not bibliographic author, journal, or date evidence.
     bibliography = _EMPTY_BRACKETS_RE.sub("", _URL_RE.sub("", PMID_RE.sub("", DOI_RE.sub("", cleaned))))
-    bibliography = _POSTED_RE.sub("", bibliography)
+    bibliography = _MARK_BEFORE_AUTHORS_RE.sub("", _POSTED_RE.sub("", bibliography))
     bibliography = _MEDIUM_RE.sub("", _ACCESS_DATE_BEHIND_UPDATE_RE.sub("", bibliography))
     bibliography = _UND_ANDERE_RE.sub("et al.", bibliography.strip(" .;"), count=1)
 
     entry = _ACCESS_DATE_RE.sub("", without_afterword(bibliography))
-    entry, remark = _set_aside_remark(entry)
+    # Behind the place it is an addition like any other.
+    dayless = _EMPTY_BRACKETS_RE.sub("", _ONLINE_DAY_RE.sub("", entry))
+    bibliography = dayless + bibliography[len(entry) :]
+    entry, remark = _set_aside_remark(dayless)
     parsed = ParsedReference(
         index=index,
         raw_text=reference_text,

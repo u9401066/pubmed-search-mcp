@@ -73,7 +73,9 @@ async def look_up_article_ids(
     )
     articles = [outcome.value for outcome in outcomes if outcome.answered and outcome.value is not None]
     # All numbers of the record that names the PMCID come first: another one may be of an erratum with the same DOI.
-    articles.sort(key=lambda article: _pmcid(article) is None)
+    # Then those of NCBI: Europe PMC gives some articles the DOI of another one.
+    from_ncbi = next((outcome.value for outcome in outcomes if outcome.source == NCBI_IDS), None)
+    articles.sort(key=lambda article: (_pmcid(article) is None, article is not from_ncbi))
 
     def first(read: Callable[[dict[str, Any]], str | None]) -> str | None:
         return next((value for article in articles if (value := read(article))), None)

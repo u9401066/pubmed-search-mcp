@@ -17,14 +17,20 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.integrity_report import integrity_text, pubmed_integrity
-from pubmed_search.application.records import Reading, failure_reason, read_articles, resolve_pmids
+from pubmed_search.application.records import (
+    Reading,
+    failure_reason,
+    labelled_abstract,
+    read_articles,
+    resolve_pmids,
+)
 from pubmed_search.domain.services.publication_integrity import STATUS_SEVERITY, STATUS_UPDATED
 from pubmed_search.domain.services.sentences import sentence_spans
 from pubmed_search.shared.article_identity import doi_resolver_url, plain_title
 from pubmed_search.shared.exceptions import PubMedSearchError
 
 from .explain import version_note
-from .service import FulltextRequest
+from .service import FulltextRequest, FulltextServiceResult
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
@@ -32,7 +38,7 @@ if TYPE_CHECKING:
     from pubmed_search.application.records import RecordSource
     from pubmed_search.domain.value_objects.article_identifiers import ArticleIdentifier
 
-    from .service import FulltextService, FulltextServiceResult
+    from .service import FulltextService
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +166,37 @@ async def retrieve_with_status(
         if status is not None:
             status.cancel()
     return result, replace(found, version=version_note(result.title, found.record) if found.record else "")
+
+
+async def abstract_with_status(
+    source: RecordSource, service: FulltextService, identifier: ArticleIdentifier
+) -> tuple[FulltextServiceResult, RecordStatus] | None:
+    """What PubMed has of the article *identifier*, its abstract if any, without asking any source for the full text.
+
+    ``None`` when no record was read, or when PubMed has the abstract in another language only: the article may
+    hold it.
+    """
+    try:
+        pmid = next(iter((await resolve_pmids(source, [identifier.value])).pmids), None)
+    except PubMedSearchError:
+        return None
+    if pmid is None:
+        return None
+    status = await read_status(source, pmid, partial(_text_of, service))
+    record = status.record
+    abstract = labelled_abstract(record)
+    if not record or (not abstract and record.get("other_abstracts")):
+        return None
+    return (
+        FulltextServiceResult(
+            pmid=pmid,
+            pmcid=record.get("pmc_id") or None,
+            doi=record.get("doi") or None,
+            title=plain_title(record.get("title")).removesuffix(".") or None,
+            abstract=abstract,
+        ),
+        status,
+    )
 
 
 async def _text_of(service: FulltextService, pmcid: str) -> str:
@@ -309,4 +346,11 @@ async def _read_notices(source: RecordSource, pmids: list[str]) -> Reading:
         return Reading(failed=pmids, reason=failure_reason(exc))
 
 
-__all__ = ["RecordStatus", "notice_statement", "notices_to_read", "read_status", "retrieve_with_status"]
+__all__ = [
+    "RecordStatus",
+    "abstract_with_status",
+    "notice_statement",
+    "notices_to_read",
+    "read_status",
+    "retrieve_with_status",
+]

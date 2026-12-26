@@ -50,6 +50,10 @@ _GIVEN_NAME_RE = re.compile(r"(?:[^\W\d_a-z]\.?\s){0,3}[^\W\d_a-z][^\W\d_]*[a-z�
 _FIRST_NAME_COMMA_RE = re.compile(r"[^,;&]+,")
 _LEADING_INITIALS_RE = re.compile(r"^(?:[^\W\d_]\.[\s-]*)+(?=\S)")
 _NON_NAME_CHARS_RE = re.compile(r"[^\w\s'’-]|[\d_]")
+# The number of a trial is a part of the name of its group: ``CRASH-2 Collaborators``.
+_NON_GROUP_CHARS_RE = re.compile(r"[^\w\s'’-]|_")
+# So is the year in the first half of ``GBD 2019 Diseases and Injuries Collaborators``; ``Smith J1`` is a footnote.
+_NUMBERED_NAME_RE = re.compile(r"[^\W\d_].*\d\s+[^\W\d_]{3,}")
 _MAX_INITIALS_TOKEN_LENGTH = 4
 _MAX_UNDOTTED_INITIALS = 2
 # ``K LEE``: a surname in capitals behind its initials; ``O JH`` is the surname O.
@@ -69,6 +73,9 @@ _GROUP_WORDS = frozenset(
     services society study surveillance taskforce team trial trialists union unit university workgroup writing
     """.split()  # noqa: SIM905 - a word list reads better as text
 )
+# What else says nothing about which group it is.
+_NO_NAME_WORDS = frozenset({"in", "members", "research", "task", "trials", "work", "working"})
+_SMALL_WORDS = NAME_PARTICLES | {"an", "and", "in", "with"}
 
 # The last sentence of a title, without what leads to the name of a group.
 _TITLE_GROUP_RE = re.compile(
@@ -213,8 +220,10 @@ def cited_names(authors_text: str) -> list[CitedName]:
     text = _CAPITAL_SURNAME_RE.sub(lambda surname: surname[0].title(), text)
     chunks = _AUTHOR_SPLIT_RE.split(text)
     # MLA and Chicago write names out: ``Frank, Vibeke A., and Maria Herold``.
+    opens_with_group = _has_group_word(re.split("[,;]", text, maxsplit=1)[0])
     written_out = (
-        len(chunks) > 1
+        not opens_with_group
+        and len(chunks) > 1
         and _FIRST_NAME_COMMA_RE.match(text) is not None
         and _GIVEN_NAME_RE.match(chunks[1]) is not None
         and (first := _name(chunks[0])) is not None
@@ -226,7 +235,8 @@ def cited_names(authors_text: str) -> list[CitedName]:
     for position, chunk in enumerate(chunks):
         if names and chunk.strip(" .") in _DEGREES:
             continue
-        if (name := _name(chunk)) is not None:
+        in_a_group = position == 0 and opens_with_group and _NUMBERED_NAME_RE.match(chunk) is not None
+        if (name := _name(chunk, in_a_group=in_a_group)) is not None:
             if written_out and position == 0:
                 name = CitedName(name.surname, name.text, "given")
             elif written_out and name.form == "given":
@@ -252,14 +262,18 @@ def _first_letters(text: str) -> str:
     return "".join(word if word.isupper() and len(word) <= _MAX_INITIALS_TOKEN_LENGTH else word[0] for word in words)
 
 
-def _name(chunk: str) -> CitedName | None:
-    """Read one ``Surname AB``, ``A. B. Surname`` or ``Given Surname`` chunk; ``None`` for initials alone."""
+def _name(chunk: str, *, in_a_group: bool = False) -> CitedName | None:
+    """Read one ``Surname AB``, ``A. B. Surname`` or ``Given Surname`` chunk; ``None`` for initials alone.
+
+    The numbers in the name of a group stay, also in a part of it that has no word for a group itself.
+    """
     stripped = chunk.strip()
     if not stripped or is_initials(stripped):
         return None
     bare = _LEADING_INITIALS_RE.sub("", stripped)
     # A lone quotation mark is no initial: ``Corrigendum to '``.
-    tokens = [token for token in _NON_NAME_CHARS_RE.sub(" ", bare).split() if token.strip("'’-")]
+    strange = _NON_GROUP_CHARS_RE if in_a_group or _has_group_word(bare) else _NON_NAME_CHARS_RE
+    tokens = [token for token in strange.sub(" ", bare).split() if token.strip("'’-")]
     count = len(tokens)
     last = tokens[-1] if tokens else ""
     letters = _first_letters(stripped.removesuffix(bare))
@@ -346,7 +360,7 @@ def check_co_authors(authors_text: str, article: dict[str, Any]) -> CoAuthorChec
     groups = [author.parts for author in recorded if author.is_group]
     forms = {name.form for name in cited}
     # A group is divided at its commas too: "National Heart, Lung, and Blood Institute".
-    names_a_group = any(fold_text(word) in _GROUP_WORDS for word in NAME_WORD_RE.findall(authors_text))
+    names_a_group = _has_group_word(authors_text)
     missing: list[CitedName] = []
     places: list[list[int]] = [_places(cited[0], recorded)]
     judged = True
@@ -400,14 +414,82 @@ def is_full_name(name: str, article: dict[str, Any]) -> bool:
     return bool(people) and _key(name) in people[0].whole
 
 
+def is_same_group(cited: str, article: dict[str, Any]) -> bool:
+    """Whether a cited group is the one that a record names first: ``CRASH-2 Collaborators``, ``CRASH-2 trial collaborators``.
+
+    The words for a group tell nothing. An acronym may stand for a name that has it, ``SEARCH``, or that it is made of:
+    ``ACCORD Study Group`` for ``Action to Control Cardiovascular Risk in Diabetes Study Group``.
+    """
+    first = next(iter(_recorded_names(article)), None)
+    if first is None or not first.is_group or not _has_group_word(cited):
+        return False
+    here, there = _telling_group_words(cited), _telling_group_words(first.name)
+    if not (here and there):
+        return False
+    if {fold_text(word) for word in here} == {fold_text(word) for word in there}:
+        return True
+    return _is_acronym_of(here, there, first.name) or _is_acronym_of(there, here, cited)
+
+
+def _is_acronym_of(short: list[str], words: list[str], name: str) -> bool:
+    """Whether a group known by its acronym is that of a name with the telling *words*."""
+    left, own = [word for word in short if word not in words], [word for word in words if word not in short]
+    if not left:
+        # ``CRASH`` is not ``CRASH-2``, nor ``HIP`` ``HIP ATTACK``, but ``UKPDS`` is ``UK Prospective Diabetes Study (UKPDS)``.
+        return all(map(_is_label, short)) and not any(_is_label(word) and word not in short[0] for word in own)
+    return len(left) == 1 < len(own) and all(map(_is_label, short)) and _stands_for_words(fold_text(left[0]), name, own)
+
+
+def _is_label(word: str) -> bool:
+    return word.isupper() or word.isdecimal()
+
+
+def _telling_group_words(name: str) -> list[str]:
+    words = dict.fromkeys(re.findall(r"[^\W_]+", name))
+    return [word for word in words if fold_text(word) not in _GROUP_WORDS | NAME_PARTICLES | _NO_NAME_WORDS]
+
+
+def _stands_for_words(acronym: str, name: str, telling: list[str]) -> bool:
+    """Whether an acronym is made of the opening letters of a name's words, as SPRINT: Systolic blood PRessure INtervention Trial.
+
+    A word up to the last *telling* one may lack its letter only when the acronym has many others: EAS does not stand for
+    ``European Association for the Study of the Liver``. A label may not lack it, as ``II``. One behind *and* may (CDC).
+    """
+    words = re.findall(r"[^\W_]+", name)
+    last = max(place for place, word in enumerate(words) if word in telling)
+    # By the number of letters used: the fewest words that lack theirs, negative, and the most that have them but the small ones.
+    best = {0: (0, 0)}
+    for place, word in enumerate(words):
+        folded = fold_text(word)
+        is_small = folded in _SMALL_WORDS
+        is_optional = is_small or place > last or words[place - 1] == "and"
+        is_own_label = word in telling and _is_label(word) and not name.isupper()
+        found = {} if is_own_label else {used: (lack - (not is_optional), met) for used, (lack, met) in best.items()}
+        for used, (lack, met) in best.items():
+            for end in range(used + 1, len(acronym) + 1):
+                if is_short_for(acronym[used:end], folded):
+                    found[end] = max((lack, met + (not is_small)), found.get(end, (lack, 0)))
+        best = found
+    lack, met = best.get(len(acronym), (0, 0))
+    return met + 2 * lack > 1 and 2 * met > len(acronym) + 1
+
+
+def is_short_for(short: str, word: str) -> bool:
+    """``Natl`` for ``National``: the letters of a word in their order, the first one included."""
+    letters = iter(word)
+    return short[0] == word[0] and all(letter in letters for letter in short)
+
+
+def _has_group_word(text: str) -> bool:
+    return any(fold_text(word) in _GROUP_WORDS for word in NAME_WORD_RE.findall(text))
+
+
 def names_group(text: str, *, alone: bool = False) -> bool:
     """Whether a text goes on a list of authors with a group: ``on behalf of the ABC Investigators``.
 
     Of words that are known to be no title the name *alone* is enough: ``ABC Investigators``.
     """
-    return (_BEHALF_RE.match(text) is not None or (alone and reads_like_names(text))) and any(
-        fold_text(word) in _GROUP_WORDS for word in NAME_WORD_RE.findall(text)
-    )
+    return (_BEHALF_RE.match(text) is not None or (alone and reads_like_names(text))) and _has_group_word(text)
 
 
 def trailing_group(title: str, article: dict[str, Any]) -> str:
@@ -645,7 +727,7 @@ def _is_person(name: CitedName, recorded: list[_RecordName], forms: set[NameForm
     A group, a title word or half a name that was divided at its comma does not have the form the other names have.
     """
     words = NAME_WORD_RE.findall(name.text)
-    if not reads_like_names(name.text) or any(fold_text(word) in _GROUP_WORDS for word in words):
+    if not reads_like_names(name.text) or _has_group_word(name.text):
         return False
     if words[-1].islower() and words[-1] in NAME_PARTICLES:
         return False

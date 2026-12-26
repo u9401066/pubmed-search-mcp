@@ -69,7 +69,19 @@ FulltextSourceNoticeCode = Literal[
     "pdf_without_text",
     "pdf_preview",
 ]
-FulltextSkipReason = Literal["deadline", "not_configured"]
+FulltextSkipReason = Literal["deadline"]
+
+#: Failures of the moment, which say nothing about the article.
+TRANSIENT_CODES: frozenset[FulltextSourceErrorCode] = frozenset(
+    {
+        "rate_limited",
+        "upstream_retries_exhausted",
+        "upstream_connection_error",
+        "timeout",
+        "deadline_exceeded",
+        "cache_error",
+    }
+)
 
 #: Why a download link gave no text when it was not waited for; every other reason is an answer or a failure.
 LINK_NOT_REACHED = "not reached in time"
@@ -201,10 +213,6 @@ NOTICE_MESSAGES: dict[FulltextSourceNoticeCode, str] = {
 
 SKIP_MESSAGES: dict[FulltextSkipReason, str] = {
     "deadline": "Not attempted: the get_fulltext deadline elapsed before this source started.",
-    "not_configured": (
-        "Not attempted: reading PMC article pages needs the operator's NCBI contact address (NCBI_EMAIL); "
-        "the server never sends a placeholder address."
-    ),
 }
 
 
@@ -381,6 +389,7 @@ __all__ = [
     "PDF_READER_MISSING",
     "PDF_TOO_SLOW",
     "PDF_WITHOUT_TEXT",
+    "TRANSIENT_CODES",
     "FulltextSkippedSource",
     "FulltextSourceError",
     "FulltextSourceErrorCode",

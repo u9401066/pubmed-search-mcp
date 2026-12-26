@@ -78,6 +78,14 @@ _KIND_BY_REQUEST = {
     "findings": "results",
     "conclusions": "conclusion",
 }
+#: What stands beside the methods in a heading that is wholly a name of theirs, such as "Patients and methods".
+_METHODS_TOO = frozenset(
+    {
+        *("material", "materials", "patients", "subjects", "participants", "design", "study design", "research design"),
+        *("analysis", "experimental section", "experimental procedure", "experimental procedures"),
+        *("experimental methods", "online methods", "star methods", "star\u2605methods"),
+    }
+)
 _METHODS_HINT_RE = re.compile(r"\b(statistical analys[ei]s|study design|randomi[sz]ation|sample size)\b", re.IGNORECASE)
 _BACK_MATTER_RE = re.compile(
     r"\b(funding|acknowledge?ments?|contributions?|conflicts? of interest|competing interests?|disclosures?|"
@@ -116,6 +124,8 @@ class FulltextSection:
     path: tuple[str, ...]
     content: str
     kinds: frozenset[str] = frozenset()
+    named_kinds: frozenset[str] = frozenset()
+    """Those of the kinds that the source or a whole heading states: "Discussion topics" need not be a discussion."""
     is_table: bool = False
     part: tuple[int, int] | None = None
     """Position within a section that is too long for one reply."""
@@ -124,7 +134,7 @@ class FulltextSection:
     row_levels: tuple[float, ...] = ()
     """What the source says about the order of these rows (see :class:`TableContext`)."""
     images: tuple[str, ...] | None = None
-    """The image files the source names for a figure; ``None`` when this is no figure."""
+    """The image files the source names for a figure; ``None`` when this is no figure, or they are at its parts."""
     table_id: str = ""
     """The id of a table, by which the links of the source name it."""
     links: frozenset[str] = frozenset()
@@ -357,25 +367,75 @@ def find_sections(request: str, outline: Sequence[FulltextSection]) -> list[Full
     return _matching(request, outline)
 
 
-def find_tables(requests: Sequence[str], outline: Sequence[FulltextSection]) -> tuple[list[FulltextSection], list[str]]:
-    """The tables named by number (``2``, ``S1``) or label, in article order, and the labels no table has.
+def without_sections(
+    requests: Sequence[str], outline: Sequence[FulltextSection]
+) -> tuple[list[FulltextSection], list[str]]:
+    """*outline* without the pieces that *requests* name, and the names that left something out.
+
+    One request can name several, separated by commas. More is not left out than was named: a section that is of two
+    parts, such as ``Results and discussion``, goes only when both are named, and a word within a heading does not
+    name it.
+    """
+    names = _requests(requests, outline)
+    kinds = {name: kind for name in names if (kind := _kind_of(name))}
+    parts = frozenset(kinds.values())
+    gone = {name: _matching(name, outline, loose=False) for name in names if name not in kinds}
+    for name, kind in kinds.items():
+        gone[name] = [section for section in outline if kind in section.named_kinds and section.named_kinds <= parts]
+    left_out = {section for sections in gone.values() for section in sections}
+    return [section for section in outline if section not in left_out], [name for name in names if gone[name]]
+
+
+def caption(section: FulltextSection) -> str:
+    """The caption of a table or figure without its label; empty when it has none, and for other sections."""
+    if section.is_table:
+        lines = takewhile(lambda item: item[1] is None and " | " not in item[0], _table_lines(section))
+        text = " ".join(line for line, _ in lines)
+        return _ITEM_RE.sub("", text, count=1).lstrip(" .:|\u2013\u2014-")
+    text = section.content.partition("\n")[0] if section.images is not None else ""
+    return "" if text == _NO_CAPTION else text
+
+
+def _has_words(words: str, text: str) -> bool:
+    text = as_typed(text)
+    return all(re.search(rf"(?<!\w){re.escape(word)}", text, re.IGNORECASE) for word in as_typed(words).split())
+
+
+def find_tables(
+    requests: Sequence[str], outline: Sequence[FulltextSection]
+) -> tuple[list[FulltextSection], list[str], dict[str, list[FulltextSection]]]:
+    """The tables named by number (``2``, ``S1``), label or heading, or by words of their caption, in article order.
 
     One request can name several, separated by commas, or ``all``.
+
+    Returns:
+        The tables, the names no table has, and for words the tables that have them in their caption or a heading.
     """
-    known = frozenset().union(*(_names(section.path) for section in outline)) if outline else frozenset()
-    names = [name for request in requests for name in _split_request(request, known)]
+    names = _requests(requests, outline)
     everything = any(_normalize(name) == "all" for name in names)
     chosen = {section for section in outline if everything and section.is_table}
     missing: dict[str, None] = {}
+    by_words: dict[str, list[FulltextSection]] = {}
     for name in names:
         if _normalize(name) == "all":
             continue
         label = name if re.match(r"\D{3}", name) else f"Table {name}"
-        found = [section for section in _matching(label, outline) if section.is_table]
+        found = [section for section in _matching(label, outline, loose=False) if section.is_table]
+        if not found:
+            words = label == name and not _ITEM_RE.match(name)
+            found = [
+                section
+                for section in outline
+                if words
+                and section.is_table
+                and any(_has_words(name, text) for text in (caption(section), *section.path))
+            ] or [section for section in _matching(label, outline) if section.is_table]
+            if words and found:
+                by_words[name] = found
         chosen.update(found)
         if not found:
             missing[label] = None
-    return [section for section in outline if section in chosen], list(missing)
+    return [section for section in outline if section in chosen], list(missing), by_words
 
 
 def search_pattern(text: str, *, literal: bool = False) -> re.Pattern[str]:
@@ -473,10 +533,16 @@ def search_sections(pattern: Searchable, sections: Iterable[FulltextSection]) ->
 
 
 def _sentences(pattern: Searchable, section: FulltextSection) -> Iterator[Passage]:
-    """The matching sentences of a section, each with the references it cites."""
+    """The matching sentences of a section, each with the references it cites.
+
+    A caption begins with a title, as in "E2027. (A) Single doses", so it is given whole for a match across two.
+    """
     before = 0
     for paragraph in section.content.splitlines():
-        for start, end in _cited_sentences(paragraph, section.citations, before):
+        spans = _cited_sentences(paragraph, section.citations, before)
+        if section.path[0] == "Figures" and not any(_is_match(pattern, paragraph[start:end]) for start, end in spans):
+            spans = [(0, len(paragraph))]
+        for start, end in spans:
             if _is_match(pattern, text := paragraph[start:end]):
                 place = before + printed_length(paragraph[:start])
                 cites = cited_between(section.citations, place, place + printed_length(text))
@@ -634,6 +700,12 @@ def item_of(section: FulltextSection) -> tuple[str, str] | None:
     return _item(section.path[-1])
 
 
+def _requests(values: Sequence[str], outline: Sequence[FulltextSection]) -> list[str]:
+    """The names in *values*, which commas separate."""
+    known = frozenset().union(*(_names(section.path) for section in outline)) if outline else frozenset()
+    return list(dict.fromkeys(name for value in values for name in _split_request(value, known)))
+
+
 def _split_request(value: str, known: frozenset[str]) -> tuple[str, ...]:
     """Split at commas, keeping together a title that contains one."""
     pieces = value.split(",")
@@ -655,10 +727,26 @@ def _split_request(value: str, known: frozenset[str]) -> tuple[str, ...]:
     return tuple(requests.values())
 
 
+def _kind_of(request: str) -> str | None:
+    """The article part that *request* names, such as ``methods``."""
+    return _KIND_BY_REQUEST.get(_NUMBER_RE.sub("", _normalize(request)))
+
+
 def _matching(
-    request: str, outline: Sequence[FulltextSection], named: Mapping[str, list[FulltextSection]] | None = None
+    request: str,
+    outline: Sequence[FulltextSection],
+    named: Mapping[str, list[FulltextSection]] | None = None,
+    *,
+    loose: bool = True,
 ) -> list[FulltextSection]:
-    """What *request* names; *named* has the sections of *outline* by every name of theirs, when that is known."""
+    """What *request* names.
+
+    Args:
+        request: A heading, a path, an article part or an item.
+        outline: The article.
+        named: The sections of *outline* by every name of theirs, when that is known.
+        loose: Take a request that is only a part of a heading for its name when nothing else has it.
+    """
     suffix = _SUFFIX_RE.search(request)
     if suffix:
         request = request[: suffix.start()]
@@ -677,7 +765,7 @@ def _matching(
     item = _item(request)
     if item is not None and _ITEM_RE.fullmatch(request.strip().rstrip(".:")):
         return [section for section in outline if _item(section.path[-1]) == item]
-    kind = _KIND_BY_REQUEST.get(_NUMBER_RE.sub("", wanted))
+    kind = _kind_of(request)
     return (
         [section for section in outline if kind in section.kinds]
         or (
@@ -685,7 +773,7 @@ def _matching(
             if named is None
             else named.get(wanted, [])
         )
-        or [section for section in outline if any(wanted in _normalize(heading) for heading in section.path)]
+        or [section for section in outline if loose and any(wanted in _normalize(head) for head in section.path)]
     )
 
 
@@ -720,6 +808,7 @@ def _outline(parsed: dict[str, Any], max_section_chars: int) -> tuple[FulltextSe
             path,
             str(raw.get("content") or "").strip(),
             kinds,
+            _declared_kinds(path[titles:], raw.get("sec_types") or (), whole=True),
             links=frozenset(raw.get("links") or ()),
             is_running_text=bool(raw.get("running_text")),
             citations=tuple(raw.get("citations") or ()),
@@ -734,8 +823,8 @@ def _outline(parsed: dict[str, Any], max_section_chars: int) -> tuple[FulltextSe
     figures = [
         FulltextSection(
             ("Figures", *(figure.get("path") or ()), _with_lead(str(figure.get("label") or "Figure"), figure)),
-            " ".join(filter(None, (figure.get("caption_title"), figure.get("caption_text")))).strip() or _NO_CAPTION,
-            images=tuple(figure.get("graphic_hrefs") or ()),
+            _figure_text(figure),
+            images=tuple(figure.get("graphic_hrefs") or ()) or (None if figure.get("parts") else ()),
             citations=tuple(figure.get("citations") or ()),
         )
         for figure in parsed.get("figures") or ()
@@ -753,7 +842,7 @@ def _outline(parsed: dict[str, Any], max_section_chars: int) -> tuple[FulltextSe
     ]
     whole: list[tuple[FulltextSection, Sequence[dict[str, Any]]]] = [
         (FulltextSection(("Abstract",), abstract, citations=tuple(parsed.get("abstract_citations") or ())), ()),
-        *((replace(row, kinds=row.kinds or inferred.get(row.path[0], frozenset())), tables) for row, tables in rows),
+        *((_with_kinds(row, inferred.get(row.path[0], frozenset())), tables) for row, tables in rows),
         *((figure, ()) for figure in figures),
         *back_matter,
     ]
@@ -789,6 +878,7 @@ def _outline(parsed: dict[str, Any], max_section_chars: int) -> tuple[FulltextSe
                 (*row.path, label),
                 "",
                 row.kinds,
+                row.named_kinds,
                 is_table=True,
                 rows=cells,
                 row_levels=levels,
@@ -797,6 +887,22 @@ def _outline(parsed: dict[str, Any], max_section_chars: int) -> tuple[FulltextSe
             )
             pieces.extend(replace(whole_row, content=part) for part in parts)
     return _numbered_parts(pieces)
+
+
+def _figure_text(figure: Mapping[str, Any]) -> str:
+    """The caption, and for a group of figures the labels under which its images are when a request misses them."""
+    caption = " ".join(filter(None, (figure.get("caption_title"), figure.get("caption_text")))).strip() or _NO_CAPTION
+    label = _item(str(figure.get("label") or ""))
+    parts = [] if figure.get("graphic_hrefs") else figure.get("parts") or []
+    elsewhere = [name for name in parts if name and _item(name) != label]
+    return "\n".join([caption, *([f"Images: under {'; '.join(elsewhere)}"] if elsewhere else [])])
+
+
+def _with_kinds(row: FulltextSection, inferred: frozenset[str]) -> FulltextSection:
+    """*row* with the kinds that its place suggests, unless it has some; no heading speaks against those of a body."""
+    if row.kinds:
+        return row
+    return replace(row, kinds=inferred, named_kinds=inferred if row.path[0] == "Body" else row.named_kinds)
 
 
 def _with_lead(label: str, item: Mapping[str, Any]) -> str:
@@ -850,8 +956,8 @@ def _pieces(text: str, max_chars: int) -> list[str]:
     return [*pieces, text]
 
 
-def _declared_kinds(path: Sequence[str], sec_types: Sequence[str]) -> frozenset[str]:
-    """The article part named by the outermost heading that names one."""
+def _declared_kinds(path: Sequence[str], sec_types: Sequence[str], *, whole: bool = False) -> frozenset[str]:
+    """The article part named by the outermost heading that names one, with *whole* by all of its words."""
     if not path or path[0].lower() == "abstract":
         return frozenset()
     for sec_type in sec_types:
@@ -861,9 +967,15 @@ def _declared_kinds(path: Sequence[str], sec_types: Sequence[str]) -> frozenset[
     for heading in path:
         title = _NUMBER_RE.sub("", heading)
         kinds = {kind for kind, pattern in _KIND_PATTERNS.items() if pattern.search(title)}
-        if kinds:
+        if kinds and (not whole or _part_names(title) <= kinds):
             return frozenset(kinds)
     return frozenset()
+
+
+def _part_names(title: str) -> set[str]:
+    """The article parts that a heading lists, and those of its words that name none."""
+    names = re.split(r"\s*(?:[,/&]|\band\b)\s*", _normalize(title).rstrip(" .:"))
+    return {_KIND_BY_REQUEST.get(name, "methods" if name in _METHODS_TOO else name) for name in names if name}
 
 
 def _infer_kinds(rows: Sequence[FulltextSection]) -> dict[str, frozenset[str]]:
@@ -915,6 +1027,7 @@ __all__ = [
     "FulltextSection",
     "Passage",
     "SectionSelection",
+    "caption",
     "find_sections",
     "fit_sections",
     "reference_section",
@@ -924,4 +1037,5 @@ __all__ = [
     "search_sections",
     "select_sections",
     "table_label",
+    "without_sections",
 ]

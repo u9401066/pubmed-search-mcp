@@ -24,6 +24,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
+from pubmed_search.application.records import labelled_abstract
 from pubmed_search.domain.value_objects.article_identifiers import (
     IdentifierValidationError,
     normalize_doi,
@@ -36,7 +37,7 @@ from pubmed_search.domain.value_objects.article_identifiers import (
 from pubmed_search.shared.article_identity import doi_resolver_url
 from pubmed_search.shared.exceptions import ParseError
 
-from .article_ids import EUROPE_PMC_IDS, embargo_until, known_not_in_pmc, look_up_article_ids
+from .article_ids import EUROPE_PMC_IDS, NCBI_IDS, embargo_until, known_not_in_pmc, look_up_article_ids
 from .cited_items import tables_elsewhere
 from .coverage import (
     LINK_NOT_REACHED,
@@ -55,6 +56,7 @@ from .coverage import (
     make_skipped,
     require_source_key,
 )
+from .doi_check import REGISTRY, DoiCheck
 from .explain import table_gap_note, version_note
 from .plan import FulltextAccessContext, build_fulltext_plan
 from .racing import MIN_USEFUL_BUDGET_SECONDS, FulltextDeadline, HedgedAttempt, HedgedOutcome, run_hedged
@@ -87,6 +89,8 @@ DEFAULT_STRUCTURED_HEDGE_SECONDS = 6.0
 DEFAULT_REFUSAL_SECONDS = 15.0
 #: How long the abstract of an article without text, or the image addresses of one with text, may add.
 _EXTRA_SECONDS = 8.0
+#: How long a text that is there waits to learn whether a DOI is of it.
+_DOI_OF_TEXT_SECONDS = 2.0
 #: Supplementary files named; an article can have dozens.
 _NAMED_FILES = 5
 # After this long without an answer the next optional source is asked too.
@@ -143,6 +147,8 @@ class FulltextRequest:
     """Split a longer section into parts that can be requested one by one (0: never)."""
     figure_images: bool = False
     """Look up where the images of the requested figures are, and the supplements of a whole article (one request)."""
+    not_pmids: tuple[str, ...] = ()
+    """PubMed records that Europe PMC gives this DOI by mistake."""
     use_registered_fulltext: bool = True
     """Serve text registered with ``register_fulltext`` instead of re-querying providers."""
 
@@ -208,6 +214,8 @@ class FulltextServiceResult:
     pmcid: str | None = None
     pmid: str | None = None
     doi: str | None = None
+    unchecked_doi: str | None = None
+    """The DOI from Europe PMC, when the registry did not say whether it is of this article."""
     policy_key: str | None = None
     title: str | None = None
     fulltext_content: str | None = None
@@ -220,6 +228,8 @@ class FulltextServiceResult:
     sources_skipped: list[FulltextSkippedSource] = field(default_factory=list)
     sources_without_copy: list[str] = field(default_factory=list)
     """Sources that answered and have no copy or link of this article."""
+    declared_doi: str | None = None
+    """The DOI that the article's own record in PMC names."""
     pmc_embargo_until: str = ""
     """The date from which PMC will show the article, while it does not yet."""
     failed_links: list[tuple[str, str]] = field(default_factory=list)
@@ -341,7 +351,7 @@ class FulltextServiceResult:
             self.source_notices.append(make_notice(source, code, message))
 
     def record_source_skipped(self, source: str, reason: FulltextSkipReason = "deadline") -> None:
-        """Record a policy source that was never started (deadline, or not configured)."""
+        """Record a policy source that was never started."""
         source = require_source_key(source)
         if source in self.sources_tried:
             msg = "An attempted fulltext source cannot be skipped"
@@ -479,15 +489,15 @@ class FulltextService:
         ncbi_xml_fetcher: Callable[[str], Awaitable[str | None]] | None = None,
         cached_structured_sources: Callable[[str], frozenset[str]] | None = None,
         article_page_fetcher: Callable[[str], Awaitable[str | None]] | None = None,
-        article_page_unavailable: Literal["disabled", "not_configured"] | None = None,
         supplied_fulltext_lookup: SuppliedFulltextLookup | None = None,
         access_context: FulltextAccessContext | None = None,
         deadline_seconds: float | None = DEFAULT_FULLTEXT_DEADLINE_SECONDS,
         structured_hedge_seconds: float = DEFAULT_STRUCTURED_HEDGE_SECONDS,
         refusal_seconds: float = DEFAULT_REFUSAL_SECONDS,
-        abstract_reader: Callable[[str], Awaitable[str | None]] | None = None,
+        record_reader: Callable[[str], Awaitable[Mapping[str, Any] | None]] | None = None,
         file_addresses: Callable[[str, Sequence[str], Sequence[str], bool], Awaitable[Mapping[str, str | None]]]
         | None = None,
+        registered_doi: Callable[[str], Awaitable[Mapping[str, Any] | None]] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if (
@@ -509,7 +519,6 @@ class FulltextService:
         self._ncbi_xml_fetcher = ncbi_xml_fetcher
         self._cached_structured_sources = cached_structured_sources
         self._article_page_fetcher = article_page_fetcher
-        self._article_page_unavailable = None if article_page_fetcher is not None else article_page_unavailable
         self._supplied_lookup = supplied_fulltext_lookup
         self._access_context = access_context or FulltextAccessContext(
             article_page_enabled=article_page_fetcher is not None
@@ -517,8 +526,9 @@ class FulltextService:
         self._deadline_seconds = deadline_seconds
         self._hedge_seconds = float(structured_hedge_seconds)
         self._refusal_seconds = refusal_seconds
-        self._abstract_reader = abstract_reader
+        self._record_reader = record_reader
         self._file_addresses = file_addresses
+        self._registered_doi = registered_doi
         self._clock = clock
 
     async def retrieve(
@@ -544,7 +554,7 @@ class FulltextService:
         usable body is obtained, the result carries an ordered
         ``fulltext_plan`` for the host agent.
         """
-        request = request.normalized()
+        given = request = request.normalized()
         deadline = FulltextDeadline(self._deadline_seconds, clock=self._clock)
         supplied = await self._lookup_supplied(request, _request_identifiers(request))
         if supplied is not None and supplied.has_body:
@@ -560,8 +570,15 @@ class FulltextService:
         refusal = deadline.capped(self._refusal_seconds)
         lookup_deadline = deadline.capped(self._refusal_seconds)
         request, metadata_outcomes = await self._resolve_identifiers(request, lookup_deadline)
+        doi_check = self._doi_check(request, known, metadata_outcomes, deadline)
         resolved = [pair for pair in _request_identifiers(request) if pair not in known]
         supplied = await self._lookup_supplied(request, resolved) if resolved else None
+        if supplied is not None and doi_check is not None:
+            request = replace(request, doi=await doi_check.own_doi())
+            resolved = [pair for pair in _request_identifiers(request) if pair not in known]
+            supplied = await self._lookup_supplied(request, resolved)
+        if supplied is not None and await self._has_foreign_record(request, known, metadata_outcomes, [], deadline):
+            return await self._without_record(given, request.pmid, progress, log)
         if supplied is not None and supplied.has_body:
             result = self._new_result(request, "registered_fulltext", deadline)
             await self._record_hedged_outcomes(result, metadata_outcomes, log, lookup_deadline)
@@ -597,12 +614,30 @@ class FulltextService:
             result.supplied_fulltext = noted.note_summary()
 
         parts = await self._find_text(
-            request, result, policy.sources, metadata_outcomes, progress, log, patience, deadline
+            request, result, policy.sources, metadata_outcomes, doi_check, progress, log, patience, deadline
         )
+        if await self._has_foreign_record(request, known, metadata_outcomes, parts, deadline):
+            return await self._without_record(given, request.pmid, progress, log)
         self._merge_parts(result, parts)
+        if doi_check is not None:
+            only_shown = result.has_retrieved_text and not (request.include_pdf_links or request.extended_sources)
+            own_doi = await (doi_check.own_doi(_DOI_OF_TEXT_SECONDS) if only_shown else doi_check.own_doi())
+            result.doi = own_doi
+            if REGISTRY in doi_check.errors:
+                result.unchecked_doi = doi_check.doi
+                for source, error in doi_check.errors.items():
+                    result.record_source_attempted(source)
+                    result.record_source_error(source, classify_source_failure(source, error))
+            request = replace(request, doi=own_doi)
         result.waited_seconds = patience.seconds
-        records = [outcome.value for outcome in metadata_outcomes if isinstance(outcome.value, dict)]
-        result.title = result.title or next((row["title"] for row in records if row.get("title")), None)
+        records = [
+            row
+            for outcome in metadata_outcomes
+            if isinstance(row := outcome.value, dict) and row.get("pmid") in {None, "", request.pmid}
+        ]
+        recorded_title = next((row["title"] for row in records if row.get("title")), None)
+        # A source asked by DOI can call the article by another name; only a text comes with its own title.
+        result.title = (result.title or recorded_title) if result.has_retrieved_text else recorded_title or result.title
         result.abstract = result.abstract or next((row["abstract"] for row in records if row.get("abstract")), None)
         if result.has_retrieved_text:
             if result.plain_text and result.abstract:
@@ -630,12 +665,20 @@ class FulltextService:
         result.fulltext_plan, result.fulltext_plan_reason = build_fulltext_plan(result, request, self._access_context)
         return result
 
+    async def _without_record(
+        self, given: FulltextRequest, pmid: str | None, progress: ProgressCallback | None, log: LogCallback | None
+    ) -> FulltextServiceResult:
+        """Retrieve again, without the PubMed record that has the caller's DOI by mistake."""
+        others = replace(given, not_pmids=(*given.not_pmids, str(pmid)))
+        return await self.retrieve(others, progress=progress, log=log)
+
     async def _add_abstract(self, result: FulltextServiceResult) -> None:
         """Give the reader of an article without a body at least its abstract."""
-        if result.abstract or not result.pmid or self._abstract_reader is None:
+        if result.abstract or not result.pmid or self._record_reader is None:
             return
         try:
-            result.abstract = await asyncio.wait_for(self._abstract_reader(result.pmid), _EXTRA_SECONDS)
+            record = await asyncio.wait_for(self._record_reader(result.pmid), _EXTRA_SECONDS)
+            result.abstract = labelled_abstract(record or {})
         except Exception as exc:
             logger.warning("Reading the abstract failed (%s)", type(exc).__name__)
 
@@ -698,6 +741,7 @@ class FulltextService:
         result: FulltextServiceResult,
         policy_sources: tuple[str, ...],
         metadata_outcomes: list[HedgedOutcome[dict[str, Any] | None]],
+        doi_check: DoiCheck | None,
         progress: ProgressCallback | None,
         log: LogCallback | None,
         patience: FulltextDeadline,
@@ -726,6 +770,8 @@ class FulltextService:
                 await self._collect_structured(
                     request, part, policy_sources, record, structured, progress, log, patience, deadline, settled
                 )
+                if doi_check is not None:
+                    doi_check.declared(part.declared_doi)
                 self._note_other_version(part, metadata_outcomes)
             finally:
                 structured.end()
@@ -736,7 +782,8 @@ class FulltextService:
             await structured.leaves_room()
             if settled.is_set():
                 return
-            stages = self._optional_stages(request, policy_sources, progress, log, patience, deadline)
+            own = request if doi_check is None else replace(request, doi=await doi_check.own_doi())
+            stages = self._optional_stages(own, policy_sources, progress, log, patience, deadline)
             by_source: dict[str, FulltextServiceResult] = {}
 
             async def run(source: str, stage: _Stage) -> bool:
@@ -1002,13 +1049,63 @@ class FulltextService:
         )
         return completed, outcomes
 
+    def _doi_check(
+        self,
+        request: FulltextRequest,
+        known: set[tuple[str, str]],
+        outcomes: list[HedgedOutcome[dict[str, Any] | None]],
+        deadline: FulltextDeadline,
+    ) -> DoiCheck | None:
+        """What has to be asked about a DOI that neither the caller nor NCBI gives; None when nothing has."""
+        if not request.doi or ("doi", request.doi) in known or self._registered_doi is None:
+            return None
+        records = {outcome.source: outcome.value for outcome in outcomes if isinstance(outcome.value, dict)}
+        if try_normalize_doi(records.get(NCBI_IDS, {}).get("doi")) == request.doi:
+            return None
+        return DoiCheck(
+            request.doi,
+            records.get(EUROPE_PMC_IDS, {}),
+            self._registered_doi,
+            deadline,
+            ask_pubmed=partial(self._record_reader, request.pmid) if self._record_reader and request.pmid else None,
+        )
+
+    async def _has_foreign_record(
+        self,
+        request: FulltextRequest,
+        known: set[tuple[str, str]],
+        outcomes: list[HedgedOutcome[dict[str, Any] | None]],
+        parts: list[FulltextServiceResult],
+        deadline: FulltextDeadline,
+    ) -> bool:
+        """Whether Europe PMC has the DOI that the caller gave at the PubMed record of another article."""
+        records = {outcome.source: outcome.value for outcome in outcomes if isinstance(outcome.value, dict)}
+        record = records.get(EUROPE_PMC_IDS, {})
+        if (
+            self._registered_doi is None
+            or not request.doi
+            or ("doi", request.doi) not in known
+            or record.get("source") != "MED"
+            or record.get("pmid") != request.pmid
+            or records.get(NCBI_IDS, {}).get("doi") == request.doi
+            or any(part.declared_doi == request.doi for part in parts)
+        ):
+            return False
+        check = DoiCheck(request.doi, record, self._registered_doi, deadline)
+        await check.own_doi()
+        return check.is_foreign
+
     async def _fetch_europe_pmc_metadata(self, request: FulltextRequest) -> dict[str, Any] | None:
         client = self._europe_pmc_client_factory()
         if request.pmid:
             article = await client.get_article("MED", request.pmid, result_type="core")
             return article if isinstance(article, dict) else None
         found = await client.search(f'DOI:"{request.doi}"', limit=5)
-        rows = [row for row in found["results"] if try_normalize_doi(row.get("doi")) == request.doi]
+        rows = [
+            row
+            for row in found["results"]
+            if try_normalize_doi(row.get("doi")) == request.doi and row.get("pmid") not in request.not_pmids
+        ]
         return next((row for row in rows if row.get("pmc_id")), rows[0] if rows else None)
 
     async def _fetch_ncbi_metadata(self, request: FulltextRequest) -> dict[str, Any] | None:
@@ -1171,23 +1268,16 @@ class FulltextService:
             )
             if rank > chosen_rank:
                 chosen, chosen_rank = (outcome.source, document), rank
+        texts = [outcome.value.parsed or {} for outcome in outcomes if outcome.answered and outcome.value is not None]
+        result.declared_doi = next(
+            (doi for text in texts if (doi := (text.get("article_ids") or text).get("doi"))), None
+        )
         if chosen is not None:
             self._apply_structured_document(chosen[0], chosen[1], request, result)
             if not (result.references and result.has_retrieved_text):
                 # Of a text that is only in the PDF, the PMC page still lists the references.
-                texts = (outcome.value.parsed for outcome in outcomes if outcome.answered and outcome.value is not None)
-                result.references = max(
-                    (list(text.get("references") or ()) for text in texts if text), key=len, default=[]
-                )
+                result.references = max((list(text.get("references") or ()) for text in texts), key=len, default=[])
                 result.reference_count = len(result.references)
-        if (
-            self._article_page_unavailable == "not_configured"
-            and request.explicit_article_read
-            and "pmc_html" in policy_sources
-            and not result.has_retrieved_text
-        ):
-            # The page would have been read now, but no operator contact is set.
-            result.record_source_skipped("pmc_html", "not_configured")
 
     async def _fetch_europe_pmc_document(
         self, pmcid: str, record: dict[str, Any] | None, is_open: Callable[[], None]

@@ -25,7 +25,9 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
+from pubmed_search.application.cochrane_versions import read_review_versions
 from pubmed_search.application.integrity_report import add_notice_titles, integrity_not_checked, pubmed_integrity
+from pubmed_search.domain.services.publication_integrity import newer_versions
 from pubmed_search.domain.services.quote_grounding import (
     closest_passage,
     cut_word,
@@ -39,11 +41,15 @@ from pubmed_search.domain.services.quote_grounding import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from pubmed_search.application.search.source_models import SourceSearchPage
+
 Verdict = Literal["ok", "fail", "not_given", "not_checked"]
 
 MAX_CHECK_ITEMS = 200
 MAX_QUOTE_CHARS = 2_000
 _FETCH_BATCH = 200
+# The newest version of a review is a remark on a quote, and must not hold back its verdict.
+_VERSIONS_SECONDS = 10.0
 _NOTHING_LIKE_IT = "nothing there is like it"
 
 
@@ -202,6 +208,10 @@ class EvidenceCheckService:
                     found[str(row["pmid"])] = row
         return found
 
+    async def _search(self, query: str, limit: int) -> SourceSearchPage[dict[str, Any]]:
+        page: SourceSearchPage[dict[str, Any]] = await self._searcher.search_page(query, limit=limit)
+        return page
+
     async def check(
         self, items: Sequence[EvidenceItem], *, expected_pmids: Sequence[str] | None = None
     ) -> EvidenceCheckReport:
@@ -216,8 +226,12 @@ class EvidenceCheckService:
         records = await self._records(numeric)
         report = EvidenceCheckReport(checked=len(items))
         report.unknown_pmids = [pmid for pmid in numeric if pmid not in records]
-        integrity = {pmid: pubmed_integrity(row) for pmid, row in records.items()}
-        await add_notice_titles(integrity.values(), self._searcher.fetch_details)
+        reviews = await read_review_versions(records.values(), self._search, seconds=_VERSIONS_SECONDS)
+        integrity = {pmid: pubmed_integrity(reviews.linked(row)) for pmid, row in records.items()}
+        for pmid, row in records.items():
+            if reviews.unread(row) and not newer_versions(row):
+                integrity[pmid]["versions_not_looked_up"] = True
+        await add_notice_titles(integrity.values(), self._searcher.fetch_details, reviews)
         for pmid, found in integrity.items():
             if found["caution"]:
                 report.flagged.append({"pmid": pmid, "status": found["status"]})

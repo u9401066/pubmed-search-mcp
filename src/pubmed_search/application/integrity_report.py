@@ -23,6 +23,8 @@ from pubmed_search.domain.services.publication_integrity import (
 )
 from pubmed_search.shared.article_identity import plain_title
 
+from .cochrane_versions import ReviewVersions
+
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterable
 
@@ -57,16 +59,20 @@ def pubmed_integrity(record: dict[str, Any]) -> dict[str, Any]:
 
 
 async def add_notice_titles(
-    reports: Iterable[dict[str, Any]], fetch_details: Callable[[list[str]], Awaitable[list[dict[str, Any]]]]
+    reports: Iterable[dict[str, Any]],
+    fetch_details: Callable[[list[str]], Awaitable[list[dict[str, Any]]]],
+    reviews: ReviewVersions | None = None,
 ) -> None:
     """Add ``title``, ``year`` and, since PubMed exists, the day it entered PubMed to every notice that names a PMID.
 
     A newer version may have been superseded itself: ``latest_version`` is then the last one, or, with
-    ``not_looked_up``, one that was not read and may have a newer one. The titles only describe notices already found,
-    so a failed lookup leaves the notices as they are instead of failing the check.
+    ``not_looked_up``, one that was not read and may have a newer one. PubMed's links may miss the last version of a
+    Cochrane review: one that is not among the *reviews* looked up is only the last ``by_links``. The titles only
+    describe notices already found, so a failed lookup leaves the notices as they are instead of failing the check.
     """
     notices = [notice for report in reports for notice in report.get("notices", []) if notice.get("pmid")]
-    records: dict[str, dict[str, Any]] = {}
+    reviews = reviews or ReviewVersions()
+    records = reviews.records()
 
     async def read(pmids: list[str]) -> bool:
         try:
@@ -81,20 +87,22 @@ async def add_notice_titles(
 
     versions = [notice for notice in notices if notice.get("version") == NEWER_VERSION]
     # Noted before each lookup, so that one that fails or is interrupted leaves what is known so far.
-    _follow_versions(versions, records)
-    await read(list(dict.fromkeys(str(notice["pmid"]) for notice in notices)))
+    _follow_versions(versions, records, reviews)
+    await read([pmid for pmid in dict.fromkeys(str(notice["pmid"]) for notice in notices) if pmid not in records])
     for notice in notices:
         notice.update(_description(records.get(str(notice["pmid"]), {})))
     asked: set[str] = set()
     for _ in range(_MAX_VERSION_STEPS):
-        beyond = _follow_versions(versions, records) - asked
+        beyond = _follow_versions(versions, records, reviews) - asked
         if not beyond or not await read(sorted(beyond)):
             return
         asked |= beyond
-    _follow_versions(versions, records)
+    _follow_versions(versions, records, reviews)
 
 
-def _follow_versions(notices: list[dict[str, Any]], records: dict[str, dict[str, Any]]) -> set[str]:
+def _follow_versions(
+    notices: list[dict[str, Any]], records: dict[str, dict[str, Any]], reviews: ReviewVersions
+) -> set[str]:
     """Note the last version that the *records* lead to from each newer one, and return those not among them.
 
     A record may name several newer versions, of which only one has a newer one in turn. Of several without one the last
@@ -117,7 +125,8 @@ def _follow_versions(notices: list[dict[str, Any]], records: dict[str, dict[str,
         years = [str(records[pmid].get("year") or "") for pmid in ends]
         if years.count(max(years)) == 1:
             last = ends[years.index(max(years))]
-            notice["latest_version"] = {"pmid": last} | _description(records[last])
+            by_links = {"by_links": True} if reviews.unread(records[last]) else {}
+            notice["latest_version"] = {"pmid": last} | _description(records[last]) | by_links
     return unread
 
 
@@ -134,7 +143,7 @@ def _notice(notice: dict[str, Any]) -> str:
         if "not_looked_up" in latest:
             cited = f"{notice['citation']} " if latest["pmid"] == notice["pmid"] and notice.get("citation") else ""
             return f"newer version {latest['pmid']} {cited}(not looked up: there may be a later one)"
-        notice = latest | {"version": "latest_version"}
+        notice = latest | {"version": "latest_linked_version" if "by_links" in latest else "latest_version"}
     where = notice.get("pmid") or notice.get("doi") or notice["source"]
     if version := notice.get("version"):
         # Another version of the article: neither a notice nor a reason to doubt it.
@@ -146,6 +155,8 @@ def _notice(notice: dict[str, Any]) -> str:
         parts.append(str(citation))
     if entered := notice.get("in_pubmed_since"):
         parts.append(f"(in PubMed since {entered})")
+    if "by_links" in notice:
+        parts.append("(there may be a later one)")
     return " ".join(part for part in parts if part)
 
 
@@ -174,16 +185,20 @@ def integrity_text(integrity: dict[str, Any], escape: Callable[[str], str] = str
         if not notices:
             continue
         label = status.replace("_", " ")
-        more = f"; +{len(notices) - _MAX_NOTICES} more" if len(notices) > _MAX_NOTICES else ""
+        # Several versions may lead to the same last one.
+        listed = list(dict.fromkeys(map(_notice, notices)))
+        more = f"; +{len(listed) - _MAX_NOTICES} more" if len(listed) > _MAX_NOTICES else ""
         groups.append(
             f"{about}{label.upper() if status in CAUTION_STATUSES else label}: "
-            + "; ".join(escape(_notice(notice)) for notice in notices[:_MAX_NOTICES])
+            + "; ".join(map(escape, listed[:_MAX_NOTICES]))
             + more
         )
     if integrity.get("is_notice"):
         links = [escape(_notice(notice)) for notice in integrity["notices"] if notice["status"] == MARK_NOTICE_RECORD]
         about = "NOTICE RECORD: a published retraction, concern or erratum notice, not a study"
         groups.append("; ".join([about, *links]))
+    if integrity.get("versions_not_looked_up"):
+        groups.append("not checked for a newer version: PubMed did not answer")
     return " | ".join(groups)
 
 
