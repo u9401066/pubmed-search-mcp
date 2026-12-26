@@ -108,10 +108,27 @@ def test_a_captioned_group_inside_a_group_keeps_its_caption_and_images() -> None
     images = group(9, '<graphic href="c.jpg"/>')
     panels = group(10, _fig("d") + _fig("e"))
     assert _figures(_article(group(8, images + _fig("f") + panels))) == [
-        ("Figure 8", "Text 8.", ("f.jpg",)),
+        ("Figure 8", "Text 8.\nImages: under Figure 9; Figure 10", None),
         ("Figure 9", "Text 9.", ("c.jpg",)),
+        ("Figure 8 (image 2 of 3)", "[caption under Figure 8]", ("f.jpg",)),
         ("Figure 10", "Text 10.", ("d.jpg", "e.jpg")),
     ]
+
+
+def test_a_group_inside_a_group_is_named_after_it_and_keeps_the_words_before_it() -> None:
+    inner = "<fig-group><label>A</label><caption><p>Mice.</p></caption>{}</fig-group>"
+    third = f"<fig-group><label>Figure 1A2</label><caption><p>Fat.</p></caption>{_fig('a')}</fig-group>"
+    outer = "<fig-group><label>Figure 1</label><caption><p>Whole.</p></caption>{}</fig-group>"
+    assert _figures(_article(outer.format(inner.format(_fig("a") + _fig("b"))))) == [
+        ("Figure 1", "Whole.", None),
+        ("Figure 1 A", "Mice.", ("a.jpg", "b.jpg")),
+    ]
+    parsed = parse_jats_article(_article(outer.format(inner.format(_fig("a") + _fig("b")))), source="fixture")
+    asked = select_sections(parsed, "Figure 1").sections
+    assert [section.title for section in asked] == ["Figures > Figure 1", "Figures > Figure 1 A"]
+    notice = _article(outer.format(inner.format(third)), kind="correction", before="<p>The wrong Figure 1:</p>")
+    titles = [title for title, _, _ in _figures(notice)]
+    assert len(titles) == 3 and all("The wrong Figure 1" in title for title in titles)
 
 
 def test_a_notice_names_the_version_of_a_group_and_not_its_caption_as_the_words_before_it() -> None:

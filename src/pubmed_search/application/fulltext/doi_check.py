@@ -91,7 +91,8 @@ class DoiCheck:
         try:
             return await asyncio.wait_for(asked, limit.remaining())
         except Exception as exc:
-            self.errors[source] = exc
+            if not self.is_declared:
+                self.errors[source] = exc
             return None
 
 

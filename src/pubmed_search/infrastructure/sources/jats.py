@@ -1463,7 +1463,7 @@ def read_figures(nodes: Iterable[Element]) -> list[dict[str, Any]]:
 
     One figure can be a ``<fig-group>`` of images that have at most a letter each: these are one row. When the
     figures of a group have captions or labels of their own, the caption of the group is a row before them, with
-    their labels as its ``parts``. A captioned group inside a group is read as one of its own.
+    their labels as its ``parts``. A captioned group inside a group is one of these parts.
     """
     figures: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -1476,11 +1476,9 @@ def read_figures(nodes: Iterable[Element]) -> list[dict[str, Any]]:
             continue
         seen_ids.update(filter(None, [node.get("id")]))
         label, lead, place = given.get(node, ("", "", ""))
-        nested = [other for other in node.iter("fig-group") if other is not node and _is_captioned_group(other)]
-        elsewhere = {fig for other in nested for fig in other.iter("fig")}
-        inner = [fig for fig in node.iter("fig") if fig not in elsewhere] if is_group else []
-        given.update((other, ("", node.get("lead", ""), "")) for other in nested)
-        if is_group and all(map(_is_panel, inner)):
+        lead = node.get("lead") or lead
+        inner = list(_members(node)) if is_group else []
+        if is_group and all(fig.tag == "fig" and _is_panel(fig) for fig in inner):
             in_a_row.update(inner)
             row = figure_row(node, label, [name for fig in inner for name in graphic_references(fig)])
         else:
@@ -1490,9 +1488,7 @@ def read_figures(nodes: Iterable[Element]) -> list[dict[str, Any]]:
             if row and names:
                 row["parts"] = names
                 place_of = f"[caption under {row['label']}]"
-                given.update(
-                    (fig, (name, node.get("lead", ""), place_of)) for fig, name in zip(inner, names, strict=True)
-                )
+                given.update((fig, (name, lead, place_of)) for fig, name in zip(inner, names, strict=True))
         if row is None:
             continue
         if place and not (row["caption_title"] or row["caption_text"]):
@@ -1506,6 +1502,16 @@ def read_figures(nodes: Iterable[Element]) -> list[dict[str, Any]]:
 def _label(elem: Element) -> str:
     label = elem.find("label")
     return inline_text(label) if label is not None else ""
+
+
+def _members(group: Element) -> Iterator[Element]:
+    """The figures of a group, and the captioned groups in it, which have the figures below them."""
+    for child in group:
+        is_group = _is_captioned_group(child)
+        if is_group or child.tag == "fig":
+            yield child
+        if not is_group:
+            yield from _members(child)
 
 
 def _is_panel(fig_elem: Element) -> bool:

@@ -415,10 +415,17 @@ class _StructuredDocument:
         return any(str(section.get("content") or "").strip() for section in self.parsed.get("sections", []))
 
 
+def _named_doi(parsed: Mapping[str, Any]) -> object:
+    """The DOI that a parsed text names as its own."""
+    return (parsed.get("article_ids") or parsed).get("doi")
+
+
 class _StructuredProgress:
     """How far the structured PMC copies are, for the sources that would be asked next."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_doi: Callable[[object], None] | None = None) -> None:
+        """*on_doi* is given the DOI that an XML copy names, before the slower copies are read."""
+        self._on_doi = on_doi
         self.open_access = False
         self.pdf_only = False
         """An XML copy says that PMC has the text only as a PDF."""
@@ -437,6 +444,8 @@ class _StructuredProgress:
                 document = await read()
                 has_body = document.has_body
                 self.pdf_only |= document.pdf_only
+                if self._on_doi is not None:
+                    self._on_doi(_named_doi(document.parsed or {}))
                 return document
             finally:
                 self._xml_left -= 1
@@ -623,7 +632,8 @@ class FulltextService:
             only_shown = result.has_retrieved_text and not (request.include_pdf_links or request.extended_sources)
             own_doi = await (doi_check.own_doi(_DOI_OF_TEXT_SECONDS) if only_shown else doi_check.own_doi())
             result.doi = own_doi
-            if REGISTRY in doi_check.errors and not doi_check.is_declared:
+            # Without a text it still matters that the sources were asked before the DOI was known.
+            if REGISTRY in doi_check.errors and not (doi_check.is_declared and result.has_retrieved_text):
                 result.unchecked_doi = doi_check.doi
                 for source, error in doi_check.errors.items():
                     result.record_source_attempted(source)
@@ -757,7 +767,7 @@ class FulltextService:
         """
         parts: list[FulltextServiceResult] = []
         settled = asyncio.Event()
-        structured = _StructuredProgress()
+        structured = _StructuredProgress(doi_check.declared if doi_check is not None else None)
 
         def new_part() -> FulltextServiceResult:
             parts.append(self._new_result(request, str(result.policy_key), deadline))
@@ -1269,9 +1279,7 @@ class FulltextService:
             if rank > chosen_rank:
                 chosen, chosen_rank = (outcome.source, document), rank
         texts = [outcome.value.parsed or {} for outcome in outcomes if outcome.answered and outcome.value is not None]
-        result.declared_doi = next(
-            (doi for text in texts if (doi := (text.get("article_ids") or text).get("doi"))), None
-        )
+        result.declared_doi = next((str(doi) for text in texts if (doi := _named_doi(text))), None)
         if chosen is not None:
             self._apply_structured_document(chosen[0], chosen[1], request, result)
             if not (result.references and result.has_retrieved_text):

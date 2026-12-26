@@ -395,6 +395,45 @@ async def test_a_slow_text_that_names_its_doi_is_given_it(monkeypatch: pytest.Mo
     assert result.unchecked_doi is None
 
 
+async def test_the_doi_of_a_copy_without_text_is_known_before_the_sources_that_go_by_it_are_asked() -> None:
+    front = _parsed(pmid="8068402", doi="10.3399/bjgp.44.377") | {"sections": []}
+    service, core_search, look_up = _service(ASTHMA, APIRequestError("timed out"), xml={"PMC1238960": front})
+
+    async def slow_page(*_: Any, **__: Any) -> None:
+        await asyncio.sleep(1)
+
+    service._article_page_fetcher = slow_page
+    result = await service.retrieve(FulltextRequest(pmid="8068402", explicit_article_read=True))
+
+    look_up.assert_not_awaited()
+    assert "10.3399/bjgp.44.377" in str(core_search.await_args_list)
+    assert (result.doi, result.unchecked_doi) == ("10.3399/bjgp.44.377", None)
+
+
+async def test_sources_asked_before_the_doi_was_known_are_named_when_no_text_was_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    front = _parsed(pmid="8068402", doi="10.3399/bjgp.44.377") | {"sections": []}
+    service, _, look_up = _service(ASTHMA, APIRequestError("timed out"), xml={"PMC1238960": front})
+    checked = asyncio.Event()
+
+    async def failed(_: str) -> None:
+        checked.set()
+        raise APIRequestError("timed out")
+
+    async def slow_xml(pmcid: str) -> str:
+        await asyncio.wait_for(checked.wait(), 15)
+        await asyncio.sleep(0.1)
+        return pmcid
+
+    look_up.side_effect = failed
+    monkeypatch.setattr(service._europe_pmc_client_factory(), "get_fulltext_xml", slow_xml)
+    result = await service.retrieve(FulltextRequest(pmid="8068402"))
+
+    assert not result.has_retrieved_text
+    assert "sources that go by DOI were not asked; retry" in " ".join(why_no_text(result))
+
+
 async def test_a_text_that_names_no_doi_is_not_given_a_foreign_one() -> None:
     service, _, _ = _service(ASTHMA, NEWS_ITEM, xml={"PMC1238960": _parsed(pmid="8068402")})
 
