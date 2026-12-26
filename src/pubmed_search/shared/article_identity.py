@@ -20,6 +20,7 @@ import hashlib
 import html
 import json
 import re
+from difflib import SequenceMatcher
 from typing import Any
 from urllib.parse import quote
 
@@ -34,6 +35,12 @@ _DOI_PREFIXES = (
 )
 _DOI_URL_SAFE = "/:;()%!$&'*+,=@~"
 _INLINE_MARKUP_RE = re.compile(r"</?(?:i|b|u|em|strong|su[bp])>", re.IGNORECASE)
+
+_TITLE_PREFIX_RE = re.compile(
+    r"^\s*(?:retracted|withdrawn|expression of concern)(?:\s+article)?\s*[:.]\s*", re.IGNORECASE
+)
+#: Titles more alike than this differ by spelling, punctuation or a subtitle.
+_SAME_TITLE = 0.6
 
 _PMCID = re.compile(
     r"(?:https?://(?:pmc\.ncbi\.nlm\.nih\.gov|(?:www\.)?ncbi\.nlm\.nih\.gov/pmc)/articles/)?(?:pmc)?([1-9][0-9]*)/*"
@@ -97,6 +104,24 @@ def normalize_article_title(title: str | None) -> str:
     normalized = plain_title(title).lower()
     normalized = re.sub(r"[^\w\s]", "", normalized)
     return re.sub(r"\s+", " ", normalized).strip()
+
+
+def _without_mark(title: str) -> str:
+    return normalize_article_title(_TITLE_PREFIX_RE.sub("", title))
+
+
+def equal_article_title(first: str, second: str) -> bool:
+    """Whether two titles have the same letters: case, punctuation, spaces and a mark of retraction do not count."""
+    one, other = (_without_mark(title).replace(" ", "") for title in (first, second))
+    return bool(one) and one == other
+
+
+def same_article_title(first: str, second: str) -> bool:
+    """Whether two titles can be of one article: spelling, a subtitle and a mark of retraction do not count."""
+    one, other = _without_mark(first), _without_mark(second)
+    if not (one and other):
+        return False
+    return one in other or other in one or SequenceMatcher(None, one, other).ratio() >= _SAME_TITLE
 
 
 def normalize_article_identifier(kind: str, value: str | int | None) -> str:

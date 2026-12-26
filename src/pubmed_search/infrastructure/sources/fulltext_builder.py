@@ -7,7 +7,7 @@ session, text a user registered, and which access routes this caller may use.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.fulltext import FulltextService
 from pubmed_search.application.fulltext.service import DEFAULT_STRUCTURED_HEDGE_SECONDS
@@ -22,6 +22,25 @@ if TYPE_CHECKING:
     from pubmed_search.shared.settings import AppSettings
 
 
+async def _registered_doi(doi: str) -> dict[str, Any] | None:
+    """What Crossref says the DOI is of; None when it does not know the DOI."""
+    from pubmed_search.infrastructure.sources import get_crossref_client
+
+    client = get_crossref_client()
+    work = await client.get_work(doi)
+    if work is None:
+        return None
+    titles = work.get("title")
+    return {
+        "title": " ".join(map(str, titles[:1])) if isinstance(titles, list) else "",
+        "volume": work.get("volume"),
+        "pages": work.get("page"),
+        "year": client.extract_publication_date(work)[0],
+        "type": work.get("type"),
+        "authors": [author.get("family") or author.get("name") or "" for author in work.get("author") or ()],
+    }
+
+
 def build_fulltext_service(
     settings: AppSettings,
     *,
@@ -34,7 +53,7 @@ def build_fulltext_service(
     supplied_fulltext_lookup: SuppliedFulltextLookup | None = None,
     access_context: Callable[[bool], FulltextAccessContext] | None = None,
     hedge_seconds: float = DEFAULT_STRUCTURED_HEDGE_SECONDS,
-    abstract_reader: Callable[[str], Awaitable[str | None]] | None = None,
+    record_reader: Callable[[str], Awaitable[Mapping[str, Any] | None]] | None = None,
 ) -> FulltextService:
     """Compose the service inside a bound source runtime.
 
@@ -49,13 +68,13 @@ def build_fulltext_service(
         supplied_fulltext_lookup: Finds text a user registered.
         access_context: Describes the access routes, given whether PMC article pages may be read.
         hedge_seconds: How long the preferred source may take before the next one is asked too.
-        abstract_reader: Finds the abstract of a PMID, for an article without readable text.
+        record_reader: Gives PubMed's record of a PMID: its DOI, and the abstract of an article without readable text.
     """
     from pubmed_search.infrastructure.sources.figure_client import get_figure_client
     from pubmed_search.infrastructure.sources.fulltext_download import FulltextDownloader
     from pubmed_search.infrastructure.sources.institutional_fulltext import InstitutionalFulltextClient
     from pubmed_search.infrastructure.sources.ncbi_pmc import get_ncbi_pmc_client
-    from pubmed_search.infrastructure.sources.pmc_html import configured_page_contact, get_pmc_article_page_client
+    from pubmed_search.infrastructure.sources.pmc_html import get_pmc_article_page_client
 
     def cached(source: str, fetch: XMLFetcher) -> XMLFetcher:
         return caches[source](fetch) if caches else fetch
@@ -64,12 +83,6 @@ def build_fulltext_service(
     # context-local runtime and the clients here so every task shares them.
     get_source_runtime()
     ncbi_pmc_factory = get_ncbi_pmc_client if settings.fulltext_ncbi_pmc_fallback else None
-    # The PMC page is read only with an operator contact (NCBI_EMAIL); a placeholder address is never
-    # sent, the source is skipped instead.
-    page_contact = configured_page_contact() if settings.fulltext_pmc_html else None
-    page_unavailable: Literal["disabled", "not_configured"] | None = (
-        None if page_contact else "not_configured" if settings.fulltext_pmc_html else "disabled"
-    )
     return FulltextService(
         europe_pmc_client_factory=lambda: europe_pmc_client,
         unpaywall_client_factory=unpaywall_client_factory,
@@ -82,19 +95,19 @@ def build_fulltext_service(
         ncbi_xml_fetcher=cached("ncbi_pmc", ncbi_pmc_factory().get_article_xml) if ncbi_pmc_factory else None,
         cached_structured_sources=cached_structured_sources,
         article_page_fetcher=(
-            cached("pmc_html", get_pmc_article_page_client(page_contact).fetch_article_document)
-            if page_contact
+            cached("pmc_html", get_pmc_article_page_client().fetch_article_document)
+            if settings.fulltext_pmc_html
             else None
         ),
-        article_page_unavailable=page_unavailable,
         supplied_fulltext_lookup=supplied_fulltext_lookup,
-        access_context=access_context(page_contact is not None) if access_context else None,
+        access_context=access_context(settings.fulltext_pmc_html) if access_context else None,
         deadline_seconds=settings.fulltext_deadline_seconds,
         structured_hedge_seconds=hedge_seconds,
-        abstract_reader=abstract_reader,
+        record_reader=record_reader,
         file_addresses=lambda pmcid, images, others, on_page: get_figure_client().image_urls(
             pmcid, images, others=others, on_page=on_page
         ),
+        registered_doi=_registered_doi,
     )
 
 

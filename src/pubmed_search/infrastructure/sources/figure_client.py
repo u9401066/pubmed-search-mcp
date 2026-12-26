@@ -32,7 +32,7 @@ from urllib.parse import unquote, urlparse
 from defusedxml import ElementTree
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Iterator, Sequence
+    from collections.abc import Awaitable, Iterator, Mapping, Sequence
     from xml.etree.ElementTree import Element
 
 from pubmed_search.application.fulltext.racing import FulltextDeadline, HedgedAttempt, run_hedged
@@ -46,10 +46,11 @@ from pubmed_search.infrastructure.http.safe_outbound import (
     fetch_public_url,
 )
 from pubmed_search.infrastructure.sources.base_client import _CONTINUE, BaseAPIClient
+from pubmed_search.infrastructure.sources.contact import page_user_agent
 from pubmed_search.infrastructure.sources.europe_pmc import EPMC_FULLTEXT_ACCEPT, is_fulltext_not_served
-from pubmed_search.infrastructure.sources.jats import figure_caption, graphic_references, inline_text
+from pubmed_search.infrastructure.sources.jats import figure_row, inline_text, read_figures
 from pubmed_search.infrastructure.sources.ncbi_pmc import parse_pmc_article
-from pubmed_search.infrastructure.sources.pmc_html import is_bot_challenge
+from pubmed_search.infrastructure.sources.pmc_html import configured_page_contact, is_bot_challenge
 from pubmed_search.infrastructure.sources.pmc_oa_storage import (
     PMC_OA_HOST,
     parse_pmc_oa_listing,
@@ -396,13 +397,8 @@ class FigureClient(BaseAPIClient):
         title_elem = root.find(".//article-title")
         title = self._get_element_text(title_elem) if title_elem is not None else None
 
-        figures: list[ArticleFigure] = []
-
-        # Parse <fig> elements (standard figures)
-        for fig_elem in root.iter("fig"):
-            fig = self._parse_fig_element(fig_elem, pmcid)
-            if fig:
-                figures.append(fig)
+        rows = read_figures(root.iter())
+        figures = [self._figure(pmcid, row) for row in rows]
 
         # Images in the text without a <fig>, as many corrections print the corrected figure.
         for row in parsed["figures"]:
@@ -410,23 +406,20 @@ class FigureClient(BaseAPIClient):
                 figures.append(self._image(pmcid, href, row["label"]))
                 figures[-1].caption_text = row["caption_text"]
 
-        # Parse <fig-group> elements (subfigure groups)
         if include_subfigures:
-            for fig_group in root.iter("fig-group"):
-                group_fig = self._parse_fig_group(fig_group, pmcid)
-                if group_fig:
-                    figures.append(group_fig)
+            for place, row in enumerate(rows, 1):
+                parts = row.get("parts") or []
+                of_group = [figure for figure in figures[place : place + len(parts)] if figure.label in parts]
+                if of_group:
+                    figures[place - 1].subfigures = [*(figures[place - 1].subfigures or []), *of_group]
 
         # Parse table images if requested
         if include_tables:
             for table_wrap in root.iter("table-wrap"):
-                graphic = table_wrap.find(".//graphic")
-                if graphic is not None:
-                    table_fig = self._parse_fig_element(table_wrap, pmcid)
-                    if table_fig:
-                        figures.append(table_fig)
+                if table_wrap.find(".//graphic") is not None and (row := figure_row(table_wrap)):
+                    figures.append(self._figure(pmcid, row))
 
-        # Deduplicate by figure_id (fig-group children may overlap with standalone fig)
+        # Deduplicate by figure_id
         seen_ids: set[str] = set()
         unique_figures: list[ArticleFigure] = []
         for fig in figures:
@@ -441,21 +434,12 @@ class FigureClient(BaseAPIClient):
 
         return unique_figures, title
 
-    def _parse_fig_element(self, fig_elem: Element, pmcid: str) -> ArticleFigure | None:
-        """Parse a single <fig> element into ArticleFigure."""
-        figure_id = fig_elem.get("id", "")
-        label_elem = fig_elem.find("label")
-        label = self._get_element_text(label_elem) if label_elem is not None else ""
-
-        caption_title, caption_text = figure_caption(fig_elem)
-        graphic_href, *others = graphic_references(fig_elem) or [""]
-
-        if not label and not graphic_href and not caption_text:
-            return None
-
-        figure = self._image(pmcid, graphic_href, label, figure_id)
-        figure.caption_title = caption_title or None
-        figure.caption_text = caption_text
+    def _figure(self, pmcid: str, row: Mapping[str, Any]) -> ArticleFigure:
+        """One figure as :func:`figure_row` gives it; its further images are its sub-figures."""
+        first, *others = row["graphic_hrefs"] or [""]
+        label = row["label"]
+        figure = self._image(pmcid, first, label, row["figure_id"])
+        figure.caption_title, figure.caption_text = row["caption_title"], row["caption_text"]
         figure.subfigures = [
             self._image(pmcid, href, f"{label} (image {number})".strip()) for number, href in enumerate(others, 2)
         ] or None
@@ -470,23 +454,6 @@ class FigureClient(BaseAPIClient):
             image_url_unverified=image_url not in {None, graphic_href},
             graphic_href=graphic_href,
         )
-
-    def _parse_fig_group(self, fig_group: Element, pmcid: str) -> ArticleFigure | None:
-        """Parse a <fig-group> element with its sub-figures."""
-        parent_fig = self._parse_fig_element(fig_group, pmcid)
-        if not parent_fig:
-            return None
-
-        subfigures = []
-        for child_fig in fig_group.findall("fig"):
-            sub = self._parse_fig_element(child_fig, pmcid)
-            if sub:
-                subfigures.append(sub)
-
-        if subfigures:
-            parent_fig.subfigures = [*(parent_fig.subfigures or []), *subfigures]
-
-        return parent_fig
 
     def _resolve_image_url(self, pmcid: str, graphic_href: str) -> str | None:
         """Resolve graphic_href to an actual image URL.
@@ -518,7 +485,7 @@ class FigureClient(BaseAPIClient):
         try:
             html = await self._make_request(
                 url,
-                headers={"Accept": "text/html"},
+                headers={"Accept": "text/html", "User-Agent": page_user_agent(configured_page_contact())},
                 expect_json=False,
             )
             if not isinstance(html, str):
