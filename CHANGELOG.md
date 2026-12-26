@@ -10,6 +10,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-26
+
+The changes come from the last batch of gate 2 of the non-inferiority benchmark
+([report](docs/reports/noninferiority_gate2c_2026-12-26.md)): every deduction an
+agent made was reproduced on other articles first.
+
+### Added
+
+- **`fulltext --skip NAME`** (repeatable, or several names with commas) leaves
+  sections out and prints the rest; it also takes `references` and
+  `'back matter'`. Names that left nothing out and tables that went with a
+  section are named at the end.
+- **`fulltext --table WORDS`** picks the tables whose caption or heading has the
+  words and names them; `--toc` has a last column `caption`.
+- **Columns on request:** `grants`, `notice_titles` and `mesh_full` (subheadings,
+  `*` before a major topic) for records, also in `fetch_article_details`;
+  `primary_outcome_descriptions` and `secondary_outcome_descriptions` for
+  `trials`. `--fields all` writes them last.
+- **`count --compare A B`** can be repeated for several pairs in one run.
+- **ClinVar records** have `rsid` and `cdna_change`. For a bare rs number,
+  records with another dbSNP number are left out and counted; one that names the
+  number as an alias stays.
+- **`trials --papers`** names the Europe PMC query that also searches full texts
+  when a trial has no paper, and the line for DOIs without a PubMed record names
+  Crossref.
+
+### Changed
+
+- **The PMC page of a single requested article** is read without `NCBI_EMAIL`
+  too: the request then names this software, its version and its public
+  repository. Limits, budgets, `PUBMED_FULLTEXT_PMC_HTML=false` and the back-off
+  after a refusal are unchanged, and lists of articles still do not use it.
+- **`fulltext` of several articles** asks once more after a temporary failure
+  and names what is still missing for that reason apart from what is not
+  available. An article without text gets one short line; what several share
+  stands once at the end. `--images` names the articles whose image addresses
+  were not found.
+- **`fulltext --section abstract`** reads the abstracts from PubMed at once.
+- **The heading of a saved article** says `integrity in PubMed: none_found`, so a
+  text search for "retraction" finds only articles with a notice.
+- **`count --file`** refuses a query that is the name of a line of the file, and
+  a day given to `--since` or `--until` is answered with the query for it.
+
+### Fixed
+
+- **Another article's text, title or links:** Europe PMC adds DOIs to older
+  records that have none in PubMed, and 38 of 67 we checked belong to another
+  article. Such a DOI is used only when PubMed's or the article's own PMC record names
+  it, or Crossref's record fits by title, volume, year and author. When that cannot be
+  checked, the reply says so.
+- **`check-refs` and `verify_reference_list`:** a cited abbreviation that is the
+  name of another journal (`Pharm Res` for `Pharmacol Res`) was passed as OK; a
+  journal volume was called unknown when only the article number was; study
+  groups cited by acronym, `[RETRACTED]` before a title and "published online
+  April 12" were reported as errors. The place of an erratum cited instead of the
+  paper's is named. An invented author placed directly behind a study group
+  (`RECOVERY Collaborative Group, Kowalski HB`) was not compared with the record.
+- **The newest version of a Cochrane review** is found by its number, because
+  PubMed's links miss some versions and tie others to another review. Without an
+  answer the text says that there may be a later one.
+- **Figures printed as a group of images** lost their number and caption.
+- **Ranges in tables** that the publisher tagged as references, `20 [15-25]`, were
+  printed as a list of citations.
+- **A `*` that PubMed ignored** because fewer than four characters stand before
+  it is named, with the word it searched instead.
+- **`registry`** no longer prints scraps such as `NCTID to re` from PubMed's list.
+
 ## [0.24.0] - 2026-12-26
 
 The changes come from the second batch of gate 2 of the non-inferiority

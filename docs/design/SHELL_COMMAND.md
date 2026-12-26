@@ -1,6 +1,6 @@
 # 命令列入口：`pubmed-search`
 
-狀態：已實作，隨 v0.20.0 發布；v0.21.0 新增 `trials`、`mesh` 與 `--match`；v0.22.0 新增 `fields`、`search --file`、`--grep` 與 `expand --min-links`；v0.23.0 新增 `shared --merge` 與 `fulltext --images`；v0.24.0 新增 `--format text` 與 `fulltext --grep` 的 `cites` 欄。用法見[工具使用指南](../guides/TOOLS_USAGE_GUIDE.zh-TW.md#shell-指令-pubmed-search)。
+狀態：已實作，隨 v0.20.0 發布；v0.21.0 新增 `trials`、`mesh` 與 `--match`；v0.22.0 新增 `fields`、`search --file`、`--grep` 與 `expand --min-links`；v0.23.0 新增 `shared --merge` 與 `fulltext --images`；v0.24.0 新增 `--format text` 與 `fulltext --grep` 的 `cites` 欄；v0.25.0 新增 `fulltext --skip`。用法見[工具使用指南](../guides/TOOLS_USAGE_GUIDE.zh-TW.md#shell-指令-pubmed-search)。
 
 ## 為什麼要做
 
