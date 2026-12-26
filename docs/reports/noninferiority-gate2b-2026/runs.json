@@ -1,0 +1,398 @@
+{
+ "date": "2026-12-26",
+ "version": "0.23.0 from PyPI",
+ "runs": [
+  {
+   "task": "g2-authors-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.3574,
+   "wall_s": 49.0,
+   "input_tokens": 68851,
+   "output_tokens": 5412,
+   "tools": {
+    "Bash": 2,
+    "StructuredOutput": 1
+   },
+   "command_calls": 0,
+   "naive_score": 0.535,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 1,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-companions-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.8265,
+   "wall_s": 119.7,
+   "input_tokens": 356730,
+   "output_tokens": 6280,
+   "tools": {
+    "Bash": 13,
+    "StructuredOutput": 1
+   },
+   "command_calls": 4,
+   "naive_score": 0.502,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 0,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-crossover-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.9824,
+   "wall_s": 148.2,
+   "input_tokens": 384728,
+   "output_tokens": 4938,
+   "tools": {
+    "Bash": 14,
+    "StructuredOutput": 1
+   },
+   "command_calls": 2,
+   "naive_score": 0.297,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 0,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-dta-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.2123,
+   "wall_s": 143.5,
+   "input_tokens": 279540,
+   "output_tokens": 6352,
+   "tools": {
+    "Bash": 17,
+    "StructuredOutput": 1
+   },
+   "command_calls": 1,
+   "naive_score": 0.442,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 0,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-extract-c",
+   "arm": "P-shell",
+   "score_first_key": 0.9233,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.9575,
+   "wall_s": 163.2,
+   "input_tokens": 680276,
+   "output_tokens": 10606,
+   "tools": {
+    "Bash": 7,
+    "Read": 28,
+    "StructuredOutput": 1
+   },
+   "command_calls": 3,
+   "naive_score": 0.572,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 1,
+   "score_with_first_grader": 0.9233
+  },
+  {
+   "task": "g2-findall-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.5667,
+   "wall_s": 234.2,
+   "input_tokens": 569922,
+   "output_tokens": 13797,
+   "tools": {
+    "Bash": 18,
+    "StructuredOutput": 1
+   },
+   "command_calls": 6,
+   "naive_score": 0.642,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 0,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-guideline-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.2307,
+   "wall_s": 182.6,
+   "input_tokens": 658635,
+   "output_tokens": 10317,
+   "tools": {
+    "Bash": 18,
+    "StructuredOutput": 1
+   },
+   "command_calls": 6,
+   "naive_score": 0.734,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 4,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-lineage-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.8626,
+   "wall_s": 314.2,
+   "input_tokens": 476279,
+   "output_tokens": 8480,
+   "tools": {
+    "Bash": 12,
+    "StructuredOutput": 1
+   },
+   "command_calls": 5,
+   "naive_score": 0.516,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 0,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-mesh-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.7668,
+   "wall_s": 216.3,
+   "input_tokens": 249898,
+   "output_tokens": 11547,
+   "tools": {
+    "Bash": 8,
+    "StructuredOutput": 1
+   },
+   "command_calls": 2,
+   "naive_score": 0.711,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 5,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-missed-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.0528,
+   "wall_s": 189.8,
+   "input_tokens": 457731,
+   "output_tokens": 8763,
+   "tools": {
+    "Bash": 10,
+    "Read": 2,
+    "StructuredOutput": 1
+   },
+   "command_calls": 4,
+   "naive_score": 0.658,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 9,
+   "score_with_first_grader": 0.8286
+  },
+  {
+   "task": "g2-network-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.7114,
+   "wall_s": 104.8,
+   "input_tokens": 301048,
+   "output_tokens": 7753,
+   "tools": {
+    "Bash": 9,
+    "StructuredOutput": 1
+   },
+   "command_calls": 2,
+   "naive_score": 0.689,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 3,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-preprint-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.0859,
+   "wall_s": 155.7,
+   "input_tokens": 517071,
+   "output_tokens": 11665,
+   "tools": {
+    "Bash": 16,
+    "StructuredOutput": 1
+   },
+   "command_calls": 6,
+   "naive_score": 0.63,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 34,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-quotes-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.6115,
+   "wall_s": 104.9,
+   "input_tokens": 693163,
+   "output_tokens": 6660,
+   "tools": {
+    "Bash": 9,
+    "Read": 22,
+    "StructuredOutput": 1
+   },
+   "command_calls": 2,
+   "naive_score": 0.286,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 1,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-reflist-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.0961,
+   "wall_s": 250.5,
+   "input_tokens": 474194,
+   "output_tokens": 12998,
+   "tools": {
+    "Bash": 11,
+    "StructuredOutput": 1
+   },
+   "command_calls": 4,
+   "naive_score": 0.521,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 7,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-registry-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.5325,
+   "wall_s": 148.5,
+   "input_tokens": 621518,
+   "output_tokens": 13388,
+   "tools": {
+    "Bash": 8,
+    "Read": 3,
+    "StructuredOutput": 1
+   },
+   "command_calls": 6,
+   "naive_score": 0.609,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 4,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-safety-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.0524,
+   "wall_s": 143.3,
+   "input_tokens": 357880,
+   "output_tokens": 6865,
+   "tools": {
+    "Bash": 13,
+    "ToolSearch": 1,
+    "Read": 11,
+    "StructuredOutput": 1
+   },
+   "command_calls": 3,
+   "naive_score": 0.431,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 0,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-screen-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.9588,
+   "wall_s": 100.9,
+   "input_tokens": 608849,
+   "output_tokens": 11517,
+   "tools": {
+    "Bash": 23,
+    "StructuredOutput": 1
+   },
+   "command_calls": 1,
+   "naive_score": 0.582,
+   "command_help_only": true,
+   "raw_api_calls_read_from_transcript": 2,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-setstats-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.4296,
+   "wall_s": 200.7,
+   "input_tokens": 119145,
+   "output_tokens": 7757,
+   "tools": {
+    "Bash": 5,
+    "StructuredOutput": 1
+   },
+   "command_calls": 1,
+   "naive_score": 0.303,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 1,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-status-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.743,
+   "wall_s": 349.8,
+   "input_tokens": 698952,
+   "output_tokens": 20137,
+   "tools": {
+    "Bash": 14,
+    "ToolSearch": 1,
+    "WebFetch": 5,
+    "WebSearch": 2,
+    "StructuredOutput": 1
+   },
+   "command_calls": 2,
+   "naive_score": 0.745,
+   "command_help_only": false,
+   "raw_api_calls_read_from_transcript": 8,
+   "score_with_first_grader": 1.0
+  },
+  {
+   "task": "g2-strategy-c",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.373,
+   "wall_s": 125.7,
+   "input_tokens": 70416,
+   "output_tokens": 6340,
+   "tools": {
+    "Bash": 2,
+    "ToolSearch": 1,
+    "WebFetch": 1,
+    "StructuredOutput": 1
+   },
+   "command_calls": 1,
+   "naive_score": 0.593,
+   "command_help_only": true,
+   "raw_api_calls_read_from_transcript": 2,
+   "score_with_first_grader": 1.0
+  }
+ ],
+ "note": "score_with_first_grader compared lists inside a cell in order; score_first_key is the same key with the corrected grader."
+}

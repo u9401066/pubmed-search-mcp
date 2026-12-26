@@ -19,9 +19,13 @@
 
 第 0、1、2、4 項都用 S12 量，可以共用同一組單獨作業的對照。R7（研究缺口的前瞻查核）的結果要靠時間累積，和上表並行。方法與論證見[論文工作稿](docs/publication/README.md)。
 
+## Available in v0.24.0
+
+The second 20 of 60 tasks of gate 2, run with v0.23.0: 19 perfect with the first answer keys, all after a blind ruling on one cell. The agent took data from the command unasked in 17, but also called the raw APIs itself in 11 of these, from habit, for fields we did not have, or to check our links (no difference found). 26 obstacles found in its transcripts were verified and handled in v0.24.0: records printed to be read, ORCID iDs and dates, references cited in a passage, MeSH years, right citations of preprints no longer called wrong. See the [report](docs/reports/noninferiority_gate2b_2026-12-26.md). Next: the last 20 tasks of gate 2 on v0.24.0.
+
 ## Available in v0.23.0
 
-The first 20 of 60 tasks of gate 2, harder than before and run with v0.22.0: all right after independent judges had settled five disputed cells (15 perfect with the first answer keys); the agent used these tools unasked in 16. It rated the command 85 of 100 and its own API calls 90; the goal is 99. The deductions became v0.23.0: table rows with their headings, notices that say what was corrected, long PMID lists, complete reference lists with doubtful links marked, and references that follow the online year or omit the subtitle. See the [report](docs/reports/noninferiority_gate2a_2026-12-25.md). Next: the other 40 tasks of gate 2 on v0.23.0.
+The first 20 of 60 tasks of gate 2, harder than before and run with v0.22.0: all right after independent judges had settled five disputed cells (15 perfect with the first answer keys); the agent used these tools unasked in 16. It rated the command 85 of 100 and its own API calls 90; the goal is 99. The deductions became v0.23.0: table rows with their headings, notices that say what was corrected, long PMID lists, complete reference lists with doubtful links marked, and references that follow the online year or omit the subtitle. See the [report](docs/reports/noninferiority_gate2a_2026-12-25.md).
 
 ## Available in v0.22.0
 

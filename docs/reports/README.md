@@ -5,6 +5,7 @@ test suite is not a measured improvement on a public retrieval benchmark.
 
 | Evidence | Start here |
 | --- | --- |
+| R8 gate 2, second batch (2026-12-26) | [Twenty more tasks on 0.23.0 without mentioning the plugin: 19 perfect with the first keys, all 20 after a blind ruling on one cell; data taken from the command in 17, in 11 of them beside own API calls; 26 obstacles found in the transcripts and what was done about them (繁中)](noninferiority_gate2b_2026-12-26.md), [data](noninferiority-gate2b-2026/runs.json) |
 | R8 gate 2, first batch (2026-12-25) | [Twenty harder tasks on 0.22.0 without mentioning the plugin: 15 perfect with the first keys, all 20 after a blind ruling on five cells; command used in 16 and rated 85 of 100, own API calls 90; the deductions and what was fixed (繁中)](noninferiority_gate2a_2026-12-25.md), [data](noninferiority-gate2a-2026/runs.json) |
 | R8 gate 1 (2026-12-25) | [Twenty new tasks on 0.21.0 without mentioning the plugin: all perfect, tools used in 19; the command rated 84 of 100, own API calls 82, MCP tools 68; the deductions and what was fixed (繁中)](noninferiority_gate1_2026-12-25.md), [data](noninferiority-gate1-2026/runs.json) |
 | Tool versus script (2026-12-24) | [Does the `pubmed-search` command return what an independent program gets from the raw APIs? 600 questions in 15 families, the defects found, and a check on fresh questions after the fixes (繁中)](tool_vs_script_2026-12-24.md), [programs and questions](tool-vs-script-2026/README.md) |

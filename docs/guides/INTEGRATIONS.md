@@ -473,7 +473,9 @@ the store in about a minute; until then `hybrid` uses NCBI. Afterwards it sends
 conditional requests every `PUBMED_MESH_UPDATE_INTERVAL_HOURS`: unchanged files
 cost two `304` responses, a changed file is rebuilt incrementally (only added,
 changed and removed records are written) and published atomically. The previous
-version is kept. The production year follows the UTC calendar year because
+version is kept. A store built by 0.23 or earlier still answers, without the year
+a heading was introduced and its previous indexing; the next check or `update`
+reads both files again and rebuilds it in full. The production year follows the UTC calendar year because
 PubMed switches to next year's MeSH during December year-end processing. When
 NLM moves that year's files to its archive directory, they are read from there;
 `PUBMED_MESH_YEAR` pins a year.
