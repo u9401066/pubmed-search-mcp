@@ -101,6 +101,19 @@ def test_images_of_the_group_itself_are_no_loose_images_and_a_group_without_a_ca
     ]
 
 
+def test_a_captioned_group_inside_a_group_keeps_its_caption_and_images() -> None:
+    def group(number: int, inner: str) -> str:
+        return f"<fig-group><label>Figure {number}</label><caption><p>Text {number}.</p></caption>{inner}</fig-group>"
+
+    images = group(9, '<graphic href="c.jpg"/>')
+    panels = group(10, _fig("d") + _fig("e"))
+    assert _figures(_article(group(8, images + _fig("f") + panels))) == [
+        ("Figure 8", "Text 8.", ("f.jpg",)),
+        ("Figure 9", "Text 9.", ("c.jpg",)),
+        ("Figure 10", "Text 10.", ("d.jpg", "e.jpg")),
+    ]
+
+
 def test_a_notice_names_the_version_of_a_group_and_not_its_caption_as_the_words_before_it() -> None:
     xml = _article(UNLABELLED, kind="correction", before="<p>The correct Figure 2 is shown below:</p>")
     assert [title for title, _, _ in _figures(xml)] == ['Figure 2 (after "The correct Figure 2 is shown below:")']

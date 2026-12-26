@@ -62,11 +62,13 @@ class DoiCheck:
         """Why PubMed and the registry did not answer; without the registry's answer the DOI is not used."""
         self.is_foreign = False
         """The registry knows the DOI as that of something else."""
+        self.is_declared = False
+        """The article's own text or PubMed named the DOI, so that the registry does not matter."""
 
     def declared(self, doi: object) -> None:
-        """The article's own text in PMC, or PubMed, names its DOI, so that nobody else has to be asked."""
-        if not self._known and (own := try_normalize_doi(doi)):
-            self._own, self._known = own, True
+        """The article's own text in PMC, or PubMed, names its DOI, whatever the registry said or will say."""
+        if not self.is_declared and (own := try_normalize_doi(doi)):
+            self._own, self._known, self.is_declared, self.is_foreign = own, True, True, False
 
     async def own_doi(self, seconds: float = _SECONDS) -> str | None:
         """The DOI, or None when it is of something else or could not be checked within *seconds*."""

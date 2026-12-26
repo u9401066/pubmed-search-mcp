@@ -623,7 +623,7 @@ class FulltextService:
             only_shown = result.has_retrieved_text and not (request.include_pdf_links or request.extended_sources)
             own_doi = await (doi_check.own_doi(_DOI_OF_TEXT_SECONDS) if only_shown else doi_check.own_doi())
             result.doi = own_doi
-            if REGISTRY in doi_check.errors:
+            if REGISTRY in doi_check.errors and not doi_check.is_declared:
                 result.unchecked_doi = doi_check.doi
                 for source, error in doi_check.errors.items():
                     result.record_source_attempted(source)

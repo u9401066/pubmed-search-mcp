@@ -468,8 +468,12 @@ class PubMedQueryDiagnostics:
         usual fields, and ``fatt*``, ``"in ra*"``, ``il-6*`` and ``\u03b22*`` ("beta2*") with it. ``m*n`` and ``nih*[gr]`` keep it
         also behind fewer than four characters, so the translation decides.
         """
+        if "*" not in query:
+            return {}
         terms = re.sub(r"\b(?:AND|OR|NOT)\b", "(", self.query_translation or "")
         ran = {_plain(quoted or bare) for quoted, bare in _NAMED_TERM.findall(terms)}
+        # No run of more words can be one of them.
+        longest = max((len(term.split()) for term in ran), default=0)
 
         def searched(text: str) -> str | None:
             return next((term for term in ran if re.fullmatch(_written_as(text), term)), None)
@@ -478,15 +482,21 @@ class PubMedQueryDiagnostics:
         written = re.sub(r"\[[^\]]*\]|\b(?:AND|OR|NOT)\b", "(", query)
         for quoted, words in re.findall(r'"([^"]*)"|([^()"]+)', written):
             # PubMed can split words without quotes. "fat*" alone loses its *, and in "body fat*" it runs with it.
-            parts = [quoted] if quoted else words.split()
+            parts = [quoted] if quoted else [word for word in words.split() if _plain(word)]
             size = len(parts)
             named: list[tuple[int, int]] = []
-            for start, end in ((a, a + length) for length in range(size, 0, -1) for a in range(size - length + 1)):
+            lengths = range(min(size, longest), 0, -1)
+            for start, end in ((a, a + length) for length in lengths for a in range(size - length + 1)):
                 term = " ".join(parts[start:end])
-                form = _without_star(term)
+                form = _without_star(term) if "*" in term else None
                 if form is None or any(a <= start and end <= b for a, b in named) or not (without := searched(form)):
                     continue
-                if not any(searched(" ".join(parts[a:b])) for a in range(start + 1) for b in range(end, size + 1)):
+                around = (
+                    (a, b)
+                    for a in range(max(0, end - longest), start + 1)
+                    for b in range(end, min(size, a + longest) + 1)
+                )
+                if not any(searched(" ".join(parts[a:b])) for a, b in around):
                     dropped[f'"{term}"' if quoted else term] = without
                     named.append((start, end))
         return dropped

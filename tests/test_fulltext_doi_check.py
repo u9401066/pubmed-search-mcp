@@ -12,8 +12,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from pubmed_search.application.fulltext import FulltextRequest, FulltextService
-from pubmed_search.application.fulltext.doi_check import is_same_article
+from pubmed_search.application.fulltext.doi_check import DoiCheck, is_same_article
 from pubmed_search.application.fulltext.explain import why_no_text
+from pubmed_search.application.fulltext.racing import FulltextDeadline
 from pubmed_search.infrastructure.sources.base_client import APIRequestError
 from pubmed_search.infrastructure.sources.fulltext_download import FulltextResult, PDFLinkDiscoveryResult
 from pubmed_search.presentation.cli.fulltext import _why_not
@@ -353,6 +354,45 @@ async def test_the_doi_in_the_text_of_the_article_goes_before_that_of_europe_pmc
     look_up.assert_not_awaited()
     assert result.has_retrieved_text
     assert result.doi == "10.3399/bjgp.44.377"
+
+
+@pytest.mark.parametrize("registered", [NEWS_ITEM, APIRequestError("timed out")])
+async def test_the_doi_in_the_text_counts_also_when_the_registry_answered_first(registered: Any) -> None:
+    check = DoiCheck(ASTHMA["doi"], ASTHMA, AsyncMock(side_effect=[registered]), FulltextDeadline(20.0))
+    assert await check.own_doi() is None
+
+    check.declared("10.3399/bjgp.44.377")
+
+    assert await check.own_doi() == "10.3399/bjgp.44.377"
+    assert check.is_declared and not check.is_foreign
+
+
+async def test_a_slow_text_that_names_its_doi_is_given_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    service, _, look_up = _service(
+        ASTHMA, NEWS_ITEM, xml={"PMC1238960": _parsed(pmid="8068402", doi="10.3399/bjgp.44.377")}
+    )
+    checked = asyncio.Event()
+    own_doi = DoiCheck.own_doi
+
+    async def noted(self: DoiCheck, *args: Any) -> str | None:
+        try:
+            return await own_doi(self, *args)
+        finally:
+            checked.set()
+
+    async def slow_xml(pmcid: str) -> str:
+        await asyncio.wait_for(checked.wait(), 15)
+        return pmcid
+
+    monkeypatch.setattr(DoiCheck, "own_doi", noted)
+    monkeypatch.setattr(service._europe_pmc_client_factory(), "get_fulltext_xml", slow_xml)
+
+    result = await service.retrieve(FulltextRequest(pmid="8068402"))
+
+    look_up.assert_awaited_once()
+    assert result.has_retrieved_text
+    assert result.doi == "10.3399/bjgp.44.377"
+    assert result.unchecked_doi is None
 
 
 async def test_a_text_that_names_no_doi_is_not_given_a_foreign_one() -> None:

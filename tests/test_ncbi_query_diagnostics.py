@@ -19,6 +19,7 @@ from unittest.mock import patch
 import pytest
 
 from pubmed_search.application.unified.search_notes import misreading_note
+from pubmed_search.domain.value_objects import query_diagnostics
 from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
 from pubmed_search.infrastructure.ncbi.batch import _parse_esearch_snapshot
 from pubmed_search.infrastructure.ncbi.diagnostics import parse_esearch_diagnostics
@@ -558,6 +559,20 @@ def test_a_wildcard_or_distance_that_pubmed_did_not_use_is_named(query: str, tra
     messages = _read(translation).issue_messages(query)
     assert len(messages) == bool(says)
     assert says in " ".join(messages)
+
+
+@pytest.mark.parametrize("last", ["fat", "fat*"])
+def test_a_long_query_is_read_without_trying_every_run_of_its_words(monkeypatch: pytest.MonkeyPatch, last: str) -> None:
+    words = [f"word{number}" for number in range(300)]
+    translation = " AND ".join(f'"{word}"[All Fields]' for word in [*words, "fat"])
+    tried: list[str] = []
+    real = query_diagnostics._without_star
+    monkeypatch.setattr(query_diagnostics, "_without_star", lambda text: tried.append(text) or real(text))
+
+    messages = _read(translation).issue_messages(" ".join([*words, last]))
+
+    assert tried == [last] * last.endswith("*")
+    assert ["the * in fat* (" in message for message in messages] == [True] * len(tried)
 
 
 def test_a_dropped_star_within_words_that_pubmed_split_is_named_beside_the_short_tag() -> None:

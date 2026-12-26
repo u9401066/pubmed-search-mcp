@@ -1463,7 +1463,7 @@ def read_figures(nodes: Iterable[Element]) -> list[dict[str, Any]]:
 
     One figure can be a ``<fig-group>`` of images that have at most a letter each: these are one row. When the
     figures of a group have captions or labels of their own, the caption of the group is a row before them, with
-    their labels as its ``parts``.
+    their labels as its ``parts``. A captioned group inside a group is read as one of its own.
     """
     figures: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -1476,9 +1476,12 @@ def read_figures(nodes: Iterable[Element]) -> list[dict[str, Any]]:
             continue
         seen_ids.update(filter(None, [node.get("id")]))
         label, lead, place = given.get(node, ("", "", ""))
-        inner = list(node.iter("fig")) if is_group else []
+        nested = [other for other in node.iter("fig-group") if other is not node and _is_captioned_group(other)]
+        elsewhere = {fig for other in nested for fig in other.iter("fig")}
+        inner = [fig for fig in node.iter("fig") if fig not in elsewhere] if is_group else []
+        given.update((other, ("", node.get("lead", ""), "")) for other in nested)
         if is_group and all(map(_is_panel, inner)):
-            in_a_row.update(node.iter())
+            in_a_row.update(inner)
             row = figure_row(node, label, [name for fig in inner for name in graphic_references(fig)])
         else:
             label = label or _label(node)
