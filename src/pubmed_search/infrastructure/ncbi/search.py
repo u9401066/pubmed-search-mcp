@@ -18,11 +18,11 @@ from pubmed_search.application.records import citation_count, most_cited_first, 
 from pubmed_search.application.search.pubmed_query import (
     pubmed_query,
     require_operators_read,
-    without_misread_names,
+    reread_query,
 )
 from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.domain.services.article_mapper import plain_abstract_text
-from pubmed_search.domain.services.publication_integrity import PUBMED_INTEGRITY_REFTYPES
+from pubmed_search.domain.services.publication_integrity import PUBMED_LINK_REFTYPES
 from pubmed_search.domain.value_objects.pubmed_filters import PUBMED_SCOPE_FILTERS
 from pubmed_search.infrastructure.provider_payload import has_provider_error_envelope
 from pubmed_search.shared.article_identity import plain_title
@@ -126,6 +126,12 @@ MESH_SUBHEADINGS = {
     "classification": "/classification",
 }
 
+_MONTHS = {
+    name: f"{number:02}"
+    for number, name in enumerate(
+        ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), start=1
+    )
+}
 # ``e250061``, ``eaaf9547``, ``3479``, ``bcr2016218959``, ``2024.12.11.628068``, ``arXiv:2303.03793v1``.
 _ARTICLE_NUMBER_RE = re.compile(r"(?:arXiv:)?[A-Za-z]{0,5}\d[\w.-]{0,24}")
 
@@ -249,12 +255,11 @@ class SearchMixin:
             pool_limit = max(limit, CITATION_POOL_LIMIT) if by_citations else limit
             search_ids = await self._search_ids(full_query, pool_limit, sort_param)
             diagnostics: PubMedQueryDiagnostics | None = getattr(search_ids, "diagnostics", None)
-            while search_ids[1] == 0 and diagnostics is not None:
-                if (reread := without_misread_names(full_query, diagnostics.query_translation)) is None:
-                    break
+            while diagnostics is not None and (reread := reread_query(full_query, search_ids[1], diagnostics)):
                 executed_query = full_query = reread
                 search_ids = await self._search_ids(full_query, pool_limit, sort_param)
-                diagnostics = getattr(search_ids, "diagnostics", None)
+                earlier, diagnostics = diagnostics, getattr(search_ids, "diagnostics", None)
+                diagnostics = diagnostics and diagnostics.with_unfound(earlier)
             id_list, total_count, webenv, query_key = search_ids
             if diagnostics is not None:
                 require_operators_read(query, diagnostics.output_messages, diagnostics.query_translation or "")
@@ -748,6 +753,8 @@ class SearchMixin:
             "epub_date": "",
             **self._extract_entry_dates(record.get("PubmedBookData") or {}),
             **journal_info,
+            # A book has no issue; the date of a chapter is its last revision or its contribution.
+            "issue_date": "",
         }
 
     @staticmethod
@@ -767,6 +774,18 @@ class SearchMixin:
             else ""
             for key, status in (("crdt", "entrez"), ("edat", "pubmed"))
         }
+
+    @staticmethod
+    def _extract_issue_date(pub_date: dict) -> str:
+        """The date of the issue to the day or month PubMed gives: ``2020-09-10``, ``2022-02``.
+
+        A season or a range stays as PubMed prints it: ``2011 Sep-Oct``, ``1998 Dec-1999 Jan``.
+        """
+        parts = [str(pub_date.get(key) or "") for key in ("Year", "Month", "Day")]
+        if pub_date.get("MedlineDate") or pub_date.get("Season"):
+            return str(pub_date.get("MedlineDate") or f"{parts[0]} {pub_date['Season']}").strip()
+        parts[1] = _MONTHS.get(parts[1].casefold(), parts[1])
+        return "-".join(part.zfill(2) for part in parts if part)
 
     @staticmethod
     def _extract_epub_date(article_data: dict) -> str:
@@ -903,6 +922,7 @@ class SearchMixin:
             "month": month,
             "day": day,
             "pub_date": pub_date_str,
+            "issue_date": self._extract_issue_date(pub_date),
             "volume": journal_issue.get("Volume", ""),
             "issue": journal_issue.get("Issue", ""),
             "pages": pagination.get("MedlinePgn") or page_range,
@@ -973,18 +993,18 @@ class SearchMixin:
         return pub_types
 
     def _extract_comments_corrections(self, medline_citation: dict) -> list[dict[str, str]]:
-        """Extract integrity-relevant CommentsCorrections links.
+        """Extract the CommentsCorrections links that say what a record is about or what became of it.
 
-        Only retraction, partial retraction, expression of concern, erratum,
-        update and republication links are kept; comments and replies are not
-        integrity notices and would only cost tokens.
+        Retraction, partial retraction, expression of concern, erratum, update and
+        republication links are kept, and what a comment is on; the comments an
+        article received are not integrity notices and would only cost tokens.
         """
         links: list[dict[str, str]] = []
         for item in medline_citation.get("CommentsCorrectionsList", []) or []:
             raw_attributes = getattr(item, "attributes", None)
             attributes = raw_attributes if isinstance(raw_attributes, dict) else {}
             ref_type = str(attributes.get("RefType") or "").strip()
-            if ref_type.casefold() not in PUBMED_INTEGRITY_REFTYPES:
+            if ref_type.casefold() not in PUBMED_LINK_REFTYPES:
                 continue
             link = {"ref_type": ref_type}
             if isinstance(item, dict):

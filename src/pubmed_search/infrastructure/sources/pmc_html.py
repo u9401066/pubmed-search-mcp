@@ -52,9 +52,11 @@ from pubmed_search.infrastructure.sources.base_client import (
     APIResponseTooLargeError,
     raise_provider_schema_error,
 )
-from pubmed_search.infrastructure.sources.jats import is_licence_notice, is_pdf_notice
+from pubmed_search.infrastructure.sources.jats import is_licence_notice, is_pdf_notice, loose_image
 from pubmed_search.infrastructure.sources.table_text import (
     TableCell,
+    cell_indent,
+    note_letters,
     superscript_text,
     table_row_cells,
     table_row_lines,
@@ -180,7 +182,10 @@ _NON_BODY_SECTION_CLASSES = frozenset(
 )
 _TABLE_CONTAINER_TAGS = frozenset({"table", "tbody", "tfoot", "thead"})
 _PARAGRAPH_TAGS = frozenset({"p", "ul", "ol", "dl", "blockquote", "pre"})
+# Set here on a raised letter that marks a note of its table.
+_MARKS_NOTE = "data-marks-note"
 _PMCID_IN_URL_RE = re.compile(r"/articles/(PMC\d+)", re.IGNORECASE)
+_SUPPLEMENT_LINK_RE = re.compile(r"/articles/instance/\d+/bin/[^/?#]+$")
 _PUBMED_LINK_RE = re.compile(r"pubmed\.ncbi\.nlm\.nih\.gov/(\d+)")
 _FIGURE_LABEL_RE = re.compile(r"^((?:Figure|Fig\.?|Scheme|Chart)\s*[\w.-]*\d+[A-Za-z]?\.?)\s*(.*)$", re.IGNORECASE)
 # Whole tokens of a class or id (split at whitespace, "-" and "_"); substrings
@@ -346,6 +351,11 @@ def _find_within(node: _Element, predicate: Callable[[_Element], bool], max_dept
     return None
 
 
+def _is_article_image(node: _Element) -> bool:
+    """An image of the article, as opposed to one of the page around it."""
+    return node.tag == "img" and "graphic" in node.classes
+
+
 def _is_dropped(node: _Element) -> bool:
     return node.tag in _DROP_TAGS or "hidden" in node.attrs or node.attrs.get("aria-hidden") == "true"
 
@@ -360,11 +370,14 @@ def _collect_text(node: _Element, parts: list[str]) -> None:
         if child.tag == "br":
             parts.append("\n")
             continue
+        if _is_article_image(child):
+            parts.append(f"[image {child.attrs.get('src', '').rsplit('/', 1)[-1]}]")
+            continue
         if child.tag == "math":
             parts.append(math_text(_math_node(child)))
             continue
         if child.tag == "sup":
-            linked = child.find(lambda node: node.tag == "a") is not None
+            linked = _MARKS_NOTE in child.attrs or child.find(lambda node: node.tag == "a") is not None
             parts.append(superscript_text(_text(child), is_reference=linked))
             continue
         block = child.tag in _BLOCK_TAGS
@@ -384,9 +397,13 @@ def _text(node: _Element | None) -> str:
     """Visible text of one element with whitespace collapsed to single spaces."""
     if node is None:
         return ""
+    return " ".join(drop_invisible(_raw_text(node)).split())
+
+
+def _raw_text(node: _Element) -> str:
     parts: list[str] = []
     _collect_text(node, parts)
-    return " ".join(drop_invisible("".join(parts)).split())
+    return "".join(parts)
 
 
 def _block_text(node: _Element) -> str:
@@ -443,8 +460,10 @@ def _table(table_wrap: _Element) -> dict[str, Any]:
     ``header`` is the part before the first data row, which a continued part
     of a long table must repeat; ``rows`` holds the cell texts on their own.
     """
+    _link_table_notes(table_wrap)
     lines: list[str] = []
     cells: list[list[str]] = []
+    levels: list[float] = []
     header: list[str] | None = None
     pending = list(reversed(list(table_wrap.elements())))
     while pending:
@@ -458,7 +477,9 @@ def _table(table_wrap: _Element) -> dict[str, Any]:
             while pending and pending[-1].tag == "tr":
                 rows.append(_table_cells(pending.pop()))
             lines.extend(table_row_lines(rows))
-            cells.extend(table_row_cells(rows))
+            texts, found = table_row_cells(rows)
+            cells.extend(texts)
+            levels.extend(found)
         elif node.tag in _TABLE_CONTAINER_TAGS or _has_class(node, "tbl-box", "tw-foot"):
             pending.extend(reversed(list(node.elements())))
         else:
@@ -467,13 +488,45 @@ def _table(table_wrap: _Element) -> dict[str, Any]:
         "text": "\n".join(line for line in lines if line),
         "header": "\n".join(line for line in header or () if line),
         "rows": cells,
+        "row_levels": levels,
+        "id": table_wrap.attrs.get("id", ""),
     }
+
+
+def _link_table_notes(table_wrap: _Element) -> None:
+    """Mark each raised letter in a cell for which the same table has a note, linked or not."""
+    raised = {node: note_letters(_text(node)) for node in table_wrap.iter() if node.tag == "sup"}
+    opening = [node for node, letters in raised.items() if letters and _opens_note(node)]
+    letters = {letter for node in opening for letter in raised[node]}
+    in_cells = [
+        node for cell in table_wrap.iter() if cell.tag in {"td", "th"} for node in cell.iter() if raised.get(node)
+    ]
+    for node in (*opening, *(node for node in in_cells if raised[node] <= letters)):
+        node.attrs[_MARKS_NOTE] = ""
+
+
+def _opens_note(raised: _Element) -> bool:
+    """Whether *raised* stands in the notes of a table and follows no letter or number, which it would belong to."""
+    parent = raised.parent
+    above = parent
+    while above is not None and not _has_class(above, "tw-foot"):
+        above = above.parent
+    if parent is None or above is None:
+        return False
+    before = parent.children[: parent.children.index(raised)]
+    return not before or (isinstance(before[-1], str) and before[-1][-1:].isspace())
 
 
 def _table_cells(row: _Element) -> list[TableCell]:
     in_head = row.parent is not None and row.parent.tag == "thead"
     return [
-        TableCell(_text(cell), cell.attrs.get("colspan"), cell.attrs.get("rowspan"), in_head or cell.tag == "th")
+        TableCell(
+            _text(cell),
+            cell.attrs.get("colspan"),
+            cell.attrs.get("rowspan"),
+            in_head or cell.tag == "th",
+            cell_indent(_raw_text(cell), cell.attrs.get("style")),
+        )
         for cell in row.elements()
         if cell.tag in {"td", "th"}
     ]
@@ -497,7 +550,8 @@ def _section_blocks(section: _Element) -> list[dict[str, Any]]:
         if child.tag == "section" and "tw" in child.classes:
             blocks.append(_table(child))
         elif child.tag in _PARAGRAPH_TAGS or (child.tag == "div" and "p" in child.classes):
-            blocks.append({"text": _block_text(child)})
+            links = [node.attrs.get("href") or "" for node in child.iter() if node.tag == "a"]
+            blocks.append({"text": _block_text(child), "links": [link[1:] for link in links if link[:1] == "#"]})
     return [block for block in blocks if block["text"]]
 
 
@@ -537,9 +591,13 @@ def _walk_body_sections(container: _Element, sections: list[dict[str, Any]], pat
         _walk_body_sections(child, sections, (*path, title) if title else path)
 
 
-def _section(title: str, blocks: list[dict[str, str]], path: tuple[str, ...] = ()) -> dict[str, Any]:
+def _section(title: str, blocks: list[dict[str, Any]], path: tuple[str, ...] = ()) -> dict[str, Any]:
     """The shared section model; heading context is present only when the page states it."""
-    context = {"path": list(path), "tables": [block for block in blocks if "header" in block]}
+    context = {
+        "path": list(path),
+        "tables": [block for block in blocks if "header" in block],
+        "links": sorted({link for block in blocks for link in block.get("links", ())}),
+    }
     return {
         "title": title,
         "content": "\n\n".join(block["text"] for block in blocks),
@@ -588,7 +646,22 @@ def _parse_figures(body: _Element) -> list[dict[str, Any]]:
                 "graphic_hrefs": [graphic_href] if graphic_href else [],
             }
         )
-    return figures
+    return figures + [loose_image(image.attrs.get("src", "")) for image in _loose_images(body)]
+
+
+def _loose_images(body: _Element) -> list[_Element]:
+    """The images of paragraphs that hold nothing else and belong to no figure or table."""
+    found: list[_Element] = []
+    stack = [body]
+    while stack:
+        node = stack.pop()
+        if node.tag in {"figure", "table"} or node.classes & {"tw", "fig"}:
+            continue
+        if node.tag == "p" and (images := node.find_all(_is_article_image)):
+            found += images if not re.sub(r"\[image [^\]]*\]", "", _text(node)).strip() else []
+            continue
+        stack.extend(reversed(list(node.elements())))
+    return found
 
 
 def _parse_references(body: _Element) -> list[dict[str, Any]]:
@@ -616,6 +689,12 @@ def _parse_references(body: _Element) -> list[dict[str, Any]]:
                     doi = try_normalize_doi(href.split("doi.org/", 1)[1]) or ""
             references.append({"label": _text(label_node).rstrip("."), "text": text, "pmid": pmid, "doi": doi})
     return references
+
+
+def _supplement_files(article: _Element) -> list[str]:
+    """The names of the files that the page offers beside the text."""
+    links = [node.attrs.get("href") or "" for node in article.iter() if node.tag == "a"]
+    return list(dict.fromkeys(link.rsplit("/", 1)[-1] for link in links if _SUPPLEMENT_LINK_RE.search(link)))
 
 
 def _parse_license(article: _Element) -> dict[str, str] | None:
@@ -748,6 +827,7 @@ def parse_pmc_article_html(html: str, *, pmcid: str | None = None, page_url: str
         "sections": sections,
         "figures": figures,
         "references": references,
+        "supplements": _supplement_files(article),
         "license": _parse_license(article),
         "canonical_url": canonical,
         "pmcid": declared_pmcid or "",

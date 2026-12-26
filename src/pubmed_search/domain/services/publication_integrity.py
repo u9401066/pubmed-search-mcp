@@ -106,8 +106,17 @@ _PUBMED_NOTICE_REFTYPES = frozenset(
 # The article that supersedes a preprint or an earlier edition: an ordinary record.
 _PUBMED_UPDATE_REFTYPES = frozenset({"updateof"})
 
-#: Every RefType the parser keeps; comments and reviews are not integrity links.
-PUBMED_INTEGRITY_REFTYPES = frozenset(_PUBMED_INBOUND_REFTYPES) | _PUBMED_NOTICE_REFTYPES | _PUBMED_UPDATE_REFTYPES
+#: From a comment, notice or newer version to the article it is about, and how :func:`refers_to` writes it.
+_REFERS_TO = {
+    "commenton": "comment_on",
+    "erratumfor": "erratum_for",
+    "expressionofconcernfor": "expression_of_concern_for",
+    "partialretractionof": "partial_retraction_of",
+    "retractionof": "retraction_of",
+    "updateof": "update_of",
+}
+#: Every RefType the parser keeps; what a comment is on is no integrity link and changes no status.
+PUBMED_LINK_REFTYPES = frozenset(_PUBMED_INBOUND_REFTYPES) | frozenset(_REFERS_TO)
 
 _RETRACTED_TYPE = "retracted publication"
 # NLM renamed "Retraction of Publication" to "Retraction Notice"; cached and
@@ -314,6 +323,19 @@ class PublicationIntegrity:
         return payload
 
 
+def refers_to(raw: Mapping[str, Any]) -> tuple[str, ...]:
+    """The article a comment, notice or newer version is about: ``comment_on:21807543``, ``erratum_for:35155857``.
+
+    One PubMed gives no PMID for has its citation: ``comment_on (no PMID: Lancet. 2011 ...)``.
+    """
+    found = []
+    for link in raw.get("comments_corrections") or ():
+        if word := _REFERS_TO.get(_text(link.get("ref_type")).casefold()):
+            pmid, cited = _text(link.get("pmid")), _text(link.get("ref_source")).replace("|", "/")
+            found.append(f"{word}:{pmid}" if pmid else f"{word} (no PMID: {cited or 'PubMed names none'})")
+    return tuple(dict.fromkeys(found))
+
+
 def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else str(value).strip() if value is not None else ""
 
@@ -413,6 +435,17 @@ def _pubmed_notices(raw: Mapping[str, Any]) -> tuple[list[IntegrityNotice], bool
             0, IntegrityNotice(status=STATUS_RETRACTED, source="pubmed", kind=f"publication_type:{_RETRACTED_TYPE}")
         )
     return notices, is_notice
+
+
+def pubmed_notice_subjects(raw: Mapping[str, Any]) -> set[str]:
+    """The PMIDs of the articles that a PubMed notice, such as an erratum, is about; empty for any other record."""
+    if not _pubmed_notices(raw)[1]:
+        return set()
+    return {
+        _text(link.get("pmid"))
+        for link in raw.get("comments_corrections") or ()
+        if isinstance(link, Mapping) and _text(link.get("ref_type")).casefold() in _PUBMED_NOTICE_REFTYPES
+    } - {""}
 
 
 def preprint_versions(records: Iterable[tuple[str, Mapping[str, Any]]]) -> set[str]:

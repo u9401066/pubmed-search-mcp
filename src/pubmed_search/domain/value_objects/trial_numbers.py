@@ -36,11 +36,11 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Mapping
 
 CLINICAL_TRIALS_GOV = "ClinicalTrials.gov"
 _BRAZIL = "ReBEC"
@@ -310,6 +310,10 @@ _OF_TRIAL = re.compile(r"(?:\btrial|\bNTR)(?:\W{0,3}|ID=)$", re.IGNORECASE)
 #: File number of the Dutch ethics committees, which some papers give in place of a registration.
 _DUTCH_FILE = re.compile(r"NL\s?\d{4,5}\.\d{3}\.\d{2}", re.IGNORECASE)
 _DASHES = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2212", "-"))
+#: "NCT01 680 848", "NCT0 2,092,090" and "NCT006 14445", in about one of 3,000 abstracts that have such a number.
+_BREAK = r"[\s\u200b,.-]"
+_PIECE = 3
+_BROKEN_NCT = re.compile(rf"(?<![A-Za-z])(NCT)[\W_]{{0,3}}(0(?:{_BREAK}{{0,2}}\d){{7}})(?!\d)", re.IGNORECASE)
 
 
 _DUTCH_NAME = (
@@ -333,6 +337,18 @@ _LAST_BARE_NTR = 7600
 _OMON_DIGITS, _BARE_DIGITS = 5, 3
 _YEAR = re.compile(r"(?:19[89]|20[0-3])\d")
 _SAYS_NUMBER = re.compile(r"(?:\b(?:number|no|nr|id|identifier|code)\b|#)[\W_]*$", re.IGNORECASE)
+
+
+def _joined(text: str) -> str:
+    """*text* with the digits of each ClinicalTrials.gov number in one piece."""
+
+    def join(match: re.Match[str]) -> str:
+        parts = re.findall(r"\d+", match[2])
+        # A mistyped number and what follows it, "NCT0264 2019" or "NCT0264867, 3 May", are no such number.
+        broken = len(parts) > 1 and len(parts[0]) <= _PIECE <= len(parts[-1])
+        return f"{match[1]}{''.join(parts)}" if broken else match[0]
+
+    return _BROKEN_NCT.sub(join, text)
 
 
 def _with_dutch_letters(text: str) -> str:
@@ -371,7 +387,7 @@ class TrialNumber:
 
 def parse_trial_number(text: str) -> TrialNumber | None:
     """The number *text* is, in any case and with what authors put around the digits; ``None`` for anything else."""
-    given = text.strip().translate(_DASHES)
+    given = _joined(text.strip().translate(_DASHES))
     for registry, pattern in _ONE:
         if match := pattern.fullmatch(given):
             return TrialNumber(registry.spelled(match), registry.name)
@@ -384,7 +400,7 @@ def trial_numbers(text: str, *, listed: bool = False) -> set[TrialNumber]:
     A number that is also the name of other things (:func:`is_ambiguous`) counts only near a word about
     registration, or when the text is a list of registrations, such as PubMed's (*listed*).
     """
-    text = _with_dutch_letters(text.translate(_DASHES))
+    text = _with_dutch_letters(_joined(text.translate(_DASHES)))
     found = set()
     for registry, pattern in _IN_TEXT:
         for match in pattern.finditer(text):
@@ -392,6 +408,13 @@ def trial_numbers(text: str, *, listed: bool = False) -> set[TrialNumber]:
             if listed or not is_ambiguous(number.value) or _shown_as_registration(text, match):
                 found.add(number)
     return found
+
+
+def record_numbers(article: Mapping[str, Any]) -> tuple[set[TrialNumber], set[TrialNumber]]:
+    """Registration numbers in the databank list of a PubMed record, and in its title and abstract."""
+    text = f"{article.get('title') or ''}\n{article.get('abstract') or ''}"
+    entries = (trial_numbers(entry, listed=True) for entry in article.get("databank_entries") or ())
+    return set().union(*entries), trial_numbers(text)
 
 
 def has_digits_only(number: TrialNumber, text: str) -> bool:
@@ -538,6 +561,7 @@ __all__ = [
     "is_ambiguous",
     "not_a_registration",
     "parse_trial_number",
+    "record_numbers",
     "registrations",
     "spellings",
     "trial_address",

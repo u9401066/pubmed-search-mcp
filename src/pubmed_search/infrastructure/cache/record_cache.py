@@ -50,7 +50,7 @@ _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS stats (name TEXT PRIMARY KEY, value INTEGER NOT NULL)",
 )
 #: Raise it when ``fetch_details`` writes other values for the same record, so cached rows are read again.
-_ROW_FORMAT = 7
+_ROW_FORMAT = 9
 _FORMAT_KEY = "_row_format"
 STAT_NAMES = ("hits", "misses", "coalesced", "upstream_calls")
 

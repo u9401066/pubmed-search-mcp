@@ -53,6 +53,7 @@ _FORBIDDEN_DNS_NAMES = {
 _FIXED_HOSTS = frozenset(
     {
         "api.crossref.org",
+        "cdn.ncbi.nlm.nih.gov",
         "doaj.org",
         "eutils.ncbi.nlm.nih.gov",
         "pmc-oa-opendata.s3.amazonaws.com",

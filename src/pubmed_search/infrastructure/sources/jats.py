@@ -24,7 +24,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from itertools import groupby
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
 # TreeBuilder only assembles elements; parsing stays inside defusedxml.
@@ -40,8 +40,12 @@ from pubmed_search.domain.value_objects.article_identifiers import (
     try_normalize_pmcid,
     try_normalize_pmid,
 )
+from pubmed_search.infrastructure.sources.notice_leads import PrintedItem, lead_of
 from pubmed_search.infrastructure.sources.table_text import (
     TableCell,
+    cell_indent,
+    footnote_mark,
+    note_letters,
     superscript_text,
     table_row_cells,
     table_row_lines,
@@ -107,6 +111,13 @@ _TABLE_ROW_PARENTS = frozenset({"table", "tbody", "tfoot", "thead"})
 # Blocks whose label belongs on the same line as their text.
 _LABELLED_BLOCK_TAGS = frozenset({"def-item", "disp-formula", "fn", "list-item"})
 _IMAGE_TAGS = frozenset({"graphic", "inline-graphic"})
+# What an image belongs to when it is not loose in the text.
+_IMAGE_HOLDERS = frozenset(
+    {
+        *("chem-struct-wrap", "disp-formula", "fig", "inline-formula", "inline-supplementary-material"),
+        *("supplementary-material", "table", "table-wrap", *_NESTED_ARTICLE_TAGS),
+    }
+)
 _TABLE_IMAGE_NOTICE = "[The source has this table only as an image; its cells are not in this text.]"
 # Machine copies of a formula that is already rendered, and file identifiers.
 _SILENT_TAGS = frozenset({"annotation", "annotation-xml", "object-id"})
@@ -193,6 +204,11 @@ _SHORT_ABSTRACT_TYPES = frozenset(
 )
 
 
+# Notices about another article, and how one without a type of its own is titled.
+_NOTICE_TYPES = frozenset({"addendum", "correction", "corrected-article", "corrigendum", "erratum", "retraction"})
+_NOTICE_TITLE_RE = re.compile(r"(?:publisher|author)?\W*(?:s )?(?:correction|corrigend|errat)", re.IGNORECASE)
+
+
 def _order_tables(root: Element) -> None:
     """Leave every table as a reader sees it: each one once, with its foot below the data.
 
@@ -210,6 +226,106 @@ def _order_tables(root: Element) -> None:
             if text in seen:
                 alternatives.remove(table)
             seen.add(text)
+
+
+def _link_table_notes(root: Element) -> None:
+    """Make a reference of each raised letter in a cell for which the same table has a note.
+
+    Many journals do not link them. A letter without such a note can be anything ("H-2Kb") and stays as it is.
+    """
+    for wrap in root.iter("table-wrap"):
+        labels = (label for note in wrap.iter("fn") if (label := note.find("label")) is not None)
+        letters = {letter for label in labels for letter in note_letters("".join(label.itertext()).strip(" .:()"))}
+        opening = [
+            child
+            for foot in wrap.iter("table-wrap-foot")
+            for parent in foot.iter()
+            for child, before in zip(parent, [parent.text, *(node.tail for node in parent)], strict=False)
+            # What follows a letter or a number belongs to it.
+            if child.tag == "sup" and (before[-1:].isspace() if before else child is parent[0])
+        ]
+        found = {raised: note_letters("".join(raised.itertext())) for raised in opening}
+        letters.update(*found.values())
+        cells = [raised for cell in wrap.iter() if cell.tag in {"td", "th"} for raised in cell.iter("sup")]
+        for raised in (*(raised for raised, marks in found.items() if marks), *cells):
+            if (marks := note_letters("".join(raised.itertext()))) and marks <= letters:
+                raised.set("ref-type", "table-fn")
+
+
+def _quote_leads(root: Element) -> None:
+    """Give each table, figure and image that a notice prints the words right before it, as its attribute ``lead``.
+
+    A correction can print the table as it was and as it should be, both under one number. Which one is
+    which stands only in the text before them, also when just one of the two is printed.
+    """
+    for article in root.iter("article"):
+        title = _first_in_main(article, "article-title")
+        is_notice = (article.get("article-type") or "").lower() in _NOTICE_TYPES
+        body = article.find("body")
+        if body is None or not (is_notice or (title is not None and _NOTICE_TITLE_RE.match(inline_text(title)))):
+            continue
+        lines: list[str] = []
+        since: list[PrintedItem] = []
+        for piece in _printed(body, frozenset(_loose_images(article))):
+            if isinstance(piece, str):
+                if piece:
+                    lines, since = [*([] if since else lines), *piece.split("\n")], []
+                continue
+            label = piece.find("label")
+            kind: Literal["fig", "table"] = "table" if piece.tag == "table-wrap" else "fig"
+            item = PrintedItem.of(kind, inline_text(label) if label is not None else "")
+            piece.set("lead", lead_of(lines, item, since))
+            since.append(item)
+
+
+def _printed(node: Element, images: frozenset[Element]) -> Iterator[str | Element]:
+    """The text of *node* and the tables, figures and *images* in it, in the order in which they stand."""
+
+    def is_item(inner: Element) -> bool:
+        return inner.tag in {"fig", "table-wrap"} or inner in images
+
+    # A line break of the markup is a space; the blocks bring their own.
+    parts = [(node.text or "").replace("\n", " ")]
+    for child in node:
+        holds_item = isinstance(child.tag, str) and any(map(is_item, child.iter()))
+        if holds_item:
+            yield _clean_lines(parts)
+            yield from [child] if is_item(child) else _printed(child, images)
+            parts = []
+        else:
+            _render(child, parts)
+        parts.append((child.tail or "").replace("\n", " "))
+    yield _clean_lines(parts)
+
+
+def _images_alone(paragraph: Element) -> list[Element]:
+    """The images of a paragraph that holds nothing else."""
+    images = [node for node in paragraph.iter() if node.tag in _IMAGE_TAGS]
+    if not images or any(node.tag in _IMAGE_HOLDERS for node in paragraph.iter()):
+        return []
+    marks = sum(len("".join(_iter_text(image))) for image in images)
+    return images if len("".join("".join(_iter_text(paragraph)).split())) <= marks else []
+
+
+def _loose_images(article: Element) -> list[Element]:
+    """The images that stand in the text without a figure around them, as many notices print a corrected figure.
+
+    An inline image counts when its paragraph holds nothing else; in a sentence it is a symbol. Images among
+    the floating items count too, such as the scanned page of an old notice (PMC5128162).
+    """
+    found: list[Element] = []
+    stack = [*article.findall("floats-group"), *article.findall("body")]
+    while stack:
+        node = stack.pop()
+        if node.tag in _IMAGE_HOLDERS or (node.get("sec-type") or "").strip().lower() in _PDF_ONLY_SEC_TYPES:
+            continue
+        if node.tag == "graphic":
+            found.append(node)
+        elif node.tag == "p" and (inline := _images_alone(node)):
+            found += inline
+        else:
+            stack.extend(child for child in reversed(node) if isinstance(child.tag, str))
+    return found
 
 
 def parse_jats_article(
@@ -238,7 +354,8 @@ def parse_jats_article(
         the text only as a PDF. The abstract of a conference abstract becomes
         its ``sections``, and ``abstract_record`` says so. A nested article that
         belongs to the record adds its own to all lists, below its title, and
-        ``left_out`` has the number and kind of the other ones.
+        ``left_out`` has the number and kind of the other ones. ``supplements``
+        names the supplementary files.
 
     Raises:
         ParseError: The payload is not well-formed XML. The message never
@@ -258,6 +375,8 @@ def parse_jats_article(
             if isinstance(element.tag, str):
                 element.tag = element.tag.rsplit("}", 1)[-1]
         _order_tables(root)
+        _link_table_notes(root)
+        _quote_leads(root)
 
         article = _main_article(root)
         notice_found = notice_pattern is not None and _main_article_mentions(article, notice_pattern)
@@ -286,6 +405,7 @@ def _parse_article(article: Element, *, withheld: bool = False) -> dict[str, Any
         "figures": _parse_figures(article),
         "license": _parse_license(front_scope),
         "article_ids": _parse_article_ids(front_scope),
+        "supplements": _supplement_files(article),
     }
 
     body = article.find("body")
@@ -329,6 +449,16 @@ def _parse_article(article: Element, *, withheld: bool = False) -> dict[str, Any
     for part in parts:
         _add_part(result, part)
     return result
+
+
+_SUPPLEMENT_TAGS = frozenset({"supplementary-material", "inline-supplementary-material"})
+
+
+def _supplement_files(article: Element) -> list[str]:
+    """The names of the supplementary files, which are not part of the text."""
+    holders = [node for node in _iter_main(article) if node.tag in _SUPPLEMENT_TAGS]
+    links = [node.get(_XLINK_HREF) or "" for holder in holders for node in (holder, *holder.iter("media"))]
+    return list(dict.fromkeys(link.rsplit("/", 1)[-1] for link in links if re.search(r"\.\w{2,5}$", link)))
 
 
 def _nested_articles(article: Element) -> tuple[list[Element], list[str]]:
@@ -388,7 +518,7 @@ def _add_part(result: dict[str, Any], part: Element) -> None:
             result.setdefault(name, []).append(section)
     for figure in parsed["figures"]:
         figure["path"] = [title, *figure.get("path", ())]
-    for name in ("figures", "references", "table_gaps", "left_out"):
+    for name in ("figures", "references", "table_gaps", "left_out", "supplements"):
         result[name] += parsed[name]
 
 
@@ -427,7 +557,7 @@ def _render(elem: Element, parts: list[str]) -> None:
         raised = ["["]  # Citations inside are already bracketed as a group.
         for child in elem if tag == "xref" else [elem]:
             _render_content(child, raised)
-        is_reference = tag == "xref" or elem.find(".//xref") is not None
+        is_reference = tag == "xref" or elem.find(".//xref") is not None or elem.get("ref-type") == "table-fn"
         parts.append(superscript_text("".join(raised)[1:], is_reference=is_reference))
     elif tag == "xref" and elem.get("ref-type") == "bibr" and not _in_bracket(parts):
         # A citation number some journals raise by style only, so nothing sets it off ("in 2020.2").
@@ -435,6 +565,10 @@ def _render(elem: Element, parts: list[str]) -> None:
         _render_content(elem, cited)
         number = "".join(cited)
         parts.append(f"[{number}]" if number.strip().isdecimal() else number)
+    elif tag == "xref" and elem.get("ref-type") in {"fn", "table-fn"} and not _in_square_bracket(parts):
+        mark: list[str] = []
+        _render_content(elem, mark)
+        parts.append(footnote_mark("".join(mark)))
     elif tag == "math":
         parts.append(math_text(_math_node(elem)))
     elif tag == "tex-math":
@@ -471,7 +605,12 @@ def _render(elem: Element, parts: list[str]) -> None:
 
 def _in_bracket(parts: list[str]) -> bool:
     before = "".join(parts[-12:])
-    return any(before.rfind(opening) > before.rfind(closing) for opening, closing in ("[]", "()"))
+    return _in_square_bracket(parts) or before.rfind("(") > before.rfind(")")
+
+
+def _in_square_bracket(parts: list[str]) -> bool:
+    before = "".join(parts[-12:])
+    return before.rfind("[") > before.rfind("]")
 
 
 def _table_rows(group: Element, rows: Iterable[Element]) -> list[list[TableCell]]:
@@ -479,7 +618,13 @@ def _table_rows(group: Element, rows: Iterable[Element]) -> list[list[TableCell]
     in_head = group.tag == "thead"
     return [
         [
-            TableCell(inline_text(cell), cell.get("colspan"), cell.get("rowspan"), in_head or cell.tag == "th")
+            TableCell(
+                inline_text(cell),
+                cell.get("colspan"),
+                cell.get("rowspan"),
+                in_head or cell.tag == "th",
+                cell_indent("".join(cell.itertext()), cell.get("style")),
+            )
             for cell in row
             if cell.tag in {"td", "th"}
         ]
@@ -529,6 +674,8 @@ def _labelled_block_text(elem: Element) -> str:
         return f"{marker}: {text}" if marker else text
     if elem.tag == "list-item":
         marker = marker or "-"
+    if elem.tag == "fn":
+        marker = footnote_mark(marker)
     return f"{marker} {text}".strip() if text else ""
 
 
@@ -562,8 +709,10 @@ def _alternatives_text(elem: Element) -> str:
 
 
 def _image_mark(elem: Element) -> str:
+    """What the author says the image shows, or else its file, which tells one symbol from another."""
     description = " ".join(filter(None, map(inline_text, elem.findall("alt-text"))))
-    return f"[image: {description}]" if description else "[image]"
+    file = (elem.get(_XLINK_HREF) or elem.get("href") or "").rsplit("/", 1)[-1]
+    return f"[image: {description}]" if description else f"[image {file}]" if file else "[image]"
 
 
 def _iter_text(elem: Element, *, skip_nested: bool = False) -> Iterator[str]:
@@ -724,17 +873,21 @@ class _Block:
     text: str
     tables: tuple[dict[str, Any], ...] = ()
     box: bool = False
+    links: tuple[str, ...] = ()
 
 
-def _rows(table: Element) -> list[list[str]]:
-    """The cell texts of every row, merged cells expanded."""
+def _rows(table: Element) -> tuple[list[list[str]], list[float]]:
+    """The cell texts of every row, merged cells expanded, and the level of each (see :func:`table_row_cells`)."""
     rows: list[list[str]] = []
+    levels: list[float] = []
     for group in table.iter():
         if group.tag in _TABLE_ROW_PARENTS:
             for is_rows, children in groupby(group, key=lambda child: child.tag == "tr"):
                 if is_rows:
-                    rows += table_row_cells(_table_rows(group, children))
-    return rows
+                    cells, found = table_row_cells(_table_rows(group, children))
+                    rows += cells
+                    levels += found
+    return rows, levels
 
 
 def _table(wrap: Element) -> dict[str, Any]:
@@ -744,7 +897,15 @@ def _table(wrap: Element) -> dict[str, Any]:
     """
     text = element_text(wrap)
     tables = list(wrap.iter("table"))
-    found: dict[str, Any] = {"text": text, "header": "", "rows": [row for table in tables for row in _rows(table)]}
+    read = [_rows(table) for table in tables]
+    found: dict[str, Any] = {
+        "text": text,
+        "header": "",
+        "rows": [row for rows, _ in read for row in rows],
+        "row_levels": [level for _, levels in read for level in levels],
+        "id": wrap.get("id", ""),
+        "lead": wrap.get("lead", ""),
+    }
     starts: list[int] = []
     end = 0
     for table in tables:
@@ -781,14 +942,14 @@ def _content_blocks(
             (container.tag == "boxed-text" and child.tag in {"label", "caption", "title"})
             or (container.tag == "fn-group" and child.tag == "fn")
         ):
-            blocks.append(_Block(element_text(child), tuple(map(_table, child.iter("table-wrap")))))
-            for xref in child.iter("xref"):
-                for cited in (xref.get("rid") or "").split():
-                    table = floating.get(cited)
-                    if table is not None:
-                        blocks.append(table)
-                        for key in [key for key, value in floating.items() if value is table]:
-                            del floating[key]
+            links = tuple(name for xref in child.iter("xref") for name in (xref.get("rid") or "").split())
+            blocks.append(_Block(element_text(child), tuple(map(_table, child.iter("table-wrap"))), links=links))
+            for cited in links:
+                table = floating.get(cited)
+                if table is not None:
+                    blocks.append(table)
+                    for key in [key for key, value in floating.items() if value is table]:
+                        del floating[key]
     return [block for block in blocks if block.text]
 
 
@@ -927,6 +1088,7 @@ def _section(
         "path": list(path),
         "sec_types": list(sec_types),
         "tables": [table for block in blocks for table in block.tables if table["text"]],
+        "links": sorted({link for block in blocks for link in block.links}),
     }
     return {
         "title": title,
@@ -1099,8 +1261,21 @@ def graphic_references(elem: Element) -> list[str]:
     )
 
 
+def loose_image(file: str, lead: str = "") -> dict[str, Any]:
+    """An image that stands in the text without a figure around it, named as the mark in the text names it."""
+    return {
+        "figure_id": "",
+        "label": f"Image {file.rsplit('/', 1)[-1]}".strip(),
+        "caption_title": None,
+        "caption_text": "[an image without a figure and caption of its own]",
+        "graphic_hrefs": [file] if file else [],
+        "loose": True,
+        **({"lead": lead} if lead else {}),
+    }
+
+
 def _parse_figures(article: Element) -> list[dict[str, Any]]:
-    """Extract the main article's ``<fig>`` labels, captions and graphic references."""
+    """The main article's ``<fig>`` labels, captions and graphic references, then the images loose in its text."""
     figures: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
 
@@ -1126,9 +1301,14 @@ def _parse_figures(article: Element) -> list[dict[str, Any]]:
                 "caption_title": caption_title or None,
                 "caption_text": caption_text,
                 "graphic_hrefs": graphic_hrefs,
+                **({"lead": lead} if (lead := fig_elem.get("lead")) else {}),
             }
         )
 
+    figures += [
+        loose_image(image.get(_XLINK_HREF) or image.get("href") or "", image.get("lead", ""))
+        for image in _loose_images(article)
+    ]
     return figures
 
 
@@ -1139,6 +1319,7 @@ __all__ = [
     "has_body_text",
     "inline_text",
     "is_pdf_notice",
+    "loose_image",
     "main_abstract",
     "parse_jats_article",
 ]

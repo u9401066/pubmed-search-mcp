@@ -42,6 +42,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_CROSSREF_MAILTO = "pubmed-search@example.com"
 # Identifier resolvers lead to a landing page, never straight to a PDF
 RESOLVER_HOSTS = frozenset({"doi.org", "dx.doi.org", "www.doi.org", "hdl.handle.net"})
+# Seconds before a rate-limited source is asked again when it names none, and the longest wait that is worth it.
+_RATE_LIMIT_PAUSE = 2.0
+_LONGEST_PAUSE = 6.0
 EXPECTED_ABSENCE_STATUS_CODES = frozenset({204, 404})
 
 
@@ -67,13 +70,16 @@ class FulltextDiscoveryPhase:
         self._get_client = client_getter
 
     async def _request_bounded(self, url: str) -> httpx.Response:
-        """Bound provider metadata transfers with the common outbound policy."""
-        fetched = await fetch_public_url(
-            url,
-            client=await self._get_client(),
-            policy=SafeFetchPolicy(max_bytes=8 * 1024 * 1024, total_timeout=15.0),
-        )
-        return fetched.response
+        """Bound provider metadata transfers with the common outbound policy; a rate limit is waited for once."""
+        policy = SafeFetchPolicy(max_bytes=8 * 1024 * 1024, total_timeout=15.0)
+        response = (await fetch_public_url(url, client=await self._get_client(), policy=policy)).response
+        if response.status_code == 429:
+            asked = response.headers.get("Retry-After", "")
+            pause = float(asked) if asked.isdecimal() else _RATE_LIMIT_PAUSE
+            if pause <= _LONGEST_PAUSE:
+                await asyncio.sleep(pause)
+                response = (await fetch_public_url(url, client=await self._get_client(), policy=policy)).response
+        return response
 
     async def _request_metadata(self, url: str) -> httpx.Response:
         """Fetch a JSON metadata object and reject provider error envelopes."""
