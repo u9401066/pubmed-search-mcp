@@ -5,15 +5,15 @@ description: "Read articles, tables, figures: 全文, PDF, PMC, open access, ful
 
 # 全文取得指南
 
-有 shell，而且要讀多篇、特定表格，或在全文中找數字時（已安裝套件時省略 `uvx -q --from pubmed-search-mcp@0.24.0`）：
+有 shell，而且要讀多篇、特定表格，或在全文中找數字時（已安裝套件時省略 `uvx -q --from pubmed-search-mcp@0.25.0`）：
 
 ```bash
-uvx -q --from pubmed-search-mcp@0.24.0 pubmed-search fulltext PMC9531607 --toc
-uvx -q --from pubmed-search-mcp@0.24.0 pubmed-search fulltext PMC9531607 --table 1,2 --format tsv
-uvx -q --from pubmed-search-mcp@0.24.0 pubmed-search fulltext pmids.txt --grep 'delirium.*%'
+uvx -q --from pubmed-search-mcp@0.25.0 pubmed-search fulltext PMC9531607 --toc
+uvx -q --from pubmed-search-mcp@0.25.0 pubmed-search fulltext PMC9531607 --table 1,2 --format tsv
+uvx -q --from pubmed-search-mcp@0.25.0 pubmed-search fulltext pmids.txt --grep 'delirium.*%'
 ```
 
-要多個表格時一次列出或用 `--table all`，不要每個表格呼叫一次，TSV 每行會先列出表格標籤；文章沒有的編號會在 stderr 列出，其他照常輸出。
+要多個表格時一次列出或用 `--table all`，不要每個表格呼叫一次，TSV 每行會先列出表格標籤；文章沒有的編號會在 stderr 列出，其他照常輸出。不知道編號時可用圖表標題中的字，例如 `--table baseline`；要全文但不要某些章節時用 `--skip introduction,discussion`，stderr 會列出隨之略去的表格。
 
 多篇時一次列出所有 ID；`-o DIR/` 每篇寫成一個檔案，加 `--images` 一併存下圖檔（例如流程圖）。圖說之下有圖片網址。
 
@@ -59,7 +59,7 @@ get_fulltext(source=[{"kind":"pmcid","value":"PMC7096777"}, {"kind":"pmid","valu
 1. 只有 PMID 或 DOI 時先解析 PMCID：Europe PMC metadata（`europe_pmc_metadata`）優先；失敗、過慢或紀錄沒有 PMCID 時再問 NCBI（`ncbi_metadata`）。`not known whether PMC has it` 表示 NCBI 沒有回答，不是 PMC 沒有這篇，請稍後重試。
 0. 這篇若已用 `register_fulltext` 登錄過且有正文，直接回傳該段文字（`registered_fulltext`，`fulltext_provenance: supplied`，標示 `agent_supplied`／`user_supplied` 與 `supplied_not_verified`），不再查 provider。只有摘要、沒有正文的登錄不會擋住 provider：照常查詢，並以 `supplied_no_body` 與 `supplied_fulltext` 註明。
 2. 有 PMCID 時取結構化 JATS：Europe PMC（`europe_pmc`）優先；它失敗、沒有正文或數秒內未回應時，改向 PMC 正式主機 NCBI E-utilities `efetch db=pmc`（`ncbi_pmc`）。先取得正文者勝出，另一路標為 `superseded`。
-3. 有 XML 來源失敗、沒有正文或回報 `front_matter_only` 後，才讀公開的 PMC 文章頁（`pmc_html`）；不會只因 XML 慢而啟動。此時若另一個 XML 來源（例如較慢的 Europe PMC）仍在進行，先取得正文者勝出，另一路標為 `superseded`。只在讀單篇的 `get_fulltext` 進行，清單、搜尋預取與批次流程永遠不會讀；需要操作者的 `NCBI_EMAIL`（未設定時列為 `sources_skipped` 的 `not_configured`，絕不送出預設佔位信箱）；每秒 1 次、每程序與每 tenant 每小時有上限（`PUBMED_FULLTEXT_PMC_HTML_HOURLY_LIMIT`、`PUBMED_FULLTEXT_PMC_HTML_TENANT_HOURLY_LIMIT`），用完回報 `rate_limited`；有快取，可用 `PUBMED_FULLTEXT_PMC_HTML=false` 關閉。回應的 `fulltext_retrieval` 記錄網址、`retrieved_at` 與頁面顯示的授權文字。
+3. 有 XML 來源失敗、沒有正文或回報 `front_matter_only` 後，才讀公開的 PMC 文章頁（`pmc_html`）；不會只因 XML 慢而啟動。此時若另一個 XML 來源（例如較慢的 Europe PMC）仍在進行，先取得正文者勝出，另一路標為 `superseded`。只在讀單篇的 `get_fulltext` 進行，清單、搜尋預取與批次流程永遠不會讀；請求以操作者的 `NCBI_EMAIL` 表明身分，未設定時改用本軟體的版本與公開儲存庫網址（絕不送出預設佔位信箱）；每秒 1 次、每程序與每 tenant 每小時有上限（`PUBMED_FULLTEXT_PMC_HTML_HOURLY_LIMIT`、`PUBMED_FULLTEXT_PMC_HTML_TENANT_HOURLY_LIMIT`），用完回報 `rate_limited`；有快取，可用 `PUBMED_FULLTEXT_PMC_HTML=false` 關閉。回應的 `fulltext_retrieval` 記錄網址、`retrieved_at` 與頁面顯示的授權文字。
 4. 之後才是 Unpaywall、institutional、CORE 與 PDF fallback；已取得正文時不再下載 PDF。
 5. 沒有來源顯示有全文時，最多約 15 秒就回覆，沒有等到的來源標為 `deadline_exceeded`，不是「沒有全文」；Europe PMC 紀錄標為開放取用的文章、來源標為開放的 PDF 與正在下載的 PDF 可用到總時限（預設 60 秒）。沒有等到的下載主機列在 `unanswered_hosts`。沒有章節結構的文字只在沒有結構化版本仍在讀取時才採用。時限內未開始的來源列在 `sources_skipped`，不是「上游不可用」。
 
@@ -91,7 +91,6 @@ get_fulltext(source=[{"kind":"pmcid","value":"PMC7096777"}, {"kind":"pmid","valu
 | `source_notices[].code = tables_elsewhere` | 要求的結果章節引用了放在其他標題下的表格 | 照訊息把表格加進 `sections` |
 | `source_notices[].code = text_from_pdf` | 文字抽取自 PDF，同一頁可能有其他文章的內容 | 引用前確認該段屬於這篇；乾淨的摘要在 `abstract` 章節 |
 | `source_notices[].code = other_version` | 取得的文字不是 PubMed 紀錄描述的版本（例如 preliminary report） | 數字可能與最終版不同；引用最終版的數字前先核對 |
-| `sources_skipped[]` 的 `pmc_html` = `not_configured` | 未設定 `NCBI_EMAIL`，伺服器不讀 PMC 頁面 | 照 plan 的 `host_fetch`；或請操作者設定 `NCBI_EMAIL` |
 
 ---
 

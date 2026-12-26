@@ -680,7 +680,7 @@ with `register_fulltext` and its provenance; later `get_fulltext`, notes and
 Chronicle evidence reuse it as `agent_supplied`/`user_supplied`, never as
 provider-verified text. Text without body sections is kept only as a note and
 never hides provider fulltext; registering the article again replaces it. The
-server reads the PMC page only when `NCBI_EMAIL` is configured, within hourly
+server reads the PMC page, with or without `NCBI_EMAIL`, only within hourly
 budgets. Read one article at a time for the user's research; never batch or
 crawl PMC or publisher sites.
 
