@@ -25,7 +25,14 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
 from pubmed_search.application.integrity_report import add_notice_titles, integrity_not_checked, pubmed_integrity
 from pubmed_search.application.search.source_models import SourceSearchPage
-from pubmed_search.domain.services.publication_integrity import STATUS_CORRECTED, pubmed_notice_subjects
+from pubmed_search.domain.services.publication_integrity import (
+    STATUS_CORRECTED,
+    STATUS_NONE_FOUND,
+    STATUS_UPDATED,
+    assess_integrity,
+    pubmed_notice_subjects,
+)
+from pubmed_search.domain.value_objects.trial_numbers import trial_numbers
 from pubmed_search.shared.article_identity import normalize_article_doi
 from pubmed_search.shared.bounded_tasks import BoundedTaskSupervisor
 from pubmed_search.shared.exceptions import PublicRequestError
@@ -39,9 +46,12 @@ from .matching import (
     LAST_REVISION_ONLY,
     MIN_CORROBORATING_FIELDS,
     NEAR_YEAR_TOLERANCE,
+    NO_PAGES,
     NOT_IN_CITATION,
+    NOT_IN_CROSSREF,
     NOT_IN_RECORD,
     NOT_JUDGED,
+    ONLY_THE_ARTICLE,
     SERIES_ONLY,
     IdentityEvidence,
     article_first_author,
@@ -58,6 +68,8 @@ from .matching import (
     is_journal_name,
     is_singled_out,
     lacks_only_the_year,
+    leaves_version_open,
+    may_cite_online_year,
     omitted_subtitle,
     online_year,
     opens_with_cited_title,
@@ -69,6 +81,15 @@ from .matching import (
     year_gap,
 )
 from .parsing import ParsedReference, as_article, as_chapter, fold_ascii, parse_reference_text
+from .preprints import (
+    NO_ANSWER,
+    CitedPreprint,
+    cited_preprint,
+    cites_preprint,
+    has_other_doi,
+    preprint_of_doi,
+    without_preprint,
+)
 from .queries import (
     alike_queries,
     author_clause_query,
@@ -82,13 +103,15 @@ from .queries import (
     raw_text_query,
     title_word_query,
 )
-from .readings import clauses, read_against
+from .readings import clauses, read_against, without_review_label
 from .reference_list import ListedReference, cites_work, holds_several_works, listed_references, split_reference_list
+from .unlinked_errata import add_unlinked_errata
 from .unresolved import (
     broader_search,
     cited_place,
     closest_records,
     crossref_container,
+    crossref_date,
     crossref_work,
     journals_named,
     pending_follow_up,
@@ -139,8 +162,16 @@ PUBMED_FOLLOW_UP_CONCURRENCY = 3
 DEFAULT_TOTAL_TIMEOUT_SECONDS = 60.0
 # The follow-up is optional evidence: a throttled source must not hold back finished verdicts.
 FOLLOW_UP_TIMEOUT_SECONDS = 15.0
-# Crossref names the book of one accepted record; without an answer the book is reported as not checked.
+# Crossref names the book, the preprint or the online date of one accepted record; without an answer that is said.
 BOOK_LOOKUP_TIMEOUT_SECONDS = 10.0
+# Every list waits for the erratum search, which takes a second or two when nothing is wrong.
+ERRATUM_SEARCH_SHARE = 1 / 3
+ERRATUM_SEARCH_MAX_SECONDS = 15.0
+PUBLISHED_AS_FIELDS = ("pmid", "journal_abbrev", "year")
+ONLINE_DATE_SOURCE = "Crossref online date"
+PREPRINT_SOURCE = "Crossref preprint lookup"
+CITED_DOI_SOURCE = "Crossref lookup of the cited DOI"
+ERRATUM_SOURCE = "PubMed erratum search"
 SEARCH_CANDIDATE_LIMIT = 10
 DOI_CANDIDATES = 3
 MAX_ALTERNATIVE_NOTES = 3
@@ -249,6 +280,8 @@ class _ResolutionOutcome:
     same_title: dict[str, Any] | None = None
     #: Why *article* may not be the cited work although no field speaks against it.
     doubt: str = ""
+    #: The preprint that is cited, when *article* is a journal article of the same title.
+    preprint: CitedPreprint | None = None
 
 
 def _with_cited_journal(article: dict[str, Any], names: list[str]) -> dict[str, Any]:
@@ -376,7 +409,7 @@ class ReferenceVerificationService:
             ParsedReference containing heuristically extracted fields.
         """
         self._validate_reference_entry(reference_text, index=index)
-        return parse_reference_text(reference_text, index=index)
+        return without_review_label(parse_reference_text(reference_text, index=index))
 
     async def verify_reference_list(
         self,
@@ -563,11 +596,7 @@ class ReferenceVerificationService:
         if is_partial and (assessed_count or not (timed_out or summary["source_unavailable"])):
             report_status = "partial"
         integrity_alerts = [
-            {
-                "index": row["index"],
-                "pmid": (row.get("matched_article") or {}).get("pmid", ""),
-                "status": row["integrity"]["status"],
-            }
+            {"index": row["index"], **self._flagged_work(row), "status": row["integrity"]["status"]}
             for row in results
             if row["integrity"]["caution"] or row["integrity"]["status"] == STATUS_CORRECTED
         ]
@@ -651,6 +680,11 @@ class ReferenceVerificationService:
             if key == "crossref" and "work" in answer:
                 async with pubmed_slots:
                     answer["record"] = await self._record_of_doi(answer["work"]["doi"])
+                    if published := answer.get("published_as"):
+                        # Only a lead: when it cannot be looked up, its DOI stays.
+                        with contextlib.suppress(Exception):
+                            article = await self._record_of_doi(published["doi"])
+                            published |= {key: str(article[key]) for key in PUBLISHED_AS_FIELDS if article.get(key)}
 
         tasks: list[asyncio.Future[Any]] = []
         unresolved = [pair for pair in zip(parsed_entries, results, strict=True) if pair[1]["status"] == "unresolved"]
@@ -704,12 +738,71 @@ class ReferenceVerificationService:
             if closest := closest_records(parsed, others, few=broader["few"] if broader else ()):
                 row["closest_records"] = closest
 
-        reports = [row["integrity"] for row in results if row["integrity"]["notices"]]
-        if reports and deadline > loop.time():
+        reports = [row["integrity"] for row in results]
+        reports += [row["preprint"]["article_integrity"] for row in results if self._cites_other_work(row)]
+        await self._name_notices(reports, timeout=self._remaining_seconds(deadline))
+        # Last, because a request that hangs also holds up those after it.
+        await self._add_unlinked_errata(results, deadline=deadline)
+
+    async def _name_notices(self, reports: list[dict[str, Any]], *, timeout: float) -> None:
+        if reports := [report for report in reports if report["notices"]]:
             with contextlib.suppress(asyncio.TimeoutError):
-                await self._await_owned(
-                    add_notice_titles(reports, self._searcher.fetch_details), timeout=deadline - loop.time()
-                )
+                await self._await_owned(add_notice_titles(reports, self._searcher.fetch_details), timeout=timeout)
+
+    @staticmethod
+    def _cites_other_work(row: dict[str, Any]) -> bool:
+        """Whether a preprint is cited that Crossref links to another publication than the article in PubMed."""
+        return "article_integrity" in row.get("preprint", {})
+
+    async def _add_unlinked_errata(self, results: list[dict[str, Any]], *, deadline: float) -> None:
+        """Look for errata of the works that PubMed shows no notice for but a newer version, and disclose a failed search."""
+        rows = [
+            row
+            for row in results
+            if row["matched_article"]
+            and row["integrity"]["status"] in {STATUS_NONE_FOUND, STATUS_UPDATED}
+            and not row["integrity"].get("is_notice")
+            and not self._cites_other_work(row)
+        ]
+        if not rows:
+            return
+        limit = min(self._follow_up_timeout_seconds * ERRATUM_SEARCH_SHARE, ERRATUM_SEARCH_MAX_SECONDS)
+        errata: dict[str, list[str]] = {}
+        try:
+            await self._await_owned(
+                add_unlinked_errata(errata, [row["matched_article"] for row in rows], self._search),
+                timeout=min(limit, self._remaining_seconds(deadline)),
+            )
+        except Exception as exc:
+            logger.warning("Errata without a link could not be searched (%s)", type(exc).__name__)
+            for row in rows:
+                self._warn(row, ERRATUM_SOURCE)
+        found = [
+            self._with_errata(row, errata[pmid])
+            for row in rows
+            if (pmid := str(row["matched_article"]["pmid"])) in errata
+        ]
+        await self._name_notices(found, timeout=min(limit, self._remaining_seconds(deadline)))
+
+    @staticmethod
+    def _with_errata(row: dict[str, Any], pmids: list[str]) -> dict[str, Any]:
+        """Put the errata before the notices of *row*, and return the report on them alone."""
+        known = row["integrity"]
+        errata = pubmed_integrity({"comments_corrections": [{"ref_type": "ErratumIn", "pmid": pmid} for pmid in pmids]})
+        row["integrity"] = errata | {
+            "notices": [*errata["notices"], *known["notices"]],
+            "checked_sources": known["checked_sources"],
+            "marks": [*errata["marks"], *known.get("marks", [])],
+        }
+        return errata
+
+    @staticmethod
+    def _flagged_work(row: dict[str, Any]) -> dict[str, str]:
+        """What a notice is about: the preprint that is cited, when Crossref has it there, and not its journal article."""
+        preprint = row.get("preprint") or {}
+        if preprint.get("integrity") == row["integrity"]["status"]:
+            return {"pmid": "", "doi": preprint["doi"]}
+        return {"pmid": (row.get("matched_article") or {}).get("pmid", "")}
 
     @staticmethod
     def _warn(row: dict[str, Any], source: str) -> None:
@@ -736,16 +829,17 @@ class ReferenceVerificationService:
         outcome = _ResolutionOutcome(selection.article, "broad_search", attempted=attempted, selection=selection)
         outcome = await self._among_alike(parsed, outcome, records, deadline=deadline)
         outcome = await self._with_container(parsed, outcome, deadline=deadline)
-        if outcome.article is None:
+        if (article := outcome.article) is None:
             return None
         if (doubted := row.get("identifier_assessment")) is None:
+            outcome = await self._with_crossref_evidence(parsed, outcome, deadline=deadline)
             return self._assessed_row(parsed, outcome)
-        reading = read_against(parsed, outcome.article)
-        comparison = build_comparison(reading, outcome.article)
-        evidence = identity_evidence(reading, outcome.article, comparison, method="broad_search")
-        if correction_blocker(reading, outcome.article, comparison, evidence=evidence) is not None:
+        reading = read_against(parsed, article)
+        comparison = build_comparison(reading, article)
+        evidence = identity_evidence(reading, article, comparison, method="broad_search")
+        if correction_blocker(reading, article, comparison, evidence=evidence) is not None:
             return None
-        replaced = doubted | {"replaced_by_pmid": str(outcome.article.get("pmid") or "")}
+        replaced = doubted | {"replaced_by_pmid": str(article.get("pmid") or "")}
         return self._assessed_row(parsed, outcome) | {"identifier_assessment": replaced}
 
     async def _record_of_doi(self, doi: str) -> dict[str, Any]:
@@ -820,7 +914,7 @@ class ReferenceVerificationService:
                 row["notes"].insert(0, self._identifier_note(parsed, outcome))
                 row["identifier_assessment"] = self._identifier_assessment(parsed, outcome)
             return row
-        return self._assessed_row(parsed, outcome)
+        return self._assessed_row(parsed, await self._with_crossref_evidence(parsed, outcome))
 
     async def _among_alike(
         self,
@@ -840,13 +934,16 @@ class ReferenceVerificationService:
         A DOI, a PMID or the volume with the first page decides before all that: only the year of a yearly paper that
         stands at the cited place is wrong, although another issue has that year. The place excuses no other field, and
         counts for nothing while PubMed has none for a record that agrees as well: the versions of a Cochrane review
-        share their page, and those before 2016 often have no volume.
+        share their page, and those before 2016 often have no volume. Those of one year may differ in the issue alone
+        (:func:`leaves_version_open`), and then they are compared too.
         """
         if (article := outcome.article) is None:
             return outcome
         reading = read_against(parsed, article)
         comparison = build_comparison(reading, article)
-        if comparison["doi"] or comparison["pmid"] or (is_singled_out(comparison) and comparison["year"] is not False):
+        version_open = leaves_version_open(reading, article, comparison)
+        settled = is_singled_out(comparison) and comparison["year"] is not False and not version_open
+        if comparison["doi"] or comparison["pmid"] or settled:
             return outcome
         differs = bool(_differing_fields(comparison))
         placed = await self._at_cited_place(parsed, article, seen, deadline=deadline) if differs else []
@@ -854,6 +951,9 @@ class ReferenceVerificationService:
             return self._settled_by_place(outcome, placed[0])
         weak = rests_on_weak_evidence(reading, article, comparison)
         wrong = [field for field in ("first_author", "journal", "year", "volume") if comparison[field] is False]
+        # Nothing but the issue is open then, and a version of another year has a wrong field more.
+        only_that_year = version_open and not (weak or wrong)
+        weak = weak or version_open
         if not (weak or wrong or placed is None or pubmed_notice_subjects(article)):
             return outcome
         items, complete = ([], None) if placed is None else await self._alike(reading, article, deadline=deadline)
@@ -869,6 +969,8 @@ class ReferenceVerificationService:
         for item in _without_their_notices(parsed, (*same, article)):
             other = read_against(parsed, item)
             compared = build_comparison(other, item)
+            if only_that_year and compared["year"] is False:
+                continue
             conflicts = sum(agree is False for field, agree in compared.items() if field != "title")
             # A year is cited wrongly more often than the first author.
             conflicts += compared["first_author"] is False
@@ -894,7 +996,7 @@ class ReferenceVerificationService:
         found_first = [article] if article in titled else []
         others = list({item["pmid"]: item for item in (*best, *nearly, *found_first)}.values())
         others = [item for item in others if item is not chosen]
-        more_may_fit = (best_is_weak and not complete) or (conflicts and complete is None)
+        more_may_fit = (best_is_weak and not complete) or ((conflicts or version_open) and complete is None)
         # A wrong field and a title without its subtitle are no better than the whole title with one wrong field more.
         several = best != [chosen] or (best_is_weak and conflicts and nearly)
         doubt = SEVERAL_FIT if several else MORE_MAY_FIT if more_may_fit else ""
@@ -1028,12 +1130,86 @@ class ReferenceVerificationService:
         rejected = _SearchSelection(rejected_article=article, rejected_reason=reason)
         return replace(outcome, article=None, method=None, selection=rejected)
 
+    async def _with_crossref_evidence(
+        self, parsed: ParsedReference, outcome: _ResolutionOutcome, *, deadline: float | None = None
+    ) -> _ResolutionOutcome:
+        """Ask Crossref about a right citation that PubMed would call wrong: one of a preprint, or by the online year.
+
+        PubMed has the journal article where the entry names a preprint server or the DOI of a preprint, and for some
+        articles no date of the online publication. That is asked only when nothing but the year is wrong and it could
+        be the online one. A lookup that fails is named, and nothing is confirmed by it.
+        """
+        article = outcome.article
+        if article is None:
+            return outcome
+        seconds = BOOK_LOOKUP_TIMEOUT_SECONDS
+        if deadline is not None:
+            seconds = min(seconds, deadline - asyncio.get_running_loop().time())
+
+        def without_answer(source: str) -> _ResolutionOutcome:
+            return replace(outcome, unavailable_sources=(*outcome.unavailable_sources, source))
+
+        if cites_preprint(parsed, article):
+            try:
+                return await self._await_owned(self._with_preprint(parsed, outcome, article), timeout=seconds)
+            except Exception:
+                unconfirmed = without_preprint(parsed, article, NO_ANSWER)
+                return replace(without_answer(PREPRINT_SOURCE), preprint=unconfirmed)
+        elif self._crossref is not None and has_other_doi(parsed, article):
+            try:
+                return await self._await_owned(
+                    self._with_preprint(parsed, outcome, article, by_type=True), timeout=seconds
+                )
+            except Exception:
+                return without_answer(CITED_DOI_SOURCE)
+        doi = normalize_article_doi(article.get("doi") or "")
+        if (
+            self._crossref is None
+            or not doi
+            or article.get("epub_date")
+            or outcome.doubt
+            or not may_cite_online_year(read_against(parsed, article), article)
+        ):
+            return outcome
+        try:
+            work = await self._await_owned(self._crossref.get_work(doi), timeout=seconds)
+            online = crossref_date(work or {}, "published-online")
+        except Exception:
+            return without_answer(ONLINE_DATE_SOURCE)
+        return replace(outcome, article=article | {"crossref_online_date": online}) if online else outcome
+
+    async def _with_preprint(
+        self, parsed: ParsedReference, outcome: _ResolutionOutcome, article: dict[str, Any], *, by_type: bool = False
+    ) -> _ResolutionOutcome:
+        """The outcome with the preprint that is cited, and with the article that Crossref names as its publication.
+
+        ``by_type`` leaves it to Crossref whether the cited DOI is that of a preprint.
+        """
+        if by_type and self._crossref:
+            preprint = await preprint_of_doi(parsed, self._crossref)
+        else:
+            preprint = await cited_preprint(parsed, article, self._crossref)
+        if preprint is None:
+            return outcome
+        if preprint.unconfirmed:
+            return replace(outcome, preprint=preprint)
+        with contextlib.suppress(Exception):
+            for doi in preprint.other_publications(article):
+                if publication := await self._record_of_doi(doi):
+                    article = publication
+                    break
+        # Which record has the title no longer matters: the cited work itself was found.
+        return replace(outcome, article=article, preprint=preprint, doubt="", selection=None, same_title=None)
+
     def _assessed_row(self, parsed: ParsedReference, outcome: _ResolutionOutcome) -> dict[str, Any]:
         """Compare a reference with the record that was found for it and say what follows from it."""
-        article = outcome.article
+        found = outcome.article
         method = outcome.method
+        preprint = outcome.preprint
+        # A preprint is compared with its own record; the journal article found for it is only named.
+        article = preprint.record if preprint else found
         if article is not None:
-            parsed = read_against(parsed, article)
+            parsed = preprint.reading if preprint else read_against(parsed, article)
         comparison = build_comparison(parsed, article)
         several_works = holds_several_works(
             parsed.cleaned_text,
@@ -1043,6 +1219,8 @@ class ReferenceVerificationService:
         matched_fields = [field for field, matched in comparison.items() if matched is True]
         mismatched_fields = [field for field, matched in comparison.items() if matched is False]
         unchecked = fields_not_checked(parsed, article, comparison) if article is not None else {}
+        if preprint and preprint.unconfirmed:
+            unchecked = {field: ONLY_THE_ARTICLE if why == NOT_IN_RECORD else why for field, why in unchecked.items()}
         status = self._determine_status(article, comparison, unchecked)
         if (several_works or parsed.unread or outcome.doubt) and status == "verified":
             status = "partial_match"
@@ -1067,7 +1245,7 @@ class ReferenceVerificationService:
             "attempted_strategies": list(outcome.attempted),
             "input_reference": parsed.raw_text,
             "parsed_reference": parsed.to_dict(),
-            "matched_article": self._serialize_article(article),
+            "matched_article": self._serialize_article(found),
             "comparison": comparison,
             "matched_fields": matched_fields,
             "mismatched_fields": mismatched_fields,
@@ -1076,6 +1254,17 @@ class ReferenceVerificationService:
             "notes": notes,
             "review_required": status in {"partial_match", "unresolved"},
         }
+        if preprint:
+            result["preprint"] = preprint.to_dict(found or {})
+            if not preprint.unconfirmed:
+                result["fields_not_checked"] = {
+                    field: NOT_IN_CROSSREF if why in {NOT_IN_RECORD, NO_PAGES} else why
+                    for field, why in unchecked.items()
+                }
+        if ONLINE_DATE_SOURCE in outcome.unavailable_sources:
+            result["online_year_not_checked"] = True
+        if CITED_DOI_SOURCE in outcome.unavailable_sources:
+            result["cited_doi_not_checked"] = True
         if article is not None and (unread := parsed.unread or parsed.remark):
             result["text_not_read"] = unread
         if several_works:
@@ -1092,6 +1281,8 @@ class ReferenceVerificationService:
         if article is not None and withheld_reason:
             result["corrections_withheld_reason"] = withheld_reason
             result["differences"] = build_corrections(parsed, article, comparison)
+        if article is None and (numbers := sorted(number.value for number in trial_numbers(parsed.raw_text))):
+            result["trial_registrations"] = numbers
         if article is not None:
             only_in, group = group_only_in_one_title(parsed.title, article) if comparison["title"] is True else ("", "")
             if group:
@@ -1099,19 +1290,40 @@ class ReferenceVerificationService:
             elif comparison["title"] is True and (subtitle := omitted_subtitle(parsed, article)):
                 result["subtitle_not_cited"] = subtitle
             if comparison["year"] is True and parsed.year == online_year(article) != article.get("electronic_year"):
-                result["cites_online_year"] = {"online": parsed.year, "issue": str(article["year"])}
+                result["cites_online_year"] = {"online": parsed.year, "issue": str(article["year"])} | (
+                    {"source": "crossref"} if article.get("crossref_online_date") else {}
+                )
+            if parsed.other_volume:
+                cites = "year" if parsed.other_volume == str(article["year"]) else "issue"
+                result["volume_cited_as"] = {"cited": parsed.other_volume, "is_the": cites}
         if outcome.displaced is not None:
             result["at_cited_place"] = self._named(outcome.displaced)
         if outcome.same_title is not None:
             result["has_cited_title"] = self._named(outcome.same_title)
         if outcome.selection is not None:
             result |= self._other_candidates(parsed, outcome.selection, matched=article is not None)
-        integrity = pubmed_integrity(article) if article is not None else integrity_not_checked()
+        integrity = pubmed_integrity(found) if found is not None else integrity_not_checked()
+        flagged, flagged_in = "Cited work", "PubMed"
+        if found is not None and preprint:
+            of_preprint = assess_integrity([("crossref", preprint.work)] if preprint.work else [])
+            if result["preprint"].get("match_is_its_article") is False:
+                # Crossref names another publication: what PubMed says of this article is no more than a remark.
+                result["preprint"]["article_integrity"] = integrity
+                integrity = of_preprint.to_dict()
+            elif of_preprint.flagged:
+                # The cited work is the preprint; what PubMed says about the article comes with it.
+                integrity = assess_integrity([("pubmed", found), ("crossref", preprint.work or {})]).to_dict()
+            if of_preprint.flagged:
+                result["preprint"]["integrity"] = of_preprint.label
+            if of_preprint.status == integrity["status"]:
+                flagged_in = "Crossref"
+            else:
+                flagged = "The journal article of the cited preprint"
         result["integrity"] = integrity
         if integrity["caution"]:
             notes.insert(
                 0,
-                f"Cited work is flagged {integrity['status'].replace('_', ' ')} in PubMed; "
+                f"{flagged} is flagged {integrity['status'].replace('_', ' ')} in {flagged_in}; "
                 "do not cite it as valid evidence without disclosing the notice",
             )
         elif integrity.get("is_notice"):
@@ -1788,6 +2000,9 @@ class ReferenceVerificationService:
         article = outcome.article
         if article is None or status != "partial_match":
             return [], ""
+        if preprint := outcome.preprint:
+            corrections = build_corrections(parsed, preprint.record, comparison, source="crossref")
+            return ([], preprint.unconfirmed) if preprint.unconfirmed else (corrections, "")
         if outcome.doubt:
             return [], outcome.doubt
         if not any(matched is False for matched in comparison.values()):
@@ -1861,8 +2076,12 @@ class ReferenceVerificationService:
             notes.extend(self._unresolved_notes(parsed, outcome))
             return notes
 
+        if preprint := outcome.preprint:
+            source = "title and authors of the journal article only" if preprint.unconfirmed else "Crossref's record"
+            notes.append(f"The reference cites a preprint and was compared with {source}")
         if status == "verified":
-            notes.append("PubMed bibliographic evidence matches this reference; claim support has not been assessed")
+            source = "Crossref" if preprint else "PubMed"
+            notes.append(f"{source} bibliographic evidence matches this reference; claim support has not been assessed")
         elif status == "partial_match":
             notes.append("A PubMed candidate was found, but bibliographic evidence is insufficient or conflicting")
         else:
@@ -1873,12 +2092,13 @@ class ReferenceVerificationService:
         if mismatched_fields:
             notes.append(f"Mismatched fields: {', '.join(mismatched_fields)}")
         if corrections:
-            doi = str(article.get("doi") or "")
-            record = f"PMID {article.get('pmid', '')}" + (f" (DOI {doi})" if doi else "")
+            doi = str((preprint.record if preprint else article).get("doi") or "")
+            record = "Crossref" if preprint else f"PubMed PMID {article.get('pmid', '')}"
+            record += f" (DOI {doi})" if doi else ""
             changes = "; ".join(
                 f"{item['field']} {item['cited']} -> {item.get('pubmed') or item['crossref']}" for item in corrections
             )
-            notes.append(f"Cited fields differ from PubMed {record}: {changes}")
+            notes.append(f"Cited fields differ from {record}: {changes}")
         elif withheld_reason:
             notes.append(f"No field corrections proposed: {withheld_reason}")
 

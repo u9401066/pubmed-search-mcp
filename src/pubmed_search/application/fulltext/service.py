@@ -107,6 +107,7 @@ _TEXT_FIELDS = (
     "fulltext_content",
     "references",
     "reference_count",
+    "supplements",
     "fulltext_source_name",
     "fulltext_canonical_host",
     "fulltext_provenance",
@@ -141,7 +142,7 @@ class FulltextRequest:
     max_section_chars: int = 0
     """Split a longer section into parts that can be requested one by one (0: never)."""
     figure_images: bool = False
-    """Look up where the images of the requested figure captions are (one more request)."""
+    """Look up where the images of the requested figures are, and the supplements of a whole article (one request)."""
     use_registered_fulltext: bool = True
     """Serve text registered with ``register_fulltext`` instead of re-querying providers."""
 
@@ -227,6 +228,8 @@ class FulltextServiceResult:
     reference_count: int = 0
     references: list[dict[str, Any]] = field(default_factory=list)
     """The parsed reference list (``label``, ``text``, ``pmid``, ``doi``); empty when the source has none."""
+    supplements: list[str] = field(default_factory=list)
+    """The names of the supplementary files, which are not part of the text."""
     fulltext_source_name: str | None = None
     fulltext_canonical_host: str | None = None
     fulltext_provenance: Literal["direct", "indirect", "derived", "mixed", "supplied"] | None = None
@@ -347,6 +350,26 @@ class FulltextServiceResult:
             self.sources_skipped.append(make_skipped(source, reason))
 
 
+def _supplements_note(pmcid: str, files: Sequence[str], addresses: Mapping[str, str | None] | None = None) -> str:
+    """Which supplementary files were not read, and where they are.
+
+    That is their folder among the files that PMC gives to programs, when *addresses* has all of them there, and
+    else the page of the article.
+    """
+    unnamed = len(files) - _NAMED_FILES
+    named = ", ".join(files[:_NAMED_FILES]) + (f" and {unnamed} more" if unnamed > 0 else "")
+    page = f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/"
+    found = [(addresses or {}).get(name) or "" for name in files]
+    folders = {
+        url.removesuffix(name) if url.endswith(f"/{name}") else "" for name, url in zip(files, found, strict=True)
+    }
+    place = f"at {page}"
+    if len(folders) == 1 and (folder := folders.pop()):
+        place = f"at {found[0]}" if len(files) == 1 else f"each at {folder} + its name"
+        place = f"all named at {page}, {place}" if unnamed > 0 else place
+    return f"{len(files)} supplementary file{'s' if len(files) > 1 else ''} not read: {named}; {place}"
+
+
 def _request_identifiers(request: FulltextRequest) -> list[tuple[str, str]]:
     return [(kind, str(value)) for kind in ("pmcid", "pmid", "doi") if (value := getattr(request, kind))]
 
@@ -463,7 +486,8 @@ class FulltextService:
         structured_hedge_seconds: float = DEFAULT_STRUCTURED_HEDGE_SECONDS,
         refusal_seconds: float = DEFAULT_REFUSAL_SECONDS,
         abstract_reader: Callable[[str], Awaitable[str | None]] | None = None,
-        image_addresses: Callable[[str, Sequence[str], bool], Awaitable[Mapping[str, str | None]]] | None = None,
+        file_addresses: Callable[[str, Sequence[str], Sequence[str], bool], Awaitable[Mapping[str, str | None]]]
+        | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if (
@@ -494,7 +518,7 @@ class FulltextService:
         self._hedge_seconds = float(structured_hedge_seconds)
         self._refusal_seconds = refusal_seconds
         self._abstract_reader = abstract_reader
-        self._image_addresses = image_addresses
+        self._file_addresses = file_addresses
         self._clock = clock
 
     async def retrieve(
@@ -587,7 +611,9 @@ class FulltextService:
             result.abstract = None
             await self._add_links(request, result, policy.sources, progress, log, deadline)
             if request.figure_images:
-                await self._add_image_addresses(result, on_page=request.explicit_article_read)
+                await self._add_file_addresses(
+                    result, whole=not request.sections, on_page=request.explicit_article_read
+                )
         else:
             await self._add_abstract(result)
 
@@ -613,24 +639,34 @@ class FulltextService:
         except Exception as exc:
             logger.warning("Reading the abstract failed (%s)", type(exc).__name__)
 
-    async def _add_image_addresses(self, result: FulltextServiceResult, *, on_page: bool) -> None:
-        """Write under each requested figure caption where its image is, or that no address was found.
+    async def _add_file_addresses(self, result: FulltextServiceResult, *, whole: bool, on_page: bool) -> None:
+        """Write under each requested figure caption where its image is, and in the notice where the supplements are.
 
-        The article's PMC page is asked too with *on_page*, which is for one article that was asked for.
+        A caption also says that no address was found. Nothing is asked for the supplements alone, except for the
+        *whole* article. Its PMC page is asked for the images too with *on_page*, which is for one article that was
+        asked for.
         """
         selection = result.section_selection
         figures = [section for section in selection.sections if section.images is not None] if selection else []
-        if selection is None or not figures or not result.pmcid:
+        if selection is None or not (figures or result.supplements) or not result.pmcid:
             return
         files = [name for section in figures for name in section.images or () if not name.startswith("https://")]
         addresses: Mapping[str, str | None] = {}
-        if files and self._image_addresses is not None:
+        if (files or (whole and result.supplements)) and self._file_addresses is not None:
             try:
                 addresses = await asyncio.wait_for(
-                    self._image_addresses(result.pmcid, files, on_page), _EXTRA_SECONDS + 1
+                    self._file_addresses(result.pmcid, files, result.supplements, on_page), _EXTRA_SECONDS + 1
                 )
             except Exception as exc:
-                logger.warning("Looking up image addresses failed (%s)", type(exc).__name__)
+                logger.warning("Looking up file addresses failed (%s)", type(exc).__name__)
+        result.source_notices = [
+            replace(notice, message=_supplements_note(result.pmcid, result.supplements, addresses))
+            if notice.code == "supplements_not_read"
+            else notice
+            for notice in result.source_notices
+        ]
+        if not figures:
+            return
 
         def with_images(section: FulltextSection) -> FulltextSection:
             names = section.images or ()
@@ -1383,12 +1419,9 @@ class FulltextService:
     ) -> None:
         """Say what belongs to the article and is not in this text, so that it is not taken for absent."""
         if files := parsed.get("supplements"):
-            more = f" and {len(files) - _NAMED_FILES} more" if len(files) > _NAMED_FILES else ""
+            result.supplements = list(files)
             result.record_source_notice(
-                source,
-                "supplements_not_read",
-                f"{len(files)} supplementary file{'s' if len(files) > 1 else ''} not read: "
-                f"{', '.join(files[:_NAMED_FILES])}{more}; at https://pmc.ncbi.nlm.nih.gov/articles/{request.pmcid}/",
+                source, "supplements_not_read", _supplements_note(str(request.pmcid), result.supplements)
             )
         if request.sections:
             numbers, elsewhere = tables_elsewhere(selection.sections, selection.outline)

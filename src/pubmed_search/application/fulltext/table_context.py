@@ -84,7 +84,8 @@ class TableContext:
     def columns(self, index: int) -> tuple[str, ...]:
         """The heading of each cell; of several heading rows all, joined with ``_JOINT``.
 
-        When a row has more or fewer cells than there are headings, which belongs to which is not known.
+        When a row has more or fewer cells than there are headings, which belongs to which is not known. Only
+        that is said then: headings listed beside the values would be read as theirs.
         """
         cells = len(self._rows[index])
         if cells == 1:
@@ -94,8 +95,7 @@ class TableContext:
         columns = self._columns[index] or ()
         if len(columns) in {0, cells}:
             return columns
-        first = f"{len(columns)} headings for {cells} cells, which the source does not align: {columns[0]}"
-        return (first, *columns[1:])
+        return (f"{len(columns)} headings for {cells} cells: not aligned in the source",)
 
     def place(self, index: int) -> str:
         """Where the source shows the row to stand, such as ``indented under Infections``; empty when it does not.

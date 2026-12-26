@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import unquote
 
-from pubmed_search.domain.value_objects.article_identifiers import SICI_DOI_PATTERN
+from pubmed_search.domain.value_objects.article_identifiers import SICI_DOI_PATTERN, preprint_server_for_doi
 from pubmed_search.shared.article_identity import normalize_article_doi
 
 from .afterword import ends_in_place, notice_start, without_afterword
@@ -49,6 +49,8 @@ DOI_RE = re.compile(
 PMID_RE = re.compile(r"\bPMID\s*:?\s*([1-9][0-9]{0,19})\b", re.IGNORECASE)
 # Also the publisher's number of an article without a volume: ``S0385-8146(26)00152-5``.
 _URL_RE = re.compile(r"\bhttps?://\S+|\bPMCID\s*:?\s*PMC\d+|:?\s*\bS\d{4}-\d{3}[\dX]\(\d\d\)\d{5}-[\dX]", re.IGNORECASE)
+# AMA, between the server and the date: ``bioRxiv. Preprint posted online July 30, 2020.``
+_POSTED_RE = re.compile(rf"\bpreprint\.?\s+posted\s+online:?\s+(?={MONTH}\s+\d|\d)", re.IGNORECASE)
 # What is left of ``(doi:10.1098/rsbl.2009.0301)``.
 _EMPTY_BRACKETS_RE = re.compile(r"\s*(?:\(\s*\)|\[\s*\])")
 _AHEAD_OF_PRINT_RE = re.compile(r"(?i)\b(?:e-?pub|online)\s+ahead\s+of\s+print\b")
@@ -68,6 +70,8 @@ _LOOKED_UP_RE = re.compile(r"(?i)\b(?:cited|accessed|retrieved|viewed)\b[^\[\];]
 _ACCESS_DATE_BEHIND_UPDATE_RE = re.compile(r"(?i)(?<=\d)\s*;\s*cited\b[^\[\];]{0,40}(?=\])")
 # What the address of a page has behind the DOI: ``https://www.frontiersin.org/articles/10.3389/fimmu.2019.01234/full``.
 _PAGE_OF_DOI_RE = re.compile(r"/(?:full(?:-?text)?|abstract|e?pdf|html?|meta|summary)(?:\.\w{3,4})?$", re.IGNORECASE)
+# The page of a version, ``biorxiv.org/content/10.1101/303255v2.full``; the DOI is that of all of them.
+_OPENRXIV_VERSION_RE = re.compile(r"(?<=\d{6})v\d+(?:\.[\w.+-]*)?$")
 _EMPHASIS_TAG_RE = re.compile(r"</?(?:i|em|b|strong|u|italic|bold|sub|sup)(?:\s[^<>]*)?/?>", re.IGNORECASE)
 _EMPHASIS_RE = re.compile(r"(?<![\w*/.])(\*{1,3}|_{1,3})(?=[^\s*_])(.{1,1000}?)(?<=[^\s*_])\1(?![\w*])")
 
@@ -139,6 +143,8 @@ class ParsedReference:
         chapter: The entry divided in front of a book, when it cites a chapter or could cite one.
         book: The book, when the entry is read as a chapter of it; ``journal`` has it too.
         series: The name of a record's journal where the entry gives it as the series of the book, set by a reading.
+        other_volume: The issue or the year that is cited as the volume of a journal without volumes of its own, set
+            aside by a reading.
         unread: Text between the journal and the place that fits no field (see :mod:`.readings`).
         online: For an entry that says ``ahead of print``, the date it gives: ``2015-11-28``, or the year alone.
     """
@@ -166,6 +172,7 @@ class ParsedReference:
     chapter: Chapter | None = None
     book: str = ""
     series: str = ""
+    other_volume: str = ""
     online: str = ""
 
     @property
@@ -236,9 +243,13 @@ def parse_reference_text(reference_text: str, *, index: int) -> ParsedReference:
         cleaned = unquote(cleaned)
     # ``Erratum in: JAMA. 2020;323:389. doi: ...`` names the DOI of the erratum.
     doi_match = DOI_RE.search(cleaned, 0, notice_start(cleaned))
+    doi = normalize_article_doi(_PAGE_OF_DOI_RE.sub("", doi_match.group(1))) if doi_match else ""
+    if preprint_server_for_doi(whole := _OPENRXIV_VERSION_RE.sub("", doi)):
+        doi = whole
     pmid_match = PMID_RE.search(cleaned)
     # Identifier text is not bibliographic author, journal, or date evidence.
     bibliography = _EMPTY_BRACKETS_RE.sub("", _URL_RE.sub("", PMID_RE.sub("", DOI_RE.sub("", cleaned))))
+    bibliography = _POSTED_RE.sub("", bibliography)
     bibliography = _MEDIUM_RE.sub("", _ACCESS_DATE_BEHIND_UPDATE_RE.sub("", bibliography))
     bibliography = _UND_ANDERE_RE.sub("et al.", bibliography.strip(" .;"), count=1)
 
@@ -248,7 +259,7 @@ def parse_reference_text(reference_text: str, *, index: int) -> ParsedReference:
         index=index,
         raw_text=reference_text,
         cleaned_text=cleaned,
-        doi=normalize_article_doi(_PAGE_OF_DOI_RE.sub("", doi_match.group(1))) if doi_match else "",
+        doi=doi,
         pmid=pmid_match.group(1) if pmid_match else "",
         remark=remark,
         bibliography=bibliography,

@@ -63,11 +63,18 @@ TITLE_CONTAINMENT_THRESHOLD = 0.9
 MIN_CONTAINMENT_TOKENS = 5
 MIN_IDENTITY_LOCATOR_MATCHES = 3
 MIN_CORROBORATING_FIELDS = 2
+#: The servers that name themselves in any entry, and what else says that an entry cites a preprint.
+SERVER_RE = re.compile(r"\b\w*rxiv\b|\bresearch square\b|\bssrn\b|\bpreprints\.org\b", re.IGNORECASE)
+PREPRINT_RE = re.compile(rf"{SERVER_RE.pattern}|\bpreprints?\b(?:\s+at\b)?", re.IGNORECASE)
 NOT_IN_RECORD = "PubMed has no value"
 NO_PAGES = "PubMed has no pages, and the cited label is no page number"
 NOT_IN_CITATION = "not found in the cited text"
 NOT_JUDGED = "a cited name fits no author of the record, but the names or the list of the record are incomplete"
 LAST_REVISION_ONLY = "the record has only the year of the last revision"
+ONLY_THE_ARTICLE = "the record is that of the journal article, and the preprint could not be compared"
+FIRST_VERSION_ONLY = "Crossref has only the year of the first version"
+NOT_IN_CROSSREF = "Crossref has no value"
+SERVER_NOT_NAMED = "Crossref does not name the server of this DOI"
 TRANSLATION_ONLY = "the record has only the translated title"
 OTHER_ORIGINAL = "PubMed has another original title"
 SERIES_ONLY = "the record and the text name the series; no source confirms the book"
@@ -164,7 +171,18 @@ _MIN_BOOK_WORDS = 2
 _NEAR_BOOK_THRESHOLD = 0.7
 # ``2018 Annual International Conference``, ``40th Annual ...``, ``Proceedings of the 2018 IEEE ...``
 _MEETING_COUNT_RE = re.compile(r"\b(?:(?:19|20)\d{2}|\d{1,3}(?:st|nd|rd|th))\s+")
+COCHRANE_DATABASE = {
+    "journal": "The Cochrane database of systematic reviews",
+    "journal_abbrev": "Cochrane Database Syst Rev",
+}
 _JOURNAL_PLACE_RE = re.compile(r"\s*\([^()]*\)\s*$")
+
+
+def is_on_server(article: dict[str, Any]) -> bool:
+    """Whether a record is that of a preprint: Crossref gives the type, PubMed the server as the journal."""
+    return bool(
+        article.get("is_preprint") or SERVER_RE.search(f"{article.get('journal')} {article.get('journal_abbrev')}")
+    )
 
 
 def normalize_field(value: object) -> str:
@@ -213,6 +231,10 @@ def is_journal_name(cited: str, article: dict[str, Any]) -> bool:
     return max(map(len, words), default=0) >= _MIN_ACRONYM_LENGTH and any(
         _stand_for(words, _telling_words(name), known) for name in names
     )
+
+
+def is_cochrane_review(article: dict[str, Any]) -> bool:
+    return is_journal_name(COCHRANE_DATABASE["journal_abbrev"], article)
 
 
 def _stand_for(cited: list[str], name: list[str], known: list[str]) -> bool:
@@ -479,7 +501,7 @@ def build_comparison(parsed: ParsedReference, article: dict[str, Any] | None) ->
     for field in COMPARED_FIELDS:
         if field == "authors":
             comparisons[field] = check_co_authors(parsed.authors_text, article).agree
-        elif field == "year" and _is_earlier_edition(parsed, article):
+        elif field == "year" and (_is_earlier_edition(parsed, article) or _is_later_version(parsed, article)):
             continue
         elif (
             field == "last_page"
@@ -556,18 +578,34 @@ def online_year(article: dict[str, Any]) -> str:
     """The year an article came out ahead of its issue, when that has another year; else ``""``.
 
     Many references have it: styles ask for the version that was read, and Crossref, from which citation managers
-    import, dates an article by whatever came first. A year long behind the issue is that of an archive.
+    import, dates an article by whatever came first. A year long behind the issue is that of an archive. PubMed has
+    no date for some of them, and ``crossref_online_date`` is the one that Crossref gave then.
     """
-    online, issue = str(article.get("epub_date") or "")[:4], str(article.get("year") or "")
+    online, issue = (
+        str(article.get("epub_date") or article.get("crossref_online_date") or "")[:4],
+        str(article.get("year") or ""),
+    )
     if online == issue or not (online.isdigit() and issue.isdigit()):
         return ""
     return online if int(online) <= int(issue) + NEAR_YEAR_TOLERANCE else ""
+
+
+def may_cite_online_year(parsed: ParsedReference, article: dict[str, Any]) -> bool:
+    """Whether only the year of a reading differs, and could be that of an online publication."""
+    wrong = [field for field, agrees in build_comparison(parsed, article).items() if agrees is False]
+    return wrong == ["year"] and bool(online_year(article | {"epub_date": parsed.year}))
 
 
 def _is_earlier_edition(parsed: ParsedReference, article: dict[str, Any]) -> bool:
     """Whether a chapter is cited with a year before its last revision, the only date that PubMed has for it."""
     gap = year_gap(parsed.year, article.get("year", ""))
     return bool(article.get("year_of_revision") and gap and parsed.year < str(article["year"]))
+
+
+def _is_later_version(parsed: ParsedReference, article: dict[str, Any]) -> bool:
+    """Whether a preprint is cited with a year behind that of its first version, which Crossref dates it by."""
+    gap = year_gap(parsed.year, article.get("year", ""))
+    return bool(article.get("first_version") and gap and parsed.year > str(article["year"]))
 
 
 def _agrees(parsed: ParsedReference, article: dict[str, Any], field: str) -> bool | None:
@@ -619,6 +657,8 @@ def fields_not_checked(
                 reasons[field] = NOT_JUDGED
         elif field == "year" and _is_earlier_edition(parsed, article):
             reasons[field] = LAST_REVISION_ONLY
+        elif field == "year" and _is_later_version(parsed, article):
+            reasons[field] = FIRST_VERSION_ONLY
         elif field == "journal" and parsed.book:
             container = article.get("container") or {}
             if any(_is_nearly_named(parsed.book, title) for title in container.get("books", ())):
@@ -626,9 +666,18 @@ def fields_not_checked(
             else:
                 unnamed = SERIES_ONLY if parsed.series else BOOK_UNKNOWN
                 reasons[field] = BOOK_LOOKUP_FAILED if container.get("failed") else unnamed
+        elif (
+            field == "journal"
+            and article.get("is_preprint")
+            and comparison["doi"]
+            and PREPRINT_RE.search(parsed.cleaned_text)
+        ):
+            reasons[field] = SERVER_NOT_NAMED
         elif getattr(parsed, field):
             is_label = field == "first_page" and parsed.first_page[:3].isalpha()
             reasons[field] = NO_PAGES if is_label else NOT_IN_RECORD
+        elif field == "volume" and parsed.other_volume:
+            continue
         elif field in BIBLIOGRAPHIC_FIELDS and record_value(article, field):
             reasons[field] = NOT_IN_CITATION
     if parsed.original_title:
@@ -691,6 +740,19 @@ def rests_on_weak_evidence(
     if parsed.online:
         return not str(article.get("epub_date") or "").startswith(parsed.online)
     return parsed.year not in {str(article.get("year") or ""), article.get("electronic_year")}
+
+
+def leaves_version_open(parsed: ParsedReference, article: dict[str, Any], comparison: dict[str, bool | None]) -> bool:
+    """Whether the place may be that of another version of a Cochrane review, which came out in the same year.
+
+    The versions share their title and their page, and only the issue tells them apart: the year as the volume,
+    ``2015;2015:CD007830``, fits them all, and an issue that is not the one of the record may be that of another.
+    """
+    if comparison["year"] is not True or not is_cochrane_review(article):
+        return False
+    if (parsed.volume or parsed.other_volume) == str(article.get("year")):
+        return not (comparison["volume"] and comparison["issue"])
+    return comparison["issue"] is False and comparison["volume"] is None
 
 
 def opens_with_cited_title(parsed: ParsedReference, article: dict[str, Any]) -> bool:

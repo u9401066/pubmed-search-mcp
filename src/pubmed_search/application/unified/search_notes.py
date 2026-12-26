@@ -28,30 +28,19 @@ def _attempts(pubmed: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return rows or [pubmed]
 
 
-def _unknown_tags(diagnostics: PubMedQueryDiagnostics) -> list[str]:
-    return [f"[{field}] is not a PubMed field tag, so PubMed ignored it" for field in diagnostics.fields_not_found]
-
-
-def query_problems(diagnostics: PubMedQueryDiagnostics) -> list[str]:
-    """Name the parts of a query PubMed did not understand."""
-    problems = _unknown_tags(diagnostics)
-    missing = [*diagnostics.phrases_not_found, *diagnostics.quoted_phrases_not_found]
-    if missing:
-        problems.append(f"PubMed has no match for: {', '.join(missing)}")
-    return problems
-
-
 def misreading_note(diagnostics: PubMedQueryDiagnostics | None, *, zero_hits: bool, query: str = "") -> str | None:
-    """Field tags PubMed ignored or gave to fewer words than *query* looks like, and a "not" it ran or skipped.
+    """Tags, distances and wildcards PubMed did not read as *query* has them, and a "not" it ran or skipped.
 
     For a query without matches also its translation and missing terms.
     """
     if diagnostics is None:
         return None
-    parts = (
-        [f"PubMed read it as: {diagnostics.query_translation}"] if zero_hits and diagnostics.query_translation else []
-    )
-    parts += query_problems(diagnostics) if zero_hits else _unknown_tags(diagnostics)
+    parts = []
+    if zero_hits:
+        if diagnostics.query_translation:
+            parts.append(f"PubMed read it as: {diagnostics.query_translation}")
+        if missing := [*diagnostics.phrases_not_found, *diagnostics.quoted_phrases_not_found]:
+            parts.append(f"PubMed has no match for: {', '.join(missing)}")
     parts += diagnostics.tag_notes(query)
     if query and (note := operator_note(query, diagnostics)):
         parts.append(note)

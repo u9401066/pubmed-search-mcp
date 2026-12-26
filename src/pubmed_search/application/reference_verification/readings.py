@@ -25,13 +25,19 @@ from pubmed_search.shared.article_identity import normalize_article_doi
 from .afterword import ADDENDUM_RE, LABEL_RE, TITLE_NOTE_RE
 from .authors import are_persons, is_author, names_group, parse_author_surnames, read_names, reads_like_names
 from .chapters import read_chapter
-from .locators import DATE_RE, MONTH, Locator, read_place
+from .locators import DATE_RE, MONTH, Locator, issue_key, read_place
 from .matching import (
+    COCHRANE_DATABASE,
+    PREPRINT_RE,
+    SERVER_RE,
     article_title_similarity,
     build_comparison,
     folded_word,
+    is_cochrane_review,
     is_journal_name,
+    is_on_server,
     is_translated,
+    name_key,
     online_year,
     record_titles,
     same_words,
@@ -75,6 +81,16 @@ _OTHER_VOLUME_RE = re.compile(
     r"\b(?:Lecture\s+Notes\s+in\s+[^\W\d_]+(?:\s+[^\W\d_]+)?|LN(?:CS|AI|BI)|[A-Z][A-Za-z-]*[A-Z]\s+(?:19|20)\d{2})"
     r"\W*\b(?i:vol(?:ume)?)\b\.?\s*(?P<volume>\d{1,5})(?!\w)"
 )
+# The cover page of a Cochrane review prints ``Title (Review)``.
+_REVIEW_LABEL_RE = re.compile(r"\s*\(\s*review\s*\)[\s.]*$", re.IGNORECASE)
+_REST_OF_SERVER = frozenset({"", "at", "electronic journal"})
+_PREPRINT_AT_RE = re.compile(r"^\W*preprint\s+at\b", re.IGNORECASE)
+# ``Viruses. 2022;14(3). Preprint: medRxiv 10.1101/...`` names the preprint of an article beside its journal.
+_PREPRINT_BESIDE_RE = re.compile(r"\bpreprint\s*:", re.IGNORECASE)
+# ``Title. arXiv preprint``, ``Title [Preprint``, ``Title (Preprint)`` and ``Title. Preprint at``
+CLOSING_NOTE_RE = re.compile(rf"(?:\W+(?:{SERVER_RE.pattern}|preprint(?:\s+at)?)\b)+\W*$", re.IGNORECASE)
+# ``CD006173``, ``e2421832``, ``g7594``: no issue has such a number.
+_ARTICLE_NUMBER_RE = re.compile(r"[^\W\d_]+\d{3,}")
 _PAGE_FOLLOWS_RE = re.compile(r"\d\s*:\s*$")
 _BOOK_RE = re.compile(r"[\W_]*\b[Ii]n\b")
 # What names the whole that a title is a part of, and not more of the title: ``. In: Goodman's Book``, ``, in: Cancer``,
@@ -97,8 +113,51 @@ def read_against(parsed: ParsedReference, article: dict[str, Any]) -> ParsedRefe
     """
     parsed = _with_recorded_doi(parsed, str(article.get("doi") or ""))
     if article.get("book_accession") or not parsed.chapter:
-        return _without_other_volume(_as_article(parsed, article), article)
-    return _without_other_volume(_article_or_chapter(parsed, parsed.chapter, article), article)
+        reading = _as_article(parsed, article)
+    else:
+        reading = _article_or_chapter(parsed, parsed.chapter, article)
+    if is_cochrane_review(article) and not any(map(_REVIEW_LABEL_RE.search, record_titles(article))):
+        reading = replace(reading, title=_REVIEW_LABEL_RE.sub("", reading.title))
+    if is_on_server(article) and not _PREPRINT_BESIDE_RE.search(f"{parsed.journal} {parsed.unread}"):
+        reading = _as_on_server(reading, article)
+    reading = _with_yearly_volume(_with_issue_for_page(reading, parsed, article), article)
+    return _without_other_volume(reading, article)
+
+
+def _as_on_server(reading: ParsedReference, article: dict[str, Any]) -> ParsedReference:
+    """Leave out what only says that a preprint is one: ``bioRxiv [Preprint]``, ``Preprint at medRxiv``, ``Title (Preprint)``.
+
+    The name of another server stays, and so does one that the record of the preprint does not have.
+    """
+    server, cited, title = str(article.get("journal") or ""), reading.journal, reading.title
+    if named := SERVER_RE.findall(cited.casefold()):
+        is_right = any(name in server.casefold() for name in named)
+    else:
+        # ``Preprint at JMIR Preprints``, ``Authorea Preprints``, and ``Preprint at`` in front of the DOI.
+        names = [_PREPRINT_AT_RE.sub("", cited), PREPRINT_RE.sub("", cited)]
+        is_right = not name_key(names[-1]) or any(is_journal_name(name, article) for name in names)
+    # ``Preprint`` and ``at Preprints.org``, ``SSRN`` and ``Electronic Journal``
+    says_no_more = PREPRINT_RE.sub("", reading.unread).strip(_MARKS).casefold() in _REST_OF_SERVER and all(
+        name in server.casefold() for name in SERVER_RE.findall(reading.unread.casefold())
+    )
+    if not any(map(CLOSING_NOTE_RE.search, record_titles(article))):
+        title = CLOSING_NOTE_RE.sub("", title)
+    return replace(
+        reading,
+        journal=server if cited and is_right else cited,
+        title=title,
+        unread="" if says_no_more else reading.unread,
+    )
+
+
+def without_review_label(parsed: ParsedReference) -> ParsedReference:
+    """Leave the "(Review)" behind the title of a cited Cochrane review out of what is searched.
+
+    PubMed does not have it there, but in the title of a short version in another journal.
+    """
+    if not is_journal_name(parsed.journal, COCHRANE_DATABASE):
+        return parsed
+    return replace(parsed, title=_REVIEW_LABEL_RE.sub("", parsed.title))
 
 
 def _article_or_chapter(parsed: ParsedReference, cited: Chapter, article: dict[str, Any]) -> ParsedReference:
@@ -129,6 +188,57 @@ def _article_or_chapter(parsed: ParsedReference, cited: Chapter, article: dict[s
     ):
         return reading
     return replace(chapter, journal=journal, book="", series="") if journal else chapter
+
+
+def _with_issue_for_page(reading: ParsedReference, parsed: ParsedReference, article: dict[str, Any]) -> ParsedReference:
+    """Read the last number of a place without a page as the issue, when its marks (*parsed*) show no page.
+
+    In ``2004;1(1).`` the brackets say so. The first page of the record and a number that no issue has stay the page in
+    brackets, too: ``2015;350(g7594).`` In ``2010;4.`` for ``2010;(4):MR000013`` PubMed has no volume that the number
+    could be. It is the issue then if it is that of the record or the year, and always in the Cochrane Database, whose
+    pages open with letters.
+    """
+    last = reading.first_page
+    if not last or parsed.first_page:
+        return reading
+    if last == parsed.issue:
+        # ``9(9)`` was read as an issue and a page.
+        in_brackets = replace(reading, volume=reading.volume or reading.issue, issue=last, first_page="")
+        if build_comparison(in_brackets, article)["issue"]:
+            return in_brackets
+        is_page = build_comparison(reading, article)["first_page"] or _ARTICLE_NUMBER_RE.fullmatch(last)
+        return reading if is_page else in_brackets
+    if article.get("volume") or reading.volume or reading.issue or last != parsed.volume:
+        return reading
+    known = issue_key(last) == issue_key(article.get("issue") or "") or last == str(article.get("year") or "")
+    return replace(reading, issue=last, first_page="") if known or is_cochrane_review(article) else reading
+
+
+def _with_yearly_volume(reading: ParsedReference, article: dict[str, Any]) -> ParsedReference:
+    """Read the number that stands for the volume of a journal that counts its issues by the year.
+
+    PubMed has the year as such a volume, ``2013;2013(3)``, or none, and citations often give the issue: ``2013;3``. Of
+    the Cochrane Database PubMed itself has all three, ``2016;2016(4)``, ``2016;4(4)`` and ``2014;(4)``, and the issue
+    as the volume alone, ``2015;8``. A number that is neither the year nor the issue of the record stays the volume, and
+    a lone one that is the year is no issue.
+    """
+    cited, issue, year = reading.volume, issue_key(article.get("issue") or ""), str(article.get("year") or "")
+    recorded = str(article.get("volume") or "")
+    if not recorded:
+        if cited or reading.issue != year or issue_key(year) == issue:
+            return reading
+        return replace(reading, volume=year, issue="")
+    if not cited or cited == recorded:
+        return reading
+    if cited == year and not issue and is_cochrane_review(article):
+        return replace(reading, volume=reading.issue, issue="", other_volume=cited)
+    if not issue:
+        return reading
+    if recorded == year and issue_key(cited) == issue and issue_key(reading.issue or cited) == issue:
+        return replace(reading, volume="", issue=reading.issue or cited, other_volume=cited)
+    if cited == year and issue_key(recorded) == issue and is_cochrane_review(article):
+        return replace(reading, volume="", other_volume=cited)
+    return reading
 
 
 def _without_other_volume(reading: ParsedReference, article: dict[str, Any]) -> ParsedReference:

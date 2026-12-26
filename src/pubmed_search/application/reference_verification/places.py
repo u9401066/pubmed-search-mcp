@@ -22,6 +22,10 @@ _VOLUME_LABEL_RE = re.compile(r"[\W_]*(?:\b(?:vol(?:ume)?|v|bd|band|tom[eo]?|t)\
 _ISSUE_LABEL_RE = re.compile(
     r"^[\W_]*(?:n\.?\s?º|(?:nos?|nr|n|issues?|iss|number|heft|h)\b)[\s.°]*(?=\w)", re.IGNORECASE
 )
+# ``vol. 2007, no. 2``, ``8,8`` and ``2007/2`` hold a volume in front of the issue.
+_VOLUME_AND_MORE_RE = re.compile(
+    r"\bvol|\d[^,]*(?:,|\b(?:n\.?\s?º|nos?|nr|n|issues?|iss|number)\b)|\b(?:1[89]|20)\d{2}\W+\d", re.IGNORECASE
+)
 _PAGE_LABEL_RE = re.compile(
     r"(?<!\w)(?:pp?|pages?|pgs?|s|art(?:icle)?\.?(?:\s*(?:no|number|id))?)[\s.:]*$", re.IGNORECASE
 )
@@ -34,7 +38,8 @@ _BARE_NUMBER_RE = re.compile(r"[\s.,;:]*\d")
 _LABEL_RE = re.compile(r"(?<!\w)[A-Z]{3}(?:[\w-]|[. ](?=\w))*")
 _SENTENCE_RE = re.compile(r"(?<![^\W\d_])\.\s+(?=[^\W\d_])")
 _LONG_NUMBER_RE = re.compile(r"e0*(?=\d{4})", re.IGNORECASE)
-_ANY_VOLUME_RE = re.compile(r"(?<![^\W_])[A-Za-z]{0,2}\d+[A-Za-z]?(?:[-–/]\d+)?(?![^\W_])")
+# In ``2007/2`` the issue follows a year.
+_ANY_VOLUME_RE = re.compile(r"(?<![^\W_])[A-Za-z]{0,2}\d+[A-Za-z]?(?:(?:[-–]|(?<!\b(?:19|20)\d\d)/)\d+)?(?![^\W_])")
 _ANY_PAGES_RE = re.compile(rf"(?<![^\W_]){PAGE_RANGE}(?![^\W_])(?!\s*[-–—]\s*[^\W_])")
 _ISSUE_WINDOW = 60
 _MAX_OCCURRENCES = 5
@@ -78,9 +83,15 @@ def _places(text: str, volume: str, issue: str, pages: str, wrong: frozenset[str
             for page in pages_re.finditer(text, end, end + _ISSUE_WINDOW + len(pages)) if pages else ():
                 between = text[end : page.start()]
                 cited_issue = _issue_between(between, issues)
+                if cited_issue and "issue" in wrong and not plain_volume and _VOLUME_AND_MORE_RE.search(cited_issue):
+                    # PubMed has no volume, but the text does: that is the part that differs, and no wrong issue.
+                    continue
                 if cited_issue is None or (plain_volume and not cited_volume and _BARE_NUMBER_RE.match(between)):
                     continue
                 last, close = _last_page(text, page, pages)
+                if "first_page" in wrong and not plain_volume and _pages_re(pages).search(text[page.end() : close]):
+                    # ``2015, 9, CD011612``: the page follows, so that the year is none.
+                    continue
                 first = first_page_token(page[0] if "first_page" in wrong else pages) or pages
                 rest = _going_on(text[close:])
                 if rest and plain_volume and not cited_volume:

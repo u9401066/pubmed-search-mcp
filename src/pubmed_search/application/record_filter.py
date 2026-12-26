@@ -93,8 +93,8 @@ class Narrowed:
 
     Attributes:
         pmids: The records that fit, in the order given.
-        matches: What matched the pattern, by PMID.
-        unmatched: How many records the pattern left out.
+        matches: What matched the patterns, by PMID.
+        unmatched: How many records the patterns left out.
         without_abstract: How many of those have no abstract to search.
         other_years: How many the issue year left out.
         undated: How many of those have no year.
@@ -112,10 +112,10 @@ def narrow(
     pmids: Sequence[str],
     articles: Reading,
     *,
-    pattern: re.Pattern[str] | None = None,
+    patterns: Sequence[re.Pattern[str]] = (),
     years: tuple[int | None, int | None] = (None, None),
 ) -> Narrowed:
-    """The records of *articles* that match *pattern* and whose ``year`` lies within *years*."""
+    """The records of *articles* in which each of *patterns* matches somewhere and whose ``year`` lies within *years*."""
     kept = Narrowed()
     since, until = years
     for pmid in pmids:
@@ -128,12 +128,13 @@ def narrow(
                 kept.other_years += 1
                 kept.undated += year is None
                 continue
-        if pattern is not None:
-            if not (found := matching_text(pattern, values)):
+        if patterns:
+            found = [matching_text(pattern, values) for pattern in patterns]
+            if not all(found):
                 kept.unmatched += 1
                 kept.without_abstract += values["abstract"] is None
                 continue
-            kept.matches[pmid] = found
+            kept.matches[pmid] = list(dict.fromkeys(text for texts in found for text in texts))
         kept.pmids.append(pmid)
     return kept
 

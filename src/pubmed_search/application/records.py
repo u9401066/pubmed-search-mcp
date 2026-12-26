@@ -47,6 +47,19 @@ _RESOLVE_BATCH = 40
 
 #: Values that come from NIH iCite; every other one comes from the PubMed record.
 METRIC_FIELDS = frozenset({"citations", "rcr"})
+#: What a row shows that is read from a key which records cached by an earlier version lack.
+_NEWER_KEYS = {
+    "epub_year": "epub_date",
+    "crdt": "crdt",
+    "edat": "edat",
+    "notice_dates": "crdt",
+    "language": "languages",
+    "registry": "accession_numbers",
+    "received": "received",
+    "accepted": "accepted",
+    "orcids": "orcids",
+    "author_details": "orcids",
+}
 #: What is read from iCite; its rows also hold an abbreviated bibliography, which is not used.
 _ICITE_KEYS = ("citation_count", "relative_citation_ratio", "nih_percentile")
 
@@ -206,6 +219,11 @@ def unread_citations(reading: Reading) -> str:
     )
 
 
+def newer_keys(names: Iterable[str]) -> list[str]:
+    """The record keys that the values called *names* need and a cached record may lack."""
+    return [_NEWER_KEYS[name] for name in names if name in _NEWER_KEYS]
+
+
 async def fetch_with(source: RecordSource, pmids: list[str], needs: Sequence[str]) -> dict[str, dict[str, Any]]:
     """Records by PMID; a cached one written before a key in *needs* existed is read again."""
     rows = {str(row["pmid"]): row for row in await source.fetch_details(pmids)}
@@ -275,6 +293,16 @@ def _labelled_abstract(article: Mapping[str, Any]) -> str | None:
     return "\n".join(line for line in lines if line) or None
 
 
+def missing_abstract(article: Mapping[str, Any]) -> str:
+    """What to print in place of the abstract of a record without one."""
+    others = article.get("other_abstracts")
+    return (
+        f"no abstract, but PubMed has an OtherAbstract, not shown here: {', '.join(others)}"
+        if others
+        else "no abstract in PubMed"
+    )
+
+
 async def read_abstract(source: RecordSource, pmid: str) -> str | None:
     """The abstract PubMed has for one article, or ``None``."""
     return _labelled_abstract((await read_articles(source, [pmid])).rows.get(pmid, {}))
@@ -287,6 +315,25 @@ def _registrations(article: Mapping[str, Any]) -> list[str]:
         *(article.get("accession_numbers") or ()),
         *sorted(f"{number.value}?" for number in written - listed),
     ]
+
+
+def author_details(article: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Each author in order: the name, whether it is a group, the ORCID iD and the affiliations PubMed has."""
+    names, orcids = article.get("authors") or (), article.get("orcids") or ()
+    return [
+        {
+            "name": name,
+            "group": "collective_name" in details,
+            "orcid": orcid or None,
+            "affiliations": list(details.get("affiliations") or ()),
+        }
+        for name, details, orcid in zip(names, article.get("authors_full") or (), orcids, strict=False)
+    ]
+
+
+def author_orcids(article: Mapping[str, Any]) -> list[str]:
+    """The authors with an ORCID iD, each as ``Tsai Chi Sheng:0000-0002-1825-0097``."""
+    return [f"{author['name']}:{author['orcid']}" for author in author_details(article) if author["orcid"]]
 
 
 def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -308,6 +355,7 @@ def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] 
     design = classify_study_design(row.get("publication_types"), row.get("mesh_terms"), title=title, abstract=abstract)
     name = f"{design.key}{'?' if design.heuristic else ''}"
     integrity = assess_integrity([("pubmed", row)])
+    authors = list(row.get("authors") or ())
     return {
         **values,
         "year": _year(row.get("year")),
@@ -316,9 +364,15 @@ def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] 
         "integrity": integrity.label,
         "title": row.get("title") or None,
         "abstract": _labelled_abstract(row),
+        "other_abstracts": row.get("other_abstracts"),
         "doi": row.get("doi") or None,
         "pmcid": row.get("pmc_id") or None,
-        "authors": list(row.get("authors") or ()) or None,
+        "authors": authors or None,
+        "first_author": authors[0] if authors else None,
+        # Of a list that PubMed cut, the last name is not the last author.
+        "last_author": authors[-1] if authors and row.get("authors_complete") is not False else None,
+        "author_details": author_details(row) or None,
+        "orcids": author_orcids(row) or None,
         "pubtypes": list(row.get("publication_types") or ()) or None,
         "mesh": list(row.get("mesh_terms") or ()) or None,
         "keywords": list(row.get("keywords") or ()) or None,
@@ -330,6 +384,8 @@ def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] 
         "issue_date": row.get("issue_date") or None,
         "crdt": row.get("crdt") or None,
         "edat": row.get("edat") or None,
+        "received": row.get("received") or None,
+        "accepted": row.get("accepted") or None,
         "notice_pmid": list(integrity.notice_pmids) or None,
         "marks": list(integrity.marks) or None,
         "notices": list(integrity.notice_texts) or None,
@@ -418,12 +474,15 @@ __all__ = [
     "Reading",
     "RecordSource",
     "ResolvedIdentifiers",
+    "author_details",
+    "author_orcids",
     "citation_count",
     "failure_reason",
     "fetch_with",
     "found_among",
     "metric_value",
     "most_cited_first",
+    "newer_keys",
     "notice_dates",
     "read_abstract",
     "read_articles",
