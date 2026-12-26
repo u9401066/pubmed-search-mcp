@@ -88,6 +88,31 @@ def test_a_sentence_has_the_references_that_it_links(sentence: str, cites: tuple
     assert _cites(f"{before}<p>{sentence} Costs rose [{_link('5')}].</p>", "Pain") == [cites]
 
 
+@pytest.mark.parametrize(
+    ("between", "first", "second"),
+    [
+        (f"[{_link('1')}]", ("1:111",), ()),
+        (f"{_link('1')}, {_link('3')}", ("1:111", "3:333"), ()),
+        (f"[{_link('1')}], [{_link('3')}]", ("1:111", "3:333"), ()),
+        (f"({_link('1', 'Lee 2019')})", ("1:111",), ()),
+        (f"[{_link('1')}].", ("1:111",), ()),
+        # Part of the second sentence, or a sentence in brackets.
+        (f"(Drugs, too [{_link('1')}].)", (), ()),
+        (f"[{_link('1')}] reported that", (), ("1:111",)),
+        (f"12 patients of [{_link('1')}]:", (), ("1:111",)),
+    ],
+)
+@pytest.mark.parametrize(
+    "frame", ["<p>{}</p>", "<p>Text.</p><fig id='f1'><label>Figure 1</label><caption><p>{}</p></caption></fig>"]
+)
+def test_links_between_two_sentences_go_with_the_first(
+    frame: str, between: str, first: tuple[str, ...], second: tuple[str, ...]
+) -> None:
+    body = frame.format(f"Pain fell. {between} Costs rose.")
+    assert (_cites(body, "Pain"), _cites(body, "Costs")) == ([first], [second])
+    assert _cites(frame.format(f"Pain fell. {between}"), "Pain") == [first]
+
+
 def test_a_table_row_and_a_legend_have_their_own_references() -> None:
     table = (
         f"<p>See the table [{_link('1')}].</p><table-wrap id='t1'><label>Table 1</label><caption><p>Trials "

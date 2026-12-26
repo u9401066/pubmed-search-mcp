@@ -29,7 +29,7 @@ _FULL_NAME_RE = re.compile(r"\bthe preprint server for (?:biology|health science
 _MARK_RE = re.compile(r"\W")
 _VERSION_RE = re.compile(r"\bv\d+$")
 # ``10.7554/elife.92136.4`` for ``10.7554/elife.92136``; but ``10.1038/bjc.2018.3`` is the third article of a year.
-_DOI_VERSION_RE = re.compile(r"(?<=\d)(?:\.[1-9]|[./]?v[1-9]\d?)$")
+_DOI_VERSION_RE = re.compile(r"(?<=\d)(?:\.|[./]?v)[1-9]\d?$")
 _WORD_RE = re.compile(r"[\w.]*\w")
 # An article may list a preprint for each version, or on several servers.
 _MAX_PREPRINTS = 3

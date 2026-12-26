@@ -30,7 +30,8 @@ articles first.
   all` writes them last, so the other columns keep their places.
 - **`fulltext --grep --fields +cites`** gives the references that the source
   links in a passage as `NUMBER:PMID`, with the numbers of a range, and for
-  Cochrane reviews as `STUDY:PMID` with every report of the study.
+  Cochrane reviews as `STUDY:PMID` with every report of the study. Links printed
+  behind the full stop belong to the sentence before it.
 - **`trials`** has the columns `acronym` and `org_study_id`.
 - **`mesh`** fills `year_introduced` and has `previous_indexing` and
   `all_narrower` on request. The local MeSH store has a new layout: an older one

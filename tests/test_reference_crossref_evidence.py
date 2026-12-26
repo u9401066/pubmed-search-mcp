@@ -278,6 +278,7 @@ _DOI = "10.1093/bioinformatics/bty895"
     [
         # eLife: ``10.7554/elife.92136.4`` in Crossref for ``10.7554/eLife.92136`` in PubMed
         ("10.7554/eLife.92136", ["10.7554/elife.92136.4"], True),
+        ("10.7554/eLife.92136", ["10.7554/elife.92136.10"], True),
         ("10.12688/f1000research.12345.2", ["10.12688/f1000research.12345"], True),
         (_DOI, ["10.1234/other", _DOI], True),
         # No DOI, or one of two versions: whether it is the publication is not certain.

@@ -92,6 +92,10 @@ _OWN_TEXT = " (own text)"
 _SUFFIX_RE = re.compile(r"\s*\((?:part (\d+)/(\d+)|own text)\)$", re.IGNORECASE)
 #: A longer sentence in the text around a table is a list, as of abbreviations, and is searched item by item.
 _LONG_SENTENCE = 200
+# ``[1]``, ``(Lee 2019)``, ``1,2`` or several of them, but no bracketed sentence, ...
+_LINK = r"(?:\[[^\[\]]{1,80}\]|\([^()]{1,80}(?<![.!?])\)|\d+(?:\s*[\u2013-]\s*\d+)?)"
+# ... in front of what can start a sentence, or at the end.
+_LEADING_LINKS_RE = re.compile(rf"{_LINK}(?:[,;]?\s*{_LINK})*[.,;]?(?=\s+[^\sa-z]|\s*$)")
 #: How much of the sentence that a notice has before a table stands in its title.
 _LEAD_CHARS = 120
 _LEAD_RE = re.compile(r' \(after ".*"\)$')
@@ -472,12 +476,29 @@ def _sentences(pattern: Searchable, section: FulltextSection) -> Iterator[Passag
     """The matching sentences of a section, each with the references it cites."""
     before = 0
     for paragraph in section.content.splitlines():
-        for start, end in sentence_spans(paragraph):
+        for start, end in _cited_sentences(paragraph, section.citations, before):
             if _is_match(pattern, text := paragraph[start:end]):
                 place = before + printed_length(paragraph[:start])
                 cites = cited_between(section.citations, place, place + printed_length(text))
                 yield Passage(section.title, text, cites=cites)
         before += printed_length(paragraph)
+
+
+def _cited_sentences(text: str, citations: Citations, before: int) -> list[tuple[int, int]]:
+    """The sentences of *text*, which stands behind *before* characters.
+
+    Links between two sentences go with the first, which they support: ``Pain fell. [1] Costs rose.``
+    """
+    spans: list[tuple[int, int]] = []
+    for start, end in sentence_spans(text):
+        begin = start
+        if spans and (links := _LEADING_LINKS_RE.match(text, start, end)):
+            place = before + printed_length(text[:start])
+            if cited_between(citations, place, place + printed_length(links[0])):
+                spans[-1] = spans[-1][0], links.end()
+                begin = end - len(text[links.end() : end].lstrip())
+        spans += [(begin, end)] if begin < end else []
+    return spans
 
 
 def _passages_beside(abstract: str, pattern: Searchable, section: FulltextSection) -> Iterator[tuple[str, str]]:
@@ -552,7 +573,7 @@ def _table_passages(pattern: Searchable, section: FulltextSection) -> Iterator[P
             continue
         pieces = [line]
         if " | " not in line:
-            sentences = [line[start:end] for start, end in sentence_spans(line)]
+            sentences = [line[start:end] for start, end in _cited_sentences(line, section.citations, before)]
             pieces = [
                 piece
                 for text in sentences
