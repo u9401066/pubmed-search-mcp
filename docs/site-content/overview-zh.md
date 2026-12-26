@@ -16,7 +16,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.24.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.24.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.25.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.25.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -27,15 +27,14 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 
 四個回顧主題的盲測記錄了 agent 看過 MeSH 預查後的選擇、找回的已知納入篇目與新增待篩筆數。[方法與逐題結果](#/mesh-preflight)
 
-## v0.24.0 更新
+## v0.25.0 更新
 
-有 shell 的 agent 再做 20 題，這次用 v0.23.0，提示詞同樣不提外掛。有 1 格答案有爭議，經兩位裁決者判定後，20 題都對；它在 17 題用指令取得資料，其中 11 題也自己呼叫原始 API。這次沒有做問卷，改為逐份閱讀作答紀錄，找出拖慢或誤導 agent 的地方。[報告](reports/noninferiority_gate2b_2026-12-26.md)
+有 shell 的 agent 做完 60 題測試的最後 20 題，這次用 v0.24.0，提示詞同樣不提外掛。有爭議的格子經裁決後，60 題都對。最後 20 題中，它在 14 題用指令取得資料，給指令 84 分，和自己呼叫 API（83 分）差不多，沒有達到 99 分的目標。這一關沒有對照組，不能說比自己寫程式好。[報告](reports/noninferiority_gate2c_2026-12-26.md)
 
-- **方便閱讀的紀錄**：`--format text` 印出標題與分段的摘要，`search`、`fetch` 與引用指令都能用。
-- **要求時提供更多資料**：ORCID、所屬單位、收稿與接受日期、第一與最後作者、段落引用的文獻（`fulltext --grep --fields +cites`）、試驗縮寫，以及 MeSH 標題的啟用年份。
-- **書目查核**：正確引用預印本、線上發表年或 Cochrane 回顧時，不再說是錯誤；「較新版本」會指到最後一版。
-- **查詢警告**：說明 PubMed 如何處理括號後的標籤、被忽略的字距條件與不支援的萬用字元。
-- **全文**：表格是完整的 Markdown，上標的引用編號不再黏在字上。
+- **全文**：PubMed 沒有 DOI 的論文，不再放上另一篇文章的標題、連結或內文；PMC 只提供網頁的文章，單篇讀取時不必設定 `NCBI_EMAIL`；`--skip NAME` 略過章節，`--table 詞語` 依標題找表格，批次讀取遇到暫時失敗會再試一次。
+- **書目查核**：指出引用的期刊其實是另一本，依回顧編號找出 Cochrane 最新版本，並說明引用的卷頁其實屬於勘誤。
+- **要求時提供的欄位**：經費、公告標題、MeSH 副標題，以及試驗註冊的結果指標說明。
+- **查詢警告**：說明 PubMed 忽略了過短字根後的 `*`；`count --compare` 可一次比較多組。
 
 v0.20.0 新增 shell 指令，並把 stdio 預設改為 14 個核心工具（設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 46 個）。各版本的完整變更見 [CHANGELOG](https://github.com/u9401066/pubmed-search-mcp/blob/master/CHANGELOG.md)。
 
