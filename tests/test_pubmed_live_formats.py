@@ -289,6 +289,18 @@ def test_the_history_gives_the_day_a_record_entered_pubmed_and_its_entry_date() 
     assert [(row["crdt"], row["edat"]) for row in rows] == [("2025-01-20", "2025-01-21")] * 2 + [("", "")]
 
 
+def test_a_book_or_chapter_has_no_issue_date() -> None:
+    # ContributionDate is the last revision or the first version, and PubMed's DP is another date again.
+    rows = _rows(GENEREVIEWS, STATPEARLS, WHOLE_BOOK, CHAPTER, pmids=["25577942", "30137847", "20301295", "36315677"])
+    assert [(row["year"], row["issue_date"]) for row in rows] == [
+        ("2015", ""),
+        ("2026", ""),
+        ("1993", ""),
+        ("2021", ""),
+    ]
+    assert [record_values(row)["issue_date"] for row in rows] == [None] * 4
+
+
 def test_retracted_and_republished_links_name_the_other_version() -> None:
     retracted, replacement = _rows(
         _linked_article("42848399", "RetractedandRepublishedIn", "42084873"),

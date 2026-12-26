@@ -13,7 +13,12 @@ from urllib.error import HTTPError
 
 import pytest
 
-from pubmed_search.infrastructure.ncbi.base import EntrezBase, execute_entrez_operation, run_entrez_callable
+from pubmed_search.infrastructure.ncbi.base import (
+    DEFAULT_ENTREZ_TOOL,
+    EntrezBase,
+    execute_entrez_operation,
+    run_entrez_callable,
+)
 from pubmed_search.shared.async_utils import RetryableOperationError, get_rate_limiter
 
 if TYPE_CHECKING:
@@ -165,6 +170,39 @@ async def test_cancelled_entrez_waiter_still_publishes_a_late_429_cooldown(retry
     assert body.closed
     limiter = get_rate_limiter("ncbi-entrez", rate=1, per=1 / 3)
     assert limiter._cooldown_until >= started + float(retry_after or 1)
+
+
+async def test_parallel_calls_overlap_and_name_their_caller_themselves() -> None:
+    from pubmed_search.infrastructure.ncbi import base
+
+    lock = threading.Lock()
+    seen: list[dict[str, object]] = []
+    active = most = 0
+
+    def request(**kwargs: object) -> None:
+        nonlocal active, most
+        with lock:
+            seen.append(kwargs)
+            active += 1
+            most = max(most, active)
+        time.sleep(0.8)
+        with lock:
+            active -= 1
+
+    first = EntrezBase(email="one@example.invalid", api_key="one")
+    second = EntrezBase(email="two@example.invalid")
+    calls = [
+        caller._parallel_entrez_call(request, name="slow", limit=2, id=str(n))
+        for n, caller in enumerate((first, second, first))
+    ]
+    # A lock held by another request does not stop them.
+    with base._entrez_runtime_lock:
+        await asyncio.gather(*calls)
+    assert most == 2
+    assert sorted(seen, key=lambda item: str(item["id"]))[:2] == [
+        {"email": "one@example.invalid", "api_key": "one", "tool": DEFAULT_ENTREZ_TOOL, "id": "0"},
+        {"email": "two@example.invalid", "api_key": None, "tool": DEFAULT_ENTREZ_TOOL, "id": "1"},
+    ]
 
 
 async def test_run_entrez_callable_serializes_concurrent_metadata_updates() -> None:

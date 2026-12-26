@@ -282,12 +282,13 @@ class TestDiscoveryEdgeCases:
         ):
             mock_read.return_value = [
                 {
+                    "IdList": ["12345"],
                     "LinkSetDb": [
                         {
                             "LinkName": "pubmed_pubmed_citedin",
                             "Link": [{"Id": "111"}, {"Id": "222"}],
                         }
-                    ]
+                    ],
                 }
             ]
             mock_elink.return_value = MagicMock()

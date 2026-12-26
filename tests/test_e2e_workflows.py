@@ -45,7 +45,7 @@ ARTICLE = {
     "hasPDF": "Y",
     "abstractText": "Synthetic abstract, not research evidence.",
 }
-XML = b"""<article><front><article-meta><title-group>
+XML = b"""<article><front><article-meta><article-id pub-id-type="pmid">12345678</article-id><title-group>
 <article-title>Offline smoke: aspirin &amp; stroke &#x2013; &#x3b2;</article-title></title-group>
 <abstract><p>Synthetic abstract, not research evidence.</p></abstract></article-meta></front>
 <body><sec><title>Methods</title><p>Synthetic body with <italic>inline</italic> markup.</p></sec>

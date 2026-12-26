@@ -99,13 +99,18 @@ async def test_related_links_do_not_spend_limit_on_seed_or_duplicates() -> None:
     from unittest.mock import MagicMock
 
     handle.close = MagicMock()
-    record = [{"LinkSetDb": [{"LinkName": "pubmed_pubmed", "Link": [{"Id": item} for item in ("1", "2", "2", "3")]}]}]
+    record = [
+        {
+            "IdList": ["1"],
+            "LinkSetDb": [{"LinkName": "pubmed_pubmed", "Link": [{"Id": item} for item in ("1", "2", "2", "3")]}],
+        }
+    ]
 
     async def details(pmids):
         return [{"pmid": pmid} for pmid in pmids]
 
     with (
-        patch.object(searcher, "_rate_limited_call", AsyncMock(return_value=handle)),
+        patch.object(searcher, "_parallel_entrez_call", AsyncMock(return_value=handle)),
         patch.object(searcher, "fetch_details", details),
         patch("pubmed_search.infrastructure.ncbi.citation.Entrez.read", return_value=record),
     ):

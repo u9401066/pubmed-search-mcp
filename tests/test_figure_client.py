@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import re
 from unittest.mock import AsyncMock, patch
@@ -28,6 +29,11 @@ from tests.fixtures.pmc_live_shapes import (
     EUROPE_PMC_PDF_ONLY,
     pmc_oa_listing,
 )
+
+
+def _file(content: bytes, kind: str = "image/jpeg") -> httpx.Response:
+    return httpx.Response(200, content=content, headers={"content-type": kind})
+
 
 # =========================================================================
 # Sample fixtures
@@ -770,3 +776,57 @@ def test_figure_context_uses_exact_references_without_counting_captions() -> Non
     ]
     client._resolve_figure_references(figures, body)
     assert [figure.mentioned_in_sections for figure in figures] == [["Detail"], ["Results"], ["Results"]]
+
+
+@pytest.mark.parametrize(
+    ("url", "answer", "problem"),
+    [
+        (
+            "https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/a.jpg",
+            httpx.Response(200, content=b"x" * 50),
+            "unknown type",
+        ),
+        ("https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/a.jpg", _file(b"x" * 101), "larger than"),
+        ("https://cdn.ncbi.nlm.nih.gov/pmc/blobs/a.jpg", _file(b"<html>", "text/html"), "text/html, no image"),
+        ("https://cdn.ncbi.nlm.nih.gov/pmc/blobs/a.jpg", httpx.Response(404), "HTTP 404"),
+        (
+            "https://cdn.ncbi.nlm.nih.gov/pmc/blobs/a.jpg",
+            httpx.Response(302, headers={"location": "https://elsewhere.example/a.jpg"}),
+            "no answer",
+        ),
+        ("https://elsewhere.example/a.jpg", _file(b"image"), "not among the files of NCBI"),
+        ("http://127.0.0.1/a.jpg", _file(b"image"), "not among the files of NCBI"),
+        ("https://cdn.ncbi.nlm.nih.gov/pmc/blobs/a.jpg", _file(b"image"), None),
+    ],
+)
+async def test_an_image_is_read_from_the_two_places_of_ncbi_only(
+    monkeypatch: pytest.MonkeyPatch, url: str, answer: httpx.Response, problem: str | None
+) -> None:
+    from pubmed_search.infrastructure.http import safe_outbound
+    from pubmed_search.shared.exceptions import PublicRequestError
+
+    async def public(_host: str, _port: int) -> list[str]:
+        return ["93.184.216.34"]
+
+    fetch = functools.partial(
+        safe_outbound.fetch_public_url,
+        resolver=public,
+        client=httpx.AsyncClient(transport=httpx.MockTransport(lambda _request: answer)),
+    )
+    monkeypatch.setattr("pubmed_search.infrastructure.sources.figure_client.fetch_public_url", fetch)
+    if problem is None:
+        assert await FigureClient().read_image(url, 100) == b"image"
+    else:
+        with pytest.raises(PublicRequestError, match=problem):
+            await FigureClient().read_image(url, 100)
+
+
+def test_an_image_without_a_figure_is_among_the_figures() -> None:
+    """PMC5829663: the corrected figure is a bare <graphic> in the body."""
+    xml = (
+        '<article article-type="correction" xmlns:xlink="http://www.w3.org/1999/xlink"><body>'
+        '<p>The corrected figure 2 is shown below:</p><graphic xlink:href="corr1f01.jpg"/></body></article>'
+    )
+    figures, _ = FigureClient()._parse_jats_figures(xml, "PMC5829663")
+    assert figures is not None
+    assert [(figure.label, figure.graphic_href) for figure in figures] == [("Image corr1f01.jpg", "corr1f01.jpg")]

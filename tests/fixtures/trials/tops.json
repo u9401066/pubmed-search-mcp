@@ -35,7 +35,8 @@
     },
     "resultsFirstPostDateStruct": {
      "date": "2023-06-22"
-    }
+    },
+    "studyFirstSubmitDate": "2016-09-12"
    },
    "sponsorCollaboratorsModule": {
     "leadSponsor": {
@@ -51,6 +52,13 @@
     "conditions": [
      "Short Cervix",
      "Preterm Delivery"
+    ],
+    "keywords": [
+     "Short cervix",
+     "Preterm delivery",
+     "Singletons",
+     "Pregnancy",
+     "Pessary"
     ]
    },
    "designModule": {

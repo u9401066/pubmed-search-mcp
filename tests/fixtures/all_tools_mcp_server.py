@@ -352,6 +352,7 @@ class DeterministicEuropePMCClient:
             "title": "Offline Fulltext",
             "abstract": "Offline abstract",
             "sections": [{"title": "Introduction", "content": "Deterministic content."}],
+            "article_ids": {"pmid": PRIMARY_PMID},
             "references": [{"title": "Acceptance reference"}],
         }
 

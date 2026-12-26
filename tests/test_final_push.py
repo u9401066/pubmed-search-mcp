@@ -186,12 +186,17 @@ class TestDiscoveryRemainingPaths:
             patch("pubmed_search.infrastructure.ncbi.citation.Entrez.elink") as mock_elink,
             patch("pubmed_search.infrastructure.ncbi.citation.Entrez.read") as mock_read,
         ):
-            mock_read.return_value = [{"LinkSetDb": [{"LinkName": "pubmed_pubmed_citedin", "Link": [{"Id": "111"}]}]}]
+            mock_read.return_value = [
+                {
+                    "IdList": ["12345"],
+                    "LinkSetDb": [{"LinkName": "pubmed_pubmed_citedin", "Link": [{"Id": "111"}]}],
+                }
+            ]
             mock_elink.return_value = MagicMock()
 
             results = await searcher.get_citing_articles("12345")
 
-            assert len(results) >= 0
+            assert results == [{"pmid": "111"}]
 
 
 class TestExportRemainingPaths:
