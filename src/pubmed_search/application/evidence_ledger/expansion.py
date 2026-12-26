@@ -68,6 +68,8 @@ MAX_EXPANSION_SEEDS = 500
 #: Similar articles read per include (PubMed returns them best first).
 SIMILAR_PER_SEED = 100
 _RRF_K = 60
+#: A citation that only NCBI's link service has.
+_ELINK = frozenset({"elink"})
 #: Seeds whose PubMed links are read before the progress is told again.
 _SEEDS_AT_ONCE = 200
 
@@ -93,8 +95,10 @@ class SeedNeighbours:
     references: frozenset[str]
     cited_by: frozenset[str]
     similar: Mapping[str, int]
-    #: Who lists each linked PMID, some of :data:`LINK_SOURCES`.
-    listed_by: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    #: Who lists each of ``references`` and of ``cited_by``, some of :data:`LINK_SOURCES`. Two papers can be
+    #: linked both ways, and a source of the one citation says nothing about the other.
+    reference_sources: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    citing_sources: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
     @property
     def linked(self) -> frozenset[str]:
@@ -208,7 +212,12 @@ def _linked_to(neighbours: Mapping[str, SeedNeighbours], pmid: str) -> list[tupl
 
 
 def _listed_by(neighbours: Mapping[str, SeedNeighbours], pmid: str) -> tuple[str, ...]:
-    names = {name for item in neighbours.values() for name in item.listed_by.get(pmid, ())}
+    names = {
+        name
+        for item in neighbours.values()
+        for sources in (item.reference_sources, item.citing_sources)
+        for name in sources.get(pmid, ())
+    }
     return tuple(name for name in LINK_SOURCES if name in names)
 
 
@@ -217,11 +226,10 @@ def _elink_only(neighbours: Mapping[str, SeedNeighbours], pmids: Sequence[str]) 
     found: dict[str, list[str]] = {}
     for seed, item in neighbours.items():
         for pmid in pmids:
-            if item.listed_by.get(pmid) == frozenset({"elink"}):
-                if pmid in item.references:
-                    found.setdefault(seed, []).append(pmid)
-                if pmid in item.cited_by:
-                    found.setdefault(pmid, []).append(seed)
+            if item.reference_sources.get(pmid) == _ELINK:
+                found.setdefault(seed, []).append(pmid)
+            if item.citing_sources.get(pmid) == _ELINK:
+                found.setdefault(pmid, []).append(seed)
     return found
 
 
@@ -230,20 +238,16 @@ async def _checked(
 ) -> tuple[dict[str, SeedNeighbours], Reading]:
     """The neighbours with the citations by *pmids* as ELink's alone that the citing record does not have."""
     citations = {
-        pmid: [
-            seed
-            for seed, item in neighbours.items()
-            if item.listed_by.get(pmid) == frozenset({"pubmed"}) and pmid not in item.references
-        ]
+        pmid: [seed for seed, item in neighbours.items() if item.citing_sources.get(pmid) == frozenset({"pubmed"})]
         for pmid in pmids
     }
     missing, reading = await unrecorded_citations(source, {pmid: seeds for pmid, seeds in citations.items() if seeds})
     wrong: dict[str, dict[str, frozenset[str]]] = {}
     for pmid, seeds in missing.items():
         for seed in seeds:
-            wrong.setdefault(seed, {})[pmid] = frozenset({"elink"})
+            wrong.setdefault(seed, {})[pmid] = _ELINK
     return {
-        seed: replace(item, listed_by={**item.listed_by, **wrong[seed]}) if seed in wrong else item
+        seed: replace(item, citing_sources={**item.citing_sources, **wrong[seed]}) if seed in wrong else item
         for seed, item in neighbours.items()
     }, reading
 
@@ -265,18 +269,17 @@ async def _neighbours(
     )
     # iCite has no row yet for the newest papers, or a row without their references.
     unlisted = tuple(seed for seed in seeds if not references[seed])
-    listed: dict[str, dict[str, frozenset[str]]] = {
-        seed: dict.fromkeys(references[seed] | citing[seed], frozenset({"icite"})) for seed in seeds
-    }
+    listed: dict[LinkRelation, dict[str, dict[str, frozenset[str]]]] = {}
     both: tuple[tuple[LinkRelation, dict[str, set[str]]], ...] = (("references", references), ("citing", citing))
     for relation, links in both:
+        sources = listed[relation] = {seed: dict.fromkeys(links[seed], frozenset({"icite"})) for seed in seeds}
         for start in range(0, len(seeds), _SEEDS_AT_ONCE):
             report_progress(f"{relation} of the included records", start, len(seeds))
             batch = seeds[start : start + _SEEDS_AT_ONCE]
             for seed, found in (await source.get_pubmed_links(batch, relation)).items():
                 links[seed].update(found)
-                listed[seed].update(
-                    {pmid: listed[seed].get(pmid, frozenset()) | {name} for pmid, name in found.items()}
+                sources[seed].update(
+                    {pmid: sources[seed].get(pmid, frozenset()) | {name} for pmid, name in found.items()}
                 )
         report_progress(f"{relation} of the included records", len(seeds), len(seeds))
     neighbours = {
@@ -284,7 +287,8 @@ async def _neighbours(
             frozenset(references[seed] - {seed}),
             frozenset(citing[seed] - {seed}),
             scores.get(seed) or {},
-            listed[seed],
+            listed["references"][seed],
+            listed["citing"][seed],
         )
         for seed in seeds
     }

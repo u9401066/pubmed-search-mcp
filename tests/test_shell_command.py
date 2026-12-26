@@ -874,6 +874,21 @@ def test_the_reader_can_say_which_references_are_one_work(library: Library, shel
     assert rows["19621070"]["merged_on"].startswith("title, year 2009")
 
 
+def test_references_without_an_icite_row_can_be_merged(library: Library, shell: Any) -> None:
+    """Books and the newest papers are in PubMed's lists only."""
+    library.add("30", "A handbook", cited=None)
+    library.add("31", "A handbook, second edition", cited=None)
+    library.add("20", "Paper 20", cites=["30"])
+    library.add("21", "Paper 21", cites=["31"])
+    library.add("22", "Paper 22", cites=["30"])
+    for fields in ((), ("--fields", "+citations")):
+        code, out, err = shell("shared", "20", "21", "22", "--merge", "30,31", "--format", "jsonl", *fields)
+        assert code == 0, err
+        row = json.loads(out[0])
+        assert (row["pmid"], row["cited_in_set"], row["co_published"]) == ("30", 3, ["31"])
+        assert row.get("citations") is None
+
+
 def test_a_named_pair_keeps_the_versions_each_of_them_has(library: Library, shell: Any) -> None:
     """19621070 and 19622552 are merged without a word; the reader adds a third one to either of them."""
     _cite_pairs(library)
@@ -1006,6 +1021,25 @@ def test_expand_names_the_source_of_a_link_and_the_citations_among_the_included(
     }
     assert "listed only by NCBI's ELink" in err[0] and err[0].endswith("(4): 13 -> 1, 2; 1 -> 12; 2 -> 12")
     assert "to 2 included records, which are not listed | 1 citations among the included" in err[-1]
+
+
+def test_a_wrong_link_back_to_a_reference_is_told_from_the_right_one(
+    library: Library, shell: Any, monkeypatch: Any
+) -> None:
+    """The seed cites 10 in every source; that says nothing about ELink's claim that 10 cites the seed."""
+    library.add("1", "Seed", cites=["10"])
+    library.add("10", "Cited by the seed")
+
+    async def links(pmids: Sequence[str], relation: str) -> dict[str, dict[str, str]]:
+        return {pmid: {"10": "pubmed"} for pmid in pmids}
+
+    monkeypatch.setattr(library, "get_pubmed_links", links)
+    asked = ("expand", "--included", "1", "--format", "jsonl", "--fields", "pmid,listed_by")
+    assert "ELink" not in "\n".join(shell(*asked)[2])
+    library.wrong = {("10", "1")}
+    _, out, err = shell(*asked)
+    assert err[0].endswith("(1): 10 -> 1")
+    assert json.loads(out[0])["listed_by"] == ["pubmed", "elink", "icite"]
 
 
 def test_a_link_only_pubmed_has_is_followed(library: Library, shell: Any, monkeypatch: Any) -> None:

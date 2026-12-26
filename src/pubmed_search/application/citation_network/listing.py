@@ -584,7 +584,8 @@ def _merged(
     return MergedVersions(
         cited_by={pmid: tuple(paper for paper in papers if paper in cited_by[pmid]) for pmid in group},
         journals={pmid: str(bylines[pmid].get("journal") or "") for pmid in group},
-        year=links[group[0]].year or 0,
+        # iCite has no row for books and the newest papers, which only the caller can merge.
+        year=next((year for pmid in group if pmid in links and (year := links[pmid].year)), 0),
         authors=tuple(name for key, name in names[0].items() if all(key in other for other in names)),
         given=not merging.given.isdisjoint(group),
     )
@@ -679,7 +680,8 @@ async def shared_references(
         known = links.get(record.pmid)
         total = known.citation_count if known else None
         if len(group) > 1:
-            total = len({citer for pmid in group if pmid in citers for citer in citers[pmid].cited_by})
+            counted = [citers[pmid].cited_by for pmid in group if pmid in citers]
+            total = len(set().union(*counted)) if counted else None
         rows.append(
             LinkedRecord(
                 record.pmid,
