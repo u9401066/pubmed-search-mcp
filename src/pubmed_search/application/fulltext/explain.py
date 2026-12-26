@@ -7,11 +7,10 @@ command and the tool say the same.
 from __future__ import annotations
 
 import re
-from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from pubmed_search.shared.article_identity import doi_resolver_url, normalize_article_title
+from pubmed_search.shared.article_identity import doi_resolver_url, same_article_title
 
 from .article_ids import NCBI_IDS
 from .coverage import (
@@ -23,7 +22,9 @@ from .coverage import (
     PDF_READER_MISSING,
     PDF_TOO_SLOW,
     PDF_WITHOUT_TEXT,
+    TRANSIENT_CODES,
 )
+from .doi_check import PUBMED, REGISTRY
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -50,11 +51,21 @@ _PDF_REASONS = {
 }
 
 #: A publisher page that was read, and why its text is not given.
-_PAGE_REASONS: dict[str, str] = {
+_PAGE_REASONS: dict[FulltextSourceNoticeCode, str] = {
     "abstract_page_only": "the publisher's page shows only an abstract or a preview",
     "publisher_page_undecided": "could not tell whether the publisher's page holds the whole article; open it to see",
 }
 
+#: How a temporary failure is called; every other one is said to have failed.
+_TEMPORARY: dict[str, str] = {
+    "rate_limited": "rate limited",
+    "timeout": "did not answer in time",
+    "deadline_exceeded": "did not answer in time",
+}
+#: What the sources of links call a copy that anyone can open.
+_FREE = frozenset({"gold", "green", "hybrid", "bronze", "open_access", "free_to_read"})
+
+_NOT_SET_UP = "needs NCBI_EMAIL or UNPAYWALL_EMAIL: "
 _BEHIND_PROXY = "publishers' sites are read through this proxy only with PUBMED_TRUST_OUTBOUND_PROXY=true"
 _PMC_UNKNOWN = "not known whether PMC has it, because NCBI did not answer (retry)"
 _REFUSALS = frozenset({401, 402, 403, 451})
@@ -63,15 +74,99 @@ _LINK_STATUS_RE = re.compile(r"HTTP (\d{3})")
 
 #: Words a journal puts in the title of a version it later replaces.
 _EARLY_VERSION_RE = re.compile(r"\b(?:preliminary|interim)\s+(?:report|results|analysis|findings)\b", re.IGNORECASE)
-_TITLE_PREFIX_RE = re.compile(
-    r"^\s*(?:retracted|withdrawn|expression of concern)(?:\s+article)?\s*[:.]\s*", re.IGNORECASE
-)
-#: Titles more alike than this differ by spelling, punctuation or a subtitle.
-_SAME_TITLE = 0.6
+
+
+def temporary_failures(result: FulltextServiceResult) -> dict[str, str]:
+    """The PMC sources that failed for the moment, each with how, when that is why there is no text.
+
+    Empty when there is a text, and when PMC said that it gives none.
+    """
+    decided = notices_of(result, "front_matter_only", "licence_notice", "pdf_only")
+    # What NCBI does not give out, Europe PMC does not either as a rule, and it is often slow to say so.
+    if result.has_retrieved_text or result.pmc_embargo_until or decided or "ncbi_pmc" in result.sources_completed:
+        return {}
+    failed = {error.source: error.code for error in result.source_errors} | {
+        skipped.source: "deadline_exceeded" for skipped in result.sources_skipped if skipped.reason == "deadline"
+    }
+    if not result.pmcid:
+        # Whether PMC has the article is known only from its PMCID.
+        return {NCBI_IDS: _TEMPORARY.get(failed[NCBI_IDS], "failed")} if NCBI_IDS in failed else {}
+    # Europe PMC answers with a server error for articles that it does not offer.
+    known = {"europe_pmc": frozenset(_TEMPORARY), "ncbi_pmc": TRANSIENT_CODES}
+    return {
+        source: _TEMPORARY.get(failed[source], "failed")
+        for source, codes in known.items()
+        if failed.get(source) in codes
+    }
+
+
+def _about_the_article(result: FulltextServiceResult) -> list[str]:
+    """What PMC says about giving out this article."""
+    licence = bool(notices_of(result, "licence_notice"))
+    withheld = bool(notices_of(result, "front_matter_only"))
+    pdf_only = sorted({notice.source for notice in result.source_notices if notice.code == "pdf_only"})
+    return [
+        *(["the publisher does not allow text download from PMC"] if withheld and not licence else []),
+        *(
+            ["the licence of the preprint does not allow a copy in PMC (read it on the preprint server)"]
+            if licence
+            else []
+        ),
+        *([f"in PMC from {result.pmc_embargo_until} (embargo)"] if result.pmc_embargo_until else []),
+        *([f"only a PDF, no text at {', '.join(pdf_only)}"] if pdf_only else []),
+    ]
+
+
+def _unchecked_doi(result: FulltextServiceResult) -> list[str]:
+    """That a DOI was not used because the registry gave no answer about it, nor PubMed's record."""
+    codes = {error.source: error.code for error in result.source_errors}
+    if not result.unchecked_doi or REGISTRY not in codes:
+        return []
+    why = {"rate_limited": "is rate limited", "timeout": "did not answer"}
+    failed = [
+        f"{name} {why.get(codes[source], 'failed')}"
+        for source, name in ((PUBMED, "PubMed"), (REGISTRY, "Crossref"))
+        if source in codes
+    ]
+    # Only PubMed's own record tells that it has no DOI.
+    whose = "" if PUBMED in codes else "is only Europe PMC's and "
+    return [
+        f"DOI {result.unchecked_doi} {whose}could not be checked ({', '.join(failed)}), "
+        "so sources that go by DOI were not asked; retry"
+    ]
+
+
+def main_reason(result: FulltextServiceResult) -> str:
+    """The one reason that decides why there is no text, for a list of several articles."""
+    pdfs = {reason for _, reason in result.failed_links}
+    not_in_pmc = not result.pmcid and "pmc" in result.sources_without_copy
+    reasons = [
+        *_about_the_article(result),
+        *(text for code, text in _PAGE_REASONS.items() if notices_of(result, code)),
+        *(text for reason, text in _PDF_REASONS.items() if reason in pdfs and reason != PDF_READER_MISSING),
+        *(["a PDF was found, not read"] if PDF_READER_MISSING in pdfs else []),
+        *(["its DOI could not be checked, run it again"] if _unchecked_doi(result) else []),
+        "PMC gave no text" if result.pmcid else "not in PMC" if not_in_pmc else "no readable full text",
+    ]
+    return reasons[0]
+
+
+def reader_settings(result: FulltextServiceResult, *, behind_proxy: bool = False) -> list[str]:
+    """What the reader can change on this computer to have more places read for articles such as this one."""
+    unset = sorted({error.source for error in result.source_errors if error.code == "configuration_required"})
+    return [
+        *(
+            [_PDF_REASONS[PDF_READER_MISSING]]
+            if any(why == PDF_READER_MISSING for _, why in result.failed_links)
+            else []
+        ),
+        *([_BEHIND_PROXY] if behind_proxy and (result.failed_links or result.pdf_links) else []),
+        *([_NOT_SET_UP + ", ".join(unset)] if unset else []),
+    ]
 
 
 def why_no_text(result: FulltextServiceResult, *, behind_proxy: bool = False) -> list[str]:
-    """One phrase per reason, the one that says most about the article first.
+    """One phrase per reason, a temporary failure first and then the one that says most about the article.
 
     Args:
         result: A retrieval without text.
@@ -82,9 +177,6 @@ def why_no_text(result: FulltextServiceResult, *, behind_proxy: bool = False) ->
         for notice in result.source_notices
         if notice.code in {"abstract_page_only", "publisher_page_undecided"}
     }
-    withheld = any(notice.code == "front_matter_only" for notice in result.source_notices)
-    licence = any(notice.code == "licence_notice" for notice in result.source_notices)
-    pdf_only = [notice.source for notice in result.source_notices if notice.code == "pdf_only"]
     absent = [
         *result.sources_without_copy,
         *(notice.source for notice in result.source_notices if notice.code == "no_body"),
@@ -96,9 +188,13 @@ def why_no_text(result: FulltextServiceResult, *, behind_proxy: bool = False) ->
         *(error.source for error in result.source_errors),
         *(skipped.source for skipped in result.sources_skipped),
     }
+    temporary = {} if pmc_unknown else temporary_failures(result)
+    said = {NCBI_IDS} if pmc_unknown else set(temporary)
     groups: dict[str, list[str]] = {"refused": [], "rate limited": [], "failed": [], "late": [], "setup": []}
     for error in result.source_errors:
-        if pmc_unknown and error.source == NCBI_IDS:
+        if error.source in said:
+            continue
+        if result.unchecked_doi and error.source in {PUBMED, REGISTRY}:
             continue
         if error.status_code in _ABSENT:
             absent.append(error.source)
@@ -129,11 +225,10 @@ def why_no_text(result: FulltextServiceResult, *, behind_proxy: bool = False) ->
     groups["late"] += [
         skipped.source
         for skipped in result.sources_skipped
-        if skipped.reason == "deadline" and not (pmc_unknown and skipped.source == NCBI_IDS)
+        if skipped.reason == "deadline" and skipped.source not in said
     ]
-    groups["setup"] += [skipped.source for skipped in result.sources_skipped if skipped.reason == "not_configured"]
     unanswered = {source for sources in groups.values() for source in sources}
-    absent = [source for source in absent if source not in unanswered | set(pages.values())]
+    absent = [source for source in absent if source not in unanswered | said | set(pages.values())]
 
     def named(sources: list[str]) -> str:
         return ", ".join(sorted(set(sources)))
@@ -150,23 +245,36 @@ def why_no_text(result: FulltextServiceResult, *, behind_proxy: bool = False) ->
         f"no answer{seconds}, not waited for: ": groups["late"],
         "rate limited, retry later: ": groups["rate limited"],
         **no_copy,
-        "needs NCBI_EMAIL or UNPAYWALL_EMAIL: ": groups["setup"],
+        _NOT_SET_UP: groups["setup"],
     }
     return [
         *([_PMC_UNKNOWN] if pmc_unknown else []),
-        *(["the publisher does not allow text download from PMC"] if withheld and not licence else []),
-        *(
-            ["the licence of the preprint does not allow a copy in PMC (read it on the preprint server)"]
-            if licence
-            else []
-        ),
-        *([f"in PMC from {result.pmc_embargo_until} (embargo)"] if result.pmc_embargo_until else []),
-        *([f"only a PDF, no text at {named(pdf_only)}"] if pdf_only else []),
+        *([f"temporary failure, ask again: {failures_text(temporary)}"] if temporary else []),
+        *_unchecked_doi(result),
+        *_about_the_article(result),
         *(f"{_PAGE_REASONS[code]}: {doi_resolver_url(result.doi or '')}" for code in pages),
         *(f"{lead}: {named(list(hosts[reason]))}" for reason, lead in _PDF_REASONS.items() if reason in hosts),
         *([_BEHIND_PROXY + (f": {named(list(unopened))}" if unopened else "")] if proxy else []),
         *(lead + named(sources) for lead, sources in phrases.items() if sources),
     ]
+
+
+def failures_text(failures: Mapping[str, str]) -> str:
+    """What :func:`temporary_failures` found, on one line."""
+    return ", ".join(f"{source} {how}" for source, how in failures.items())
+
+
+def has_pmc_page(result: FulltextServiceResult) -> bool:
+    """Whether PMC shows a page of this article that can have the text; it is read for one article only."""
+    return "/pmc.ncbi" in article_page(result) and not notices_of(result, "pdf_only")
+
+
+def free_link(result: FulltextServiceResult) -> dict[str, Any] | None:
+    """The link to a copy that a source lists as free and that did not fail; it was not checked."""
+    refused = {url for url, reason in result.failed_links if reason not in {LINK_NOT_REACHED, LINK_NOT_OPENED}}
+    passed_over = refused | {article_page(result)}
+    free = (link for link in best_links(result) if link.get("access") in _FREE)
+    return next((link for link in free if link.get("url") not in passed_over), None)
 
 
 def best_links(result: FulltextServiceResult) -> list[dict[str, Any]]:
@@ -175,7 +283,7 @@ def best_links(result: FulltextServiceResult) -> list[dict[str, Any]]:
     refused = {url for url, reason in result.failed_links if reason not in {LINK_NOT_REACHED, LINK_NOT_OPENED}}
 
     def rank(link: Mapping[str, Any]) -> tuple[bool, bool, bool]:
-        free = link.get("access") in {"gold", "green", "hybrid", "bronze", "open_access", "free_to_read"}
+        free = link.get("access") in _FREE
         return link.get("url") in refused, not free, link.get("type") != "pdf"
 
     return sorted(result.pdf_links, key=rank)
@@ -223,8 +331,7 @@ def version_note(text_title: str | None, record: Mapping[str, Any]) -> str:
         )
     if recorded.startswith("["):
         return ""  # PubMed's translation of a title in another language.
-    first, second = (normalize_article_title(_TITLE_PREFIX_RE.sub("", title)) for title in (text_title, recorded))
-    if first in second or second in first or SequenceMatcher(None, first, second).ratio() >= _SAME_TITLE:
+    if same_article_title(text_title, recorded):
         return ""
     return f'this text has another title than the PubMed record{cited} and may be another version: "{text_title}"'
 
@@ -283,13 +390,19 @@ __all__ = [
     "COVERED_COLUMN",
     "article_page",
     "best_links",
+    "failures_text",
+    "free_link",
+    "has_pmc_page",
+    "main_reason",
     "missing_parts",
     "no_figures",
     "notices_of",
     "other_version",
+    "reader_settings",
     "table_gap_note",
     "table_gap_notes",
     "table_legend",
+    "temporary_failures",
     "text_notes",
     "text_warnings",
     "version_note",

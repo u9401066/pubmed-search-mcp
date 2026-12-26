@@ -453,11 +453,14 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
         - Get variant pathogenicity classifications
 
         Args:
-            query: Gene name, variant, or disease condition
+            query: Gene name, variant, or disease condition. For a bare rs number, records with
+                another dbSNP number are left out and counted in left_out; one that names the
+                number in an alias (alias_rsid), as after a merge in dbSNP, stays
             limit: Maximum results (1-50)
 
         Returns:
-            JSON with variant records including significance and conditions
+            JSON with variant records including significance, conditions, rsid and cdna_change;
+            the parts of a haplotype stand in the same order in both, - where one has none
         """
         # Normalize inputs
         try:
@@ -471,13 +474,28 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
             )
         try:
             from pubmed_search.infrastructure.sources import get_ncbi_extended_client
+            from pubmed_search.infrastructure.sources.ncbi_extended import with_other_rsid
 
             client = get_ncbi_extended_client()
-            results = await client.search_clinvar(
+            found = await client.search_clinvar(
                 query=query,
                 limit=limit,
             )
+            others = with_other_rsid(query, found)
+            results = [variant for variant in found if variant not in others]
+            rsids = list(dict.fromkeys(variant["rsid"] for variant in others))
 
+            if others and not results:
+                titles = {variant["rsid"]: variant.get("title") for variant in others}
+                named = ", ".join(f"{rsid} = {title}" if title else rsid for rsid, title in titles.items())
+                more = " ClinVar may have more records: raise limit." if len(found) >= limit else ""
+                return ResponseFormatter.no_results(
+                    query=query,
+                    suggestions=[
+                        f"Every record ClinVar returned ({len(others)}) has another dbSNP number: {named}.{more} "
+                        "Search for one of these if dbSNP has merged the number into it"
+                    ],
+                )
             if not results:
                 return ResponseFormatter.no_results(
                     query=query,
@@ -493,6 +511,7 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
                     "status": "success",
                     "source": "clinvar",
                     "count": len(results),
+                    **({"left_out": {"count": len(others), "rsids": rsids}} if others else {}),
                     "variants": results,
                 },
                 indent=2,

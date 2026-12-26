@@ -248,3 +248,16 @@ transcript count is.
 - **Open:** supplements are named with their address, not read; status as of a
   date in `check-refs`; an agent that writes raw calls before reading any help.
 - **Re-measure:** the last 20 tasks of gate 2.
+
+### F19 - deductions in the last batch of gate 2 (fixed, not yet measured again)
+
+- **Evidence:** 20 ratings and transcripts on 0.24.0
+  (`docs/reports/noninferiority-gate2c-2026/satisfaction.json`). Command 84,
+  own API calls 83. Largest deductions: no grants column (20), abstract only for
+  articles PMC shows as a page (20 and 12), another journal passed as OK (12).
+- **Fix:** 0.25.0, list in `docs/reports/noninferiority_gate2c_2026-12-26.md`.
+- **Open:** journal lookup, batch lookup of genes and variants, records outside
+  PubMed; three agents wrote raw calls from habit without reading any help. A
+  `bin/` directory in the plugin would put the command on the PATH, but claude.ai
+  and Cowork do not install a plugin that has one.
+- **Re-measure:** the next benchmark step, when its cost is approved.

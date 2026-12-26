@@ -843,3 +843,41 @@ def test_words_are_found_however_they_are_typeset() -> None:
         assert found("recurrence free", literal=literal) == []
     assert found("[\u2010-\u2015]free", literal=False) == ["The recurrence\u2010free survival was 84%."]
     assert found("inter\u00admediate", literal=True)
+
+
+def _linked(*numbers: int) -> str:
+    return ", ".join(f'<xref rid="b{number}" ref-type="bibr">[{number}]</xref>' for number in numbers)
+
+
+@pytest.mark.parametrize(
+    ("caption", "cell", "printed"),
+    [
+        ("Pain, median [interquartile range]", f"20 [{_linked(*range(15, 26))}]", "20 [15\u201325]"),
+        ("Pain, median [interquartile range]", f"9.2 [{_linked(7, 8, 9, 10, 11)}] h", "9.2 [7\u201311] h"),
+        # A count of studies with their references, a gap in the numbers, and a table without ranges.
+        ("Age range of the studies", f"3 [{_linked(12, 13, 14)}]", "3 [[12], [13], [14]]"),
+        ("Age range of the studies", f"16 [{_linked(9, 32, 33)}]", "16 [[9], [32], [33]]"),
+        ("Included studies", f"4 [{_linked(3, 4, 5)}]", "4 [[3], [4], [5]]"),
+    ],
+    ids=["quartiles", "decimal value", "count of studies", "gap", "no ranges"],
+)
+def test_quartiles_tagged_as_references_are_printed_as_a_range(caption: str, cell: str, printed: str) -> None:
+    article = parse_jats_article(
+        "<article><front><article-meta><title-group><article-title>T</article-title></title-group></article-meta></front>"
+        f"<body><sec><title>Results</title><p>Text.</p><table-wrap><caption><p>{caption}</p></caption><table><tbody>"
+        f"<tr><td>Score</td><td>{cell}</td></tr></tbody></table></table-wrap></sec></body></article>",
+        source="NCBI PMC",
+    )
+    (table,) = article["sections"][0]["tables"]
+    assert table["rows"] == [["Score", printed]]
+
+
+@pytest.mark.parametrize("text", ["COVID-19 [{}] cases", "type 2 [{}] diabetes", "phase 3 [{}] trials"])
+def test_citations_in_a_sentence_stay_links_beside_a_range(text: str) -> None:
+    links = _linked(1, 2, 3) if "type" in text else _linked(2, 3, 4) if "phase" in text else _linked(18, 19, 20)
+    article = parse_jats_article(
+        "<article><front><article-meta><title-group><article-title>T</article-title></title-group></article-meta></front>"
+        f"<body><sec><title>Results</title><p>Aged 60 [55\u201370] years, {text.format(links)}.</p></sec></body></article>",
+        source="NCBI PMC",
+    )
+    assert article["sections"][0]["content"].count("], [") == 2

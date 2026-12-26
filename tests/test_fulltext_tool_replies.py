@@ -88,13 +88,13 @@ def get_fulltext(monkeypatch: pytest.MonkeyPatch, file_addresses: AsyncMock) -> 
         },
     }
 
-    def build(*_: Any, abstract_reader: Any = None, **__: Any) -> FulltextService:
+    def build(*_: Any, record_reader: Any = None, **__: Any) -> FulltextService:
         return FulltextService(
             europe_pmc_client_factory=_EuropePMC,
             unpaywall_client_factory=lambda: SimpleNamespace(get_oa_status=AsyncMock(return_value=oa)),
             core_client_factory=lambda: SimpleNamespace(search=AsyncMock(return_value=None)),
             downloader_factory=lambda: MagicMock(close=AsyncMock(), get_fulltext=AsyncMock(return_value=found)),
-            abstract_reader=abstract_reader,
+            record_reader=record_reader,
             file_addresses=file_addresses,
         )
 

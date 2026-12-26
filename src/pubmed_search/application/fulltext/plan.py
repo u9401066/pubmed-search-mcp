@@ -30,6 +30,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from .coverage import TRANSIENT_CODES
+
 if TYPE_CHECKING:
     from .service import FulltextRequest, FulltextServiceResult
 
@@ -47,16 +49,6 @@ PlanStepKind = Literal[
 PlanReason = Literal["no_body", "unstructured_text"]
 AccessClass = Literal["open", "free_to_read", "licensed", "unknown"]
 
-_TRANSIENT_CODES = frozenset(
-    {
-        "rate_limited",
-        "upstream_retries_exhausted",
-        "upstream_connection_error",
-        "timeout",
-        "deadline_exceeded",
-        "cache_error",
-    }
-)
 # Access values that are verified open access (Unpaywall/OpenAlex vocabulary; "alternative"
 # rows are further Unpaywall OA locations). Anything else never gets open-access wording.
 _OPEN_ACCESS = frozenset(
@@ -199,7 +191,7 @@ def _clean(step: dict[str, Any]) -> dict[str, Any]:
 
 
 def _transient_step(result: FulltextServiceResult, source: dict[str, str]) -> dict[str, Any] | None:
-    transient = [error for error in result.source_errors if error.code in _TRANSIENT_CODES]
+    transient = [error for error in result.source_errors if error.code in TRANSIENT_CODES]
     skipped = [row.source for row in result.sources_skipped if row.reason == "deadline"]
     if not transient and not skipped:
         return None
@@ -239,8 +231,6 @@ def _pmc_page_step(
         why += f" The server could not read the page this time ({page_errors[0].code})."
     elif ("pmc_html", "no_body") in notices:
         why += " The server read the page but found no body text; check it in the host before concluding."
-    elif "not_configured" in skipped:
-        why += " Server-side page reading needs the operator's NCBI contact address (NCBI_EMAIL)."
     elif "deadline" in skipped:
         why += " The server did not reach the page before the get_fulltext deadline."
     elif not context.article_page_enabled:

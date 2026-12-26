@@ -290,3 +290,16 @@ def test_databank_numbers_are_read_once_each() -> None:
     banks = [{"DataBankName": "NTR", "AccessionNumberList": ["1880"]}, banks[1]]
     assert SearchMixin._extract_databank_entries({"DataBankList": banks}) == ["NTR 1880", "GEO NCT00000001", "GEO GSE1"]
     assert SearchMixin._extract_databank_entries({}) == []
+
+
+def test_a_databank_entry_without_a_digit_is_no_number() -> None:
+    """PMID 36809199: NLM's own list has scraps of the abstract; a mistyped number stays."""
+    from pubmed_search.infrastructure.ncbi.search import SearchMixin
+
+    numbers = ["NCTID-an id", "NCTID to re", "NCT00411216", "NCT0130657"]
+    record = {"DataBankList": [{"DataBankName": "ClinicalTrials.gov", "AccessionNumberList": numbers}]}
+    assert SearchMixin._extract_accession_numbers(record) == ["NCT00411216", "NCT0130657"]
+    assert SearchMixin._extract_databank_entries(record) == [
+        "ClinicalTrials.gov NCT00411216",
+        "ClinicalTrials.gov NCT0130657",
+    ]

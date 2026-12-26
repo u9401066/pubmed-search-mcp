@@ -1,5 +1,15 @@
 # Active Context
 
+## Release record — v0.25.0 gate-2 last batch (2026-12-26)
+
+The command stays at 84-85 although every release fixed what was found: each new
+batch meets other gaps. Right answers no longer separate the arms (nearly
+all are right, also without our tools), so the next step compares cost and time with a control
+arm. An identifier from one source is a claim, not a fact: Europe PMC gave 38 of
+67 older papers the DOI of another article. A repair needs a reviewer who
+chooses other records than the author. Evidence:
+`docs/reports/noninferiority_gate2c_2026-12-26.md`.
+
 ## Release record — v0.24.0 gate-2 second batch (2026-12-26)
 
 Read transcripts, not only ratings: the agent never complains about a missing

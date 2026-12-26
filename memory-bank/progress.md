@@ -1,5 +1,13 @@
 # Progress (Updated: 2026-12-25)
 
+## 2026-12-26 — v0.25.0 last batch of gate 2 and its deductions
+
+- Done: the last 20 tasks on 0.24.0 with a survey (all right after a blind
+  ruling on one cell, data from the command in 14, command rated 84), gate 2
+  summarized, deductions reproduced and repaired in six packages.
+- Open: the next step of the benchmark (40 tasks, both arms, about $106) waits
+  for the user's approval; satisfaction goal of 99 not reached.
+
 ## 2026-12-26 — v0.24.0 second batch of gate 2 and its obstacles
 
 - Done: 20 tasks on 0.23.0 (all right after a blind ruling on one cell, data

@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 DEFAULT_PAGE = 50
 DEFAULT_FIELDS = ("pmid", "year", "journal", "type", "integrity", "citations", "title")
@@ -40,9 +44,22 @@ FIELDS = (
     "orcids",
     "received",
     "accepted",
+    "grants",
+    "notice_titles",
+    "mesh_full",
 )
 #: Columns that came after 0.23.0: ``--fields all`` writes them behind all others.
-NEW_FIELDS = ("first_author", "last_author", "author_details", "orcids", "received", "accepted")
+NEW_FIELDS = (
+    "first_author",
+    "last_author",
+    "author_details",
+    "orcids",
+    "received",
+    "accepted",
+    "grants",
+    "notice_titles",
+    "mesh_full",
+)
 #: What ``--format text`` shows of every record.
 TEXT_FIELDS = ("pmid", "year", "journal", "type", "first_author", "integrity", "title", "abstract")
 #: Columns a command adds, whatever --fields names: how a record is tied to the articles asked about.
@@ -143,6 +160,20 @@ def _year(text: str) -> int:
 _positive.__name__ = "count"
 _year.__name__ = "year"
 
+_DATE = re.compile(r"(\d{4})[-/.](\d{1,2})(?:[-/.](\d{1,2}))?")
+
+
+def _year_not_day(advice: str, separator: str = "/") -> Callable[[str], int]:
+    """Reads a year as :func:`_year`, and refuses a date with *advice*, in which ``DAY`` stands for it."""
+
+    def year(text: str) -> int:
+        if match := _DATE.fullmatch(text):
+            day = separator.join(part.zfill(2) for part in match.groups() if part)
+            raise argparse.ArgumentTypeError(f"takes a year; {advice.replace('DAY', day)}")
+        return _year(text)
+
+    return year
+
 
 def _command(
     commands: argparse._SubParsersAction[argparse.ArgumentParser], name: str, text: str, epilog: str = ""
@@ -223,7 +254,7 @@ def _filter_options(parser: argparse.ArgumentParser, sort: tuple[str, ...]) -> N
         help="with --type rct, trial, meta or systematic review: also those that only state it in title or abstract, "
         "their type with ?",
     )
-    _year_options(parser)
+    _year_options(parser, "the QUERY" if "relevance" in sort else "--match")
     date = "" if "relevance" in sort else "; date is newest PMID first"
     parser.add_argument("--sort", choices=sort, default=sort[0], help=f"default {sort[0]}{date}")
 
@@ -234,19 +265,28 @@ def _grep_option(parser: argparse.ArgumentParser) -> None:
         action="append",
         metavar="REGEX",
         help="only records with a match in the title, a section of the abstract (all of it without sections), or one "
-        "MeSH heading, publication type or keyword; column match has the text. 12579 finds 12,579 and 12 579 too, 0.65 finds 0\u00b765. A capital letter "
+        "MeSH heading, publication type or keyword; column match has the text. With mesh_full named in --fields a "
+        "heading has its subheadings: 'Asthma.*therapy'. 12579 finds 12,579 and 12 579 too, 0.65 finds 0\u00b765. A capital letter "
         "makes it case-sensitive. Repeatable: each has to match somewhere in the record. stderr says how many were left out",
     )
 
 
-def _year_options(parser: argparse.ArgumentParser) -> None:
+def _year_options(parser: argparse.ArgumentParser, day_in: str = "the QUERY") -> None:
+    """``--since`` and ``--until``; *day_in* is where a day goes, empty for a command that takes none."""
+
+    def year(days: str) -> Callable[[str], int]:
+        advice = f"a day goes in {day_in}: {days}, or [crdt] for when a record entered PubMed"
+        return _year_not_day(advice if day_in else "--fields +epub_date,crdt shows the days of each record")
+
     parser.add_argument(
         "--since",
-        type=_year,
+        type=year('"DAY"[dp] : "3000"[dp]'),
         metavar="YEAR",
         help="published in or after, in print or online: either date is enough, and column year is the print one",
     )
-    parser.add_argument("--until", type=_year, metavar="YEAR", help="published in or before, likewise")
+    parser.add_argument(
+        "--until", type=year('"1000"[dp] : "DAY"[dp]'), metavar="YEAR", help="published in or before, likewise"
+    )
 
 
 def _mesh_options(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -347,7 +387,8 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         "  final: #drug AND delirium[tiab]\n\n"
         "not_found lists the terms PubMed dropped or could not find; for a MeSH heading that does not\n"
         "exist stderr names the right one, or those that come close (see mesh). It also names a tag, a\n"
-        "distance ([tiab:~3]) or a wildcard (? # $) that PubMed did not search with.\n\n"
+        "distance ([tiab:~3]) or a wildcard that PubMed did not search with: ? # $, and a * with fewer than\n"
+        "4 characters before it (fat*).\n\n"
         "  pubmed-search count --file strategy.txt --seeds known.txt --compare mesh words",
     )
     count.add_argument("queries", nargs="*", metavar="QUERY")
@@ -362,10 +403,11 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     _year_options(count)
     count.add_argument(
         "--compare",
-        action=_OnceAction,
+        action="append",
         nargs=2,
         metavar="NAME",
-        help="also count what two lines share and what each has alone: A AND B, A NOT B, B NOT A",
+        help="also count what two lines share and what each has alone: A AND B, A NOT B, B NOT A; repeatable, "
+        "one pair each",
     )
     count.add_argument(
         "--fields",
@@ -409,7 +451,8 @@ def build_parser(version: str) -> argparse.ArgumentParser:
             action=_OnceAction,
             metavar="QUERY",
             help="only those a PubMed query also finds: 'delirium[mesh]', '1[uid] OR 2[uid]' for given records, "
-            "'all[sb] NOT review[pt]' for all but reviews",
+            "'all[sb] NOT review[pt]' for all but reviews, '\"2015/03/02\"[crdt] : \"3000\"[crdt]' for those in PubMed "
+            "from a day on, 'review[ptyp:noexp]' for a type without its narrower ones",
         )
         link.add_argument("--all", action="store_true", help="every record, which is the default")
         _record_options(link, "records written (default: all)", name)
@@ -424,26 +467,27 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         "given as the image address; supplementary files are named with their address, not read. Without readable\n"
         "text: the abstract, marked ABSTRACT ONLY. A table row is | cell | cell |, and |---| stands below the heading\n"
         "rows at the top of a table that the source marks. Row 1 of a table is its first heading row, in --grep and\n"
-        "in --table --format tsv. TSV prints the cells of one table; for 1,3 or all each line starts with the label of\n"
-        "its table. An article nobody hands out is refused after about 15 s, with reasons and links; one listed as\n"
-        "open may take up to 60 s. In heading rows \u2190 marks a column covered by the heading to its left; data that\n"
-        "spans is repeated.\n"
+        "in --table --format tsv. TSV prints the cells of one table; for 1,3 or all, or words that pick several, each\n"
+        "line starts with the label of its table. An article nobody hands out is refused after about 15 s, with reasons\n"
+        "and links; one listed as open may take up to 60 s. In heading rows \u2190 marks a column covered by the heading\n"
+        "to its left; data that spans is repeated.\n"
         f"{_TRIALS_POINTER}\n\n"
         "Many articles in one run, a file each:\n"
         "  pubmed-search fulltext PMC8860036 PMC9553471 PMC11144431 -o texts/ --images\n"
-        "The same without introduction, discussion and references (a heading that none of these names covers is\n"
-        "left out too; --toc lists it):\n"
-        "  pubmed-search fulltext PMC8860036 PMC9553471 PMC11144431 -o texts/ --section abstract \\\n"
-        "    --section methods --section results --section figures",
+        "The same without the parts named; everything else stays, also a heading that only has the word, such as\n"
+        "Discussion topics, and a section of two parts such as Results and discussion when only one is named:\n"
+        "  pubmed-search fulltext PMC8860036 PMC9553471 PMC11144431 -o texts/ --skip introduction \\\n"
+        "    --skip discussion --skip 'back matter' --skip references",
     )
     fulltext.add_argument("ids", nargs="+", metavar="ID", help="one or more identifiers, a file, or - for stdin")
     part = fulltext.add_mutually_exclusive_group()
-    part.add_argument("--toc", action="store_true", help="the sections and tables with their sizes")
+    part.add_argument("--toc", action="store_true", help="the sections and tables with their sizes and captions")
     part.add_argument(
         "--table",
         action="append",
         metavar="N",
-        help="tables by number or label: 2, or 1,3,S1, or all, in one read of the article; repeatable",
+        help="tables by number or label: 2, or 1,3,S1, or all, in one read of the article; by the heading they stand "
+        "under; or else by words of a caption or heading: baseline; repeatable",
     )
     part.add_argument(
         "--grep",
@@ -463,7 +507,15 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         "--section",
         action="append",
         metavar="NAME",
-        help="a heading from --toc, or methods, results ...; repeatable; with --toc: the parts of that section and their sizes",
+        help="a heading from --toc, or methods, results ...; repeatable; with --toc: the parts of that section and their "
+        "sizes; abstract alone is read from PubMed, without waiting for a full text",
+    )
+    fulltext.add_argument(
+        "--skip",
+        action="append",
+        metavar="NAME",
+        help="leave this section out, with the tables under it: names as for --section, also references and "
+        "'back matter'; repeatable, or several with commas; an article without it is no error; with --table: takes tables away from those asked for",
     )
     _output_options(
         fulltext,
@@ -481,13 +533,15 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         "check-refs",
         "Check a reference list against PubMed; one line per reference. Entries are one per line, numbered\n"
         "(1. or 1) or (1) or [1], which may wrap), or separated by blank lines with their continuation lines indented.\n"
-        "Vancouver, AMA, APA, Harvard, MLA, Chicago, Nature, Elsevier and similar styles are read.",
+        "Vancouver, AMA, APA, Harvard, MLA, Chicago, Nature, Elsevier and similar styles are read. No title is needed\n"
+        "with first author, journal, year, volume and first page.",
         "OK every field that could be compared matches; not checked names the rest. A title may be cited in\n"
         "English or in the language of the paper, and without its subtitle. The year may be that of the online\n"
         "publication, also when only Crossref has it: detail names that of the issue. A preprint is compared with\n"
         "Crossref's record of it, and pmid is that of its journal article. The book of a chapter is checked in\n"
         "Crossref when PubMed has only the series\n"
-        "FIX a field is wrong: cited -> PubMed; authors: a cited co-author is not on the record, by surname alone\n"
+        "FIX a field is wrong: cited -> PubMed; authors: a cited co-author is not on the record, by surname alone;\n"
+        "journal: also when the cited abbreviation is another journal's, Pharm Res for Pharmacol Res\n"
         "RETRACTED, CONCERN | CORRECTED matches, and has an erratum. One that PubMed does not link, because it names\n"
         "the paper by citation only, is looked for by title words. It is missed when its title does not repeat that\n"
         "of the paper, or when its citation says too little or fits another paper too. For a preprint, detail says\n"

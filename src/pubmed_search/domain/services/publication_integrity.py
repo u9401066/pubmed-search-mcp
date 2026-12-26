@@ -155,6 +155,9 @@ _CROSSREF_UPDATE_TYPES: Mapping[str, str] = {
 _CROSSREF_VERSION_TYPES = frozenset({"new_version", "new_edition"})
 
 _DOI_RE = re.compile(r"\b10\.\d{4,9}/[^\s;]+")
+# Every version of a Cochrane review has its number: "10.1002/14651858.CD004667.pub6".
+_REVIEW_DOI_RE = re.compile(r"10\.1002/14651858\.(?P<number>(?:CD|MR)\d{6})(?:\.pub(?P<version>\d+))?$", re.IGNORECASE)
+_REVIEW_NUMBER_RE = re.compile(r"\b(?:CD|MR)\d{6}\b")
 # "J Am Coll Cardiol. 2014 Feb 25;63(7):746. doi: 10.1016/..."
 _CITED_PLACE_RE = re.compile(r"\s*([^;]+?)[.\s]\s*(\d{4})\b[^;:]*;\s*([^:;]+?)\s*:\s*([\w-]+)")
 # What NLM writes for an article without a PMID: "Oncotarget. 7:14605.", "Endocr Relat Cancer. 24(1):17."
@@ -384,13 +387,37 @@ def _is_untyped_notice(kinds: set[str], raw: Mapping[str, Any]) -> bool:
     )
 
 
+def cochrane_review(raw: Mapping[str, Any]) -> tuple[str, int] | None:
+    """The number of a Cochrane review and the version a record is, by its DOI: ``("CD004667", 6)``."""
+    match = _REVIEW_DOI_RE.match(_text(raw.get("doi")))
+    return (match["number"].upper(), int(match["version"] or 1)) if match else None
+
+
+def linked_review(link: Mapping[str, Any]) -> str:
+    """The number of the Cochrane review that a link names, or ``""``."""
+    match = _REVIEW_NUMBER_RE.search(_text(link.get("ref_source")).upper())
+    return match[0] if match else ""
+
+
+def is_newer_version_link(link: Mapping[str, Any]) -> bool:
+    return _PUBMED_VERSION_LINKS.get(_text(link.get("ref_type")).casefold()) == NEWER_VERSION
+
+
+def _links(raw: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The links of a record, of the newer versions of a Cochrane review only its own ones when there are any.
+
+    PubMed ties some versions to one of another review as well: 23450543, CD003774, to CD004667.
+    """
+    links = [link for link in raw.get("comments_corrections") or () if isinstance(link, Mapping)]
+    review = cochrane_review(raw)
+    if review and any(is_newer_version_link(link) and linked_review(link) == review[0] for link in links):
+        return [link for link in links if not is_newer_version_link(link) or linked_review(link) in {"", review[0]}]
+    return links
+
+
 def _pubmed_notices(raw: Mapping[str, Any]) -> tuple[list[IntegrityNotice], bool]:
     types = {_text(value).casefold() for value in raw.get("publication_types") or ()}
-    links = [
-        (_text(link.get("ref_type")).casefold(), link)
-        for link in raw.get("comments_corrections") or ()
-        if isinstance(link, Mapping)
-    ]
+    links = [(_text(link.get("ref_type")).casefold(), link) for link in _links(raw)]
     kinds = {kind for kind, _ in links}
     own_doi = _text(raw.get("doi")).casefold().rstrip(".),")
     own_links = [
@@ -496,12 +523,7 @@ def _is_place_of(citation: str, article: Mapping[str, Any]) -> bool:
 
 def newer_versions(raw: Mapping[str, Any]) -> list[str]:
     """The PMIDs of the versions that supersede a PubMed record; it may name several, and not only the last one."""
-    pmids = [
-        _text(link.get("pmid"))
-        for link in raw.get("comments_corrections") or ()
-        if isinstance(link, Mapping)
-        and _PUBMED_VERSION_LINKS.get(_text(link.get("ref_type")).casefold()) == NEWER_VERSION
-    ]
+    pmids = [_text(link.get("pmid")) for link in _links(raw) if is_newer_version_link(link)]
     return list(dict.fromkeys(filter(str.isdecimal, pmids)))
 
 

@@ -249,7 +249,10 @@ def test_when_nobody_answers_the_refusal_comes_after_fifteen_seconds(loop: Virtu
     assert {"unpaywall", "institutional", "core", "download"} <= set(world.asked), "one silent host held up the rest"
     late = next(reason for reason in why_no_text(result) if "not waited for" in reason)
     assert late.startswith("no answer within 15 s")
-    assert "ncbi_pmc" in late and "core" in late and "unpaywall" in late
+    assert "core" in late and "unpaywall" in late
+    # What may be otherwise in a minute is said first, and only there.
+    assert why_no_text(result)[0].startswith("temporary failure, ask again: ")
+    assert "ncbi_pmc did not answer in time" in why_no_text(result)[0] and "ncbi_pmc" not in late
     assert result.coverage_status != "complete"
 
 

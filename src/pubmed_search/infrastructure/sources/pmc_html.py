@@ -16,8 +16,9 @@ prohibits systematic or bulk downloading of PMC content from its website. The
 fulltext service therefore starts this source only for an explicit,
 single-article ``get_fulltext`` request; search prefetch and batch paths never
 reach it. Requests are fetched one page at a time through the fail-closed
-outbound HTTP layer, carry the configured NCBI contact identity, and draw from
-a dedicated, conservative process-wide rate budget.
+outbound HTTP layer, name this software with the configured NCBI contact address
+or else its public repository, and draw from a dedicated, conservative
+process-wide rate budget. A refusal (403, 429, bot challenge) is respected.
 """
 
 from __future__ import annotations
@@ -67,7 +68,7 @@ from pubmed_search.shared.async_utils import RetryableOperationError, get_rate_l
 from pubmed_search.shared.exceptions import RateLimitError
 from pubmed_search.shared.tenancy import current_tenant
 
-from .contact import first_contact_email, get_source_contact_email, is_configured_contact
+from .contact import first_contact_email, get_source_contact_email, is_configured_contact, page_user_agent
 from .runtime import get_source_runtime
 
 if TYPE_CHECKING:
@@ -1077,9 +1078,7 @@ class PMCArticlePageClient:
         clock: Callable[[], str] = _utc_now_iso,
         budget: PageVolumeBudget | None = None,
     ) -> None:
-        if not is_configured_contact(email):
-            raise ValueError("PMC page reads need the operator's NCBI contact address (NCBI_EMAIL)")
-        self._email = str(email).strip()
+        self._user_agent = page_user_agent(email)
         self._policy = SafeFetchPolicy(
             max_bytes=max_bytes, total_timeout=timeout, max_redirects=3, allowed_hosts=ALLOWED_PAGE_HOSTS
         )
@@ -1094,7 +1093,7 @@ class PMCArticlePageClient:
 
     def _headers(self) -> dict[str, str]:
         return {
-            "User-Agent": f"pubmed-search-mcp/1.0 (mailto:{self._email})",
+            "User-Agent": self._user_agent,
             "Accept": "text/html,application/xhtml+xml",
         }
 
@@ -1222,14 +1221,8 @@ def configured_page_contact(email: str | None = None) -> str | None:
 
 
 def get_pmc_article_page_client(email: str | None = None) -> PMCArticlePageClient:
-    """Return the runtime-owned PMC article-page client for the configured identity.
-
-    Raises:
-        ValueError: No operator contact address is configured (NCBI_EMAIL).
-    """
+    """Return the runtime-owned PMC article-page client for the configured identity."""
     resolved_email = configured_page_contact(email)
-    if resolved_email is None:
-        raise ValueError("PMC page reads need the operator's NCBI contact address (NCBI_EMAIL)")
 
     def _factory() -> PMCArticlePageClient:
         return PMCArticlePageClient(email=resolved_email)

@@ -98,6 +98,8 @@ _LISTS = (
     "arm_descriptions",
     "primary_outcomes",
     "secondary_outcomes",
+    "primary_outcome_descriptions",
+    "secondary_outcome_descriptions",
     "countries",
     "keywords",
     "secondary_ids",

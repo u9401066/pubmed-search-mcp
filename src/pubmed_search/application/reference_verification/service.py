@@ -23,10 +23,12 @@ import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
+from pubmed_search.application.cochrane_versions import ReviewVersions
 from pubmed_search.application.integrity_report import add_notice_titles, integrity_not_checked, pubmed_integrity
 from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.domain.services.publication_integrity import (
     STATUS_CORRECTED,
+    STATUS_EXPRESSION_OF_CONCERN,
     STATUS_NONE_FOUND,
     STATUS_UPDATED,
     assess_integrity,
@@ -38,6 +40,7 @@ from pubmed_search.shared.bounded_tasks import BoundedTaskSupervisor
 from pubmed_search.shared.exceptions import PublicRequestError
 
 from .authors import check_co_authors
+from .locators import read_place
 from .matching import (
     AMBIGUITY_SCORE_MARGIN,
     BOOK_LOOKUP_FAILED,
@@ -69,6 +72,7 @@ from .matching import (
     is_singled_out,
     lacks_only_the_year,
     leaves_version_open,
+    may_be_another_journal,
     may_cite_online_year,
     omitted_subtitle,
     online_year,
@@ -114,6 +118,7 @@ from .unresolved import (
     crossref_date,
     crossref_work,
     journals_named,
+    names_of_other_journals,
     pending_follow_up,
 )
 
@@ -164,14 +169,17 @@ DEFAULT_TOTAL_TIMEOUT_SECONDS = 60.0
 FOLLOW_UP_TIMEOUT_SECONDS = 15.0
 # Crossref names the book, the preprint or the online date of one accepted record; without an answer that is said.
 BOOK_LOOKUP_TIMEOUT_SECONDS = 10.0
-# Every list waits for the erratum search, which takes a second or two when nothing is wrong.
-ERRATUM_SEARCH_SHARE = 1 / 3
-ERRATUM_SEARCH_MAX_SECONDS = 15.0
+# Every list waits for the erratum search, which takes a second or two when nothing is wrong, and some for the lookup
+# of a journal's name or of the versions of a Cochrane review.
+LIST_SEARCH_SHARE = 1 / 3
+LIST_SEARCH_MAX_SECONDS = 15.0
 PUBLISHED_AS_FIELDS = ("pmid", "journal_abbrev", "year")
 ONLINE_DATE_SOURCE = "Crossref online date"
 PREPRINT_SOURCE = "Crossref preprint lookup"
 CITED_DOI_SOURCE = "Crossref lookup of the cited DOI"
 ERRATUM_SOURCE = "PubMed erratum search"
+JOURNAL_SOURCE = "PubMed journal lookup"
+VERSIONS_SOURCE = "PubMed search for versions of Cochrane reviews"
 SEARCH_CANDIDATE_LIMIT = 10
 DOI_CANDIDATES = 3
 MAX_ALTERNATIVE_NOTES = 3
@@ -284,6 +292,10 @@ class _ResolutionOutcome:
     preprint: CitedPreprint | None = None
 
 
+#: The reading and the outcome that a row was made of, by the index of the row.
+_Judged = dict[int, tuple[ParsedReference, _ResolutionOutcome]]
+
+
 def _with_cited_journal(article: dict[str, Any], names: list[str]) -> dict[str, Any]:
     """Note whether the *names* of the journals that PubMed knows by a cited one are the record's or all another's."""
     container = article.get("container") or {}
@@ -307,6 +319,25 @@ def _without_their_notices(parsed: ParsedReference, records: Iterable[dict[str, 
         if distinct.keys().isdisjoint(pubmed_notice_subjects(item))
         or is_singled_out(build_comparison(read_against(parsed, item), item))
     ]
+
+
+def _notice_at_place(parsed: ParsedReference, integrity: dict[str, Any]) -> dict[str, str]:
+    """The notice about a work that stands at the cited volume and first page, by PubMed's citation of it.
+
+    PubMed has no PMID for many older ones.
+    """
+    kinds = {STATUS_CORRECTED: "correction", STATUS_EXPRESSION_OF_CONCERN: "expression of concern"}
+    for notice in integrity["notices"]:
+        # "Lancet. 2023 Apr 15;401(10384):1266. doi: 10.1016/..."
+        place = read_place(notice.get("citation", "").partition(" doi:")[0].rstrip(" .")).locator
+        if (
+            "version" not in notice
+            and place.volume
+            and (place.volume, place.first_page) == (parsed.volume, parsed.first_page)
+        ):
+            pmid = {"pmid": notice["pmid"]} if notice.get("pmid") else {}
+            return {**pmid, "kind": kinds.get(notice["status"], "retraction notice")}
+    return {}
 
 
 def _differing_fields(comparison: dict[str, bool | None]) -> set[str]:
@@ -508,6 +539,7 @@ class ReferenceVerificationService:
 
         results_by_index: dict[int, dict[str, Any]] = {}
         seen: dict[int, list[dict[str, Any]]] = {parsed.index: [] for parsed in parsed_entries}
+        judged: _Judged = {}
         tasks: dict[asyncio.Future[Any], ParsedReference] = {}
         if not timed_out:
             semaphore = asyncio.Semaphore(self._max_concurrency)
@@ -519,6 +551,7 @@ class ReferenceVerificationService:
                         prefetched_citation_pmid=prefetched_citation_pmids.get(parsed.index),
                         article_cache=prefetched_articles,
                         seen=seen[parsed.index],
+                        judged=judged,
                     )
                 )
                 if task is None:
@@ -561,7 +594,7 @@ class ReferenceVerificationService:
                 )
 
         results = [results_by_index[index] for index in sorted(results_by_index)]
-        await self._follow_up(parsed_entries, results, seen, deadline=deadline)
+        await self._follow_up(parsed_entries, results, seen, judged, deadline=deadline)
         # A row that the broader search finds is written anew.
         for entry, row in zip(listed, results, strict=True):
             if entry.number:
@@ -636,12 +669,13 @@ class ReferenceVerificationService:
         parsed = self.parse_reference(reference_text, index=index)
         deadline = asyncio.get_running_loop().time() + self._total_timeout_seconds
         seen: list[dict[str, Any]] = []
+        judged: _Judged = {}
         try:
             row = await self._await_owned(
-                self._verify_parsed_reference(parsed, seen=seen),
+                self._verify_parsed_reference(parsed, seen=seen, judged=judged),
                 timeout=self._total_timeout_seconds,
             )
-            await self._follow_up([parsed], [row], {parsed.index: seen}, deadline=deadline)
+            await self._follow_up([parsed], [row], {parsed.index: seen}, judged, deadline=deadline)
             return row
         except asyncio.TimeoutError:
             return self._not_checked_row(
@@ -654,12 +688,13 @@ class ReferenceVerificationService:
         parsed_entries: list[ParsedReference],
         results: list[dict[str, Any]],
         seen: dict[int, list[dict[str, Any]]],
+        judged: _Judged,
         *,
         deadline: float,
     ) -> None:
         """Investigate unresolved rows and name integrity notices within the follow-up limit.
 
-        ``seen`` holds the records that the searches for each reference returned.
+        ``seen`` holds the records that the searches for each reference returned, ``judged`` what each row was made of.
         """
         loop = asyncio.get_running_loop()
         follow_up_deadline = min(deadline, loop.time() + self._follow_up_timeout_seconds)
@@ -724,7 +759,7 @@ class ReferenceVerificationService:
                     self._warn(row, "PubMed broader search")
                 elif broader["searched"]:
                     row["attempted_strategies"].append("broad_search")
-            found = await self._found_by_broader_search(parsed, row, seen[parsed.index], deadline=deadline)
+            found = await self._found_by_broader_search(parsed, row, seen[parsed.index], judged, deadline=deadline)
             if found is not None:
                 warnings = {"source_warnings": row["source_warnings"]} if row.get("source_warnings") else {}
                 row.clear()
@@ -733,21 +768,90 @@ class ReferenceVerificationService:
             for key in ("cited_place", "crossref"):
                 if evidence := answers.get((parsed.index, key)):
                     self._add_evidence(row, key, evidence)
-            at_place = {item["pmid"] for item in row["cited_place"].get("starts_here", [])}
+            place = row["cited_place"]
+            at_place = {item["pmid"] for key in ("starts_here", "without_letter") for item in place.get(key, [])}
             others = [article for article in seen[parsed.index] if str(article.get("pmid")) not in at_place]
             if closest := closest_records(parsed, others, few=broader["few"] if broader else ()):
                 row["closest_records"] = closest
 
+        reviews = await self._look_up_names_and_versions(results, judged, deadline=deadline)
         reports = [row["integrity"] for row in results]
         reports += [row["preprint"]["article_integrity"] for row in results if self._cites_other_work(row)]
-        await self._name_notices(reports, timeout=self._remaining_seconds(deadline))
+        await self._name_notices(reports, timeout=self._remaining_seconds(deadline), reviews=reviews)
         # Last, because a request that hangs also holds up those after it.
         await self._add_unlinked_errata(results, deadline=deadline)
 
-    async def _name_notices(self, reports: list[dict[str, Any]], *, timeout: float) -> None:
+    async def _look_up_names_and_versions(
+        self, results: list[dict[str, Any]], judged: _Judged, *, deadline: float
+    ) -> ReviewVersions:
+        """Judge anew what names another journal, and link outdated Cochrane reviews to their newest version.
+
+        One search each asks for the whole list, and only when it has such a name or review. Without an answer in time
+        the verdicts stand, and the source is named.
+        """
+        found: dict[int, dict[str, Any]] = {}
+        cited: dict[int, tuple[str, str]] = {}
+        for row in results:
+            parsed, outcome = judged.get(row["index"], (None, None))
+            if not (parsed and outcome and outcome.article and row["matched_article"]) or outcome.preprint:
+                continue
+            found[row["index"]] = article = outcome.article
+            reading = read_against(parsed, article)
+            is_settled = row["comparison"]["journal"] and "corrections_withheld_reason" not in row
+            if is_settled and not reading.book and may_be_another_journal(reading.journal, article):
+                cited[row["index"]] = reading.journal, str(article["pmid"])
+        reviews = ReviewVersions()
+        timeout = self._list_search_seconds(deadline)
+        others, failure = await asyncio.gather(
+            self._await_owned(names_of_other_journals(cited.values(), self._search), timeout=timeout),
+            self._await_owned(reviews.read(found.values(), self._search), timeout=timeout),
+            return_exceptions=True,
+        )
+        for problem in (others, failure):
+            if isinstance(problem, BaseException):
+                logger.warning("Journals or versions of reviews could not be looked up (%s)", type(problem).__name__)
+        for row in results:
+            if (index := row["index"]) not in found:
+                continue
+            article = found[index]
+            if index in cited and isinstance(others, BaseException):
+                self._warn(row, JOURNAL_SOURCE)
+            elif not isinstance(others, BaseException) and cited.get(index) in others:
+                self._judge_anew(row, *judged[index])
+            if reviews.unread(article):
+                self._warn(row, VERSIONS_SOURCE)
+            elif (linked := reviews.linked(article)) is not article:
+                row["integrity"] = pubmed_integrity(linked)
+        return reviews
+
+    def _judge_anew(self, row: dict[str, Any], parsed: ParsedReference, outcome: _ResolutionOutcome) -> None:
+        """Compare a reference again whose journal is another one than that of its record.
+
+        No other record is looked for: a slow search would take back the verdict on this one.
+        """
+        article = cast("dict[str, Any]", outcome.article)
+        container = {**(article.get("container") or {}), "other_journal": True}
+        outcome = replace(outcome, article=article | {"container": container})
+        kept = {key: row[key] for key in ("identifier_assessment", "source_warnings") if key in row}
+        fresh = self._assessed_row(parsed, outcome)
+        warnings = [*kept.get("source_warnings", []), *fresh.get("source_warnings", [])]
+        row.clear()
+        row.update(fresh | kept)
+        if warnings:
+            row["source_warnings"] = list({item["source"]: item for item in warnings}.values())
+
+    def _list_search_seconds(self, deadline: float) -> float:
+        """How long the verdicts may wait for one search about the whole list."""
+        limit = min(self._follow_up_timeout_seconds * LIST_SEARCH_SHARE, LIST_SEARCH_MAX_SECONDS)
+        return min(limit, self._remaining_seconds(deadline))
+
+    async def _name_notices(
+        self, reports: list[dict[str, Any]], *, timeout: float, reviews: ReviewVersions | None = None
+    ) -> None:
         if reports := [report for report in reports if report["notices"]]:
+            named = add_notice_titles(reports, self._searcher.fetch_details, reviews)
             with contextlib.suppress(asyncio.TimeoutError):
-                await self._await_owned(add_notice_titles(reports, self._searcher.fetch_details), timeout=timeout)
+                await self._await_owned(named, timeout=timeout)
 
     @staticmethod
     def _cites_other_work(row: dict[str, Any]) -> bool:
@@ -766,12 +870,11 @@ class ReferenceVerificationService:
         ]
         if not rows:
             return
-        limit = min(self._follow_up_timeout_seconds * ERRATUM_SEARCH_SHARE, ERRATUM_SEARCH_MAX_SECONDS)
         errata: dict[str, list[str]] = {}
         try:
             await self._await_owned(
                 add_unlinked_errata(errata, [row["matched_article"] for row in rows], self._search),
-                timeout=min(limit, self._remaining_seconds(deadline)),
+                timeout=self._list_search_seconds(deadline),
             )
         except Exception as exc:
             logger.warning("Errata without a link could not be searched (%s)", type(exc).__name__)
@@ -782,7 +885,7 @@ class ReferenceVerificationService:
             for row in rows
             if (pmid := str(row["matched_article"]["pmid"])) in errata
         ]
-        await self._name_notices(found, timeout=min(limit, self._remaining_seconds(deadline)))
+        await self._name_notices(found, timeout=self._list_search_seconds(deadline))
 
     @staticmethod
     def _with_errata(row: dict[str, Any], pmids: list[str]) -> dict[str, Any]:
@@ -817,7 +920,13 @@ class ReferenceVerificationService:
             row["integrity"] = evidence.pop("integrity")
 
     async def _found_by_broader_search(
-        self, parsed: ParsedReference, row: dict[str, Any], records: list[dict[str, Any]], *, deadline: float
+        self,
+        parsed: ParsedReference,
+        row: dict[str, Any],
+        records: list[dict[str, Any]],
+        judged: _Judged,
+        *,
+        deadline: float,
     ) -> dict[str, Any] | None:
         """The row of a reference whose work only a broader search has found, or ``None``."""
         # Two searches may have returned the same record, which is no rival of itself.
@@ -833,12 +942,14 @@ class ReferenceVerificationService:
             return None
         if (doubted := row.get("identifier_assessment")) is None:
             outcome = await self._with_crossref_evidence(parsed, outcome, deadline=deadline)
+            judged[parsed.index] = parsed, outcome
             return self._assessed_row(parsed, outcome)
         reading = read_against(parsed, article)
         comparison = build_comparison(reading, article)
         evidence = identity_evidence(reading, article, comparison, method="broad_search")
         if correction_blocker(reading, article, comparison, evidence=evidence) is not None:
             return None
+        judged[parsed.index] = parsed, outcome
         replaced = doubted | {"replaced_by_pmid": str(article.get("pmid") or "")}
         return self._assessed_row(parsed, outcome) | {"identifier_assessment": replaced}
 
@@ -878,12 +989,13 @@ class ReferenceVerificationService:
         prefetched_citation_pmid: str | None = None,
         article_cache: dict[str, dict[str, Any]] | None = None,
         seen: list[dict[str, Any]] | None = None,
+        judged: _Judged | None = None,
     ) -> dict[str, Any]:
         """Verify one parsed reference, optionally reusing batch-prefetched data.
 
         ``prefetched_citation_pmid`` is ``None`` when the batch ECitMatch did not
         cover this row, ``""`` when it ran without a match, or the matched PMID.
-        The records that its searches return are added to ``seen``.
+        The records that its searches return are added to ``seen``, and what the row was made of to ``judged``.
         """
         if not parsed.cleaned_text:
             return self._recordless_row(
@@ -914,7 +1026,10 @@ class ReferenceVerificationService:
                 row["notes"].insert(0, self._identifier_note(parsed, outcome))
                 row["identifier_assessment"] = self._identifier_assessment(parsed, outcome)
             return row
-        return self._assessed_row(parsed, await self._with_crossref_evidence(parsed, outcome))
+        outcome = await self._with_crossref_evidence(parsed, outcome)
+        if judged is not None:
+            judged[parsed.index] = parsed, outcome
+        return self._assessed_row(parsed, outcome)
 
     async def _among_alike(
         self,
@@ -1120,7 +1235,7 @@ class ReferenceVerificationService:
             try:
                 article = _with_cited_journal(article, await in_time(lambda: journals_named(book, self._search)))
             except Exception:
-                failed.append("PubMed journal lookup")
+                failed.append(JOURNAL_SOURCE)
         outcome = replace(outcome, unavailable_sources=(*outcome.unavailable_sources, *failed))
         by_search = outcome.method not in {"pmid", "doi_search", "ecitmatch"}
         in_book = build_comparison(read_against(parsed, article), article)["journal"]
@@ -1320,6 +1435,8 @@ class ReferenceVerificationService:
             else:
                 flagged = "The journal article of the cited preprint"
         result["integrity"] = integrity
+        if {"volume", "first_page"}.intersection(mismatched_fields) and (notice := _notice_at_place(parsed, integrity)):
+            result["place_of_notice"] = notice
         if integrity["caution"]:
             notes.insert(
                 0,
@@ -1366,6 +1483,7 @@ class ReferenceVerificationService:
         prefetched_citation_pmid: str | None,
         article_cache: dict[str, dict[str, Any]],
         seen: list[dict[str, Any]],
+        judged: _Judged,
     ) -> dict[str, Any]:
         """Run one reference under the list-level concurrency cap."""
         async with semaphore:
@@ -1374,6 +1492,7 @@ class ReferenceVerificationService:
                 prefetched_citation_pmid=prefetched_citation_pmid,
                 article_cache=article_cache,
                 seen=seen,
+                judged=judged,
             )
 
     def _source_unavailable_row(

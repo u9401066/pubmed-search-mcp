@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from pubmed_search import __version__
+
+#: Where whoever runs a website can read what this client is and write to its authors, as in pyproject.toml.
+REPOSITORY_URL = "https://github.com/u9401066/pubmed-search-mcp"
+
 # Built-in defaults that only look like a contact. Providers that require a real
 # one refuse them, or must never receive them.
 PLACEHOLDER_CONTACTS = frozenset({"pubmed-search@example.com", "pubmed-search-mcp@example.com"})
@@ -36,9 +41,18 @@ def is_configured_contact(email: str | None) -> bool:
     return "@" in cleaned and cleaned not in PLACEHOLDER_CONTACTS
 
 
+def page_user_agent(email: str | None) -> str:
+    """How a reader of one PMC article page names itself: with the operator's address, or else its public repository."""
+    if is_configured_contact(email):
+        return f"pubmed-search-mcp/1.0 (mailto:{str(email).strip()})"
+    return f"pubmed-search-mcp/{__version__} (+{REPOSITORY_URL})"
+
+
 __all__ = [
     "PLACEHOLDER_CONTACTS",
+    "REPOSITORY_URL",
     "first_contact_email",
     "get_source_contact_email",
     "is_configured_contact",
+    "page_user_agent",
 ]

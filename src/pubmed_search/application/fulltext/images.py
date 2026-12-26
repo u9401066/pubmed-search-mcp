@@ -27,10 +27,16 @@ class SavedImages:
     sections: list[FulltextSection]
     files: dict[str, bytes] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
+    on_page: list[str] = field(default_factory=list)
+    """Figures whose image can still be found on the page of the article, which is read for one article only."""
 
 
 async def read_images(
-    sections: Sequence[FulltextSection], prefix: str, read: Callable[[str, int], Awaitable[bytes]]
+    sections: Sequence[FulltextSection],
+    prefix: str,
+    read: Callable[[str, int], Awaitable[bytes]],
+    *,
+    page_asked: bool = True,
 ) -> SavedImages:
     """Read the images whose addresses stand below the figures among *sections*, one after the other.
 
@@ -38,6 +44,7 @@ async def read_images(
         sections: What is printed of the article.
         prefix: Begins every file name, so that the files of one article stay together.
         read: Gives the file at an address, or fails when it is longer than the bytes that are left.
+        page_asked: Whether the page of the article was searched for the addresses.
     """
     saved = SavedImages(list(sections))
     left = MAX_ARTICLE_IMAGE_BYTES
@@ -57,11 +64,12 @@ async def read_images(
                 left -= len(saved.files[name])
             lines[number] = f"Image: {name} ({url})"
         saved.sections[position] = replace(section, content="\n".join(lines))
-    if without := [
-        section.path[-1]
-        for section in sections
-        if section.images is not None and not (section.images and all(url.startswith("http") for url in section.images))
-    ]:
+    without: list[str] = []
+    for section in sections:
+        if section.images is None or (section.images and all(url.startswith("http") for url in section.images)):
+            continue
+        (saved.on_page if section.images and not page_asked else without).append(section.path[-1])
+    if without:
         saved.problems.append(f"no image address for {', '.join(without)}; its text says where to look")
     return saved
 

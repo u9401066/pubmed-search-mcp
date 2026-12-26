@@ -476,8 +476,8 @@ Pre-release review hardening (same release):
   (100,000), depth (128), sections (5,000) and size (8 M characters). A
   breach is `invalid_input` for intake and `invalid_response` for the page.
   Intake parsing, file reads and store writes run in worker threads.
-- `pmc_html` needs an operator contact (`NCBI_EMAIL`; skipped as
-  `not_configured` otherwise), has hourly budgets per process and per tenant,
+- `pmc_html` names the operator's contact (`NCBI_EMAIL`), or without one the
+  software's version and public repository, has hourly budgets per process and per tenant,
   keeps redirects on NCBI hosts (checked before any status handling), backs
   off on 403, requires the page to declare its PMCID (canonical, citation URL
   meta or final URL) and its `citation_pmid` to match a known PMID, reports a

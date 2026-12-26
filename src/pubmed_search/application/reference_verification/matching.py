@@ -40,6 +40,8 @@ from .authors import (
     fold_name,
     fold_text,
     is_full_name,
+    is_same_group,
+    is_short_for,
     listed_authors,
     parse_author_surnames,
     trailing_group,
@@ -121,7 +123,12 @@ _IZE_RE = re.compile(r"(?<=[a-z])is(ation|ations|e|ed|es|ing)$")
 _LONGER_SPELLING_RE = re.compile(r"(?<=[a-z]{2}o)u(?=r)|(?<=l)l(?=(?:ed|ing|ers?)$)|(?<=og)ue(?=s?$)")
 _TITLE_WORD_RE = re.compile(r"[^\W_]+")
 # PubMed's marker on the title of a retracted or withdrawn article; ``integrity`` reports it.
-_WITHDRAWAL_MARKER_RE = re.compile(r"^\W*(?:retracted|withdrawn)(?: article)?\s*:\s*", re.IGNORECASE)
+# Citations also have the publisher's: ``Title. [RETRACTED]``, ``Title-RETRACTED``, and in front of a title that was
+# read without its first bracket ``RETRACTED ARTICLE] Title``.
+_WITHDRAWAL_MARKER_RE = re.compile(
+    r"(?i:^\W*(?:retracted|withdrawn)(?: article)?\s*:\s*|^\W*(?:retracted|withdrawn)(?: article)?[\])]\W*"
+    r"|\s*[\[(](?:retracted|withdrawn)(?: article)?[\])]\W*$)|\s*[-–—]\s*(?:RETRACTED|WITHDRAWN)\W*$"
+)
 # PubMed's full title goes on after the name: "Brain : a journal of neurology", or the same title in other languages.
 _JOURNAL_SUBTITLE_RE = re.compile(r"\s+[:=/]\s+|(?<=\b[A-Z]), ")
 # What a citation leaves out at the end: "... of the United States of America", "Acta oto-laryngologica. Supplementum".
@@ -233,6 +240,23 @@ def is_journal_name(cited: str, article: dict[str, Any]) -> bool:
     )
 
 
+def may_be_another_journal(cited: str, article: dict[str, Any]) -> bool:
+    """Whether a cited journal is the record's only by the openings of its words: ``Pharm Res`` for ``Pharmacol Res``.
+
+    Then another journal may have that very name, which PubMed has to tell. Not so for a name made of the words of the
+    record's own names, and for an abbreviation of a translated title, which PubMed does not list for the journal.
+    """
+    title, abbreviation = str(article.get("journal") or ""), str(article.get("journal_abbrev") or "")
+    original = title.split(" = ")[0]
+    if not is_journal_name(cited, {"journal": original, "journal_abbrev": abbreviation}):
+        return False
+    name = name_key(_SUPPLEMENT_WORD_RE.sub("suppl", cited))
+    names, solid, acronyms = _journal_keys(title, abbreviation)
+    if name.replace(" ", "") in solid | acronyms or _acronym(name) in names:
+        return False
+    return not set(name.split()) <= set(" ".join(names).split())
+
+
 def is_cochrane_review(article: dict[str, Any]) -> bool:
     return is_journal_name(COCHRANE_DATABASE["journal_abbrev"], article)
 
@@ -245,15 +269,9 @@ def _stand_for(cited: list[str], name: list[str], known: list[str]) -> bool:
             and _stand_for(cited[: len(name)], name[: len(cited)], known)
         )
     return all(
-        full.startswith(word) or (word in known and _is_short_for(*sorted((word, full), key=len)))
+        full.startswith(word) or (word in known and is_short_for(*sorted((word, full), key=len)))
         for word, full in zip(cited, name, strict=True)
     )
-
-
-def _is_short_for(short: str, word: str) -> bool:
-    """``Natl`` for ``National``: the letters of a word in their order, the first one included."""
-    letters = iter(word)
-    return short[0] == word[0] and all(letter in letters for letter in short)
 
 
 def _telling_words(name: str) -> list[str]:
@@ -626,7 +644,10 @@ def _field_matches(parsed: ParsedReference, article: dict[str, Any], field: str)
         return True
     if field == "journal":
         # PubMed also knows names that share no wording with its own: ``CVPR``.
-        return is_journal_name(cited, article) or bool((article.get("container") or {}).get("journal"))
+        container = article.get("container") or {}
+        return not container.get("other_journal") and (
+            is_journal_name(cited, article) or bool(container.get("journal"))
+        )
     if field == "first_author":
         # PubMed may list a study group before the first person ("CRASH-2 trial collaborators, Shakur H").
         people = (author.get("last_name") for author in article.get("authors_full") or () if isinstance(author, dict))
@@ -634,7 +655,7 @@ def _field_matches(parsed: ParsedReference, article: dict[str, Any], field: str)
         # Some old records keep the initials in the surname ("RAO BS").
         return _surname_key(cited) in {
             _surname_key(name) for record_name in names for name in (record_name, *parse_author_surnames(record_name))
-        } or is_full_name(cited, article)
+        } or (is_full_name(cited, article) or is_same_group(cited, article))
     if field == "issue":
         return issue_key(cited) == issue_key(record_value(article, "issue"))
     if field == "title":
@@ -992,6 +1013,8 @@ def build_corrections(
             correction = {"field": field, "cited": cited, source: value}
             if field == "title" and (omitted := _divided_title(cited, value)[1]):
                 correction["omitted"] = omitted
+            if field == "journal" and (article.get("container") or {}).get("other_journal"):
+                correction["cited_is"] = "another journal"
             corrections.append(correction)
     return corrections
 

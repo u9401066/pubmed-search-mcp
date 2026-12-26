@@ -5,7 +5,13 @@ from __future__ import annotations
 import pytest
 
 from pubmed_search.application.fulltext.intake import split_text_sections
-from pubmed_search.application.fulltext.sections import fit_sections, render_sections, requests_for, select_sections
+from pubmed_search.application.fulltext.sections import (
+    fit_sections,
+    render_sections,
+    requests_for,
+    select_sections,
+    without_sections,
+)
 from pubmed_search.infrastructure.sources.jats import parse_jats_article
 
 
@@ -323,3 +329,31 @@ def test_a_table_labelled_in_chinese_is_found_by_its_number(request_: str) -> No
     table = "<table-wrap><label>表{}</label><table><tbody><tr><td>年龄</td><td>0.99{}</td></tr></tbody></table></table-wrap>"
     parsed = _article(_sec("结果", "<p>正文。</p>" + table.format(1, 1) + table.format(2, 2)))
     assert _titles(parsed, request_) == ["结果 > 表2"]
+
+
+@pytest.mark.parametrize(
+    ("heading", "names"),
+    [
+        ("2. Materials & Methods", ["methods"]),
+        ("Patients and methods:", ["methods"]),
+        ("Results and Discussion", ["results", "discussion"]),
+        ("Introduction and background", ["introduction"]),
+    ],
+)
+def test_a_heading_made_of_names_goes_when_all_are_left_out(heading: str, names: list[str]) -> None:
+    outline = select_sections({"sections": [{"title": heading, "content": "Text."}]}, None).outline
+    assert without_sections([",".join(names)], outline) == ([], names)
+    if len(names) > 1:
+        assert without_sections(names[:1], outline) == (list(outline), [])
+
+
+def test_what_only_a_word_or_its_place_suggests_is_not_left_out() -> None:
+    titles = ["", "Methods", "Discussion topics", "Results", "Limitations of the study", "Discussion"]
+    outline = select_sections({"sections": [{"title": title, "content": "Text."} for title in titles]}, None).outline
+    kept, used = without_sections(["introduction", "methods", "results", "discussion", "conclusion"], outline)
+    # Text before the first heading is the introduction.
+    assert [section.title for section in kept] == ["Discussion topics", "Limitations of the study"]
+    assert used == ["introduction", "methods", "results", "discussion"]
+    # What the source declares counts, whatever the heading says.
+    declared = {"title": "Final remarks", "content": "Text.", "sec_types": ["discussion"]}
+    assert without_sections(["discussion"], select_sections({"sections": [declared]}, None).outline)[0] == []

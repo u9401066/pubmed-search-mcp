@@ -268,13 +268,22 @@ def test_columns_keep_the_registrys_codes_and_what_can_be_supported(
 def test_registered_outcomes_come_with_their_time_frame(library: Library, registry: Registry, shell: Any) -> None:
     study = json.loads(json.dumps(STUDIES[0]))
     study["protocolSection"]["outcomesModule"] = {
-        "primaryOutcomes": [{"measure": "Pain", "timeFrame": "24 hours"}, {"measure": "Death"}],
+        "primaryOutcomes": [
+            {"measure": "Pain", "timeFrame": "24 hours", "description": "Worst pain on a scale of 0 to 10"},
+            {"measure": "Death"},
+        ],
     }
     registry.studies = [study]
     _, out, _ = shell("trials", _nct(study), "--fields", "nct,primary_outcomes,secondary_outcomes")
     assert _rows(out) == [
         {"nct": _nct(study), "primary_outcomes": "Pain [24 hours]|Death", "secondary_outcomes": ""},
     ]
+    described = ("primary_outcome_descriptions", "secondary_outcome_descriptions")
+    _, out, _ = shell("trials", _nct(study), "--fields", ",".join(described))
+    assert _rows(out) == [{described[0]: "Pain: Worst pain on a scale of 0 to 10", described[1]: ""}]
+    assert {"PrimaryOutcomeDescription", "SecondaryOutcomeDescription"} <= {*registry.asked[-1]["fields"].split(",")}
+    # Behind the columns of earlier versions, which scripts read by position.
+    assert shell("trials", _nct(study), "--fields", "all")[1][0].split("\t")[-2:] == [*described]
 
 
 def test_unknown_and_earlier_numbers_are_named(
@@ -411,6 +420,7 @@ def test_papers_say_where_the_link_comes_from_and_what_they_are(
     assert rows["NCT06957704", ""]["title"]
     assert rows["NCT00019435", ""]["link"] == "none_found"
     assert "none is called the primary report" in err[-1]
+    assert 'Europe PMC also searches full texts: "NCT00019435"' in err[-1]
     assert not any("primary" in row["role"] for row in rows.values())
 
 
@@ -854,7 +864,7 @@ def test_the_sponsors_number_and_the_acronym_are_columns(library: Library, regis
     # Only on request, and behind the others when all are asked for.
     header = shell("trials", "NCT02901626")[1][0].split("\t")
     assert not {"org_study_id", "acronym"} & {*header}
-    assert shell("trials", "NCT02901626", "--fields", "all")[1][0].endswith("\turl\torg_study_id\tacronym")
+    assert "\turl\torg_study_id\tacronym" in shell("trials", "NCT02901626", "--fields", "all")[1][0]
 
 
 def test_a_refused_number_is_shown_with_all_that_was_given(library: Library, registry: Registry, shell: Any) -> None:

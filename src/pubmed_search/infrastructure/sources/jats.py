@@ -124,6 +124,8 @@ _BLOCK_TAGS = frozenset(
 _TABLE_ROW_PARENTS = frozenset({"table", "tbody", "tfoot", "thead"})
 # Blocks whose label belongs on the same line as their text.
 _LABELLED_BLOCK_TAGS = frozenset({"def-item", "disp-formula", "fn", "list-item"})
+# What stands at one image of a figure instead of a caption, such as "(a)", "B." or "(a, b)".
+_PANEL_MARK_RE = re.compile(r"\W*(?:[A-Za-z0-9]|[ivx]{2,4})?(?:\W+(?:[A-Za-z0-9]|[ivx]{2,4}))*\W*")
 _IMAGE_TAGS = frozenset({"graphic", "inline-graphic"})
 # What an image belongs to when it is not loose in the text.
 _IMAGE_HOLDERS = frozenset(
@@ -266,6 +268,46 @@ def _link_table_notes(root: Element) -> None:
                 raised.set("ref-type", "table-fn")
 
 
+# "20 [" with nothing but links to the reference list up to the "]": "20 [15-25]" as a publisher's program read it.
+_VALUE_OPENS_RANGE_RE = re.compile(r"(?:^|(?<=[\s(]))(\d+(?:\.\d+)?)\s*\[\s*$")
+_RANGES_IN_TABLE_RE = re.compile(
+    r"\binter-?\s?quartile|\bIQR\b|\bquartile|\brange\b|\d\s*\[\d+\.?\d*\s*[-\u2013]\s*\d", re.IGNORECASE
+)
+
+
+def _restore_ranges(root: Element) -> None:
+    """Print a range in a table as numbers where its source links them to the reference list.
+
+    Some publishers' programs take the quartiles in "20 [15-25]" for citations and tag the references 15 to 25.
+    A cell counts as such a range only if its table has ranges, no reference is left out and the value lies
+    inside: "3 [12,13,14]", three studies, stays a citation. In a sentence nothing tells "20 [15-25]" from
+    "type 2 [1-3]", so its links stay.
+    """
+    for wrap in root.iter("table-wrap"):
+        cells = [cell for cell in wrap.iter() if cell.tag in {"td", "th"} and cell.find(".//xref") is not None]
+        if not cells or not _RANGES_IN_TABLE_RE.search("".join(wrap.itertext())):
+            continue
+        for parent in (node for cell in cells for node in cell.iter()):
+            links = list(parent)
+            opening = _VALUE_OPENS_RANGE_RE.search(parent.text or "")
+            numbers = ["".join(link.itertext()).strip("[] ") for link in links]
+            if (
+                opening is None
+                or len(links) < 2
+                or not all(map(_is_citation, links))
+                or not all(number.isdecimal() for number in numbers)
+                or any((link.tail or "").strip() != "," for link in links[:-1])
+                or not (links[-1].tail or "").lstrip().startswith("]")
+                or numbers != [str(number) for number in range(int(numbers[0]), int(numbers[-1]) + 1)]
+                or not int(numbers[0]) <= float(opening[1]) <= int(numbers[-1])
+            ):
+                continue
+            shown = f"{numbers[0]}\u2013{numbers[-1]}" if len(links) > 2 else ", ".join(numbers)
+            parent.text = f"{(parent.text or '').rstrip()}{shown}{(links[-1].tail or '').lstrip()}"
+            for link in links:
+                parent.remove(link)
+
+
 def _quote_leads(root: Element) -> None:
     """Give each table, figure and image that a notice prints the words right before it, as its attribute ``lead``.
 
@@ -296,7 +338,7 @@ def _printed(node: Element, images: frozenset[Element]) -> Iterator[str | Elemen
     """The text of *node* and the tables, figures and *images* in it, in the order in which they stand."""
 
     def is_item(inner: Element) -> bool:
-        return inner.tag in {"fig", "table-wrap"} or inner in images
+        return inner.tag in {"fig", "table-wrap"} or inner in images or _is_captioned_group(inner)
 
     # A line break of the markup is a space; the blocks bring their own.
     parts = [(node.text or "").replace("\n", " ")]
@@ -333,7 +375,10 @@ def _loose_images(article: Element) -> list[Element]:
         node = stack.pop()
         if node.tag in _IMAGE_HOLDERS or (node.get("sec-type") or "").strip().lower() in _PDF_ONLY_SEC_TYPES:
             continue
-        if node.tag == "graphic":
+        if _is_captioned_group(node):
+            # The images of the group itself are in the figure list.
+            stack.extend(child for child in reversed(node) if child.tag == "fig-group")
+        elif node.tag == "graphic":
             found.append(node)
         elif node.tag == "p" and (inline := _images_alone(node)):
             found += inline
@@ -392,6 +437,7 @@ def parse_jats_article(
                 element.tag = element.tag.rsplit("}", 1)[-1]
         _order_tables(root)
         _link_table_notes(root)
+        _restore_ranges(root)
         _quote_leads(root)
 
         article = _main_article(root)
@@ -1385,49 +1431,114 @@ def loose_image(file: str, lead: str = "") -> dict[str, Any]:
     }
 
 
-def _parse_figures(article: Element) -> list[dict[str, Any]]:
-    """The main article's ``<fig>`` labels, captions and graphic references, then the images loose in its text."""
+def _is_captioned_group(node: Element) -> bool:
+    """A ``<fig-group>`` with a label or caption for the figures in it."""
+    return node.tag == "fig-group" and any(inline_text(child) for child in node if child.tag in {"label", "caption"})
+
+
+def figure_row(elem: Element, label: str = "", images: Sequence[str] = ()) -> dict[str, Any] | None:
+    """What the figure list says of *elem*, with *label* instead of its own and *images* besides its own."""
+    label = label or _label(elem)
+    marked_title, marked_caption = _marked_caption(elem)
+    caption_title, caption_text = unmarked(marked_title), unmarked(marked_caption)
+    if not re.search(r"\w", caption_text):
+        caption_text = ""
+    images = list(dict.fromkeys([*graphic_references(elem), *images]))
+    if not (label or images or caption_title or caption_text):
+        return None
+    cited = read_marks(f"{marked_title} {marked_caption}")[1]
+    return {
+        "figure_id": elem.get("id", ""),
+        "label": label,
+        "caption_title": caption_title or None,
+        "caption_text": caption_text,
+        "graphic_hrefs": images,
+        **({"citations": cited} if cited else {}),
+        **({"lead": lead} if (lead := elem.get("lead")) else {}),
+    }
+
+
+def read_figures(nodes: Iterable[Element]) -> list[dict[str, Any]]:
+    """The labels, captions and images of the figures among *nodes*, which stand in document order.
+
+    One figure can be a ``<fig-group>`` of images that have at most a letter each: these are one row. When the
+    figures of a group have captions or labels of their own, the caption of the group is a row before them, with
+    their labels as its ``parts``. A captioned group inside a group is one of these parts.
+    """
     figures: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
-
-    for fig_elem in (node for node in _iter_main(article) if node.tag == "fig"):
-        fig_id = fig_elem.get("id", "")
-        if fig_id:
-            if fig_id in seen_ids:
-                continue
-            seen_ids.add(fig_id)
-
-        label_elem = fig_elem.find("label")
-        label = inline_text(label_elem) if label_elem is not None else ""
-        marked_title, marked_caption = _marked_caption(fig_elem)
-        caption_title, caption_text = unmarked(marked_title), unmarked(marked_caption)
-        graphic_hrefs = graphic_references(fig_elem)
-
-        if not label and not graphic_hrefs and not caption_text:
+    in_a_row: set[Element] = set()
+    # What the group of a figure gives it: a better label, the words before the group, and where the caption is.
+    given: dict[Element, tuple[str, str, str]] = {}
+    for node in nodes:
+        is_group = _is_captioned_group(node)
+        if node in in_a_row or not (is_group or node.tag == "fig") or node.get("id", "") in seen_ids:
             continue
+        seen_ids.update(filter(None, [node.get("id")]))
+        label, lead, place = given.get(node, ("", "", ""))
+        lead = node.get("lead") or lead
+        inner = list(_members(node)) if is_group else []
+        if is_group and all(fig.tag == "fig" and _is_panel(fig) for fig in inner):
+            in_a_row.update(inner)
+            row = figure_row(node, label, [name for fig in inner for name in graphic_references(fig)])
+        else:
+            label = label or _label(node)
+            names = [_member_label(label, fig, number, len(inner)) for number, fig in enumerate(inner, 1)]
+            row = figure_row(node, label or " to ".join(filter(None, [*names[:1], *names[1:][-1:]])))
+            if row and names:
+                row["parts"] = names
+                place_of = f"[caption under {row['label']}]"
+                given.update((fig, (name, lead, place_of)) for fig, name in zip(inner, names, strict=True))
+        if row is None:
+            continue
+        if place and not (row["caption_title"] or row["caption_text"]):
+            row["caption_text"] = place
+        if lead and "lead" not in row:
+            row["lead"] = lead
+        figures.append(row)
+    return figures
 
-        figures.append(
-            {
-                "figure_id": fig_id,
-                "label": label,
-                "caption_title": caption_title or None,
-                "caption_text": caption_text,
-                "graphic_hrefs": graphic_hrefs,
-                **({"citations": cited} if (cited := read_marks(f"{marked_title} {marked_caption}")[1]) else {}),
-                **({"lead": lead} if (lead := fig_elem.get("lead")) else {}),
-            }
-        )
 
-    figures += [
+def _label(elem: Element) -> str:
+    label = elem.find("label")
+    return inline_text(label) if label is not None else ""
+
+
+def _members(group: Element) -> Iterator[Element]:
+    """The figures of a group, and the captioned groups in it, which have the figures below them."""
+    for child in group:
+        is_group = _is_captioned_group(child)
+        if is_group or child.tag == "fig":
+            yield child
+        if not is_group:
+            yield from _members(child)
+
+
+def _is_panel(fig_elem: Element) -> bool:
+    """Whether a figure of a group is only an image, perhaps with its letter, and the group has the caption."""
+    return all(map(_PANEL_MARK_RE.fullmatch, (_label(fig_elem), " ".join(figure_caption(fig_elem)))))
+
+
+def _member_label(group: str, fig_elem: Element, number: int, count: int) -> str:
+    """The label of one figure of a group, which must say more than its letter."""
+    own = _label(fig_elem)
+    if not group or not _PANEL_MARK_RE.fullmatch(own):
+        return own
+    return f"{group} {own or f'(image {number} of {count})'}"
+
+
+def _parse_figures(article: Element) -> list[dict[str, Any]]:
+    """The figures of the main article, then the images loose in its text."""
+    return read_figures(_iter_main(article)) + [
         loose_image(image.get(_XLINK_HREF) or image.get("href") or "", image.get("lead", ""))
         for image in _loose_images(article)
     ]
-    return figures
 
 
 __all__ = [
     "element_text",
     "figure_caption",
+    "figure_row",
     "graphic_references",
     "has_body_text",
     "inline_text",
@@ -1435,4 +1546,5 @@ __all__ = [
     "loose_image",
     "main_abstract",
     "parse_jats_article",
+    "read_figures",
 ]

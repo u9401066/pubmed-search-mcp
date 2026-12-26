@@ -53,12 +53,15 @@ _NEWER_KEYS = {
     "crdt": "crdt",
     "edat": "edat",
     "notice_dates": "crdt",
+    "notice_titles": "crdt",
     "language": "languages",
     "registry": "accession_numbers",
     "received": "received",
     "accepted": "accepted",
     "orcids": "orcids",
     "author_details": "orcids",
+    "grants": "grants",
+    "mesh_full": "mesh_full",
 }
 #: What is read from iCite; its rows also hold an abbreviated bibliography, which is not used.
 _ICITE_KEYS = ("citation_count", "relative_citation_ratio", "nih_percentile")
@@ -281,7 +284,7 @@ def _year(value: Any) -> int | None:
     return int(text) if len(text) == 4 and text.isascii() and text.isdigit() else None
 
 
-def _labelled_abstract(article: Mapping[str, Any]) -> str | None:
+def labelled_abstract(article: Mapping[str, Any]) -> str | None:
     """The abstract with each labelled section on a line of its own."""
     text = str(article.get("abstract") or "")
     lines: list[str] = []
@@ -303,9 +306,9 @@ def missing_abstract(article: Mapping[str, Any]) -> str:
     )
 
 
-async def read_abstract(source: RecordSource, pmid: str) -> str | None:
-    """The abstract PubMed has for one article, or ``None``."""
-    return _labelled_abstract((await read_articles(source, [pmid])).rows.get(pmid, {}))
+async def read_record(source: RecordSource, pmid: str) -> dict[str, Any] | None:
+    """PubMed's record of one article, or ``None``; unlike :func:`read_articles` it raises when PubMed fails."""
+    return (await fetch_with(source, [pmid], ())).get(pmid)
 
 
 def _registrations(article: Mapping[str, Any]) -> list[str]:
@@ -363,7 +366,7 @@ def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] 
         "type": beside_type(name, design, title=title, abstract=abstract) if design.classified else None,
         "integrity": integrity.label,
         "title": row.get("title") or None,
-        "abstract": _labelled_abstract(row),
+        "abstract": labelled_abstract(row),
         "other_abstracts": row.get("other_abstracts"),
         "doi": row.get("doi") or None,
         "pmcid": row.get("pmc_id") or None,
@@ -375,6 +378,7 @@ def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] 
         "orcids": author_orcids(row) or None,
         "pubtypes": list(row.get("publication_types") or ()) or None,
         "mesh": list(row.get("mesh_terms") or ()) or None,
+        "mesh_full": list(row.get("mesh_full") or ()) or None,
         "keywords": list(row.get("keywords") or ()) or None,
         "volume": row.get("volume") or None,
         "issue": row.get("issue") or None,
@@ -391,19 +395,27 @@ def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] 
         "notices": list(integrity.notice_texts) or None,
         "refers_to": list(refers_to(row)) or None,
         "registry": _registrations(row) or None,
+        "grants": list(row.get("grants") or ()) or None,
         "language": list(row["languages"] if "languages" in row else filter(None, [row.get("language")])) or None,
     }
 
 
-async def notice_dates(source: RecordSource, articles: Reading) -> tuple[dict[str, list[str]], Reading]:
-    """The day each notice about *articles* entered PubMed, as ``PMID:DATE``, and what could be read of them."""
+async def notice_values(source: RecordSource, articles: Reading) -> tuple[dict[str, dict[str, list[str]]], Reading]:
+    """What the records of the notices about *articles* tell of them, by article, and what could be read of them.
+
+    ``notice_dates`` is the day each entered PubMed, as ``PMID:DATE``, ``notice_titles`` its title, as ``PMID:TITLE``.
+    """
     linked = {pmid: assess_integrity([("pubmed", dict(row))]).linked_notices for pmid, row in articles.rows.items()}
     notices = await read_articles(source, [notice for found in linked.values() for notice in found], needs=["crdt"])
-    dates = {
-        pmid: [f"{notice}:{notices.rows.get(notice, {}).get('crdt') or 'unknown'}" for notice in found]
+    values = {
+        pmid: {
+            name: [f"{notice}:{notices.rows.get(notice, {}).get(key) or 'unknown'}" for notice in found]
+            for name, key in (("notice_dates", "crdt"), ("notice_titles", "title"))
+        }
         for pmid, found in linked.items()
+        if found
     }
-    return dates, notices
+    return values, notices
 
 
 async def found_among(
@@ -480,11 +492,12 @@ __all__ = [
     "failure_reason",
     "fetch_with",
     "found_among",
+    "labelled_abstract",
     "metric_value",
     "most_cited_first",
     "newer_keys",
-    "notice_dates",
-    "read_abstract",
+    "notice_values",
+    "read_record",
     "read_articles",
     "read_batches",
     "read_metrics",

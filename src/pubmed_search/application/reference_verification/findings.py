@@ -146,6 +146,9 @@ def reference_findings(row: dict[str, Any], markup: Markup = PLAIN) -> list[str]
     notices = _notices(markup, row)
     if row["matched_article"]:
         changes = _changes(markup, row["corrections"] or row.get("differences", []))
+        if notice := row.get("place_of_notice"):
+            named = f", PMID {notice['pmid']}" if "pmid" in notice else ""
+            changes += f" (the cited place is that of its {notice['kind']}{named})"
         if not changes and row["integrity"]["status"] in CAUTION_STATUSES:
             compared = BIBLIOGRAPHIC_FIELDS.intersection(row["matched_fields"])
             changes = "every field compared matches" if compared else "no field but the identifier was compared"
@@ -194,7 +197,8 @@ def _change(m: Markup, item: dict[str, str], value: str) -> str:
         return f'title omits "{m.text(item["omitted"])}"'
     if "listed" in item:
         return f"not among the authors: {m.text(item['cited'])} (PubMed has {m.text(value)})"
-    return f"{_label(item['field'])} {m.text(item['cited'])} -> {m.text(value)}"
+    remark = f" ({m.text(item['cited'])} is {item['cited_is']})" if "cited_is" in item else ""
+    return f"{_label(item['field'])} {m.text(item['cited'])} -> {m.text(value)}{remark}"
 
 
 def _unchecked(m: Markup, row: dict[str, Any]) -> str:
@@ -269,7 +273,13 @@ def _cited_place(m: Markup, place: dict[str, Any]) -> str:
     neighbours = [f"{name} {_article(m, item)}" for name, item in (("before it", before), ("after it", after)) if item]
     if neighbours:
         return f"no article starts at {lead}; {', '.join(neighbours)}"
-    return f"PubMed has no article {'starting near' if place['page'].isdecimal() else 'at'} {lead}"
+    if place["page"].isdecimal():
+        return f"PubMed has no article starting near {lead}"
+    bare = "".join(
+        f'; {m.text(item["pages"])} is "{m.text(item["title"])}" (PMID {item["pmid"]})'
+        for item in place.get("without_letter", ())
+    )
+    return f"PubMed has {m.text(where)}, but no article with the number {m.text(place['page'])}{bare}"
 
 
 def _published_as(m: Markup, article: dict[str, str] | None) -> str:

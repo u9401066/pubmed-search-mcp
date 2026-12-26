@@ -21,9 +21,6 @@ from pubmed_search.shared.exceptions import PublicRequestError
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
 
-#: Lists of a record a pattern is searched in, entry by entry, besides title and abstract.
-_LISTS = ("pubtypes", "mesh", "keywords")
-
 
 def text_pattern(regex: str) -> re.Pattern[str]:
     """The pattern of ``--grep``, read as `search_pattern` does.
@@ -37,11 +34,11 @@ def text_pattern(regex: str) -> re.Pattern[str]:
         raise PublicRequestError(f"--grep {regex!r} is not a regular expression: {exc}") from None
 
 
-def _pieces(values: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
+def _pieces(values: Mapping[str, Any], subheadings: bool) -> Iterator[tuple[str, str]]:
     yield "title", values.get("title") or ""
     for section in (values.get("abstract") or "").splitlines():
         yield "abstract", section
-    for name in _LISTS:
+    for name in ("pubtypes", "mesh_full" if subheadings else "mesh", "keywords"):
         for entry in values.get(name) or ():
             yield name, entry
 
@@ -72,15 +69,19 @@ def _sentences_around(section: str, matches: Sequence[tuple[int, int]]) -> list[
     return [section[start:end] for start, end in found]
 
 
-def matching_text(pattern: re.Pattern[str], values: Mapping[str, Any]) -> list[str]:
+def matching_text(pattern: re.Pattern[str], values: Mapping[str, Any], *, subheadings: bool = False) -> list[str]:
     """What *pattern* matches in a record, behind the field it is in.
 
     A match lies within the title, one labelled section of the abstract (all of it without labels), one heading,
-    type or keyword. Of an abstract the sentences the match lies in are given.
+    type or keyword. Of an abstract the sentences the match lies in are given. With *subheadings* a heading is read
+    as ``mesh_full`` has it, without its ``*`` and alone.
     """
     found = []
-    for where, piece in _pieces(values):
+    for where, piece in _pieces(values, subheadings):
         shown, matches = _matches(pattern, piece)
+        if where == "mesh_full" and not matches:
+            unmarked = piece.replace("*", "")
+            matches = _matches(pattern, unmarked)[1] or _matches(pattern, unmarked.split("/")[0])[1]
         if matches:
             texts = _sentences_around(shown, matches) if where == "abstract" else [piece]
             found += [f"{where}: {text}" for text in texts]
@@ -114,8 +115,12 @@ def narrow(
     *,
     patterns: Sequence[re.Pattern[str]] = (),
     years: tuple[int | None, int | None] = (None, None),
+    subheadings: bool = False,
 ) -> Narrowed:
-    """The records of *articles* in which each of *patterns* matches somewhere and whose ``year`` lies within *years*."""
+    """The records of *articles* in which each of *patterns* matches somewhere and whose ``year`` lies within *years*.
+
+    *subheadings* is that of `matching_text`.
+    """
     kept = Narrowed()
     since, until = years
     for pmid in pmids:
@@ -129,7 +134,7 @@ def narrow(
                 kept.undated += year is None
                 continue
         if patterns:
-            found = [matching_text(pattern, values) for pattern in patterns]
+            found = [matching_text(pattern, values, subheadings=subheadings) for pattern in patterns]
             if not all(found):
                 kept.unmatched += 1
                 kept.without_abstract += values["abstract"] is None

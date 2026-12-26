@@ -24,7 +24,8 @@ MEANINGS = {
     "PubMed has not tagged it; rct|protocol? or rct|secondary_analysis? is tagged as a trial and reads as a protocol "
     "or design paper, or as a secondary or post hoc analysis; empty (null in jsonl) means no type known",
     "integrity": "the most serious of retracted, partially_retracted, expression_of_concern, corrected (has an erratum, "
-    "still valid evidence), updated (no notice; another version exists: a newer one, or the article was republished); "
+    "still valid evidence, or an editor's note that PubMed files as one: notice_titles tells which), updated (no "
+    "notice; another version exists: a newer one, or the article was republished); "
     "else notice_record (is itself a retraction, concern or erratum notice, not a study) or none_found: PubMed links "
     "no notice from the record. A few errata name their article by citation only and are not linked: check-refs looks for them",
     "citations": "NIH iCite's count; empty when it has none, as for the newest papers",
@@ -39,7 +40,9 @@ MEANINGS = {
     "as JSON. PubMed has the affiliation of the first author alone for most papers until 2013, and none for many older ones",
     "orcids": "the authors with an ORCID iD in PubMed, as NAME:ID; that others have none there says nothing about them",
     "pubtypes": "every publication type PubMed lists",
-    "mesh": "MeSH headings; empty for a record PubMed has not indexed yet",
+    "mesh": "MeSH headings, without subheadings and the mark of major topics; empty for a record PubMed has not indexed yet",
+    "mesh_full": "MeSH headings with their subheadings, * before a major topic: Midwifery/economics/*methods; when "
+    "--fields names it, --grep reads it in place of mesh",
     "keywords": "the authors' keywords",
     "volume": "volume",
     "issue": "issue",
@@ -58,17 +61,21 @@ MEANINGS = {
     "notice_pmid": "the notices behind integrity, whichever kind it names; empty when PubMed cites the notice "
     "without a PMID",
     "marks": "every notice with its PMID (retracted:N, corrected:N), or with PubMed's citation when it has no PMID, and "
-    "the other versions: replaced_by:N, newer_version:N (the next one, which may be outdated itself), republished_in:N, republished_from:N, "
+    "the other versions: replaced_by:N, newer_version:N (the next one, which may be outdated itself; "
+    "of a Cochrane review check-refs finds the newest), republished_in:N, republished_from:N, "
     "retracted_and_republished_in:N (its notice or its replacement: PubMed does not say); on a notice "
     "republished_article:N",
     "notices": "every notice with PubMed's citation of it, which has its date",
     "notice_dates": "day each notice entered PubMed (its crdt), as PMID:DATE; read only when asked for",
+    "notice_titles": "title of each notice that has a PMID, as PMID:TITLE; read only when asked for",
     "refers_to": "the article a comment or notice is about: comment_on:N, erratum_for:N, retraction_of:N, "
     "partial_retraction_of:N, expression_of_concern_for:N, update_of:N (this is the newer version); empty when PubMed links none, as for many letters",
     "rcr": "NIH iCite's relative citation ratio; 1 is the median of NIH-funded papers of field and year",
     "language": "language of the article",
     "registry": "trial registrations and other numbers of PubMed's databank list; with ? a trial number only title or "
     "abstract have, which may be another trial than the one reported",
+    "grants": "the grants PubMed lists, each with id, acronym, agency and country as printed (one project can have "
+    "several spellings); in TSV as JSON. Empty does not mean that the work had no funding",
     "match": "with --grep: the title, sentences, headings, types and keywords that match, behind the field they are in",
     "query": "with search --file: the name or number in front of the line, or the text of a line without one",
     "hits": "with search --file: records PubMed counts for that line with the filters",

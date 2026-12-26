@@ -36,6 +36,7 @@ _MIN_TERM_LENGTH = 2
 PAGES_BEFORE = 40
 PAGES_AFTER = 15
 _BROAD_QUERY_TERMS = 3
+_NUMBER_BEHIND_E_RE = re.compile(r"(?<=^e)\d+$", re.IGNORECASE)
 #: Title words that name a design, a comparison or an effect: half of all titles have some, so they
 #: say nothing about the topic of a paper that could not be found.
 _UNSPECIFIC_WORD = re.compile(
@@ -257,13 +258,14 @@ def first_page_clause(first_page: str) -> str:
 
     ``[pg]`` matches a first page only and takes no range, so the pages before
     and after the cited one are OR-ed. An article number (``e310``) has no
-    neighbours and is searched alone.
+    neighbours; without its letter it is searched too, as PubMed lists many
+    (``1010`` for ``E1010``).
     """
     page = safe_phrase(first_page)
     pages = (
         [str(number) for number in range(max(1, int(page) - PAGES_BEFORE), int(page) + PAGES_AFTER + 1)]
         if page.isdecimal()
-        else [page]
+        else [page, *_NUMBER_BEHIND_E_RE.findall(page)]
     )
     return f"({' OR '.join(f'{number}[pg]' for number in pages)})"
 

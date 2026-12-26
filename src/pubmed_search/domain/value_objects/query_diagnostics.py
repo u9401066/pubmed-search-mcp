@@ -68,6 +68,11 @@ _DISTANCE = re.compile(r'"([^"]+)"\s*\[([^\]:]+):\s*~\s*\d+\s*\]')
 _QUOTED_AND_TAG = re.compile(r'"([^"]*)"\[([^\]]*)\]')
 #: Signs that are wildcards elsewhere, between letters ("wom?n", "p#ediatric") or, for ``$``, at the end of a word.
 _FOREIGN_WILDCARD = re.compile(r"[^\W\d_]([?#$]+)(?=[^\W\d_])|[^\W\d_]{3}(\$)$")
+#: Characters PubMed wants before the first * of a term, spaces included; with fewer it drops every * of the term.
+_STEM_LENGTH = 4
+_SUBHEADING_CLAUSE = re.compile(
+    r"""("[^"]*"|[^()"\[\]]+?)\s*\[\s*(?:sh|subheading|mesh\s+subheading)\s*\]""", re.IGNORECASE
+)
 _VOCABULARY_TARGET = re.compile(r'"([^"]+)"\[(?:MeSH Terms|Supplementary Concept)(?::noexp)?\]', re.IGNORECASE)
 
 
@@ -99,6 +104,12 @@ def _plain(text: str) -> str:
 def _written_as(text: str) -> str:
     """A pattern for *text* as PubMed writes it back, where one letter can become several: "\u0142\u00f8\u00e6" is "loae"."""
     return re.sub(r"[^\x00-\x7f]", r"\\w+", re.escape(_plain(unicodedata.normalize("NFC", text))))
+
+
+def _without_star(text: str) -> str | None:
+    """*text* as PubMed runs it when too few characters stand before its first *; None when there are enough or no *."""
+    stem, star, _rest = _plain(text).partition("*")
+    return text.replace("*", " ") if star and len(stem) < _STEM_LENGTH else None
 
 
 def _name_key(text: str) -> tuple[str, ...]:
@@ -277,8 +288,12 @@ class PubMedQueryDiagnostics:
             found = re.findall(rf'(?:" ?|(?<![\w*"] )(?<![\w*])){text} ?"?\[([^\]]*)', translation)
             return {" ".join(name.split()) for name in found}
 
+        def written(words: Sequence[str]) -> str:
+            text = " ".join(words)
+            return "|".join(f"(?:{_written_as(form)})" for form in (text, _without_star(text)) if form is not None)
+
         def ran(words: Sequence[str]) -> bool:
-            text = _written_as(" ".join(words))
+            text = f"(?:{written(words)})"
             return any(re.fullmatch(text, name) for name in mapped) or not fields(text) <= {"all fields"}
 
         found = []
@@ -293,7 +308,7 @@ class PubMedQueryDiagnostics:
                 tagged, untagged = (" ".join(part).strip("& ") for part in (words[start:], words[:start]))
                 unfound = tuple(filter(self._not_found, untagged.split()))
                 # The words can stand in several clauses; where all are names, so is this one, whatever its tag.
-                ran_in = fields(_written_as(tagged))
+                ran_in = fields(f"(?:{written(tagged.split())})")
                 is_name = " ".join(tag.casefold().split()) in _AUTHOR_FIELDS or (ran_in and ran_in <= _NAME_FIELDS)
                 name = self._name_of(tagged, untagged.split()) if is_name else ""
                 found.append(ShortTag(tag, tagged, untagged, name, unfound))
@@ -425,6 +440,15 @@ class PubMedQueryDiagnostics:
                     "PubMed ignored the distance of a phrase and searched the words side by side",
                 )
             )
+        if stems := self._stars_not_applied(query):
+            why = "a term needs 4 characters before its first *"
+            found.append(
+                QueryIssue(
+                    f"PubMed ignored the * in {', '.join(stems)} ({why}) and searched {', '.join(stems.values())}. "
+                    "Write the word forms with OR",
+                    f"PubMed ignored a * ({why}) and searched the letters as a word. Write the word forms with OR",
+                )
+            )
         signs: dict[str, None] = {}
         words_with: dict[str, None] = {}
         for word in re.sub(r'"[^"]*"|\[[^\]]*\]|[(),;]', " ", query).split():
@@ -436,6 +460,58 @@ class PubMedQueryDiagnostics:
             advice = "Write each spelling with OR, or end a word with *"
             found.append(QueryIssue(f"{text}: {', '.join(words_with)}. {advice}", f"{text}. {advice}"))
         return found
+
+    def _stars_not_applied(self, query: str) -> dict[str, str]:
+        """The terms of *query* whose * PubMed dropped, each with what it searched instead.
+
+        Live ESearch (2026-12-26): ``fat*``, ``"a b*"``, ``"fat* mass"``, ``il6*`` and ``*itis`` run without it in the
+        usual fields, and ``fatt*``, ``"in ra*"``, ``il-6*`` and ``\u03b22*`` ("beta2*") with it. ``m*n`` and ``nih*[gr]`` keep it
+        also behind fewer than four characters, so the translation decides.
+        """
+        if "*" not in query:
+            return {}
+        terms = re.sub(r"\b(?:AND|OR|NOT)\b", "(", self.query_translation or "")
+        ran = {_plain(quoted or bare) for quoted, bare in _NAMED_TERM.findall(terms)}
+        # No run of more words can be one of them.
+        longest = max((len(term.split()) for term in ran), default=0)
+
+        def searched(text: str) -> str | None:
+            return next((term for term in ran if re.fullmatch(_written_as(text), term)), None)
+
+        dropped = {}
+        written = re.sub(r"\[[^\]]*\]|\b(?:AND|OR|NOT)\b", "(", query)
+        for quoted, words in re.findall(r'"([^"]*)"|([^()"]+)', written):
+            # PubMed can split words without quotes. "fat*" alone loses its *, and in "body fat*" it runs with it.
+            parts = [quoted] if quoted else [word for word in words.split() if _plain(word)]
+            size = len(parts)
+            named: list[tuple[int, int]] = []
+            lengths = range(min(size, longest), 0, -1)
+            for start, end in ((a, a + length) for length in lengths for a in range(size - length + 1)):
+                term = " ".join(parts[start:end])
+                form = _without_star(term) if "*" in term else None
+                if form is None or any(a <= start and end <= b for a, b in named) or not (without := searched(form)):
+                    continue
+                around = (
+                    (a, b)
+                    for a in range(max(0, end - longest), start + 1)
+                    for b in range(end, min(size, a + longest) + 1)
+                )
+                if not any(searched(" ".join(parts[a:b])) for a, b in around):
+                    dropped[f'"{term}"' if quoted else term] = without
+                    named.append((start, end))
+        return dropped
+
+    def _not_subheadings(self, query: str) -> list[QueryIssue]:
+        """The terms of *query* that PubMed did not find among the subheadings: ``"Rib Fractures"[sh]`` is a heading."""
+        missing = {
+            _plain(phrase.rpartition("[")[0] or phrase)
+            for phrase in (*self.quoted_phrases_not_found, *self.phrases_not_found)
+        }
+        terms = [re.split(r"\b(?:AND|OR|NOT)\b", text)[-1].strip() for text in _SUBHEADING_CLAUSE.findall(query)]
+        # Of words without quotes PubMed names only the last one.
+        wrong = [term for term in terms if term and not missing.isdisjoint({_plain(term), _plain(term.split()[-1])})]
+        text = "[sh] takes only a subheading such as therapy; a heading takes [mh]"
+        return [QueryIssue(f"{text}: {', '.join(dict.fromkeys(wrong))}", text)] if wrong else []
 
     def tag_issues(self, query: str) -> list[QueryIssue]:
         """Where PubMed did not read a tag, a distance or a wildcard of *query* as it is written."""
@@ -457,6 +533,7 @@ class PubMedQueryDiagnostics:
                 for short in self.short_tags(rest)
             ),
             *self._signs_not_applied(rest),
+            *self._not_subheadings(rest),
         ]
 
     def tag_notes(self, query: str) -> list[str]:

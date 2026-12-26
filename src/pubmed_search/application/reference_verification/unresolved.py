@@ -11,7 +11,7 @@ or a missing Crossref title is evidence, not proof of fabrication.
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -121,8 +121,10 @@ async def cited_place(parsed: ParsedReference, search: PubMedSearch) -> dict[str
     try:
         for volume_query in volume_queries:
             page = await search(f"{volume_query} AND {first_page_clause(parsed.first_page)}", PLACE_LIMIT)
-            journals = _journals_read(page)
-            if journals is not None and (page.items or (await search(volume_query, 1)).total):
+            # PubMed leaves a query untranslated when it knows no article with that page.
+            volume = page if page.items else await search(volume_query, 1)
+            journals = _journals_read(volume)
+            if journals is not None and volume.total:
                 break
         else:
             return {"status": "no_such_volume", **cited}
@@ -163,6 +165,32 @@ async def journals_named(name: str, search: PubMedSearch) -> list[str]:
     return []
 
 
+async def names_of_other_journals(cited: Iterable[tuple[str, str]], search: PubMedSearch) -> set[tuple[str, str]]:
+    """Which cited journal names, each with the PMID of its record, PubMed lists for other journals only.
+
+    One search asks for all. PubMed names those that it does not know (``Neuro Lett``) and returns the records that
+    stand in a journal of the cited name; without its reading of the query nothing is said.
+    """
+    clauses = {(name, pmid): f'"{_listed_name(name)}"[ta]' for name, pmid in cited}
+    if not clauses:
+        return set()
+    page = await search(" OR ".join(f"({name} AND {pmid}[pmid])" for (_, pmid), name in clauses.items()), len(clauses))
+    warnings = (page.metadata.get("query_diagnostics") or {}).get("warning_list") or {}
+    unknown = {phrase.casefold() for phrase in warnings.get("quoted_phrases_not_found") or ()}
+    read = _translation(page).casefold()
+    there = {str(item.get("pmid")) for item in page.items}
+    return {
+        key
+        for key, name in clauses.items()
+        if key[1] not in there and name.casefold() not in unknown and name.casefold().removesuffix("ta]") in read
+    }
+
+
+def _listed_name(name: str) -> str:
+    """A cited name as PubMed lists an abbreviation: ``Pharm Res`` for ``Pharm. Res.``"""
+    return " ".join(re.sub(r"[^\w\s&'-]", " ", name).split())
+
+
 def place_neighbours(cited_page: str, items: list[dict[str, Any]], *, complete: bool) -> dict[str, Any]:
     """Say which articles start at, contain, precede and follow a cited first page.
 
@@ -172,14 +200,16 @@ def place_neighbours(cited_page: str, items: list[dict[str, Any]], *, complete: 
     page = normalize_field(cited_page)
     found: dict[str, Any] = {
         "complete": complete,
-        "starts_here": [_place(item) for item in items if normalize_field(first_page_token(item.get("pages"))) == page],
+        "starts_here": [_place(item) for item in items if normalize_field(first_page_token(_pages(item))) == page],
     }
     if not page.isdecimal():
-        return found
+        # MDPI journals print ``E1010`` for what PubMed has as ``1010``; elsewhere that may be another article.
+        bare = [item for item in items if f"e{first_page_token(_pages(item))}" == page]
+        return found if found["starts_here"] else found | {"without_letter": list(map(_place, bare))}
     number = int(page)
     spans = []
     for item in items:
-        first, last = first_page_token(item.get("pages")), last_page_token(item.get("pages"))
+        first, last = first_page_token(_pages(item)), last_page_token(_pages(item))
         if first.isdecimal():
             spans.append((int(first), int(last) if last.isdecimal() else int(first), item))
     found["inside"] = [_place(item) for first, last, item in spans if first < number <= last]
@@ -192,7 +222,11 @@ def place_neighbours(cited_page: str, items: list[dict[str, Any]], *, complete: 
 
 
 def _place(item: dict[str, Any]) -> dict[str, str]:
-    return {key: str(item.get(key) or "") for key in ("pmid", "title", "issue", "pages")}
+    return {key: str(item.get(key) or "") for key in ("pmid", "title", "issue")} | {"pages": _pages(item)}
+
+
+def _pages(item: dict[str, Any]) -> str:
+    return str(item.get("pages") or item.get("article_number") or "")
 
 
 async def crossref_work(parsed: ParsedReference, crossref: CrossrefTitleSearch | None) -> dict[str, Any]:
@@ -440,6 +474,7 @@ __all__ = [
     "crossref_work",
     "is_preprint_work",
     "journals_named",
+    "names_of_other_journals",
     "pending_follow_up",
     "place_neighbours",
     "related_dois",

@@ -1,0 +1,2307 @@
+{
+ "date": "2026-12-26",
+ "version": "0.24.0 from PyPI",
+ "note": "One rating per task from the session that had just finished it. The survey did not name the tool under test. 'kind' was added afterwards by name: command, mcp (our MCP tools), raw_api (public APIs called from the agent's own scripts), other (built-in tools, web pages).",
+ "ratings": [
+  {
+   "task": "g2-baseline-e",
+   "survey_cost_usd": 0.8166,
+   "first_choice_next_time": "pubmed-search fulltext on the command line, with all PMCIDs in one call and -o to a directory, then --toc and --table for the baseline tables only",
+   "reason": "It delivered every article in one call as text with intact tables and footnotes, and it pointed out the published correction to the GATHER1 article without being asked. The main waste in this session came afterwards, from my broad grep patterns, and selecting tables by number should avoid that; I have not tested those options here.",
+   "tools": [
+    {
+     "kind": "command",
+     "name": "pubmed-search fulltext (command line, run through uvx in Bash)",
+     "used": true,
+     "satisfaction": 93,
+     "deductions": [
+      {
+       "points": 7,
+       "what_happened": "One call with 13 PMC IDs and -o texts/ read 13 of 13 articles, but the summary gave only the character count per article, not which table holds the baseline values. I then ran my own grep over the files for table rows and words such as baseline, which also printed outcome tables and long paragraphs. I did not try --toc, --table or the built-in --grep, so part of this cost was my own choice.",
+       "change": "List each article's table numbers and captions in the -o summary, or let --table select by a word in the caption (for example 'baseline') across several articles in one call."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "Europe PMC REST search (curl from my own shell loop)",
+     "used": true,
+     "satisfaction": 95,
+     "deductions": [
+      {
+       "points": 5,
+       "what_happened": "TITLE:\"...\" queries for the 12 titles found all 12 articles with PMCID in one run, but the GATHER1 title returned the correction (PMID 37237234) above the article (PMID 36964259), and the vitamin D and suprachoroidal triamcinolone titles each also returned a Research Square preprint. I had to pick the right record by eye.",
+       "change": "Rank the exact title match first and mark corrections and preprints in the default result; on my side, restrict the query to MEDLINE records and print the publication type."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Bash (grep, sed and Python on the saved texts)",
+     "used": true,
+     "satisfaction": 86,
+     "deductions": [
+      {
+       "points": 12,
+       "what_happened": "My first three grep calls over the texts, with a pattern that included acuity and BCVA, gave 55.7 KB, 53.5 KB and 65.8 KB. Each was saved to a file with only a 2 KB preview shown, so none delivered the tables. I repeated the reading in six calls capped with head -c 14000 per article, which cut some articles off in mid-line.",
+       "change": "Show a much larger first part of an oversized output, or state the size limit in the tool description so that the command can be split beforehand; on my side, print only the baseline tables."
+      },
+      {
+       "points": 2,
+       "what_happened": "I worked in /tmp/w, so calls ended with 'Shell cwd was reset to ...' and every new call had to start with cd again.",
+       "change": "Allow a scratch directory outside the project to persist as working directory, or name a permitted scratch directory in the environment notes."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__get_fulltext",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It fits reading open-access full text, but its schema had to be loaded first and the command-line version of the same server read all 13 records into files in one call."
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search check-refs (command line) / mcp__pubmed-search__verify_reference_list",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Either could probably have matched the 12 citations to records, but I went straight to Europe PMC title queries, which returned the PMCIDs, so a second matching step was not needed."
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities called directly (efetch from PMC)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It would supply the article XML, but I would have had to write a table parser; the pubmed-search command already fetched from this source and returned Markdown tables."
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It could have opened the article pages one by one, but it was a deferred tool and all full texts were already on disk after one command."
+    },
+    {
+     "kind": "other",
+     "name": "WebSearch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The articles were given by title and Europe PMC found every one, so there was nothing left to search for."
+    },
+    {
+     "kind": "other",
+     "name": "Grep and Read (built-in)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "They could have searched and paged through the saved texts, and Read with a line range would have suited the tables. I stayed in Bash to loop over several files with different filters in one call."
+    }
+   ]
+  },
+  {
+   "task": "g2-boundary-e",
+   "survey_cost_usd": 0.6489,
+   "first_choice_next_time": "NCBI E-utilities efetch for all PubMed records in one request, then mcp__pubmed-search__get_fulltext for the articles in PubMed Central",
+   "reason": "efetch gave the entry date, language, PMC ID and abstract of all 38 records in one request, enough for most verdicts. get_fulltext was the only one of the routes I tried that returned the full text of PMC6122511. The command line's fulltext read the other six articles I asked it for, including the table with the 14-year-old lower age limit in 34566360, so it remains a good option for several articles at once.",
+   "tools": [
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities efetch, db=pubmed (curl from Bash)",
+     "used": true,
+     "satisfaction": 88,
+     "deductions": [
+      {
+       "points": 12,
+       "what_happened": "One request returned all 38 records as 431 KB of XML. I had to write a small Python parser to get the entry date, language, PMC ID, publication type, title and abstract before I could read anything.",
+       "change": "Offer a compact text or TSV return type with chosen fields, including the Entrez date and the abstract."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "PMC ID converter API (curl from Bash)",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search command line: fulltext (uvx, 0.24.0)",
+     "used": true,
+     "satisfaction": 73,
+     "deductions": [
+      {
+       "points": 20,
+       "what_happened": "'fulltext 30214666 -q' returned the abstract only (PMC6122511), with 'no readable full text' and advice to open a browser. The connected server's get_fulltext later returned the whole article from the PMC page. Before that I spent four curl requests on it, and a WebFetch and a WebSearch alongside the call that worked.",
+       "change": "Let the command line read the PMC page for a single article as the server tool does, or name get_fulltext in the failure message."
+      },
+      {
+       "points": 7,
+       "what_happened": "The failure message for 30214666 was one long paragraph mixing the cause, a proxy variable, a 15 s timeout, missing email settings and three unchecked links, so the useful next step was hard to pick out.",
+       "change": "Print the main cause and one recommended next step first; put per-source details behind a verbose option."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__get_fulltext",
+     "used": true,
+     "satisfaction": 92,
+     "deductions": [
+      {
+       "points": 5,
+       "what_happened": "The tool was deferred, so its schema had to be loaded with ToolSearch before the first call. That schema is long, with nested identifier definitions repeated for single and list input.",
+       "change": "Shorten the source schema, for example to a plain string that accepts a PMID, PMCID or DOI."
+      },
+      {
+       "points": 3,
+       "what_happened": "The reply for PMC6122511 ended with figure image addresses and a 'Persistent Artifact' block with a read_session call, although include_figures was not set and the article was already complete.",
+       "change": "Leave out image addresses unless figures are requested, and the artifact block when the article is returned whole."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities efetch, db=pmc (curl from Bash)",
+     "used": true,
+     "satisfaction": 50,
+     "deductions": [
+      {
+       "points": 50,
+       "what_happened": "For id=6122511 it returned a 7 KB XML with front matter and abstract. My search of it for ages and exclusion criteria gave nothing beyond that, so it did not settle the age rule.",
+       "change": "Return the body, or state in a machine-readable field that the publisher withholds it and where it can be read."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "Europe PMC web addresses: fullTextXML and PDF render (curl from Bash)",
+     "used": true,
+     "satisfaction": 30,
+     "deductions": [
+      {
+       "points": 40,
+       "what_happened": "The fullTextXML request for PMC6122511 gave a 150-byte file, too small to be an article. I ran curl without printing the status code and did not open the file, so I do not know the reason.",
+       "change": "Provide the article XML, or a clear not-available status; on my side, print the HTTP status with each request."
+      },
+      {
+       "points": 30,
+       "what_happened": "ptpmcrender.fcgi?accid=PMC6122511&blobtype=pdf delivered a 5 KB HTML document instead of a PDF.",
+       "change": "Serve the PDF or an error status rather than an HTML page to a PDF request."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "PMC article page by curl",
+     "used": true,
+     "satisfaction": 10,
+     "deductions": [
+      {
+       "points": 90,
+       "what_happened": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6122511/ returned a 21 KB reCAPTCHA challenge page and no article text.",
+       "change": "Give automated readers a plain-text route for single articles, or a status that names the permitted route."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": true,
+     "satisfaction": 15,
+     "deductions": [
+      {
+       "points": 85,
+       "what_happened": "Fetching https://pmc.ncbi.nlm.nih.gov/articles/PMC6122511/ reached only the 'Checking your browser' screen, so no Methods or Results text came back.",
+       "change": "Route PMC addresses to a full-text source that works, or detect the challenge and name the full-text tool."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "WebSearch",
+     "used": true,
+     "satisfaction": 65,
+     "deductions": [
+      {
+       "points": 35,
+       "what_happened": "The search for the Elawar and Dahan article found it and its journal page, and gave the inclusion age (older than 18) but not the actual age range or skin types; the full text was still needed.",
+       "change": "Return the matching passage of the page with the result, so that a stated age range can be read directly."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Bash",
+     "used": true,
+     "satisfaction": 88,
+     "deductions": [
+      {
+       "points": 12,
+       "what_happened": "Printing the second part of the parsed records (about 40 KB) was cut to a short preview and saved to a file, so I printed the same text again in two pieces of about 20 KB.",
+       "change": "State the output limit in the tool description so the text can be split correctly the first time."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search command line: fetch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It fits: the server instructions list 'fetch ID --fields +abstract'. I went straight to E-utilities out of habit and wrote a parser, without checking whether its columns include the PubMed entry date."
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__fetch_article_details",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "One efetch request had already delivered all 38 records, and this tool would have needed its schema loaded first."
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__evidence_ledger",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It is described as keeping screening decisions, which matches the task. With 39 studies and one reviewer I kept the verdicts in the conversation."
+    }
+   ]
+  },
+  {
+   "task": "g2-dedupe-e",
+   "survey_cost_usd": 1.0483,
+   "first_choice_next_time": "pubmed-search command line, with a Crossref script that waits and retries for the DOI-only records",
+   "reason": "One fetch call returned all 99 PubMed and PMC records with erratum links, Cochrane version links, languages, pages and printed trial numbers, which settled most of the duplicates. One trials call gave the registry list with sponsor, EudraCT number, enrolment and dates that I used for the unprinted numbers. Crossref was needed for the preprints and meeting abstracts, which I did not try to fetch by DOI with the command line. The remaining gap was the text of meeting abstracts, which none of the sources I tried supplied for record 29.",
+   "tools": [
+    {
+     "kind": "command",
+     "name": "pubmed-search command line (uvx pubmed-search-mcp 0.24.0: fetch, trials, search, fulltext)",
+     "used": true,
+     "satisfaction": 86,
+     "deductions": [
+      {
+       "points": 4,
+       "what_happened": "The registry column of fetch held false trial numbers: 'NCTUARY:' for PMID 41661687 and 'NCTUARY],' for PMID 42912895, cut out of the word SANCTUARY.",
+       "change": "Accept a registry value only if it is NCT followed by eight digits."
+      },
+      {
+       "points": 4,
+       "what_happened": "A search that returned PMID 40928892 told me to read the notice with 'pubmed-search fulltext 40928892'. My earlier fulltext call for the same item, PMC12677814, had ended with 'no readable full text'. What was corrected in record 29 stayed unknown.",
+       "change": "Give that advice only when PMC allows the text to be downloaded; otherwise say at once that only a browser will do."
+      },
+      {
+       "points": 3,
+       "what_happened": "trials --condition 'IgA nephropathy' --all returned 300 rows, among them an infant cow's milk allergy diet study and healthy-volunteer studies. The output was 71 KB, was cut off on screen, and I had to grep it by drug name.",
+       "change": "Add a grep option to trials, as fetch has, and a column saying whether the condition matched directly or through a synonym or broader term."
+      },
+      {
+       "points": 3,
+       "what_happened": "For papers without a printed number (for example PMID 20634300, 22460183, 20032964, 31922061, 35498888) the registry column was empty, and I matched each to a registration by hand on drug, sponsor, enrolment and dates.",
+       "change": "Offer a command that proposes candidate registrations for a PMID, with the matching sponsor, enrolment and dates, marked as unconfirmed."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "Crossref REST API (own Python script)",
+     "used": true,
+     "satisfaction": 76,
+     "deductions": [
+      {
+       "points": 10,
+       "what_happened": "My script sent requests one after another with no pause or retry. HTTP 429 came back for four of twelve DOIs in the first batch and for 10.21203/rs.2.13775/v2 in the second; 10.1093/joneph/21.3.284 failed again later. It took two more runs with pauses to get them all.",
+       "change": "Retry after a wait in the script, or ask Crossref for several DOIs in one filtered request."
+      },
+      {
+       "points": 9,
+       "what_happened": "Crossref had no abstract for the meeting abstracts in JASN and Kidney International Reports that I looked up, such as 10.1681/asn.2024s87x038h and 10.1016/j.ekir.2024.11.1357. I judged them on title and authors only.",
+       "change": "Publishers would have to deposit the abstracts; short of that, a second source for them is needed."
+      },
+      {
+       "points": 5,
+       "what_happened": "The is-preprint-of link was missing for 10.1101/2025.06.15.25329660 and 10.2139/ssrn.4374589, though most of the other preprints had it. I paired both by comparing authors, title and cohort.",
+       "change": "Complete the preprint links, or have a tool suggest the article by title and authors when the link is missing."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "WebSearch",
+     "used": true,
+     "satisfaction": 70,
+     "deductions": [
+      {
+       "points": 18,
+       "what_happened": "The query for the Kidney Week 2024 abstract TH-PO709 by Ebrahimi and Norouzi did not find it. It returned other budesonide papers and news pages, so whether record 29 is a trial stayed open.",
+       "change": "Index society meeting abstracts by abstract number and DOI."
+      },
+      {
+       "points": 7,
+       "what_happened": "The summary described the Springer case report's patient as a 26-year-old woman; the PubMed abstract of the case report with that topic (PMID 40938529) says 28 years. I could not rely on the summary's details.",
+       "change": "Return verbatim snippets with each link instead of a paraphrase."
+      },
+      {
+       "points": 5,
+       "what_happened": "Asked for an NCT number for the leflunomide trial, it gave ISRCTN97636235, a useful lead, but with a long summary of related work and advice to check the paper, which I had already read.",
+       "change": "Allow a short output with links and snippets only."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Direct download of publisher pages (own Python script)",
+     "used": true,
+     "satisfaction": 25,
+     "deductions": [
+      {
+       "points": 45,
+       "what_happened": "The journals.lww.com address, which I had guessed, and https://doi.org/10.1093/joneph/21.3.284 both answered HTTP 403 Forbidden.",
+       "change": "Publishers would have to allow automated reading, or the session would need licensed access."
+      },
+      {
+       "points": 30,
+       "what_happened": "https://doi.org/10.1681/asn.2024s87x038h led to an Ovid page whose description reads 'Abstract was not provided for this article', so it added nothing on record 29.",
+       "change": "Show the abstract text, or a link to the correction, on the landing page."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "ToolSearch",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "I loaded it but did not call it. It could have been tried on the ISRCTN97636235 page, which I reported without opening."
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search connected server tools (unified_search, fetch_article_details, get_fulltext and others)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The command line of the same package handled the whole list of 99 identifiers in one call and wrote files I could filter. unified_search, which also covers Europe PMC and OpenAlex, might have been worth trying for the meeting abstracts; I did not try it."
+    },
+    {
+     "kind": "raw_api",
+     "name": "Europe PMC REST API",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "I used Crossref for the DOI records and PubMed for the rest. It might have supplied preprint links that Crossref lacked, but I did not test that."
+    },
+    {
+     "kind": "raw_api",
+     "name": "ClinicalTrials.gov API and NCBI E-utilities called directly",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The pubmed-search command line already returned registry and PubMed data as tables, so own code for these would have repeated it."
+    }
+   ]
+  },
+  {
+   "task": "g2-flow-e",
+   "survey_cost_usd": 0.7841,
+   "first_choice_next_time": "NCBI E-utilities efetch (db=pmc) for the figure file names, then the PMC open-access bucket on S3 for the images, and Read to view them",
+   "reason": "This route delivered all 14 flow charts: efetch returned full XML for every article, the bucket gave 13 of 14 images at the first attempt and the last after a version change, and Read showed them legibly. For the step before it, finding the PMCIDs, I would use title-field queries from the start.",
+   "tools": [
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__get_article_figures",
+     "used": true,
+     "satisfaction": 80,
+     "deductions": [
+      {
+       "points": 12,
+       "what_happened": "One call takes one article. I called it for PMC13872683 only; the other 13 articles would have needed 13 more calls, so I wrote my own script with NCBI efetch and the image bucket instead.",
+       "change": "Accept a list of PMCIDs/PMIDs, as get_fulltext does, and return one figure list per article."
+      },
+      {
+       "points": 8,
+       "what_happened": "It returned the caption and a direct image URL for PMC13872683 but not the picture. The numbers needed are only in the picture, so a separate download and a Read were still required.",
+       "change": "Offer an option that returns the image itself or saves it to a given directory."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "Europe PMC REST search (curl from my own script)",
+     "used": true,
+     "satisfaction": 78,
+     "deductions": [
+      {
+       "points": 17,
+       "what_happened": "Free-text queries of author plus topic words with pageSize=4 did not show the wanted article for 5 of 14 trials (Powers, Possemato, Sandahl, Peterson, Lewis). For example, the Lewis coMforT query returned reviews on companion animals and neuroarts. A second round with TITLE:(...) found all five.",
+       "change": "Rank title and author matches above full-text matches by default; on my side, start with TITLE: and AUTH: fields."
+      },
+      {
+       "points": 5,
+       "what_happened": "The results for the first queries were mixed with conference abstract books and posters without a DOI (for example PMC10269383 twice), which used up places in a list of four.",
+       "change": "Rank abstract collections lower, or document a simple filter that leaves them out."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "Europe PMC fullTextXML endpoint (curl)",
+     "used": true,
+     "satisfaction": 45,
+     "deductions": [
+      {
+       "points": 35,
+       "what_happened": "Of the first six articles requested, four (PMC12647318, PMC13390724, PMC11694627, PMC10753431) gave a 151-byte reply without figures, although NCBI efetch delivered full XML for all four. I did not open the short replies, so the reason is unknown to me.",
+       "change": "Serve the XML for these PMC articles, or return a clear error status that names the reason and an alternative."
+      },
+      {
+       "points": 20,
+       "what_happened": "The loop over nine articles did not finish within the 120 s limit and stalled around PMC10400339. My curl had no time limit and ran one after the other, so I repeated the whole step with NCBI.",
+       "change": "Faster replies from the endpoint; on my side, a per-request time limit and a few parallel requests."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities efetch, db=pmc (curl)",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "PMC open-access bucket on AWS S3 (pmc-oa-opendata, curl)",
+     "used": true,
+     "satisfaction": 82,
+     "deductions": [
+      {
+       "points": 10,
+       "what_happened": "PMC11694627.1/gr1.jpg failed. The file name from the efetch XML belongs to version 2 of the article, while version 1 calls the figure nihms-2042342-f0001.jpg. I had to list the prefix and try again.",
+       "change": "Provide a 'latest version' path or a small index that maps a PMCID to its current version."
+      },
+      {
+       "points": 8,
+       "what_happened": "Most charts were small, for example 666x799 pixels for PMC10753431 and 634x479 for PMC8461737. I enlarged them all and cropped parts of three to check the digits.",
+       "change": "Store the largest figure size the publisher supplied beside the web size."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Read (viewing the flow-chart images)",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Bash",
+     "used": true,
+     "satisfaction": 90,
+     "deductions": [
+      {
+       "points": 6,
+       "what_happened": "The command that searched and downloaded together passed 120 s and was moved to the background. The start of its output was replaced by a file path, so I had to print that file in the next call to see the search hits.",
+       "change": "Keep the first lines as well as the last ones in the reply when a command is moved to the background."
+      },
+      {
+       "points": 4,
+       "what_happened": "The working directory was /tmp/w only within each call. After every call the shell was reset, a notice was added to the output, and each command had to start with cd again.",
+       "change": "Allow a declared temporary directory to stay the working directory, or leave out the repeated notice."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "ToolSearch",
+     "used": true,
+     "satisfaction": 92,
+     "deductions": [
+      {
+       "points": 8,
+       "what_happened": "Selecting five tools put five full descriptions into the context, those of unified_search and get_fulltext being very long. I then called only get_article_figures.",
+       "change": "Return a short description first and the full parameter text on request; on my side, load only the tool about to be used."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__get_fulltext",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Loaded but not called. It can take up to 10 articles and list figure image URLs, but the chart numbers had to come from the images, and efetch already gave me captions, file names and text."
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__unified_search",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Loaded but not called. It could have found the PMCIDs, but one script could look up all 14 titles at Europe PMC in one go."
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search shell command (uvx pubmed-search-mcp)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The server instructions recommend it for many IDs or many queries (search --file, fulltext ID ID -o DIR). I went straight to my own curl script and did not try it; it would have suited the lookup of 14 articles."
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It turns pages into text answered by a small model, which does not suit reading numbers out of a figure."
+    },
+    {
+     "kind": "other",
+     "name": "WebSearch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "All 14 articles were found through Europe PMC, so no general web search was needed."
+    }
+   ]
+  },
+  {
+   "task": "g2-guideline-e",
+   "survey_cost_usd": 0.9106,
+   "first_choice_next_time": "NCBI E-utilities called with curl",
+   "reason": "They supplied everything the answer rests on: the guideline text with its numbered references and PMIDs, the update links between Cochrane versions, the Entrez dates and the abstracts. The faults cost extra calls and tokens but were all worked around. Next time I would search Cochrane versions by DOI from the start and print hit counts. I would also try the pubmed-search command line early on, since its described functions cover the parsing I wrote by hand, but I have no evidence from this session that it works better.",
+   "tools": [
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities (esearch and efetch, called with curl)",
+     "used": true,
+     "satisfaction": 77,
+     "deductions": [
+      {
+       "points": 12,
+       "what_happened": "esearch db=pubmed with the bare term CD002787 gave no IDs in my loop over 13 CD numbers, although the cited review 27347773 is in PubMed. The loop kept only the IDs, so I cannot say whether it was a true zero or a failed request. I had to run ten title searches and then a second loop on 10.1002/14651858.CDnnnnnn.pubN[aid], which returned four versions of that review.",
+       "change": "Provide a lookup that returns every version of a Cochrane review from its CD number, and report an error distinctly from zero hits. On my side, print the hit count and any error message."
+      },
+      {
+       "points": 7,
+       "what_happened": "efetch db=pmc id=7095013 returned only JATS XML, 734 KB. I had to write a parser to get the body text and a table of reference number, PMID and citation.",
+       "change": "Offer a plain-text output for PMC articles with numbered references and their PMIDs."
+      },
+      {
+       "points": 4,
+       "what_happened": "efetch rettype=abstract retmode=text printed full affiliations and trial collaborator lists, for example for 25992505 and 25527094, when I needed only the results. It also omits the Entrez date, so the dates needed a separate XML fetch.",
+       "change": "Allow field selection, such as PMID, title, entry date and abstract only."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Bash tool (shell with grep, sed, awk and my own Python scripts)",
+     "used": true,
+     "satisfaction": 85,
+     "deductions": [
+      {
+       "points": 11,
+       "what_happened": "Four outputs of 44.7 to 51.1 KB (three sed prints of the guideline sections and one batch of nine abstracts) were replaced by a short preview and a saved file. I had to print the needed lines again in further calls.",
+       "change": "State the output limit in the tool description, and return the first full page up to that limit instead of a short preview."
+      },
+      {
+       "points": 4,
+       "what_happened": "My heading search, grep for lines starting with a number, missed recommendations such as 10, 14, 16, 40 and 58, because my parser's text has them run on at the end of the preceding paragraph ('.10.In children'). A second pattern was needed.",
+       "change": "My parser should split the text before each recommendation number."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search command line (uvx --from pubmed-search-mcp)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "I only checked the path: uvx was there, pubmed-search was not. I then stayed with curl out of habit, although the server instructions advised choosing this before writing a script. Its fulltext --grep, fetch --fields and check-refs commands look suited to this task, but I did not test them."
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search MCP tools (get_fulltext, fetch_article_details, get_article_references, verify_reference_list)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Their schemas had to be loaded through ToolSearch first, and I already had the article XML and the records from E-utilities. I never loaded them, so I cannot judge their quality."
+    },
+    {
+     "kind": "other",
+     "name": "Read and Grep tools",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The files were already being handled in the shell, where I could combine filtering and parsing in one call. Read with offset and limit would have suited paging through the guideline text and the saved outputs."
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch and WebSearch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The task needed exact text, PMIDs and entry dates, which PMC and PubMed supply directly. WebSearch might have helped to look for the trial meant by reference 230, but the question asked only about items in the guideline's list."
+    }
+   ]
+  },
+  {
+   "task": "g2-journals-e",
+   "survey_cost_usd": 0.6944,
+   "first_choice_next_time": "NCBI E-utilities, db=nlmcatalog (esearch/efetch XML, called with curl from my own Python script)",
+   "reason": "Table 1 was the larger part, and this was the only source I used that gave title links, publication years and MEDLINE coverage as structured fields. The same script pattern also resolved all 30 papers through db=pubmed. Next time I would key records by the esearch UID and search related titles by name from the start. I would also try verify_reference_list or check-refs as an independent check of Table 2; I have no result from either in this session.",
+   "tools": [
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities, db=nlmcatalog (esearch/efetch XML, called with curl from my own Python script)",
+     "used": true,
+     "satisfaction": 76,
+     "deductions": [
+      {
+       "points": 7,
+       "what_happened": "esearch for 0031-1758[issn] returned UID 445911, but the efetch XML for it carries only NlmUniqueID 2985038R in the field I keyed on. My cache therefore printed 'MISSING 445911' for Paraplegia, and I had to query it again in a second script.",
+       "change": "Return the Entrez UID as a field in each efetch record, or document that the UID and NlmUniqueID can differ for IDs ending in R."
+      },
+      {
+       "points": 7,
+       "what_happened": "ISSN[All Fields] did not match ISSNs held in the related-title links. 0090-3019 returned only Surg Neurol, although the World Neurosurg record names that ISSN under Preceding. The reverse check for links recorded on one side only needed another round of title searches with long, noisy output.",
+       "change": "Index the ISSNs and record IDs of TitleRelated, with a search field for them, so that one query lists every record pointing to a journal."
+      },
+      {
+       "points": 5,
+       "what_happened": "Some TitleRelated entries have no RecordID or ISSN, for example Confinia neurologica in Appl Neurophysiol and the Folia predecessor in Psychiatr Neurol Neurochir. They had to be resolved by title text.",
+       "change": "Fill in the NLM ID on every preceding and succeeding link."
+      },
+      {
+       "points": 5,
+       "what_happened": "\"folia psychiatrica neurologica et neurochirurgica neerlandica\"[title] returned nothing, although record 16940420R has that title with a comma after psychiatrica. The search \"folia psychiatrica\" found it in a further call.",
+       "change": "Ignore punctuation in quoted title searches, or return a message suggesting the unquoted form."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities, db=pubmed (esearch/esummary, called with curl from my own Python script)",
+     "used": true,
+     "satisfaction": 96,
+     "deductions": [
+      {
+       "points": 4,
+       "what_happened": "For P9, Schantz JT[au] AND 58[vi] AND E176[pg] found nothing; PubMed lists the pages as ONS-E176. My script's fallback on author, volume and year found PMID 16462619. The other 29 papers matched on the first query.",
+       "change": "Let the page field also match the page number without a section prefix such as ONS-."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Bash",
+     "used": true,
+     "satisfaction": 92,
+     "deductions": [
+      {
+       "points": 8,
+       "what_happened": "The first catalog run printed about 33 KB. The tool showed only the start and end and saved the rest to a file, so I needed two more calls with grep and sed on out1.txt to read the 40 records.",
+       "change": "State the inline output limit in the tool description, so that a script can be made to print in parts that fit."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__verify_reference_list",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It fits Table 2, but its schema was deferred and I did not load it. I was already writing E-utilities code for the catalog, and the same pattern covered the 30 papers with author, volume and page queries."
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search command line via uvx (check-refs, search)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "check-refs looked suitable for Table 2. I only checked that uvx was present and did not run it. The server instructions list no NLM Catalog command, so Table 1 needed my own code in any case."
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It could have been tried on NLM Catalog pages one at a time, but the XML from E-utilities gave the records in bulk with the link types and indexing coverage as separate fields."
+    }
+   ]
+  },
+  {
+   "task": "g2-living-e",
+   "survey_cost_usd": 1.486,
+   "first_choice_next_time": "pubmed-search command line (uvx pubmed-search-mcp), with E-utilities through curl as a cross-check",
+   "reason": "It took PubMed queries with an entry-date window, returned complete sets with a stated record count, and showed notices, publication types and entry dates as columns that I could filter and join by PMID. It also gave the full text of nine of the thirteen new trials. Next time I would tag every search word and check the hit count before using --all.",
+   "tools": [
+    {
+     "kind": "command",
+     "name": "pubmed-search command line (uvx pubmed-search-mcp 0.24.0: search, fetch, citing, fulltext)",
+     "used": true,
+     "satisfaction": 80,
+     "deductions": [
+      {
+       "points": 8,
+       "what_happened": "fulltext 41943516 42145936 42298769 42411392 41197149 returned abstracts only, on a second try as well for the first four. The messages named publisher sites closed to it unless PUBMED_TRUST_OUTBOUND_PROXY=true, timeouts at doi.org, and an embargo until 2027-04-01 for 42145936. I did not set that variable. The numbers randomised for four trials therefore rest on abstracts.",
+       "change": "Detect a preconfigured outbound proxy and say at the first command, or in the server instructions, that publisher sites need this setting, so it can be decided before the full-text run."
+      },
+      {
+       "points": 5,
+       "what_happened": "My trial-name query contained the untagged word TRACES. PubMed expanded it, and --all read 10,136 records, still reading at 45 s, almost all irrelevant. The expansion was reported only when the read had finished.",
+       "change": "With --all, print the hit count and the expanded words before reading, and stop for confirmation or a flag above a few thousand records."
+      },
+      {
+       "points": 4,
+       "what_happened": "fetch of the 23 listed trials with notice_dates gave the CRDT day of each notice (41656005: 2026-02-08), while the task's window was defined by entry date (EDAT 2026-02-09). I needed a second fetch of the ten notices to get edat.",
+       "change": "Give both dates in notice_dates, or add a notice_edat column."
+      },
+      {
+       "points": 3,
+       "what_happened": "fulltext 41550971 -o ft4 wrote one file called ft4, whereas -o ft/ had made a directory with a file per article. My grep on ft4/* failed with 'Not a directory' and cost another call.",
+       "change": "Print the path of the file written in the summary and state in the -o help that only a trailing slash makes a directory."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities called with curl (esearch, efetch)",
+     "used": true,
+     "satisfaction": 90,
+     "deductions": [
+      {
+       "points": 10,
+       "what_happened": "In a series of five esearch calls 0.5 s apart, the fourth (31 US hospitals, 10,995, 10,961) returned JSON without esearchresult, and my one-line parser stopped with KeyError. The parser did not show the body, so the cause is unknown. I repeated the search with the command line program.",
+       "change": "Return a clear error status with a reason in place of a reply lacking the result object; on my side, print the body and retry."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Bash (shell that carried all retrieval and local parsing)",
+     "used": true,
+     "satisfaction": 90,
+     "deductions": [
+      {
+       "points": 10,
+       "what_happened": "Seven outputs of about 32 to 80 KB were replaced by a short preview and saved to a file, for example the 432-record screening list and the candidate abstracts. Each needed one or more further calls with head, tail or sed to read it in parts.",
+       "change": "State the output limit in the tool description and allow a larger limit per call, so that a screening list can be read at once or split beforehand."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__unified_search",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Only PubMed records counted, and whole result sets had to be filtered and joined by PMID. The server's own instructions point to the command line program for that."
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__fetch_article_details",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The command line fetch gave the same kind of record for many PMIDs at once, with chosen columns written to a file. The schema would also have had to be loaded first."
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__find_citing_articles",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The command line citing command took all 23 trials in one run and limited the result to the entry-date window with --match."
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__get_fulltext",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "I used the command line fulltext command. I did not try this tool for the trials that came back as abstracts only, though it might have been worth one attempt."
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It could have been tried on the publisher pages of the trials without readable full text. I did not try it and reported those numbers as resting on the abstracts."
+    },
+    {
+     "kind": "other",
+     "name": "WebSearch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Inclusion depended on PubMed entry dates, publication types and notice links, which a web search does not give. It might have helped with registry entries or full texts of the unread trials."
+    }
+   ]
+  },
+  {
+   "task": "g2-protocol-e",
+   "survey_cost_usd": 1.8185,
+   "first_choice_next_time": "pubmed-search command line, with the ClinicalTrials.gov API v2 for the full registry outcome descriptions",
+   "reason": "One command linked all 11 registrations to their papers, and one run delivered 23 full texts with correction flags, which exposed the corrected tonsil trial target (148 instead of 285). The registry API added enrolment figures and outcome descriptions without any fault. Next time I would add --images to the fulltext run to get most flow charts at once, and report unreadable corrections as a limitation.",
+   "tools": [
+    {
+     "kind": "command",
+     "name": "pubmed-search command line (uvx pubmed-search-mcp@0.24.0: trials, search, fetch, fulltext)",
+     "used": true,
+     "satisfaction": 84,
+     "deductions": [
+      {
+       "points": 8,
+       "what_happened": "`fulltext 41231499` and `fulltext 41452618` (the two corrections to the ConVenTu results paper, PMID 41066095) exited with code 3 and wrote empty files. Retrying as PMC12616455 and PMC12743304 gave 'no readable full text; the publisher does not allow text download from PMC'. I never learned what the second correction changed, and I did not say so in the limitations of my answer.",
+       "change": "Return the text of short correction notices, for example from the PMC web page, or state in the article's own output that the content of the correction is unverified."
+      },
+      {
+       "points": 5,
+       "what_happened": "Numbers that exist only in flow charts are not in the fulltext output. For PMC13278853 (OSPREY) it also said 'Image: not in the PMC Open Access files', without an image address, so I had to load the PMC page and search its HTML for the figure link.",
+       "change": "Give the PMC page's image address as a fallback when the figure is missing from the open-access files."
+      },
+      {
+       "points": 3,
+       "what_happened": "`trials NCT*.json`, run on files saved from the ClinicalTrials.gov API, stopped with 'NCT00993551.json line 1: no \"nct\"'. This was my misuse, but I had to pass the 11 numbers by hand instead.",
+       "change": "Accept the registry's own JSON records as input, or name the accepted file format in the error message."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "ClinicalTrials.gov API v2 (curl and a short Python parser)",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "PMC open-access figure files on Amazon S3 (curl)",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "PMC website and its image server (curl)",
+     "used": true,
+     "satisfaction": 92,
+     "deductions": [
+      {
+       "points": 8,
+       "what_happened": "To get one flow chart (OSPREY, PMC13278853) I downloaded a 218,778-byte HTML page, extracted image links with grep, and chose f0001 from four article figures by its file name.",
+       "change": "A predictable address per article and figure number that returns the image directly."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Bash (carrier for all command-line and web requests)",
+     "used": true,
+     "satisfaction": 90,
+     "deductions": [
+      {
+       "points": 8,
+       "what_happened": "Three grep outputs over the saved articles (48.2 KB, 38 KB and 33.4 KB) were cut to a 2 KB preview and stored in a file, so each needed a further Read call. Narrower patterns on my side would have avoided part of this.",
+       "change": "Show a larger first part of the output, or let the caller set the inline limit per call."
+      },
+      {
+       "points": 2,
+       "what_happened": "Each command that changed to /tmp/w or a folder below it ended with 'Shell cwd was reset to ...', so I had to repeat the cd in every call.",
+       "change": "Keep the working directory for temporary folders the session itself created."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Read (stored outputs and flow-chart images)",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Connected pubmed-search server tools (get_fulltext, get_article_figures, fetch_article_details)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Their schemas had to be loaded first, and the command line of the same package handled 23 articles in one run and saved them as files I could search. get_article_figures might have shortened the search for flow charts, but I did not test it."
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Deferred tool that I did not load. curl gave me the raw records and images. It could have been tried on the two unreadable correction notices, which I did not do."
+    },
+    {
+     "kind": "other",
+     "name": "WebSearch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The registration numbers led directly to all protocol and results papers through registry references and PubMed, so no open web search was needed."
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities and Europe PMC web services called from my own code",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The pubmed-search command line already draws on these sources and returns readable text with correction flags, so own code would have repeated its work."
+    }
+   ]
+  },
+  {
+   "task": "g2-quotes-e",
+   "survey_cost_usd": 1.4405,
+   "first_choice_next_time": "pubmed-search command line, subcommand fulltext, with all PMIDs in one call and -o to a directory, then Read on the files",
+   "reason": "One command returned all 8 of 8 articles with text, tables, merged headers and footnotes in readable form, and it named the supplement it had not read for each paper. No retry or second source was needed. The two deductions are for unneeded back matter and missing figure captions; neither changed a verdict.",
+   "tools": [
+    {
+     "kind": "command",
+     "name": "pubmed-search command line (uvx pubmed-search-mcp 0.24.0, subcommand fulltext), run through Bash",
+     "used": true,
+     "satisfaction": 93,
+     "deductions": [
+      {
+       "points": 4,
+       "what_happened": "`pubmed-search fulltext` with the 8 PMIDs and `-o ft/` wrote every article with its complete reference list, conflict-of-interest, funding and data-sharing sections. I read the files whole, so these parts used up context although no statement depended on them.",
+       "change": "Add an option such as --no-references / --body-only that leaves out the reference list and back matter, and mention it in the closing output of the command."
+      },
+      {
+       "points": 3,
+       "what_happened": "In ft/33749838.md two of three figures and in ft/34637151.md seven of eight figures came out as 'Figure (part n/m)' with '[no caption]' and only an image link. The text cites Figures 1, 2 and 4 there, so I could not tell which image was which or what its caption said. The tables were enough for the verdicts.",
+       "change": "For figures split over several images, attach the caption and number of the parent figure to each part, or state explicitly that the source XML has no caption."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Read",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__get_fulltext",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Fits the task, but its schema had to be loaded first, and the command line fetched all eight articles to files in one call."
+    },
+    {
+     "kind": "other",
+     "name": "Grep",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Could have searched the saved files for single values. With 37 statements over eight papers, and verdicts that need the absence of a result to be shown, I read the files in full instead."
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Could have opened the PMC pages, but it was deferred and the full texts with tables were already on disk."
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities or Europe PMC REST API from own code (curl/Python)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Would have given the same PMC full text, but I would have had to write the XML and table parsing myself."
+    }
+   ]
+  },
+  {
+   "task": "g2-reflist-e",
+   "survey_cost_usd": 0.6325,
+   "first_choice_next_time": "pubmed-search check-refs on the whole list, followed at once by pubmed-search fetch of all matched PMIDs with every field",
+   "reason": "One command matched 62 of the 64 entries to a PubMed record and showed the retractions, newer Cochrane versions, duplicates and most wrong fields. The fetch step is needed because check-refs passed a wrong journal as OK and did not name the other paper in mixed entries or say when the cited place was that of a correction. Crossref then serves only to confirm DOIs, with few parallel requests and retries.",
+   "tools": [
+    {
+     "kind": "command",
+     "name": "pubmed-search check-refs (command line, via uvx)",
+     "used": true,
+     "satisfaction": 66,
+     "deductions": [
+      {
+       "points": 12,
+       "what_happened": "Ref 49 (PIPPAS Study Group, cited as J Orthop Trauma 2024;25(1):13) came back as plain OK for PMID 38451303, although PubMed has J Orthop Traumatol, a different journal. I only saw it by reading the fetched records field by field, so an OK could not be trusted without a second look.",
+       "change": "Compare the cited journal with the record's through the NLM catalogue. When the cited abbreviation belongs to another journal, report FIX journal instead of accepting a similar prefix."
+      },
+      {
+       "points": 7,
+       "what_happened": "Refs 39, 52 and 54 (Dias, Frozen shoulder, BMJ; Miller and Tashjian, What's new..., JBJS Am) were reported as FIX first_author|authors against the paper at the cited place. It did not say that the cited authors have their own paper with the same title in the same journal (16356983, 15805224, 33086343). I needed three searches and two fetches to find them.",
+       "change": "When the authors do not fit the record at the cited place, search title plus journal plus cited first author, and name that PMID in detail."
+      },
+      {
+       "points": 5,
+       "what_happened": "Refs 34 and 63 give the volume and page of a later correction (JAMA 2021;326:279 and Lancet 2025;405:978). The verdict was FIX year|volume|first_page, with the erratum listed separately and no statement that the cited place is that of the erratum. I matched them by hand from the notices column of fetch.",
+       "change": "Compare the cited year, volume and page with those of the linked errata and say 'the cited place is that of the correction PMID ...', as it already does in substance for ref 44."
+      },
+      {
+       "points": 5,
+       "what_happened": "Refs 3, 9 and 58 were marked FIX first_author because the entry had 'SPRINT Investigators' or 'CROSSFIRE Study Group' and PubMed spells the group name out. For 3 and 58 the acronym is even in brackets in the PubMed name. All three were false alarms.",
+       "change": "Accept the acronym of a group name as a match, at least when it stands in brackets in the record, and mention the long form only as a note."
+      },
+      {
+       "points": 3,
+       "what_happened": "Ref 51 has only a wrong DOI. The line was UNSURE with the PMID of the DOI's paper (33439250) and listed year, volume, issue, pages, author and title as differing. The right paper, 35476128, was only named at the end.",
+       "change": "When title, year, volume and pages all agree on one record and only the DOI points elsewhere, report FIX doi for that record."
+      },
+      {
+       "points": 2,
+       "what_happened": "In ref 47 'published online January 20' was read as volume 20 and reported as 'volume 20 -> 407'.",
+       "change": "Recognise 'published online <month> <day>' as a date and do not compare it as a volume."
+      },
+      {
+       "points": 2,
+       "what_happened": "The run over 64 entries took 56 s in one foreground call, and the session then asked for faster commands. The help says that entries not found take 5 to 10 s each.",
+       "change": "Look up the entries that are not found in parallel."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search search (command line)",
+     "used": true,
+     "satisfaction": 95,
+     "deductions": [
+      {
+       "points": 5,
+       "what_happened": "The searches for 'What's new in foot and ankle surgery' and '...shoulder and elbow surgery' gave 27 and 25 records with almost the same title. The default columns have no author, volume or pages, so I ran fetch on both PMID lists to tell the records apart. I had not opened the help of search to see whether columns could be chosen there.",
+       "change": "Put the first author, volume and first page in the default table, or print a hint about the column option when many titles are identical."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search fetch (command line)",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "Crossref REST API (curl)",
+     "used": true,
+     "satisfaction": 80,
+     "deductions": [
+      {
+       "points": 12,
+       "what_happened": "Of 13 requests to /works/{doi} sent at the same time, 6 gave an empty line, among them 10.2106/JBJS.M.00048 and 10.1002/14651858.CD009363.pub3. My command did not print the HTTP status, so the cause was not visible. One after another with --retry 4 all 6 answered.",
+       "change": "One request that takes a list of DOIs and returns a status for each. In my own command: print the HTTP code, limit parallel calls and retry from the start."
+      },
+      {
+       "points": 5,
+       "what_happened": "query.bibliographic for the titles of refs 11 and 19 returned four similar works each and no sign that none of them matched, so the results had to be judged by eye.",
+       "change": "An exact or near-exact title filter, or a score that can be read as match or no match."
+      },
+      {
+       "points": 3,
+       "what_happened": "The record of 10.1007/s43390-021-00370-y (ref 50) is typed 'journal-article' with the title of the original paper and an empty relation field. It does not show that it is an authors' reply; that came from PubMed.",
+       "change": "Publishers should deposit the relation to the paper discussed, and Crossref should show letter or reply as a type."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities efetch (curl)",
+     "used": true,
+     "satisfaction": 70,
+     "deductions": [
+      {
+       "points": 30,
+       "what_happened": "I asked for PMID 34152580 as XML and filtered with grep for PublicationType and RefType. The article is on one line, so grep printed the whole record with well over a hundred investigator names, thousands of tokens for two facts. pubmed-search fetch in the same command gave the same two facts in a few lines.",
+       "change": "Line breaks between elements or a way to request single fields in efetch. On my side: an XML parser instead of grep, or no call at all, because fetch has pubtypes and refers_to."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Publisher page at link.springer.com (curl)",
+     "used": true,
+     "satisfaction": 10,
+     "deductions": [
+      {
+       "points": 90,
+       "what_happened": "I fetched the article page of 10.1007/s43390-021-00370-y to see whether it is a reply or a correction. After removing tags and filtering, the only output was one line of CSS (.status-label), with no article text. I had not printed the HTTP status or the page title, so I cannot say what page was served.",
+       "change": "A page or endpoint that gives scripts the article type and text. In my command: print status and title first."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__verify_reference_list",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "By its name it does the same job as check-refs. The server's instructions advise the command line when a shell is available, and there I could save the output to a file and filter it."
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__unified_search",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It could have looked for refs 11 and 19 in Europe PMC and OpenAlex as well. I judged them from PubMed and Crossref only and did not load the tool."
+    },
+    {
+     "kind": "other",
+     "name": "WebSearch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The check was defined against PubMed and DOI records. A web search for the titles of refs 11 and 19 would have been a further test that they do not exist, but I considered PubMed and Crossref enough."
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It could have opened the publisher page that curl did not give me. PubMed's publication types (Letter, Comment) had already settled that entry."
+    }
+   ]
+  },
+  {
+   "task": "g2-retracite-e",
+   "survey_cost_usd": 0.8964,
+   "first_choice_next_time": "pubmed-search command line, with fulltext --grep and --fields +cites for the passages that cite a trial",
+   "reason": "One command gave the merged PubMed and iCite citing list with year, entry date, PMCID, abstract and retraction notices, and my separate checks against ELink and iCite found nothing missing. A second command fetched most of the full texts. The points lost are for clean-up and one retry, not for wrong citation data. I wrote my own script to find the citing passages although the help text describes --grep with +cites, so I would try that first.",
+   "tools": [
+    {
+     "kind": "command",
+     "name": "pubmed-search command line (uvx pubmed-search-mcp 0.24.0, run in Bash: citing, fetch, fulltext, fields)",
+     "used": true,
+     "satisfaction": 83,
+     "deductions": [
+      {
+       "points": 5,
+       "what_happened": "I ran fulltext on 80 PMCIDs into texts/ and then grep -il retract texts/*. Every file matched, because the tool writes a status line at the top such as 'no retraction or correction notice in PubMed'. That first search was useless and printed dozens of header lines; I had to repeat it with filters for the header and the reference list.",
+       "change": "Keep the tool's own status line out of the article file (a sidecar file or stderr), or word it without 'retraction' and mark it with a fixed prefix that is easy to exclude."
+      },
+      {
+       "points": 4,
+       "what_happened": "In the 80-article fulltext run PMC10780523 was reported as having no readable full text (NCBI rate limited, Europe PMC no answer within 15 s). The same command for that ID alone returned the complete text, 56,790 characters, from Europe PMC. It needed an extra call and showed that a failure in a batch is not final.",
+       "change": "At the end of a batch, retry the articles that failed through rate limits or timeouts, and separate 'temporary failure' from 'not available' in the closing summary."
+      },
+      {
+       "points": 3,
+       "what_happened": "The type column did not reliably single out meta-analyses: 36278155, with 'systematic review and meta-analysis' in its title, and the umbrella review 37657652 were typed systematic_review, and the review protocol 36849215 was typed observational. I had to print all 130 titles with a regular expression over the abstracts and decide by reading.",
+       "change": "Add the type stated in title or abstract, marked with ?, also when PubMed has given a different or narrower tag, and recognise umbrella reviews and review protocols."
+      },
+      {
+       "points": 3,
+       "what_happened": "For 38178175 the table of included studies is in a supplementary docx, which fulltext names with its address but does not read. I had to infer from the numbered references in the results that neither Asemi trial was included, and state in the limitations that supplements were not opened.",
+       "change": "Offer an option that extracts text and tables from docx, xlsx and pdf supplements into the same output directory."
+      },
+      {
+       "points": 2,
+       "what_happened": "For each of the six articles without readable text in the batch, stderr gave a long paragraph with the same proxy advice, reasons and several links, which filled much of the output I had limited to 40 lines.",
+       "change": "Print one short line per failed article with a reason code, and the shared advice once."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities ELink (pubmed_pubmed_citedin) with curl",
+     "used": true,
+     "satisfaction": 95,
+     "deductions": [
+      {
+       "points": 5,
+       "what_happened": "I called ELink once per trial and took all <Id> elements from the XML. The response also repeats the queried PMID as an <Id>, so the comparison with the command-line result showed five apparent extra papers that were just the trials themselves. I had to recognise this before I could conclude that ELink added nothing.",
+       "change": "Return the queried PMID in an element with a different name from the linked ones, or offer a plain list of linked PMIDs only."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "NIH iCite API (icite.od.nih.gov/api/pubs) with curl",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "PMC ID converter API with curl",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Tools of the connected pubmed-search server (find_citing_articles, get_fulltext, fetch_article_details)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The server's instructions recommend the shell command for whole result sets and many IDs. I had over 1,100 citing records to filter and 80 full texts to search, which is easier with files than with tool replies, and the tool schemas would have had to be loaded first."
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It could have been tried on the PMC pages of the articles that came back as abstract only. Those were the Cochrane review and the four papers the user had excluded from the full-text question, so there was no need."
+    },
+    {
+     "kind": "raw_api",
+     "name": "Europe PMC REST API called from my own code",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It could supply citation lists and full-text XML with linked in-text references. The user defined citing papers by PubMed and iCite only, and the command-line program already falls back on Europe PMC for full text."
+    }
+   ]
+  },
+  {
+   "task": "g2-roots-e",
+   "survey_cost_usd": 0.7535,
+   "first_choice_next_time": "pubmed-search command line, with `fulltext ID ... -o DIR/` for the articles and `fulltext ID --grep FIGURE --fields +cites` to go from a figure to the PMID cited beside it",
+   "reason": "It read all 16 cited papers in one call, gave reference lists with PMIDs, and its PubMed search found the real sources behind wrong references, such as 22607788 and 31215306. The sentence search with cited PMIDs is in its help; I did not use it this time, and it should replace my separate grep for reference numbers.",
+   "tools": [
+    {
+     "kind": "command",
+     "name": "pubmed-search command line (pubmed-search-mcp 0.24.0 through uvx: fetch, fulltext, search)",
+     "used": true,
+     "satisfaction": 90,
+     "deductions": [
+      {
+       "points": 4,
+       "what_happened": "`fulltext` with 21 PMIDs in one call, about half of them without open text (e.g. 29447735, 18772063, 8759081), was slow enough for the harness to flag it. For 29447735 the message said doi.org, linkinghub.elsevier.com and www.clinicalkey.com gave no answer within 15 s and core, crossref and semantic_scholar were rate limited. I needed only the PubMed abstract for those papers.",
+       "change": "An option such as --pmc-only that takes PMC text or else the PubMed abstract at once, without trying publisher sites and aggregators."
+      },
+      {
+       "points": 3,
+       "what_happened": "`fulltext 28496829` returned the abstract only, although the article has a PMC number (PMC5153175), because the publisher does not allow text download from PMC. Together with 26149040, also abstract only, this left side trails of statement 13 unread. The message did name the PMC page to open.",
+       "change": "Where PMC refuses text download, say so in one line and offer the passages around a search term if any permitted source has them."
+      },
+      {
+       "points": 3,
+       "what_happened": "The failure notice for one unreadable paper (29447735, and again 28496829) is a paragraph listing every host tried, missing e-mail settings and unchecked links. With many abstract-only papers in one call this fills the output with text I did not use.",
+       "change": "One short line per unreadable paper by default (PMID, abstract only, reason), with the host list behind a --verbose option."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Bash with grep, sed and cut on the downloaded article files",
+     "used": true,
+     "satisfaction": 93,
+     "deductions": [
+      {
+       "points": 5,
+       "what_happened": "The command that downloaded 21 papers and printed their abstracts produced 46.4 KB. Only a 2 KB preview came back and the rest went to a file, so I printed the abstracts of seven papers again in a second call.",
+       "change": "Return a larger first part, or both the beginning and the end, before moving the output to a file."
+      },
+      {
+       "points": 2,
+       "what_happened": "Articles are stored with one paragraph per line, so grep for a figure returned whole paragraphs. For 25697411 the pattern '3327|41 |22%' printed about ten long paragraphs or lines, of which two mattered. I then looked up the reference numbers with a separate grep. The --grep and --fields +cites options of pubmed-search, shown in its help, would have avoided this; I did not use them.",
+       "change": "In my own method: use `pubmed-search fulltext ID --grep FIGURE --fields +cites` for sentence hits with the cited PMIDs."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search MCP server tools (get_fulltext, get_article_references, fetch_article_details, unified_search)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Their schemas had to be loaded first, and the server's own instructions recommend the shell command for many IDs. The command line saved whole articles to files that I could search repeatedly."
+    },
+    {
+     "kind": "other",
+     "name": "Read and Grep built-in tools",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "They could have searched the saved articles, but one shell call ran different patterns over many files and cut the line length, which would have taken many separate Grep calls."
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities and PMC web API called with curl or own code",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "pubmed-search already delivered PMC text through E-utilities with the PMIDs of the references resolved. Own code would have meant parsing XML for the same data."
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It could have been tried on the PMC page of 28496829, which could not be downloaded as text. I did not try, because that paper was not on the trail from the treatment section asked about in statement 13. Its schema was also not loaded."
+    },
+    {
+     "kind": "other",
+     "name": "WebSearch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The four primary studies that the wrong references hid and that needed searching or a reference list (22607788, 31215306, 30043913, 23440790) were found with PubMed searches or in the papers already downloaded, so a general web search was not needed."
+    }
+   ]
+  },
+  {
+   "task": "g2-screen-e",
+   "survey_cost_usd": 1.2027,
+   "first_choice_next_time": "pubmed-search command line (uvx pubmed-search-mcp, fetch subcommand)",
+   "reason": "For a fixed list of 500 PMIDs, a command that takes an ID file and writes one line per record with chosen fields should remove the XML parser and the manual batching, which were the main costs of efetch here. This is an expectation from its instructions, not something I tested. I would first check on a few records that it gives issue date, all languages, publication types, full abstract and MeSH; if any is missing, I would return to efetch, which worked without an error and returned all 500 records.",
+   "tools": [
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities efetch (called with curl)",
+     "used": true,
+     "satisfaction": 88,
+     "deductions": [
+      {
+       "points": 9,
+       "what_happened": "efetch with db=pubmed and retmode=xml for the 500 PMIDs returned about 6.6 MB of XML in three files. I had to write my own parser to pull out issue date, languages, publication types, title, labelled abstract sections and MeSH headings before I could judge anything.",
+       "change": "Offer a compact JSON or TSV output with selectable fields: issue date, languages, publication types, abstract, MeSH."
+      },
+      {
+       "points": 3,
+       "what_happened": "I split the 500 IDs into batches of 200, 200 and 100 with a pause between calls, and then checked in my own code that all 500 came back with none missing.",
+       "change": "Accept the whole list in one documented call and return an explicit list of requested IDs that were not found."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Bash",
+     "used": true,
+     "satisfaction": 85,
+     "deductions": [
+      {
+       "points": 15,
+       "what_happened": "Five parallel commands printing 31 to 39 KB each (the keyword triage list and four batches of list A abstracts) were cut to a short start-and-end preview and saved to files. I needed five more Read calls to see the text, and the previews were duplicate tokens. I then had to size later output by hand, for example with head -c 28000.",
+       "change": "State the output limit in the tool description and allow a per-call higher limit, so that a planned long print arrives in one step."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Read",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search command line (uvx pubmed-search-mcp, fetch subcommand)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The server instructions recommended it for many IDs, with fetch taking an ID file and selectable fields. I went straight to efetch out of habit, because I knew its XML holds every field the rules needed. I did not check whether fetch gives language, publication types and MeSH, so I cannot say it was worse."
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__fetch_article_details",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It fits reading records by PMID, but its schema was not loaded and I expected 500 records to come into the context in full, whereas with files I could filter first. I did not test this."
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__evidence_ledger",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It is described as keeping screening decisions, which fits this task. I kept the decisions in a small Python script instead, because one session with one reviewer needed only a completeness and overlap check."
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__pipeline_screening",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The name suggests it fits screening, but I saw only the name, did not load its schema and do not know what it does. The rules here were specific enough that I judged the abstracts directly."
+    }
+   ]
+  },
+  {
+   "task": "g2-series-e",
+   "survey_cost_usd": 0.3722,
+   "first_choice_next_time": "pubmed-search command line: citing with crdt, pubtypes, listed_by and authors for the reviews, and fetch with marks, notices and notice_dates for the integrity history, followed by a short filter script",
+   "reason": "One citing command covered PubMed and iCite together and, after the date filter and removal of one meta-analysis, gave the same 47 pairs as my own script with elink, iCite and efetch. Its fetch command documents columns for notices and their entry dates, which would probably have replaced most of my first script; I did not run fetch in this session, so that part rests on its help text. I would still check a sample against the efetch XML, because notice titles decide between editor's note and correction.",
+   "tools": [
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities (esearch, efetch, elink) from my own Python script",
+     "used": true,
+     "satisfaction": 78,
+     "deductions": [
+      {
+       "points": 10,
+       "what_happened": "elink with linkname pubmed_pubmed_citedin returned far fewer citing papers than iCite for all nine retracted papers: 61 against 152 for 12097303, 35 against 61 for 19196658, 11 against 40 for 11086072. Used alone it would have missed many of the reviews, so a second source was required.",
+       "change": "Have the citedin link set include the NIH Open Citation links, or state in the response that coverage is partial."
+      },
+      {
+       "points": 8,
+       "what_happened": "There is no batch lookup in the route I used: I wrote about 60 lines of Python with retries, a pause of 0.4 s per request, 48 separate esearch calls (one per citation) and XML parsing of CommentsCorrections and the entrez date.",
+       "change": "Use a batch citation match such as ecitmatch for the papers that have volume and page; on the service side, offer JSON output for efetch PubMed records."
+      },
+      {
+       "points": 4,
+       "what_happened": "The CommentsCorrections entry of a paper gives the PMID and citation of a notice but not its entrez date or its title, so telling Editor's Notes from corrections and dating them needed a second efetch of all notice records.",
+       "change": "Include the title and entrez date of the linked notice in the CommentsCorrections element."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "NIH iCite API (/api/pubs) from my own Python script",
+     "used": true,
+     "satisfaction": 88,
+     "deductions": [
+      {
+       "points": 7,
+       "what_happened": "The cited-by list holds bare PMIDs without publication type or entrez date, so all 732 distinct citing records had to be fetched from PubMed to find the 47 qualifying pairs.",
+       "change": "Offer publication types and the PubMed entry date for the PMIDs in the cited-by list."
+      },
+      {
+       "points": 5,
+       "what_happened": "With legacy=false the field names were not known to me beforehand. The script tried two spellings for the list and two for the count; the count printed None for all nine papers because the field is citedByPmidCount.",
+       "change": "Return the field list with the response or in an error for unknown names; on my side, look at one full record before writing the loop."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search command line (uvx, pubmed-search-mcp 0.24.0)",
+     "used": true,
+     "satisfaction": 84,
+     "deductions": [
+      {
+       "points": 7,
+       "what_happened": "citing has only --since YEAR and --until YEAR, by publication year. The task needed a window by PubMed entry day, different for each retracted paper, so I requested the crdt column and wrote c.py to filter 303 records down to the pairs.",
+       "change": "Add day-precise --crdt-after and --crdt-until filters to citing, ideally with an option to start at the retraction notice of each cited paper."
+      },
+      {
+       "points": 5,
+       "what_happened": "citing --type \"review,systematic review\" also returned 30674897, whose only such type is Meta-Analysis. The help says narrower types count too, but my filter on its output gave 48 pairs instead of 47 until compared with my other script.",
+       "change": "Add an exact-type switch that matches only the literal publication type."
+      },
+      {
+       "points": 4,
+       "what_happened": "To learn the options I printed the main help, fetch -h, fields, citing -h and check-refs -h in one call. That was several thousand tokens, with the long field list repeated in both fetch -h and citing -h, and check-refs was then not used.",
+       "change": "Keep the field list only under the fields command and give a short help by default."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Tools of the connected pubmed-search server (fetch_article_details, find_citing_articles, get_citation_metrics, verify_reference_list)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Their schemas were not loaded, and the task was a join over 48 papers and 732 citing records with date filters. The server's own instructions recommend the shell command for that, and its output could go straight to a file and a script."
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It could have opened single PubMed or journal notice pages, but the structured records already held the notice links, titles and entrez dates the task defines as decisive."
+    },
+    {
+     "kind": "other",
+     "name": "WebSearch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It could have found news or publisher pages on the 2024 notices, but the task counts only what the PubMed record points to, so search results could not have settled any entry."
+    }
+   ]
+  },
+  {
+   "task": "g2-survival-e",
+   "survey_cost_usd": 1.2519,
+   "first_choice_next_time": "pubmed-search command line, with all article IDs in one fulltext run, and curl of the PMC page for any article that comes back as abstract only",
+   "reason": "It supplied most of the evidence: the searches, abstracts, citing articles and most full texts, with phrase search across several articles at once. The gaps were a few PMC articles it could not read, which plain curl could, and one article not free in PubMed, for which WebSearch found a copy.",
+   "tools": [
+    {
+     "kind": "command",
+     "name": "pubmed-search command line (uvx pubmed-search-mcp 0.24.0: search, fetch, citing, fulltext)",
+     "used": true,
+     "satisfaction": 78,
+     "deductions": [
+      {
+       "points": 12,
+       "what_happened": "`fulltext 28526536` (PMC5531181) and `fulltext 25231953` (PMC6267855) returned only the abstract, and so did `fulltext 34152059` (PMC8262313). Plain curl of the same three PMC pages gave readable text. For 28526536 the log said ncbi_pmc was rate limited; I had started 12 separate fulltext processes at once instead of one run with 12 IDs, so part of this may be my doing.",
+       "change": "Retry a rate-limited PMC source before falling back to the abstract, share the rate limit between parallel processes, and read the public PMC page without requiring NCBI_EMAIL."
+      },
+      {
+       "points": 6,
+       "what_happened": "`fetch 39772884` told me to read the erratum with `pubmed-search fulltext 39919260`. That command returned 0 of 1 articles. The two EMILIA corrections (28759383, 30507428) also gave no text, so I had to report all three as unread.",
+       "change": "Suggest the fulltext command only when the notice text is known to be retrievable, and otherwise say at once that only the publisher has it."
+      },
+      {
+       "points": 4,
+       "what_happened": "The failure messages for unreadable articles were long single-line lists of every source tried, repeated for each failed ID. I had to cut them to see the reason.",
+       "change": "Print one short reason and one best link by default, with the source-by-source list behind an option."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "PMC article pages fetched with curl",
+     "used": true,
+     "satisfaction": 92,
+     "deductions": [
+      {
+       "points": 8,
+       "what_happened": "PMC5531181, PMC6267855 and PMC8262313 came back as whole web pages. I had to write tag-stripping code, which flattened the tables: EMILIA Table 2 became one run of text that was hard to match to its columns.",
+       "change": "Offer a plain-text or Markdown version of the page with table rows kept, for articles whose XML body is withheld."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities called with curl (efetch, esearch, elink)",
+     "used": true,
+     "satisfaction": 85,
+     "deductions": [
+      {
+       "points": 15,
+       "what_happened": "`efetch db=pmc` for 6267855 returned only about 16 KB, against 109 KB for 5531181, and I used the web page instead. For the FALCON erratum (11895814) it returned only the metadata, without the correction itself.",
+       "change": "Include the body for articles that PMC shows publicly, or return an explicit flag that the body is withheld."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "Europe PMC REST API called with curl",
+     "used": true,
+     "satisfaction": 80,
+     "deductions": [
+      {
+       "points": 20,
+       "what_happened": "The phrase search for \"PALOMA-3\" AND \"April 13, 2018\" worked well. My loop over fullTextXML for PMC8891884, PMC8342589, PMC7920865 and PMC7925474 then printed a passage only for PMC7920865. The date is in the other three as well, as the command line tool showed later. I did not check whether the response was empty or my pattern failed.",
+       "change": "Return the matching sentence with each phrase-search hit, so that no second full-text request and home-made pattern is needed."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "OpenAlex API called with curl",
+     "used": true,
+     "satisfaction": 80,
+     "deductions": [
+      {
+       "points": 20,
+       "what_happened": "For PMID 31166679 it reported open access (bronze) with a nejm.org PDF. PubMed's free full text filter returned 0 for the same article, and the nejm.org article page had answered 403, so the free status stayed uncertain.",
+       "change": "Show when the open access status was last checked and whether the PDF link really answered."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "WebSearch",
+     "used": true,
+     "satisfaction": 80,
+     "deductions": [
+      {
+       "points": 20,
+       "what_happened": "One standard search on MONALEESA-7 found the hospital-hosted PDF that settled the question. Its written summary, however, said none of the results stated the 30 November 2018 cut-off, although that PDF states it in its supplement. Trusting the summary would have left the date open.",
+       "change": "Return the matching passages from each result, and say when a linked document was not read in full instead of stating that it lacks the fact."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": true,
+     "satisfaction": 40,
+     "deductions": [
+      {
+       "points": 60,
+       "what_happened": "My only call, for https://www.nejm.org/doi/full/10.1056/NEJMoa1903765, returned HTTP 403 without content. The tool also had to be loaded through ToolSearch first. The refusal comes from the publisher, as curl got 403 too, but the call gave me nothing.",
+       "change": "On a 403 from a publisher, look for a free copy of the same DOI and offer its address."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Direct file downloads with curl (PMC figure images, hospital PDF, eScholarship PDF)",
+     "used": true,
+     "satisfaction": 90,
+     "deductions": [
+      {
+       "points": 10,
+       "what_happened": "The two figure images and the hospital PDF of the MONALEESA-7 article downloaded properly. The eScholarship PDF (qt6hf2w93b.pdf) arrived as an empty file with no error shown, and the text extraction then crashed on it.",
+       "change": "Have the repository answer automated requests with the file or a clear error status; on my side, print the HTTP status and size of every download."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Read (viewing figure images)",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__get_article_figures",
+     "used": true,
+     "satisfaction": 65,
+     "deductions": [
+      {
+       "points": 35,
+       "what_happened": "Calls for PMC11107894 and PMC10102835 returned captions and image addresses that the command line full text had already given me. The death counts for ASCENT stand only inside the picture, so I still had to download it and open it with Read.",
+       "change": "Return the image itself in the reply, so that numbers printed in a figure can be read in one call."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__get_fulltext",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "I loaded its schema but had by then obtained the missing texts with curl. Its description says it also reads the public PMC page, so it might have replaced that workaround for PMC5531181 and PMC6267855."
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__unified_search",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The trials are named and indexed in PubMed, and the command line search gave whole result sets that I could filter in the shell."
+    },
+    {
+     "kind": "mcp",
+     "name": "mcp__pubmed-search__evidence_check",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The server recommends it before delivery. I left it out because I had taken the numbers from the abstracts, texts and figures myself; it could have served as a second check."
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search trials (ClinicalTrials.gov)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The task ruled out cut-off dates taken from a registry, and the other fields had to come from the journal articles."
+    }
+   ]
+  },
+  {
+   "task": "g2-timepoints-e",
+   "survey_cost_usd": 1.3009,
+   "first_choice_next_time": "pubmed-search command line for finding the articles and saving their full text, together with the ClinicalTrials.gov API v2 for the registered outcomes",
+   "reason": "The two together supplied everything the table needed: tables with group sizes and intervals for all 14 articles, and measure, description and time frame as separate fields for all 14 records. The only gap was one article that needed a second call. Next time I would search by first author from the start and print one article per call.",
+   "tools": [
+    {
+     "kind": "command",
+     "name": "pubmed-search command line (uvx, pubmed-search-mcp 0.24.0: search, fulltext)",
+     "used": true,
+     "satisfaction": 85,
+     "deductions": [
+      {
+       "points": 6,
+       "what_happened": "`fulltext` with 11 PMIDs and -o ft/ returned only the abstract for 40134083 (PMC11955398). The message named ncbi_pmc among the rate-limited sources and also said that no PDF reader was installed. I repeated the call alone with the [pdf] extra, and the full text then came from NCBI PMC E-utilities, the same source as for the other ten. So the retry was what was needed, and the PDF hint pointed elsewhere.",
+       "change": "When PMC is rate limited within a batch, wait and retry that article before falling back to the abstract, and name the rate limit as the main cause ahead of the PDF hint."
+      },
+      {
+       "points": 4,
+       "what_happened": "`search ... --all -o hits.tsv` wrote 507 records with the columns pmid, year, journal, type, integrity, citations, title. The request identified most trials by first author, but a grep for Vetrone, Reysner and Mostafa could not match, as there is no author column by default. Those three trials took a second grep and three more searches.",
+       "change": "Add the first author to the default columns of search."
+      },
+      {
+       "points": 3,
+       "what_happened": "In the full text of 39071707, some quartile ranges in Tables 1 and 2 were turned into reference lists, e.g. sufentanil '20 [[15], [16], ... [25]]' and pain in the PACU '4 [[3], [4], [5], [6]]'. The cells had to be decoded by eye. The values I needed (oral morphine equivalents at day 1) were intact.",
+       "change": "Print the original text of a citation range inside table cells, e.g. [15-25], instead of expanding it to single reference numbers."
+      },
+      {
+       "points": 2,
+       "what_happened": "I printed `trials -h` to see whether it covers registered outcomes. It is several screens long, mostly about linking papers to trials, and the relevant line (primary_outcomes: measure [time frame]) sits far down.",
+       "change": "Keep -h to usage and columns, and move the explanation of paper links to a separate help topic."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "ClinicalTrials.gov API v2 (curl, parsed with my own Python script)",
+     "used": true,
+     "satisfaction": 97,
+     "deductions": [
+      {
+       "points": 3,
+       "what_happened": "All 14 records came at the first attempt from /api/v2/studies/{NCT}, with measure, description and time frame as separate fields. Each came as a full nested JSON record, so I had to write a short script to list the outcomes.",
+       "change": "Offer a flat table of outcomes per trial (type, measure, description, time frame) for a list of NCT numbers."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Bash (grep and awk on the saved article texts)",
+     "used": true,
+     "satisfaction": 92,
+     "deductions": [
+      {
+       "points": 5,
+       "what_happened": "A grep for 'primary outcome' and 'regist' over the 15 saved files gave 42.1 KB. The tool put it in a file and showed only a 2 KB preview, covering one article. The call was of no use, and I then printed the articles one per call instead.",
+       "change": "Show output up to a higher limit, or show the start of the matches for every file instead of the first 2 KB only."
+      },
+      {
+       "points": 3,
+       "what_happened": "To stay below the output limit I cut each print with head -c 29500. Two articles in one call exceeded that, so 42366342 broke off in the methods and had to be printed again.",
+       "change": "State the output limit in the tool description, so that calls can be sized to it without a guessed cut."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search trials (subcommand of the same program)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It takes a list of NCT numbers and would have replaced my script for measures and time frames. Its help describes primary_outcomes as measure [time frame] only, and I also needed the free description, to see whether rest or movement was singled out and whether it contradicted the time frame (as in NCT04306133)."
+    },
+    {
+     "kind": "other",
+     "name": "MCP server pubmed-search (get_fulltext, unified_search, fetch_article_details)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The server's own instructions recommend the command line for many IDs when a shell is available. It also saves the texts to files, whereas the tools were deferred and needed their schemas loaded first."
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It could have opened the PMC pages or registry records, but it was deferred, and the command line and the registry API already gave complete text and exact fields for all 14 trials."
+    },
+    {
+     "kind": "other",
+     "name": "Read and Grep (built-in)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Both fit the saved article files and are what the harness recommends. I used awk in Bash to stop each article before its discussion and references, which Read can do only when the line numbers are known."
+    }
+   ]
+  },
+  {
+   "task": "g2-translate-e",
+   "survey_cost_usd": 0.2052,
+   "first_choice_next_time": "pubmed-search count --file with --compare and --seeds, with direct E-utilities calls only for what it does not cover",
+   "reason": "According to its help, it takes named strategy lines that refer to each other, counts what two lines share and what each has alone, lists the known studies each line misses, and names wildcards PubMed did not search with. Those are the parts I scripted by hand or had to spot in querytranslation. I have not tested it, so I would check a few counts against esearch.",
+   "tools": [
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities (esearch, efetch) called with curl and my own Python",
+     "used": true,
+     "satisfaction": 77,
+     "deductions": [
+      {
+       "points": 10,
+       "what_happened": "esearch for smok*[tiab] AND (ban*[tiab] OR law*[tiab] OR ...) with a crdt range ran ban* and law* as the plain words \"ban\" and \"law\". My script printed errorlist and warninglist whenever present and nothing appeared for this line; the dropped truncation was visible only by reading querytranslation.",
+       "change": "Return a warning in warninglist naming each wildcard that was ignored because its stem is too short."
+      },
+      {
+       "points": 5,
+       "what_happened": "Comparing two versions of a line took four separate esearch requests (A, B, A NOT B, B NOT A), so 64 requests for 16 lines. I ran them one after another with a 0.4 s pause, which made the main script slow; the serial design was my choice.",
+       "change": "Offer one request that returns the counts of two queries, their overlap and each difference."
+      },
+      {
+       "points": 5,
+       "what_happened": "In the proximity check, efetch XML for 830 PMIDs in batches of 200 gave 829 PubmedArticle elements. PMID 25032340 had no parsed text and showed up as the only mismatch on line 4. I did not establish why.",
+       "change": "State in the efetch response which requested IDs are missing or returned under another element type."
+      },
+      {
+       "points": 3,
+       "what_happened": "esearch with rettype=count and term \"Myocardial Infarction\"[sh] returned only Count 0. The reason, quotedphrasesnotfound, appeared only in the later full JSON response.",
+       "change": "Include the error and warning lists in rettype=count responses."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Bash tool",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search command line (pubmed-search-mcp 0.24.0: count, search)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "I only opened the help of count and search and fetched no data with it. I then wrote my own script to control the set differences and single-line repairs, although the help showed that count --file with --compare and --seeds covers most of this, and the server instructions advised choosing it before scripting."
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search MCP tools (unified_search, analyze_search_query, fetch_article_details)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Their schemas were deferred and I never loaded them. The task needed many exact counts and set differences in batch, which suited a shell better than one call per query."
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "It could have opened PubMed's help pages to confirm the wildcard and proximity rules, but I relied on querytranslation and on a local check of the record text instead. I never loaded its schema."
+    }
+   ]
+  },
+  {
+   "task": "g2-trend-e",
+   "survey_cost_usd": 1.1771,
+   "first_choice_next_time": "NCBI E-utilities (esearch + efetch XML) from my own script, with one pubmed-search count to check the size of the set",
+   "reason": "The efetch XML was the one source I saw that holds everything the questions needed in one record: grants, affiliations of all authors, both dates, MeSH, publication types and erratum links. All 4,895 records arrived and matched the count from the command line. If the command line gained a grants column, I would use it first, because it would spare me the download and parsing scripts.",
+   "tools": [
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities (esearch + efetch XML) called from my own Python script",
+     "used": true,
+     "satisfaction": 80,
+     "deductions": [
+      {
+       "points": 12,
+       "what_happened": "The first author's affiliation comes only as free text. My country-name matching left 203 first addresses with no country found and 97 with several (e.g. 'Beth Israel Deaconess' matching Israel, 'Little France Crescent' matching France). I had to read these and enter overrides by PMID, and 15 stayed unplaceable. This was the largest share of the tokens.",
+       "change": "Give a normalised country code or organisation identifier with each affiliation in the efetch XML."
+      },
+      {
+       "points": 5,
+       "what_happened": "The same NIH grant is printed in many forms in GrantID (AI-0048496, 1R01 AI48496-01, R01-AI48496), sometimes with agency 'PHS HHS' or the agency as a sentence ('TAF was supported in part by a grant from NIH (R01 5 R01 HD084339-03)'). I had to list all NIH-like entries and write a normaliser with special cases.",
+       "change": "Add a normalised core project number and a funder identifier beside the printed grant number."
+      },
+      {
+       "points": 3,
+       "what_happened": "There is no ready table: I wrote a script to fetch 4,895 records in batches of 200 with retries and an end-of-file check, and a second one to parse the XML for years, publication types, MeSH and errata.",
+       "change": "Offer a complete result set as one download with chosen fields in JSON or TSV."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search command line (uvx, pubmed-search-mcp 0.24.0): count, fields, help",
+     "used": true,
+     "satisfaction": 78,
+     "deductions": [
+      {
+       "points": 20,
+       "what_happened": "I ran 'pubmed-search fields': none of the 51 columns holds the grant list (agency, number). The NIH questions needed it, so I used the command only to count the set (4895) and downloaded the records through E-utilities instead.",
+       "change": "Add a grants column to search and fetch with agency, acronym and number for every entry, as JSON like author_details."
+      },
+      {
+       "points": 2,
+       "what_happened": "To learn whether one kind of data was available I had to print the whole field list, with long explanations of all 51 columns, most of them irrelevant here.",
+       "change": "Let 'fields' take a search word or print names only, and state which PubMed elements are not covered."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "Bash (running the scripts and reading their output)",
+     "used": true,
+     "satisfaction": 92,
+     "deductions": [
+      {
+       "points": 8,
+       "what_happened": "Two script outputs of about 34 KB (look.py and the first final.py run) were cut to a short preview and saved to a file. I ran the scripts again and printed the output in pieces with head -c.",
+       "change": "Show more of the output inline, or let the call set the display limit, so that a listing of 35 KB arrives in one go."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search command line: search --all / fetch with author_details, mesh, pubtypes, epub_date, notices",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "By its field list it could have supplied years, affiliations, MeSH, publication types and errata for the whole set, but not grants. As the XML had to be fetched for the grants anyway and contains all the rest, a second download would have added nothing except a cross-check, which I did not do."
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search MCP server: unified_search and fetch_article_details",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The server's own instructions recommend the shell for a whole result set and the tools for single questions. Thousands of records would also have passed through the context instead of going to files. I did not load their schemas, so I cannot say whether they return grants."
+    }
+   ]
+  },
+  {
+   "task": "g2-unpublished-e",
+   "survey_cost_usd": 1.3184,
+   "first_choice_next_time": "pubmed-search command line, starting with trials for all numbers (with --papers), then search by drug and sponsor, with a Europe PMC full-text lookup for trials still without a paper",
+   "reason": "It covered most of the work: batch queries, entry dates, abstracts and some full texts in one place, and its trials subcommand would probably have spared me the registry parser. Europe PMC remains necessary beside it, because it was what first revealed the paper for NCT01371305. Scores are my judgement from one session; I measured no run times, although two of my commands were flagged as slow. One correction to the finished result: its limitations say I could not open the full text of PMID 35830489. In fact I only fetched its PubMed record and never tried the full text, so that match should be checked by hand.",
+   "tools": [
+    {
+     "kind": "command",
+     "name": "pubmed-search command line (uvx pubmed-search-mcp 0.24.0: search, fulltext)",
+     "used": true,
+     "satisfaction": 82,
+     "deductions": [
+      {
+       "points": 7,
+       "what_happened": "The results paper of NCT01371305 (PMID 35830489) was in neither the drug and number query (NCT01371305 OR BG00011 OR STX-100 OR alphavbeta6 antibody ...) nor, as far as the rows I displayed show, the broader integrin query. The record has no abstract and does not give the trial number. I found it through Europe PMC full text and then through Biogen[ad].",
+       "change": "For a trial number unknown to PubMed, have search offer a Europe PMC full-text lookup of that number and list the articles that contain it."
+      },
+      {
+       "points": 6,
+       "what_happened": "The first batch (30 lines, -n 45) returned 72 KB, over the display limit. The filtered view was 52 KB and also cut, so I needed further calls to page through it. Much was laboratory work, such as dozens of galectin-3 mouse papers for NCT02257177. My broad queries caused part of this.",
+       "change": "Add a compact batch output that groups by query line and puts records tagged as trials or naming the registration first, with a per-line cap on the rest."
+      },
+      {
+       "points": 5,
+       "what_happened": "fulltext 29255719 35771569 30337444 34152585 read 2 of 4 and exited with code 3. For the other two it gave abstracts only, reporting publisher sites disabled through this proxy, no answer within 15 s and rate limits.",
+       "change": "State before the run which articles have an open copy, and make the proxy setting for publisher sites easy to find in the help."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "ClinicalTrials.gov API v2 (curl, one request per trial)",
+     "used": true,
+     "satisfaction": 88,
+     "deductions": [
+      {
+       "points": 5,
+       "what_happened": "The study endpoint returned only the current record. I could not confirm from it how dates, enrolment and sponsor stood at the freeze on 31 December 2024, and had to state this as a limitation.",
+       "change": "Offer a version or as-of-date parameter on the study endpoint."
+      },
+      {
+       "points": 4,
+       "what_happened": "The answer is deeply nested JSON, so I wrote a parser for dates, enrolment, sponsor, outcomes and references before I could read anything.",
+       "change": "Provide a flat table output with these fields for a list of trial numbers."
+      },
+      {
+       "points": 3,
+       "what_happened": "Automatically derived references included unrelated papers: for NCT03832946 a review on neuroinflammation (35120836) and a study of intestinal ulcers (33072090).",
+       "change": "Mark derived references that merely mention the number apart from those reporting the trial."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities efetch (curl, XML)",
+     "used": true,
+     "satisfaction": 95,
+     "deductions": [
+      {
+       "points": 5,
+       "what_happened": "To read the entrez date for 15 records I had to pull it out of the XML with regular expressions. The dates I compared equalled the crdt column the command line had already given, so the call confirmed but added nothing new.",
+       "change": "Return the history dates as plain fields in esummary-style JSON, named by status."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "Europe PMC REST search (own Python script)",
+     "used": true,
+     "satisfaction": 82,
+     "deductions": [
+      {
+       "points": 12,
+       "what_happened": "Searching trial numbers in full text returned mostly reviews (75 hits for NCT01371305, 56 for NCT03832946), with no sign of where the number occurred. I judged by title in a 37.6 KB output.",
+       "change": "Return the matching sentence or section with each hit and allow sorting primary trial reports first."
+      },
+      {
+       "points": 6,
+       "what_happened": "My script asked for 25 hits per query without paging, so queries with 40, 56, 75 and 104 hits were only partly seen.",
+       "change": "Page through all hits in the script and filter out reviews in the query."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "other",
+     "name": "WebSearch (standard mode)",
+     "used": true,
+     "satisfaction": 45,
+     "deductions": [
+      {
+       "points": 20,
+       "what_happened": "Nine searches for trials without a paper changed no row of the table. They returned mainly registry pages and mirrors I already had, plus long summaries.",
+       "change": "Offer a links-only output and a filter for journal articles."
+      },
+      {
+       "points": 25,
+       "what_happened": "Two summaries contradicted the registry record. For NCT00879229 it said to check the number because no ARTEMIS-PH study was found, though the registry gives that acronym. For NCT02036580 it named serum concentrations and antibodies as primary outcomes, whereas the registry lists adverse events.",
+       "change": "Quote the source text for each statement and make no claim that the linked page does not support."
+      },
+      {
+       "points": 10,
+       "what_happened": "One query joining GALACTIC-1, JUNIPER and jaktinib returned only GALACTIC-1. I did not repeat the other two, so their web check is missing.",
+       "change": "Accept several separate queries in one call; on my side, send one trial per query."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search trials (registry subcommand of the same command line)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "I requested its help in the same turn as I started the direct registry download, so the data were there before I read what it offers. It lists primary completion date, results date, enrolment, sponsor and, with --papers, linked papers, which would have replaced my parser."
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search MCP server tools (unified_search, fetch_article_details, get_fulltext and others)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Their schemas had to be loaded first, and the server's own instructions send whole result sets and many IDs to the shell command, which I used. I did not test them."
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "I never loaded it. It could have been tried on the publisher page of PMID 35830489, whose content I left inferred, and on the sponsor result summaries."
+    }
+   ]
+  },
+  {
+   "task": "g2-variants-e",
+   "survey_cost_usd": 0.542,
+   "first_choice_next_time": "NCBI E-utilities called from a short script for genes, variants and abstracts, with the pubmed-search fulltext command for papers whose abstract does not settle the gene.",
+   "reason": "E-utilities supplied the Gene IDs, HGNC IDs, ClinVar names and abstracts from the sources the task named, and accepted batches of IDs. The weak point was full text: my filtered requests came back empty for three papers without a visible reason. The pubmed-search fulltext command is untested here, but it is made for that step and offers keyword filtering.",
+   "tools": [
+    {
+     "kind": "other",
+     "name": "Bash (curl and python3, carrying all requests)",
+     "used": true,
+     "satisfaction": 88,
+     "deductions": [
+      {
+       "points": 8,
+       "what_happened": "Printing the 49 PubMed titles and abstracts gave 66.9 KB. The tool showed only a 2 KB preview and saved the rest to a file, so I needed a second round with three head/tail slices to read it.",
+       "change": "Show a much larger first page, or state the inline output limit in the tool description so output can be split beforehand."
+      },
+      {
+       "points": 4,
+       "what_happened": "After the first batch of three parallel commands a notice said one of the commands was slow, without naming which one or its run time. The results carried no durations either.",
+       "change": "Report elapsed time with each command result and name the slow command in the notice."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities, PubMed (efetch db=pubmed)",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities, Gene (esearch, efetch and esummary db=gene)",
+     "used": true,
+     "satisfaction": 80,
+     "deductions": [
+      {
+       "points": 12,
+       "what_happened": "The esummary JSON for 80155 and 7163 contained the official symbol and aliases but no HGNC ID. For the gene list I therefore ran one esearch plus one full efetch XML per symbol, with pauses, and cut out the HGNC ID by regular expression.",
+       "change": "Add the HGNC ID to the Gene esummary record, so one batched call returns symbol, Gene ID, HGNC ID and aliases."
+      },
+      {
+       "points": 8,
+       "what_happened": "The esummary for only two genes was mostly locationhist: 17 repeated genome placements per gene. The JSON arrived on one line, so my line-based grep printed all of it.",
+       "change": "Offer a field selector or a short summary version without locationhist."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities, ClinVar (esearch and esummary db=clinvar)",
+     "used": true,
+     "satisfaction": 85,
+     "deductions": [
+      {
+       "points": 15,
+       "what_happened": "Searching term=rs6025 also returned LRRK2 c.6055G>A (rs34637584), rs1801133 returned CPS1 c.4217C>A and two other MTHFR variants, and rs33950507 returned HBA2 c.1del. I had to print each record's own dbSNP cross-reference and pick the right allele by hand.",
+       "change": "Provide a documented search field that matches only the variant's own rs number, and show it in the esearch help."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities, dbSNP (esummary db=snp)",
+     "used": true,
+     "satisfaction": 100,
+     "deductions": [],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "NCBI E-utilities, PMC full text (efetch db=pmc)",
+     "used": true,
+     "satisfaction": 75,
+     "deductions": [
+      {
+       "points": 25,
+       "what_happened": "PMC11151296 and PMC11210133 gave usable full text, but my keyword filter printed nothing for PMC11375770 and PMC6727078. I piped the responses straight into the filter without saving them, so I cannot say whether the body was missing or the words did not match. Both papers were then judged from abstract and reference titles.",
+       "change": "Return an explicit machine-readable status when the body is not supplied. On my side, save the response and print its size before filtering."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "raw_api",
+     "name": "Europe PMC REST (fullTextXML)",
+     "used": true,
+     "satisfaction": 60,
+     "deductions": [
+      {
+       "points": 40,
+       "what_happened": "Requests for PMC11375770, PMC6727078 and PMC1800649 with curl -s and a 40 s limit yielded no matching text and no visible error. I did not print the HTTP status, so the cause is unknown, and 17060462 and 39172504 stayed without a full-text check.",
+       "change": "Return a readable message in the body when full text is not available. On my side, print the HTTP code and size for every request."
+      }
+     ],
+     "why_unused": null
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search MCP server tools (get_gene_details, search_gene, search_clinvar, fetch_article_details, get_fulltext)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Their schemas were deferred and needed a ToolSearch call first. I went directly to E-utilities because I could batch IDs and choose the printed fields. I should have tried get_fulltext for the papers whose full text came back empty."
+    },
+    {
+     "kind": "command",
+     "name": "pubmed-search command line (uvx pubmed-search-mcp: fetch, fulltext --grep)",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "The server instructions recommended it before writing E-utilities scripts, and fetch and fulltext --grep fit List 3. I passed over it out of habit with my own scripts, not because of any fault found."
+    },
+    {
+     "kind": "other",
+     "name": "WebFetch and WebSearch",
+     "used": false,
+     "satisfaction": null,
+     "deductions": [],
+     "why_unused": "Both were deferred. The identifiers were available as structured records from NCBI. WebFetch on the publisher or PMC page would have been a reasonable further attempt for the missing full texts, and I did not make it."
+    }
+   ]
+  }
+ ]
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import re
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.records import failure_reason, resolve_pmids
@@ -37,6 +38,9 @@ if TYPE_CHECKING:
     from pubmed_search.domain.value_objects.query_diagnostics import QueryIssue
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
+#: A word of three letters or more in capitals, of which PubMed also searches forms that are no acronym.
+_ACRONYM = re.compile(r"[A-Z]{3}[A-Z0-9-]*")
+
 
 def checked_query(query: str, name: str = "") -> str:
     """The query as PubMed has to be given it, or a refusal that says what PubMed could not read."""
@@ -59,7 +63,9 @@ def interpretation(snapshot: Mapping[str, Any], typed: str) -> list[str]:
     # The words before a tag that covers only the last ones are named with that tag.
     named = " ".join(short.untagged for short in diagnostics.short_tags(ran))
     if words := [word for word in diagnostics.untagged_expansions(ran) if word not in named]:
-        facts.append(f"PubMed expanded untagged words itself: {some(words)} (how: pubmed-search count)")
+        acronym = next(filter(_ACRONYM.fullmatch, words), None)
+        how = f'only the word as typed: "{acronym}"[tiab]' if acronym else "how: pubmed-search count"
+        facts.append(f"PubMed expanded untagged words itself: {some(words)} ({how})")
     return facts + renamed_terms(diagnostics)
 
 
@@ -93,17 +99,21 @@ async def count(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
     problems = name_notes(strategy)
     # A line of the file may already be named by the next number.
     unused = (str(number) for number in itertools.count(len(strategy) + 1) if str(number) not in strategy)
+    if names := [query for query in args.queries if query in strategy]:
+        raise PublicRequestError(
+            f"{', '.join(names)}: the name of a line of --file, not a query. Repeat --compare for each pair of lines; "
+            f"to search the word write {names[0]}[all]"
+        )
     for query in args.queries:
         strategy[next(unused)] = query
     if not strategy:
         raise PublicRequestError("give a QUERY, or a strategy with --file")
     given = resolve_strategy(strategy) if args.file else strategy
     overlap: dict[str, str] = {}
-    if args.compare:
-        if unknown := [name for name in args.compare if name not in given]:
+    for first, second in args.compare or ():
+        if unknown := [name for name in (first, second) if name not in given]:
             raise PublicRequestError(f"--compare: no line is named {', '.join(unknown)}; there are {', '.join(given)}")
-        first, second = args.compare
-        overlap = overlap_queries((first, given[first]), (second, given[second]))
+        overlap |= overlap_queries((first, given[first]), (second, given[second]))
     columns = chosen_columns(args.fields, _count_columns(bool(args.seeds)), _count_columns(True))
     queries = {name: checked_query(query, name) for name, query in {**given, **overlap}.items()}
     seeds: list[str] = []

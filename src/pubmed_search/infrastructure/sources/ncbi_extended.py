@@ -230,6 +230,49 @@ def _clinvar_location(variant: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _clinvar_names(variant: dict[str, Any]) -> dict[str, str]:
+    """The dbSNP numbers and cDNA changes of a ClinVar record, and the other dbSNP numbers its aliases name, if any.
+
+    The parts of a haplotype stand in the same order in ``rsid`` and ``cdna_change``, parted by ``; ``, with ``-``
+    for one that has none.
+    """
+    measures = [item for item in variant.get("variation_set") or [] if isinstance(item, dict)]
+    parts: dict[tuple[str, str], None] = {}
+    aliased: list[str] = []
+    for item in measures:
+        numbers = [
+            f"rs{str(ref.get('db_id')).removeprefix('rs')}"
+            for ref in item.get("variation_xrefs") or []
+            if isinstance(ref, dict) and ref.get("db_source") == "dbSNP" and ref.get("db_id")
+        ]
+        parts[", ".join(dict.fromkeys(numbers)), str(item.get("cdna_change") or "")] = None
+        aliased += _rs_numbers(" ".join(map(str, item.get("aliases") or [])))
+    rsid, cdna_change = (
+        "; ".join(part[at] or "-" for part in parts) if any(part[at] for part in parts) else "" for at in (0, 1)
+    )
+    others = [number for number in dict.fromkeys(aliased) if number not in _rs_numbers(rsid)]
+    return {"rsid": rsid, **({"alias_rsid": "; ".join(others)} if others else {}), "cdna_change": cdna_change}
+
+
+def _rs_numbers(text: str) -> list[str]:
+    return re.findall(r"\brs[0-9]+\b", text.casefold())
+
+
+def with_other_rsid(query: str, variants: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The *variants* that have a dbSNP number, but not the bare number *query*, neither as their own nor in an alias.
+
+    ClinVar's search also returns records that only mention the number. One without a dbSNP number stays unjudged.
+    """
+    asked = query.strip().casefold()
+    if not re.fullmatch(r"rs[0-9]+", asked):
+        return []
+    return [
+        item
+        for item in variants
+        if item.get("rsid") and asked not in _rs_numbers(f"{item['rsid']} {item.get('alias_rsid', '')}")
+    ]
+
+
 class NCBIExtendedClient(BaseAPIClient):
     """
     Client for extended NCBI Entrez databases.
@@ -603,6 +646,7 @@ class NCBIExtendedClient(BaseAPIClient):
             "accession": variant.get("accession"),
             "title": variant.get("title", ""),
             "gene_symbols": gene_symbols,
+            **_clinvar_names(variant),
             "clinical_significance": germline.get("description") or "",
             "review_status": germline.get("review_status") or "",
             "variation_type": variant.get("obj_type", ""),

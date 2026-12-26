@@ -14,7 +14,7 @@ from pubmed_search.application.records import (
     citation_count,
     most_cited_first,
     newer_keys,
-    notice_dates,
+    notice_values,
     read_articles,
     read_metrics,
     record_values,
@@ -126,9 +126,9 @@ async def record_output(
                 f"PubMed has no text of the change for {len(in_pmc)} notice{'s' if several else ''} that PMC lists; read "
                 f"{'them one at a time' if several else 'it'} with pubmed-search fulltext{' ID:' if several else ''} {named}"
             )
-    dates: dict[str, list[str]] = {}
-    if articles is not None and "notice_dates" in columns:
-        dates, notices = await notice_dates(searcher, articles)
+    of_notices: dict[str, dict[str, list[str]]] = {}
+    if articles is not None and {"notice_dates", "notice_titles"} & {*columns}:
+        of_notices, notices = await notice_values(searcher, articles)
         if unread := [*notices.failed, *notices.absent]:
             problems.append(f"the records of {len(unread)} notices could not be read: {some(unread)}")
             incomplete = True
@@ -151,7 +151,7 @@ async def record_output(
                 )
             ),
             **({"type": types[pmid]} if articles and types and pmid in types else {}),
-            "notice_dates": dates.get(pmid) or None,
+            **of_notices.get(pmid, {}),
             **((extra or {}).get(pmid) or {}),
         }
         for pmid in pmids
@@ -190,7 +190,13 @@ async def _given(value: Reading | None) -> Reading | None:
 
 
 def absent_records(items: Sequence[str]) -> str:
-    return f"no PubMed record for {len(items)} of the identifiers: {some(items)}"
+    pointer = (
+        "; Crossref may have the DOI (of a preprint also that of the published article): "
+        "https://api.crossref.org/works/DOI"
+        if any(item.startswith("10.") for item in items)
+        else ""
+    )
+    return f"no PubMed record for {len(items)} of the identifiers: {some(items)}{pointer}"
 
 
 async def given_pmids(searcher: LiteratureSearcher, arguments: Sequence[str]) -> tuple[list[str], list[str], list[str]]:
@@ -324,7 +330,9 @@ async def narrowed(
     """Read *pmids* and keep those whose text matches ``--grep`` and whose issue year is within *years*."""
     patterns = [text_pattern(regex) for regex in args.grep or ()]
     articles = await read_articles(searcher, pmids, needs=newer_keys(record_columns(args)))
-    kept = narrow(pmids, articles, patterns=patterns, years=years)
+    # "all" does not ask for more matches than it did before the column came.
+    subheadings = "mesh_full" in (args.fields or "").lower()
+    kept = narrow(pmids, articles, patterns=patterns, years=years, subheadings=subheadings)
     problems = []
     if articles.failed:
         problems.append(

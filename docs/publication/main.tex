@@ -166,7 +166,7 @@ is a candidate for removal from the default tool set.
 
 \section{System}\label{sec:system}
 \subsection{Structure}
-Version 0.24.0 exposes 46 MCP tools organized into 16 registry categories through
+Version 0.25.0 exposes 46 MCP tools organized into 16 registry categories through
 the MCP SDK v2 \texttt{MCPServer}; its local default publishes 14 of them. A shell
 command calls the same services. Presentation wrappers validate requests and
 delegate to application services; domain models represent articles, pipelines, and
@@ -461,6 +461,13 @@ had lost points only because the grader compared lists in order, which we correc
 data from our command in 17 tasks and in 11 of these also called the raw interfaces itself. We did
 not ask for ratings and read the transcripts instead: 26 obstacles were reproduced on other articles
 and handled.
+
+The last twenty tasks ran on the release with those repairs, and we asked for ratings again. Nineteen
+were perfect with the first answer keys; in the other, two judges found the agent's one deviating
+verdict right. The agent took data from our command in 14 tasks and rated it 84 on average (16
+ratings), its own calls 83 (39 ratings). Over all sixty tasks no answer was wrong after the rulings,
+but tasks solved without our tools were right as well, and the rating of the command did not rise
+over two releases. Neither correctness nor preference therefore shows an advantage.
 
 \subsection{Refuted hypotheses}
 Five expectations failed, and each changed the design:

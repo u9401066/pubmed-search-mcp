@@ -70,9 +70,10 @@ REGISTERED_FIELDS = (
     "CompletionDate,CompletionDateType,ResultsFirstPostDate,ReferenceCitation,PrimaryOutcomeMeasure,"
     "PrimaryOutcomeTimeFrame,SecondaryOutcomeMeasure,SecondaryOutcomeTimeFrame,StudyFirstPostDate,"
     "StudyFirstSubmitDate,Keyword,SecondaryId,SecondaryIdType,DesignInterventionModel,DesignMasking,DesignWhoMasked,ArmGroupLabel,ArmGroupType,"
-    "ArmGroupDescription,ArmGroupInterventionName,InterventionDescription,LocationCountry"
+    "ArmGroupDescription,ArmGroupInterventionName,InterventionDescription,LocationCountry,PrimaryOutcomeDescription,"
+    "SecondaryOutcomeDescription"
 )
-#: The most the API allows. A page is about 4 MB and takes a second or two.
+#: The most the API allows. A page is about 6 MB and takes a second or two.
 MAX_REGISTERED_PAGE = 1_000
 #: The registry answers HTTP 429 without a Retry-After from about the 11th request within ten seconds, for every
 #: client at the same address (measured 2026-12-24). Requests this far apart were all answered, also 35 in a row.
@@ -206,6 +207,10 @@ def _registered_study(study: dict[str, Any]) -> dict[str, Any]:
                 for item in module("outcomes").get(f"{kind}Outcomes") or []
                 if (measure := item.get("measure"))
             ]
+            for kind in ("primary", "secondary")
+        },
+        **{
+            f"{kind}_outcome_descriptions": _descriptions(module("outcomes").get(f"{kind}Outcomes") or [], "measure")
             for kind in ("primary", "secondary")
         },
         "references": [

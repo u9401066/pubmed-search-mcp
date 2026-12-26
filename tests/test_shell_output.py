@@ -116,6 +116,7 @@ def test_all_columns_keep_the_places_they_had_before_the_authors_came(trial: Lib
         header = shell(*command, "--fields", "all", stdin="topic\n")[1][0].split("\t")
         # As in 0.23.0, where registry was column 30.
         added = ["first_author", "last_author", "author_details", "orcids", "received", "accepted"]
+        added += ["grants", "notice_titles", "mesh_full"]
         assert header[29:] == ["registry", *tied, *added], command
 
 
@@ -172,7 +173,6 @@ def test_any_of_several_patterns_finds_a_passage_of_a_full_text(library: Library
         ("similar", "1", "--match", "a", "--match", "b"),
         ("search", "--file", "a", "--file", "b"),
         ("count", "--file", "a", "--file", "b"),
-        ("count", "a", "b", "--compare", "1", "2", "--compare", "2", "1"),
         ("trials", "--condition", "a", "--condition", "b"),
         ("trials", "--intervention", "a", "--intervention", "b"),
     ],
@@ -229,3 +229,48 @@ def test_a_preprint_without_a_linked_version_is_not_said_to_be_unpublished(libra
 def test_the_help_of_articles_points_to_the_registry(shell: Any) -> None:
     for command in ("fetch", "fulltext"):
         assert "pubmed-search trials NCT..." in " ".join(shell(command, "-h")[1])
+
+
+# --- columns read on request -------------------------------------------------------------------
+
+
+def test_the_title_of_a_notice_tells_an_editors_note_from_an_erratum(library: Library, shell: Any) -> None:
+    library.add("1", "A study")
+    library.records["1"]["comments_corrections"] = [{"ref_type": "ErratumIn", "pmid": "77"}]
+    library.add("77", "Editor's Note: A study.")
+    library.records["77"]["crdt"] = "2023-04-04"
+    out = shell("fetch", "1", "77", "--fields", "integrity,notice_titles,notice_dates")[1]
+    assert out[1:] == ["corrected\t77:Editor's Note: A study.\t77:2023-04-04", "none_found\t\t"]
+    del library.records["77"]
+    code, out, err = shell("fetch", "1", "--fields", "notice_titles", "--format", "jsonl")
+    assert (code, json.loads(out[0])) == (3, {"notice_titles": ["77:unknown"]})
+    assert "1 notices could not be read: 77" in err[0]
+
+
+def test_grants_and_subheadings_are_read_again_for_a_cached_record(
+    library: Library, shell: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library.add("1", "A study")
+    library.records["1"]["mesh_terms"] = ["Asthma"]
+    grant = {"id": "R01 HL066391", "acronym": "HL", "agency": "NHLBI NIH HHS", "country": "United States"}
+    read = library.fetch_details
+
+    async def fetch_details(ids: list[str], *, max_age_seconds: float | None = None) -> list[dict[str, Any]]:
+        new = {"grants": [grant], "mesh_full": ["*Asthma/drug therapy"]} if max_age_seconds == 0 else {}
+        return [row | new for row in await read(ids)]
+
+    monkeypatch.setattr(library, "fetch_details", fetch_details)
+    (line,) = shell("fetch", "1", "--fields", "mesh_full,grants")[1][1:]
+    headings, grants = line.split("\t")
+    assert (headings, json.loads(grants)) == ("*Asthma/drug therapy", [grant])
+
+    # --grep reads the subheadings when the column is named; "all" keeps the records it kept before.
+    asked = ("fetch", "1", "--grep", "asthma.*therapy", "--fields")
+    assert shell(*asked, "pmid,mesh_full")[1][1:] == ["1\t*Asthma/drug therapy\tmesh_full: *Asthma/drug therapy"]
+    assert len(shell(*asked, "pmid,mesh")[1]) == len(shell(*asked, "all")[1]) == 1
+
+
+def test_a_doi_without_a_pubmed_record_comes_with_a_place_to_look(trial: Library, shell: Any) -> None:
+    code, _, err = shell("fetch", "1", "10.1101/2020.03.02.20030189")
+    assert code == 3 and err[0].endswith("published article): https://api.crossref.org/works/DOI")
+    assert "crossref" not in " ".join(shell("fetch", "1", "99")[2]).lower()

@@ -398,6 +398,65 @@ def test_two_lines_can_be_compared(library: Library, shell: Any) -> None:  # noq
     ]
 
 
+def test_several_pairs_of_lines_are_compared_in_one_run(library: Library, shell: Any) -> None:  # noqa: F811
+    lines = "r1: a[mh]\nr2: b[mh]\nd1: a[tiab]\nd2: b[tiab]\n"
+    pairs = ("--compare", "r1", "d1", "--compare", "r2", "d2")
+    code, out, _ = shell("count", "--file", "-", *pairs, "--fields", "line", stdin=lines)
+    assert code == 0
+    assert out[1:] == [
+        *("r1", "r2", "d1", "d2"),
+        *("r1 AND d1", "r1 NOT d1", "d1 NOT r1"),
+        *("r2 AND d2", "r2 NOT d2", "d2 NOT r2"),
+    ]
+
+
+def test_the_name_of_a_line_is_not_searched_as_a_word(library: Library, shell: Any) -> None:  # noqa: F811
+    lines = "r1: a[mh]\nr2: b[mh]\n"
+    code, out, err = shell("count", "--file", "-", "--compare", "r1", "r2", "r2", "r1", stdin=lines)
+    assert (code, out) == (2, [])
+    assert "r2, r1: the name of a line of --file" in err[-1] and "write r2[all]" in err[-1]
+    # A reference to a line is a query, and without a file nothing has a name.
+    assert shell("count", "--file", "-", "#r1 OR #r2", stdin=lines)[0] == 0
+    assert shell("count", "r1", "1")[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("argv", "says"),
+    [
+        (("search", "a", "--since", "2016/03/01"), 'in the QUERY: "2016/03/01"[dp] : "3000"[dp], or [crdt]'),
+        (("count", "a", "--until", "2016-3-1"), 'in the QUERY: "1000"[dp] : "2016/03/01"[dp]'),
+        (("citing", "1", "--since", "2016/03"), 'in --match: "2016/03"[dp] : "3000"[dp]'),
+        (("expand", "--included", "1", "--since", "2016/03/01"), "--fields +epub_date,crdt"),
+        (
+            ("trials", "--condition", "a", "--since", "2016/3/1"),
+            "--term, for the start: AREA[StartDate]RANGE[2016-03-01,",
+        ),
+        (("trials", "--condition", "a", "--until", "2016-03-01"), "RANGE[MIN,2016-03-01]"),
+        (("search", "a", "--since", "20x"), "invalid year value: '20x'"),
+        (("search", "a", "--since", "3016"), "invalid year value: '3016'"),
+    ],
+)
+def test_a_day_for_a_year_is_told_where_it_goes(
+    library: Library,  # noqa: F811
+    shell: Any,  # noqa: F811
+    argv: tuple[str, ...],
+    says: str,
+) -> None:
+    code, out, err = shell(*argv)
+    assert (code, out) == (2, []) and says in err[-1]
+    assert ("takes a year" in err[-1]) == ("invalid" not in says)
+
+
+def test_an_expanded_acronym_comes_with_the_query_for_the_word_alone(library: Library, shell: Any) -> None:  # noqa: F811
+    library.add("1", "Paper")
+    for word in ("SPRINT", "Heart"):
+        library.diagnostics[word] = {"translation_set": [{"from": word, "to": f'"{word}s"[All Fields]'}]}
+        library.hits[word] = ["1"]
+    said = shell("search", "SPRINT", "--fields", "pmid")[2][-1]
+    assert 'words itself: SPRINT (only the word as typed: "SPRINT"[tiab])' in said and "how:" not in said
+    assert "Heart (how: pubmed-search count)" in shell("search", "Heart", "--fields", "pmid")[2][-1]
+
+
 def test_the_smallest_combination_of_lines_is_named_with_the_seeds_nobody_finds(library: Library, shell: Any) -> None:  # noqa: F811
     for pmid in "1234":
         library.add(pmid, "Paper")

@@ -17,7 +17,14 @@ from pubmed_search.application.fulltext.coverage import (
     FulltextSourceError,
     make_notice,
 )
-from pubmed_search.application.fulltext.explain import best_links, version_note, why_no_text
+from pubmed_search.application.fulltext.explain import (
+    best_links,
+    main_reason,
+    temporary_failures,
+    version_note,
+    why_no_text,
+)
+from pubmed_search.application.fulltext.retry import SecondAttempts
 from pubmed_search.application.fulltext.service import FulltextServiceResult
 from pubmed_search.infrastructure.sources.europe_pmc import EuropePMCClient
 from pubmed_search.infrastructure.sources.table_text import TableCell, table_row_lines
@@ -110,6 +117,56 @@ def test_a_source_that_failed_is_not_also_without_a_copy() -> None:
         source_errors=[FulltextSourceError("core", "rate_limited")],
     )
     assert why_no_text(result) == ["rate limited, retry later: core"]
+
+
+def test_a_failure_of_the_moment_comes_first_unless_pmc_has_decided() -> None:
+    def result(**facts: Any) -> FulltextServiceResult:
+        errors = [FulltextSourceError("ncbi_pmc", "rate_limited"), FulltextSourceError("europe_pmc", "timeout")]
+        return FulltextServiceResult(
+            pmcid="PMC1",
+            sources_tried=["europe_pmc", "ncbi_pmc"],
+            source_errors=errors,
+            failed_links=[("https://a.example/x.pdf", PDF_READER_MISSING)],
+            **facts,
+        )
+
+    first, second = why_no_text(result())
+    assert first == "temporary failure, ask again: europe_pmc did not answer in time, ncbi_pmc rate limited"
+    assert "no PDF reader" in second
+    # Asking again does not end an embargo.
+    embargo = result(pmc_embargo_until="2027-01-01")
+    assert temporary_failures(embargo) == {}
+    assert main_reason(embargo) == why_no_text(embargo)[0] == "in PMC from 2027-01-01 (embargo)"
+    # A server error of Europe PMC is how it answers for articles that it does not offer.
+    refused = FulltextServiceResult(
+        pmcid="PMC1",
+        sources_tried=["europe_pmc"],
+        source_errors=[FulltextSourceError("europe_pmc", "upstream_retries_exhausted", status_code=503)],
+    )
+    assert temporary_failures(refused) == {}
+
+
+async def test_a_second_attempt_waits_as_long_as_asked_and_not_for_ever(monkeypatch: pytest.MonkeyPatch) -> None:
+    pauses: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        pauses.append(seconds)
+
+    async def read() -> str:
+        return "text"
+
+    def limited(retry_after: float | None) -> FulltextServiceResult:
+        error = FulltextSourceError("ncbi_pmc", "rate_limited", retry_after=retry_after)
+        return FulltextServiceResult(pmcid="PMC1", sources_tried=["ncbi_pmc"], source_errors=[error])
+
+    monkeypatch.setattr("pubmed_search.application.fulltext.retry.asyncio.sleep", sleep)
+    attempts = SecondAttempts()
+    assert [await attempts.after(limited(wait), read) for wait in (8.0, None, 600.0)] == ["text", "text", None]
+    assert pauses == [9.0, 31.0]
+    assert await attempts.after(FulltextServiceResult(pmcid="PMC1"), read) is None
+
+    times = iter([0.0, 61.0])
+    assert await SecondAttempts(clock=lambda: next(times)).after(limited(8.0), read) is None
 
 
 @pytest.mark.parametrize(

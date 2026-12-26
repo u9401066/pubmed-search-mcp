@@ -684,6 +684,7 @@ class SearchMixin:
             "abstract_sections": abstract_sections,
             "keywords": keywords,
             "mesh_terms": mesh_terms,
+            "mesh_full": self._extract_full_headings(medline_citation),
             "doi": doi,
             "pmc_id": pmc_id,
             "language": language,
@@ -692,6 +693,7 @@ class SearchMixin:
             "comments_corrections": comments_corrections,
             "accession_numbers": self._extract_accession_numbers(article_data),
             "databank_entries": self._extract_databank_entries(article_data),
+            "grants": self._extract_grants(article_data),
             "epub_date": epub_date,
             **self._extract_entry_dates(pubmed_data),
             **({"original_title": original} if (original := original_title(article_data)) else {}),
@@ -759,6 +761,7 @@ class SearchMixin:
             "abstract_sections": abstract_sections,
             "keywords": self._extract_keywords(document),
             "mesh_terms": [],
+            "mesh_full": [],
             "doi": doi,
             "pmc_id": pmc_id,
             "language": self._extract_language(document),
@@ -767,6 +770,7 @@ class SearchMixin:
             "comments_corrections": [],
             "accession_numbers": [],
             "databank_entries": [],
+            "grants": self._extract_grants(document),
             "book_accession": accession,
             "year_of_revision": bool(document.get("ContributionDate") and document.get("ArticleTitle")),
             "publisher": str((book.get("Publisher") or {}).get("PublisherName", "")),
@@ -995,29 +999,36 @@ class SearchMixin:
         return next((number for number in numbers if _ARTICLE_NUMBER_RE.fullmatch(number)), "")
 
     @staticmethod
-    def _extract_accession_numbers(article_data: dict) -> list[str]:
-        """Trial registrations (``NCT01234567``) and other databank entries the article is indexed with."""
-        return list(
-            dict.fromkeys(
-                str(number)
-                for bank in article_data.get("DataBankList") or []
-                for number in bank.get("AccessionNumberList") or []
-            )
-        )
+    def _databank_numbers(article_data: dict) -> list[tuple[str, str]]:
+        """Databank and number of each entry; one without any digit is a scrap of text: ``NCTID to re``."""
+        return [
+            (str(bank.get("DataBankName") or ""), str(number))
+            for bank in article_data.get("DataBankList") or []
+            for number in bank.get("AccessionNumberList") or []
+            if any(map(str.isdigit, str(number)))
+        ]
 
-    @staticmethod
-    def _extract_databank_entries(article_data: dict) -> list[str]:
+    @classmethod
+    def _extract_accession_numbers(cls, article_data: dict) -> list[str]:
+        """Trial registrations (``NCT01234567``) and other databank entries the article is indexed with."""
+        return list(dict.fromkeys(number for _bank, number in cls._databank_numbers(article_data)))
+
+    @classmethod
+    def _extract_databank_entries(cls, article_data: dict) -> list[str]:
         """The same entries, each after the name of its databank: ``NTR 1880``, ``ISRCTN ISRCTN13787486``.
 
         Some registrations are entered as digits only.
         """
-        return list(
-            dict.fromkeys(
-                f"{bank.get('DataBankName') or ''} {number}".strip()
-                for bank in article_data.get("DataBankList") or []
-                for number in bank.get("AccessionNumberList") or []
-            )
-        )
+        return list(dict.fromkeys(f"{bank} {number}".strip() for bank, number in cls._databank_numbers(article_data)))
+
+    @staticmethod
+    def _extract_grants(article_data: dict) -> list[dict[str, str | None]]:
+        """Each grant as PubMed prints it; ``None`` for a part it does not have."""
+        parts = (("id", "GrantID"), ("acronym", "Acronym"), ("agency", "Agency"), ("country", "Country"))
+        return [
+            {key: str(grant.get(name) or "") or None for key, name in parts}
+            for grant in article_data.get("GrantList") or []
+        ]
 
     @staticmethod
     def _extract_languages(article_data: dict) -> list[str]:
@@ -1097,6 +1108,18 @@ class SearchMixin:
                 if "DescriptorName" in mesh:
                     mesh_terms.append(str(mesh["DescriptorName"]))
         return mesh_terms
+
+    @staticmethod
+    def _extract_full_headings(medline_citation: dict) -> list[str]:
+        """Each heading with its subheadings, a major topic behind ``*``: ``Midwifery/economics/*methods``."""
+        return [
+            "/".join(
+                f"{'*' if getattr(name, 'attributes', {}).get('MajorTopicYN') == 'Y' else ''}{name}"
+                for name in (mesh["DescriptorName"], *(mesh.get("QualifierName") or ()))
+            )
+            for mesh in medline_citation.get("MeshHeadingList") or ()
+            if "DescriptorName" in mesh
+        ]
 
     def filter_results(self, results: list[dict[str, Any]], min_sample_size: int | None = None) -> list[dict[str, Any]]:
         """
