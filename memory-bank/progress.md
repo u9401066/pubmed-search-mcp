@@ -1,5 +1,13 @@
 # Progress (Updated: 2026-12-25)
 
+## 2026-12-25 — v0.23.0 first batch of gate 2 and its deductions
+
+- Done: 20 harder tasks on 0.22.0 (all right after a blind ruling on five
+  cells, command used unasked in 16), survey, four repair packages, each checked
+  in several rounds against raw APIs and the released version.
+- Open: the other 40 tasks of gate 2 on 0.23.0, without survey; the gates after
+  that need a new budget from the user.
+
 ## 2026-12-25 — v0.22.0 gate 1 of R8 and its deductions
 
 - Done: gate 1 (20 new tasks, all perfect, tools used unasked in 19), survey,

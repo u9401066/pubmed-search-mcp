@@ -221,3 +221,18 @@ transcript count is.
 - **Open:** posted registry results by arm; pictures over MCP; the source of a
   whole sentence.
 - **Re-measure:** gate 2, new tasks only.
+
+### F17 - deductions in the first batch of gate 2 (fixed, not yet rated again)
+
+- **Evidence:** 20 harder tasks on 0.22.0
+  (`docs/reports/noninferiority-gate2a-2026/satisfaction.json`): command 85.3
+  (71 to 100), own API calls 89.8. Lowest: table rows from `--grep` without
+  headings (71); 43 PMIDs in one argument failed with a wrong reason (77);
+  reference lists without some cited books; an unknown author searched by the
+  initials alone.
+- **Fix:** 0.23.0, list in `docs/reports/noninferiority_gate2a_2026-12-25.md`.
+  The first repairs again broke things that worked (a search for `BRAFV600E`
+  found 7 instead of 136 passages), found only by comparison with the release.
+- **Open:** three tasks did not use the command, from habit or doubt whether it
+  has the dates; posted registry results by arm; supplements are named, not read.
+- **Re-measure:** the other 40 tasks of gate 2.
