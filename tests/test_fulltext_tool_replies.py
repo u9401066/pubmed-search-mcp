@@ -69,7 +69,12 @@ class _EuropePMC(EuropePMCClient):
 
 
 @pytest.fixture
-def get_fulltext(monkeypatch: pytest.MonkeyPatch) -> Any:
+def file_addresses() -> AsyncMock:
+    return AsyncMock(return_value={"g1": "https://files.example/g1.jpg"})
+
+
+@pytest.fixture
+def get_fulltext(monkeypatch: pytest.MonkeyPatch, file_addresses: AsyncMock) -> Any:
     from pubmed_search.infrastructure.sources.fulltext_models import FulltextResult, PDFLinkDiscoveryResult
 
     found = FulltextResult(link_discovery=PDFLinkDiscoveryResult(links=(), attempted_sources=(), completed_sources=()))
@@ -90,7 +95,7 @@ def get_fulltext(monkeypatch: pytest.MonkeyPatch) -> Any:
             core_client_factory=lambda: SimpleNamespace(search=AsyncMock(return_value=None)),
             downloader_factory=lambda: MagicMock(close=AsyncMock(), get_fulltext=AsyncMock(return_value=found)),
             abstract_reader=abstract_reader,
-            image_addresses=AsyncMock(return_value={"g1": "https://files.example/g1.jpg"}),
+            file_addresses=file_addresses,
         )
 
     async def fetch_details(ids: list[str], **_: Any) -> list[dict[str, Any]]:
@@ -331,6 +336,23 @@ async def test_a_corrected_article_says_so_with_the_words_of_the_notice(get_full
     assert notice["message"].startswith(says)
     entry = json.loads(await get_fulltext(source=[corrected, OPEN], output_format="json"))["articles"]
     assert entry[0]["warnings"][0].startswith(says) and "warnings" not in entry[1]
+
+
+async def test_supplements_are_looked_up_for_the_whole_article_only(
+    get_fulltext: Any, file_addresses: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The listing of files is not cached, so a request for one section must not wait for it."""
+    files = '<sec><title>Files</title><supplementary-material xlink:href="s1.pdf"/></sec></body>'
+    monkeypatch.setattr(sys.modules[__name__], "_JATS", _JATS.replace("</body>", files))
+    file_addresses.return_value = {"g1": None, "s1.pdf": "https://files.example/s1.pdf"}
+
+    text = await get_fulltext(source=OPEN, sections="Methods")
+    file_addresses.assert_not_awaited()
+    assert "1 supplementary file not read: s1.pdf; at https://pmc.ncbi.nlm.nih.gov/articles/PMC1/" in text
+    # The images are looked up for the figures anyway, and one request lists all files.
+    for sections in (None, "figures"):
+        assert "s1.pdf; at https://files.example/s1.pdf" in await get_fulltext(source=OPEN, sections=sections)
+    assert file_addresses.await_count == 2
 
 
 async def test_a_reply_says_what_is_not_in_the_text(get_fulltext: Any, monkeypatch: pytest.MonkeyPatch) -> None:

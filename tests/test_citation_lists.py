@@ -43,6 +43,8 @@ class Literature(ICiteMixin):
         #: Reference lists that are shorter in iCite than in PubMed.
         self.icite_lists: dict[str, list[str]] = {}
         self.elink_only: dict[str, tuple[str, ...]] = {}
+        #: Records that only the DOI of a reference names.
+        self.misnamed: dict[str, str] = {}
         #: Citations the citing record does not have, and the citing articles whose record was asked for them.
         self.wrong: set[tuple[str, str]] = set()
         self.looked_up: list[str] = []
@@ -73,7 +75,13 @@ class Literature(ICiteMixin):
         found = found if relation == "references" else sorted(found, key=int, reverse=True)
         sources = {item: ("elink",) for item in self.elink_only.get(pmid, ()) if relation == "references"}
         sources |= {item: ("pubmed",) for item in self.pubmed_alone if relation == "citing"}
-        return LinkedPmids(tuple(found), pubmed=1, icite=None if self.icite_down else len(found), sources=sources)
+        return LinkedPmids(
+            tuple(found),
+            pubmed=1,
+            icite=None if self.icite_down else len(found),
+            sources=sources,
+            misnamed=self.misnamed if relation == "references" else {},
+        )
 
     async def get_pubmed_links(self, pmids: Sequence[str], relation: str) -> dict[str, dict[str, str]]:
         assert relation == "references"
@@ -85,6 +93,9 @@ class Literature(ICiteMixin):
             for pmid, cites in self.references.items()
             if pmid in pmids
         }
+
+    async def get_reference_links(self, pmids: Sequence[str]) -> tuple[dict[str, dict[str, str]], Any]:
+        return await self.get_pubmed_links(pmids, "references"), dict.fromkeys(pmids, self.misnamed)
 
     async def get_recorded_citations(self, citations: dict[str, list[str]]) -> dict[str, tuple[str, ...]]:
         self.looked_up += citations
@@ -208,6 +219,29 @@ async def test_an_unknown_count_sorts_after_zero_citations(literature: Literatur
     literature.icite_lacks = {"22"}
     text = await tools["find_citing_articles"](pmid="1", sort="most_cited")
     assert _rows(text) == ["21", "20", "22"]
+
+
+async def test_a_record_only_the_doi_of_a_reference_names_is_told(literature: Literature, tools: dict) -> None:
+    literature.add("1", "Cited paper")
+    literature.add("20", "Citing paper", cites=("1",))
+    literature.misnamed = {"3416162": "10.1136/bmj.297.6644.319"}
+    text = await tools["get_article_references"](pmids="20")
+    assert _rows(text) == ["1"]
+    assert "Not counted as references: the citation has the DOI of the PubMed record, but did not match it" in text
+    assert "(1): 3416162 (10.1136/bmj.297.6644.319)." in text
+    payload = json.loads(await tools["get_article_references"](pmids="20", output_format="json"))
+    assert payload["total"] == 1 and payload["misnamed"]["dois"] == literature.misnamed
+
+    # Of the two papers of a set, the one whose list has the record under iCite is not said to lack it.
+    literature.add("21", "Citing paper", cites=("1",))
+    literature.icite_lists["21"] = ["1", "3416162"]
+    note = "(1): 20 -> 3416162 (10.1136/bmj.297.6644.319)."
+    assert note in await tools["get_article_references"](pmids="20,21")
+    payload = json.loads(await tools["get_article_references"](pmids="20,21", output_format="json"))
+    assert payload["misnamed"]["references"] == {"20": literature.misnamed}
+    literature.misnamed = {}
+    assert "misnamed" not in json.loads(await tools["get_article_references"](pmids="20,21", output_format="json"))
+    assert "misnamed" not in json.loads(await tools["get_article_references"](pmids="20", output_format="json"))
 
 
 async def test_pmids_and_json_formats_carry_the_total(literature: Literature, tools: dict) -> None:
@@ -542,3 +576,25 @@ async def test_the_last_search_is_named_by_a_shortened_query(tmp_path: Any) -> N
         assert last_search_note(["20"]) == ""
     named = note.partition(": ")[2]
     assert named.startswith("psilocybin AND depression") and named.endswith("...") and len(named) == 100
+
+
+async def test_a_citation_of_a_record_newer_than_the_citing_paper_is_named(literature: Literature, tools: dict) -> None:
+    literature.add("30", "A review, updated", 2018)
+    literature.add("20", "Cites the version of 2010", 2015, cites=("30", "31"))
+    literature.add("21", "Cites the version of 2018", 2018, cites=("30", "31"))
+    literature.add("31", "In press when it was cited", 2016)
+    said = "over a year newer than the citing paper, which cites an earlier or unpublished version of it"
+
+    for name, pmids in (
+        ("find_citing_articles", {"pmid": "30"}),
+        ("get_article_references", {"pmids": "20"}),
+        ("get_article_references", {"pmids": "20,21"}),
+    ):
+        text = await tools[name](**pmids)
+        assert text.count(said) == 1 and "(1): 20 -> 30." in text
+        payload = json.loads(await tools[name](**pmids, output_format="json"))
+        assert payload["cited_is_newer"]["references"] == {"20": ["30"]}
+        assert "dates_unchecked" not in payload
+    for name, pmids in (("find_citing_articles", {"pmid": "31"}), ("get_article_references", {"pmids": "21"})):
+        assert said not in await tools[name](**pmids)
+        assert "cited_is_newer" not in await tools[name](**pmids, output_format="json")

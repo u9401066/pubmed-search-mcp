@@ -253,6 +253,31 @@ async def test_article_fields_have_entry_dates_and_the_dates_of_notices() -> Non
     assert "23977712:unknown" in await fetch(pmids="22980306", fields="crdt,notice_dates")
 
 
+async def test_authors_with_their_orcid_and_manuscript_dates_come_only_on_request() -> None:
+    old = {
+        "pmid": "1",
+        "title": "A trial",
+        "authors": ["Lee Ann"],
+        "authors_full": [{"last_name": "Lee", "fore_name": "Ann", "affiliations": ["Unit A | B."]}],
+    }
+    new = {**old, "orcids": ["0000-0002-1825-0097"], "received": "2023-01-07", "accepted": ""}
+    searcher = AsyncMock()
+    # A record that an earlier version cached lacks the new keys and is read again.
+    searcher.fetch_details = AsyncMock(side_effect=lambda ids, **fresh: [new if fresh else old])
+    fetch = _discovery_tools(searcher)["fetch_article_details"]
+
+    asked = json.loads(await fetch(pmids="1", fields="author_details,orcids,received,accepted", output_format="json"))
+    author = {"name": "Lee Ann", "group": False, "orcid": "0000-0002-1825-0097", "affiliations": ["Unit A | B."]}
+    (row,) = asked["articles"]
+    assert (row["author_details"], row["orcids"]) == ([author], ["Lee Ann:0000-0002-1825-0097"])
+    assert (row["received"], row["accepted"] or None) == ("2023-01-07", None)
+    assert '"orcid": "0000-0002-1825-0097"' in await fetch(pmids="1", fields="author_details")
+
+    searcher.fetch_details = AsyncMock(return_value=[new])
+    (full,) = json.loads(await fetch(pmids="1", output_format="json"))["articles"]
+    assert not {"orcids", "received", "accepted"} & set(full)
+
+
 async def test_article_fields_have_both_dates_and_the_article_a_comment_is_about() -> None:
     comment = {
         "pmid": "21813310",

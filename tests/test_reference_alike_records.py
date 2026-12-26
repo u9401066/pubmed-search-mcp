@@ -314,9 +314,328 @@ async def test_the_place_of_a_version_excuses_a_wrong_year_only() -> None:
     row = await _row(text, _in_order("17636736", "26436597"))
     assert _summary(row)[:2] == ("FIX", "26436597") and [item["field"] for item in row["corrections"]] == ["year"]
     # With another first author, the version of the cited year is the likelier one, whose volume is another.
-    dated = RECORDS["24132761"] | {"volume": "2013"}
+    dated = RECORDS["24132761"] | {"volume": "2013", "issue": "9"}
     row = await _row(f"{WOUNDS} 2013;10:CD010318.", [dated, RECORDS["30328611"]])
     assert _summary(row)[:2] == ("FIX", "24132761") and [item["field"] for item in row["corrections"]] == ["volume"]
+
+
+# --- a journal that counts its issues by the year ------------------------------------------------------------
+# PubMed has the year as the volume of such a journal, or none, and of the Cochrane Database also the issue.
+
+PROVIDERS = (
+    "Pitt V, Lowe D, Hill S, et al. Consumer-providers of care for adult clients of statutory mental health services. "
+    "Cochrane Database Syst Rev."
+)
+LACTOFERRIN = (
+    "Pammi M, Suresh G. Enteral lactoferrin supplementation for prevention of sepsis and necrotizing enterocolitis in "
+    "preterm infants. Cochrane Database Syst Rev."
+)
+FISH_OIL = (
+    "Lim AK, Manley KJ, Roberts MA, Fraenkel MB. Fish oil for kidney transplant recipients. Cochrane Database Syst Rev."
+)
+HYPOTHERMIA = "Sydenham E, Roberts I, Alderson P. Hypothermia for traumatic head injury. Cochrane Database Syst Rev."
+BCG = (
+    "Kanno AI, Trentini MM, Pereira S, et al. BCG Confers Nonspecific Protection Against Extraintestinal Pathogenic "
+    "Escherichia coli Sepsis. J Immunol Res."
+)
+PANCREATIC = "Chen F, Roberts NJ, Klein AP. Inherited pancreatic cancer"
+
+
+@pytest.mark.parametrize(
+    ("text", "pmid", "finding"),
+    [
+        (f"{PROVIDERS} 2013;3:CD004807.", "23543537", "volume 3 is the issue: PubMed has 2013;2013(3):CD004807"),
+        (f"{PROVIDERS} 2013;3(3):CD004807.", "23543537", "volume 3 is the issue: PubMed has 2013;2013(3):CD004807"),
+        (f"{PROVIDERS} 2013;3.", "23543537", "volume 3 is the issue: PubMed has 2013;2013(3):CD004807"),
+        (f"{BCG} 2026;1:4415768.", "43162260", "volume 1 is the issue: PubMed has 2026;2026(1)"),
+        (f"{LACTOFERRIN} 2017;2017:CD007137.", "28658720", "volume 2017 is the year: PubMed has 2017;6(6):CD007137"),
+        (f"{LACTOFERRIN} 2017;2017(6):CD007137.", "28658720", "volume 2017 is the year: PubMed has 2017;6(6):CD007137"),
+    ],
+)
+async def test_the_issue_or_the_year_as_the_volume_is_no_wrong_field(text: str, pmid: str, finding: str) -> None:
+    row = await _row(text)
+    verdict, found, findings = _summary(row)
+    assert (verdict, found) == ("OK", pmid) and finding in findings
+    assert not row["mismatched_fields"] and "not checked: volume" not in findings
+
+
+async def test_a_volume_as_pubmed_has_it_is_not_explained() -> None:
+    assert _summary(await _row(f"{PROVIDERS} 2013;2013(3):CD004807.")) == ("OK", "23543537", "")
+
+
+@pytest.mark.parametrize(
+    ("text", "wrong"),
+    [
+        (f"{PROVIDERS} 2013;4:CD004807.", {"volume"}),
+        (f"{PROVIDERS} 2013;5(3):CD004807.", {"volume"}),
+        (f"{PROVIDERS} 2013;3(5):CD004807.", {"volume", "issue"}),
+        (f"{LACTOFERRIN} 2017;7:CD007137.", {"volume"}),
+        (f"{LACTOFERRIN} 2017;2017(7):CD007137.", {"issue"}),
+        (f"{FISH_OIL} 2007;3:CD005282.", {"issue"}),
+        # Another journal has volumes of its own, also when one has the number of the issue.
+        (f"{PANCREATIC}. Chin Clin Oncol. 2017;2017:58.", {"volume"}),
+    ],
+)
+async def test_a_volume_that_is_another_number_stays_wrong(text: str, wrong: set[str]) -> None:
+    row = await _row(text)
+    assert _summary(row)[0] == "FIX" and {item["field"] for item in row["corrections"]} == wrong
+
+
+async def test_with_the_issue_as_the_volume_only_the_year_is_wrong() -> None:
+    row = await _row(
+        "Sandercock PA, Counsell C, Tseng MC, Cecconi E. Oral antiplatelet therapy for acute ischaemic stroke. "
+        "Cochrane Database Syst Rev. 2013;3:CD000029."
+    )
+    assert _summary(row)[:2] == ("FIX", "24668137") and [item["field"] for item in row["corrections"]] == ["year"]
+    assert "volume 3 is the issue: PubMed has 2014;2014(3):CD000029" in _summary(row)[2]
+
+
+async def test_the_year_as_the_volume_is_not_taken_for_a_wrong_issue() -> None:
+    row = await _row(f"{FISH_OIL} 2007;2007:CD005282.")
+    verdict, pmid, findings = _summary(row)
+    assert (verdict, pmid) == ("UNSURE", "17443580") and not row["corrections"] and not row["mismatched_fields"]
+    assert "not checked: volume (none in PubMed), issue" in findings
+
+
+@pytest.mark.parametrize("volumes", [("", ""), ("1", "2")])
+async def test_the_year_as_the_volume_tells_no_versions_of_one_year_apart(volumes: tuple[str, str]) -> None:
+    first, second = (RECORDS[pmid] | {"volume": volumes[at]} for at, pmid in enumerate(("19160187", "19370561")))
+    text = f"{HYPOTHERMIA} 2009;2009:CD001048."
+    verdict, pmid, findings = _summary(await _row(text, [first, second]))
+    assert verdict == "UNSURE" and "several PubMed records match about equally well" in findings
+    assert {pmid, *re.findall(r"PMID (\d+) \(", findings)} == {"19160187", "19370561"}
+    # Without an answer about the other versions the match stays open.
+    verdict, _, findings = _summary(await _row(text, [first], fails_on='"Cochrane Database Syst Rev"[ta] AND 2009'))
+    assert verdict == "UNSURE" and "they could not all be compared" in findings
+
+
+@pytest.mark.parametrize("volumes", [("2009", "2009"), ("", "2009"), ("2009", "")])
+@pytest.mark.parametrize(("place", "pmid"), [("2009;1", "19160187"), ("2009;2", "19370561")])
+async def test_the_issue_as_the_volume_says_which_version_of_a_year_is_cited(
+    place: str, pmid: str, volumes: tuple[str, str]
+) -> None:
+    versions = [RECORDS[key] | {"volume": volumes[at]} for at, key in enumerate(("19160187", "19370561"))]
+    assert _summary(await _row(f"{HYPOTHERMIA} {place}:CD001048.", versions))[:2] == ("OK", pmid)
+
+
+TREADMILL = (
+    "Mehrholz J, Kugler J, Storch A, et al. Treadmill training for patients with Parkinson's disease. "
+    "Cochrane Database Syst Rev."
+)
+FATIGUE = (
+    "Larun L, Brurberg KG, Odgaard-Jensen J, Price JR. Exercise therapy for chronic fatigue syndrome. "
+    "Cochrane Database Syst Rev."
+)
+LOW_VISION = (
+    "Bittner AK, Wykstra SL, Yoshinaga PD, Li T. Telerehabilitation for people with low vision. "
+    "Cochrane Database Syst Rev."
+)
+RECRUITMENT = (
+    "Treweek S, Pitkethly M, Cook J, et al. Strategies to improve recruitment to randomised controlled trials. "
+    "Cochrane Database Syst Rev."
+)
+FLAT_FEET = (
+    "Evans AM, Rome K, Carroll M, Hawke F. Foot orthoses for treating paediatric flat feet. Cochrane Database Syst Rev."
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "pmids"),
+    [
+        # PubMed has 2016;12(12), 2016;(6) and 2016;2.
+        (f"{FATIGUE} 2016;2016.", {"27995604", "27339435", "26852189"}),
+        (f"{FATIGUE} 2016;2016:CD003200.", {"27995604", "27339435", "26852189"}),
+        # 2015;2015(9) and 2015;(8): that one of them has the year as its volume says nothing.
+        (f"{TREADMILL} 2015;2015:CD007830.", {"26363646", "26297797"}),
+        (f"{TREADMILL} 2015;2015.", {"26363646", "26297797"}),
+        (f"{TREADMILL} 2015;2015(10):CD007830.", {"26363646", "26297797"}),
+        (f"{RECRUITMENT} 2010;2010.", {"20393971", "20091668"}),
+        # 2010;(4) and 2010;(1): a volume that PubMed does not have says nothing either.
+        (f"{RECRUITMENT} 2010;5(5):MR000013.", {"20393971", "20091668"}),
+        (f"{RECRUITMENT} Vol. 5, no. 5, p. MR000013, 2010.", {"20393971", "20091668"}),
+        # Both are 2022;1(1).
+        (f"{FLAT_FEET} 2022;2022(1):CD006311.", {"35080267", "35029841"}),
+    ],
+)
+async def test_versions_that_fit_as_well_are_all_named(text: str, pmids: set[str]) -> None:
+    row = await _row(text)
+    verdict, pmid, findings = _summary(row)
+    assert verdict == "UNSURE" and "several PubMed records match about equally well" in findings
+    assert {pmid, *(other["pmid"] for other in row["same_title_records"])} == pmids
+    assert not row["corrections"]
+
+
+@pytest.mark.parametrize(
+    ("text", "pmid", "verdict"),
+    [
+        (f"{TREADMILL} 2015;2015(8):CD007830.", "26297797", "UNSURE"),
+        (f"{TREADMILL} 2015;2015(9):CD007830.", "26363646", "OK"),
+        (f"{TREADMILL} 2015;8:CD007830.", "26297797", "OK"),
+        (f"{RECRUITMENT} 2010;4.", "20393971", "OK"),
+        (f"{RECRUITMENT} 2010;1:.", "20091668", "OK"),
+        (f"{RECRUITMENT} 2010;(4):.", "20393971", "OK"),
+        (f"{RECRUITMENT} 2010;(1):MR000013.", "20091668", "OK"),
+        (f"{RECRUITMENT} 2010;4(4).", "20393971", "UNSURE"),
+        (f"{FATIGUE} 2016;2016(2):CD003200.", "26852189", "OK"),
+        (f"{FATIGUE} 2016;6.", "27339435", "OK"),
+    ],
+)
+async def test_the_cited_issue_finds_its_version(text: str, pmid: str, verdict: str) -> None:
+    row = await _row(text)
+    assert _summary(row)[:2] == (verdict, pmid) and not row["mismatched_fields"]
+    assert "match about equally well" not in _summary(row)[2]
+
+
+@pytest.mark.parametrize("place", ["2015;2015(8):CD011019", "2015;2015:CD011019", "2015;2015"])
+async def test_the_year_as_the_volume_when_pubmed_has_only_the_issue_there(place: str) -> None:
+    row = await _row(f"{LOW_VISION} {place}.")
+    verdict, pmid, findings = _summary(row)
+    assert (verdict, pmid) == ("OK", "26329308") and not row["mismatched_fields"]
+    assert "volume 2015 is the year: PubMed has 2015;8:CD011019" in findings
+
+
+@pytest.mark.parametrize(
+    ("text", "wrong"),
+    [
+        (f"{LOW_VISION} 2015;2015(7):CD011019.", "volume"),
+        (f"{FISH_OIL} 2007;3.", "issue"),
+        (f"{FISH_OIL} 2007;(3).", "issue"),
+        (f"{FISH_OIL} 2007;2007(3):CD005282.", "issue"),
+        # What is marked as a page is one.
+        (f"{FISH_OIL} 2007: p. 2.", "first_page"),
+    ],
+)
+async def test_another_issue_stays_the_wrong_field(text: str, wrong: str) -> None:
+    row = await _row(text)
+    assert _summary(row)[0] == "FIX" and [item["field"] for item in row["corrections"]] == [wrong]
+
+
+@pytest.mark.parametrize(
+    ("text", "findings"),
+    [
+        # PubMed has 2007;(2), 2013;2013(3), 2015;8 and 2017;6(6).
+        (f"{FISH_OIL} 2007;2(CD005282).", ""),
+        (f"{PROVIDERS} 2013;3(CD004807).", "volume 3 is the issue: PubMed has 2013;2013(3):CD004807"),
+        (f"{LOW_VISION} 2015;8(CD011019).", ""),
+        (f"{LACTOFERRIN} 2017;6(CD007137).", "not checked: issue"),
+        (f"{PANCREATIC}. Chin Clin Oncol. 2017;6(58).", "not checked: issue"),
+        ("Chen, F., Roberts, N. J., & Klein, A. P. (2017). Inherited pancreatic cancer. Chin Clin Oncol, 6(58).", ""),
+    ],
+)
+async def test_the_first_page_in_brackets_behind_the_volume_is_no_wrong_issue(text: str, findings: str) -> None:
+    row = await _row(text)
+    assert _summary(row)[0] == "OK" and findings in _summary(row)[2]
+    assert "first_page" in row["matched_fields"] and not row["mismatched_fields"]
+
+
+@pytest.mark.parametrize(
+    ("text", "wrong"),
+    [
+        (f"{LOW_VISION} 2015;8(CD011018).", "first_page"),
+        (f"{FISH_OIL} 2007;2(CD005283).", "first_page"),
+        (f"{FISH_OIL} 2007;3(CD005282).", "issue"),
+        # A number that is not the page is the issue.
+        (f"{PANCREATIC}. Chin Clin Oncol. 2017;6(5).", "issue"),
+    ],
+)
+async def test_another_number_in_brackets_is_a_wrong_page_or_issue(text: str, wrong: str) -> None:
+    row = await _row(text)
+    assert _summary(row)[0] == "FIX" and [item["field"] for item in row["corrections"]] == [wrong]
+
+
+async def test_a_number_in_brackets_that_is_the_issue_and_the_page_is_the_issue() -> None:
+    record = RECORDS["17443580"] | {"issue": "1", "pages": "1-14"}
+    row = await _row(f"{FISH_OIL} 2007;4(1).", [record])
+    assert _summary(row)[0] == "UNSURE" and not row["corrections"]
+    assert "not checked: volume (none in PubMed)" in _summary(row)[2]
+
+
+IEEE = FISH_OIL.replace("Fish", '"Fish').replace(". Cochrane Database Syst Rev.", ',"')
+PLACES_WITH_A_VOLUME = [
+    f"{IEEE} Cochrane Database of Systematic Reviews, vol. 2007, no. {{issue}}, p. CD005282, 2007.",
+    f"{IEEE} Cochrane Database of Systematic Reviews, vol. 2007, no. {{issue}}, 2007, p. CD005282.",
+    f"{IEEE} The Cochrane database of systematic reviews vol. {{issue}},{{issue}} CD005282. 18 Apr. 2007",
+    f"{IEEE} The Cochrane database of systematic reviews vol. 2007,{{issue}} CD005282. 18 Apr. 2007",
+    f"{IEEE} Cochrane Database of Systematic Reviews 2007, no. {{issue}} (2007): CD005282.",
+    f"{FISH_OIL} 2007, Volume 2007, Issue {{issue}}, CD005282.",
+    f"{FISH_OIL} 2007;2007,{{issue}}:CD005282.",
+    f"{FISH_OIL} 2007, {{issue}}, CD005282 (2007).",
+    f"{FISH_OIL} 2007/{{issue}}, CD005282 (2007).",
+]
+
+
+@pytest.mark.parametrize("text", PLACES_WITH_A_VOLUME)
+async def test_a_volume_that_pubmed_does_not_have_is_no_part_of_a_wrong_issue(text: str) -> None:
+    row = await _row(text.format(issue="2"))
+    assert _summary(row)[:2] == ("UNSURE", "17443580") and not row["corrections"]
+    assert "not checked: volume (none in PubMed)" in _summary(row)[2]
+    assert {"issue", "first_page"} <= set(row["matched_fields"]) and not row["mismatched_fields"]
+    # Another issue is wrong all the same, and named without the volume.
+    row = await _row(text.format(issue="3"))
+    assert _summary(row)[0] == "FIX" and "issue 3 -> 2" in _summary(row)[2]
+    assert [item["field"] for item in row["corrections"]] == ["issue"]
+
+
+async def test_a_lone_volume_that_pubmed_does_not_have_is_no_wrong_issue() -> None:
+    row = await _row(f"{IEEE} Cochrane Database of Systematic Reviews, vol. 2007, p. CD005282, 2007.")
+    assert _summary(row)[0] == "UNSURE" and not row["mismatched_fields"]
+    assert "not checked: volume (none in PubMed), issue" in _summary(row)[2]
+
+
+async def test_a_version_of_another_year_raises_no_doubt_about_a_wrong_issue() -> None:
+    cited = RECORDS["17443580"]
+    later = cited | {"pmid": "27535773", "year": "2010", "epub_date": "", "issue": "3"}
+    row = await _row(f"{FISH_OIL} 2007;(3):CD005282.", [cited, later])
+    assert _summary(row)[:2] == ("FIX", "17443580") and [item["field"] for item in row["corrections"]] == ["issue"]
+
+
+# --- the label on the cover page of a Cochrane review ----------------------------------------------------------
+
+APNOEA = "Lim J, McKean MC. Adenotonsillectomy for obstructive sleep apnoea in children"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{APNOEA} (Review). Cochrane Database Syst Rev 2009;(2):CD003136.",
+        f"{APNOEA} ( Review ). Cochrane Database Syst Rev. 2009;(2):CD003136.",
+        f"{APNOEA} (review). Cochrane Database of Systematic Reviews 2009, Issue 2. Art. No.: CD003136.",
+        f"{APNOEA}. (Review). Cochrane Database Syst Rev. 2009;(2):CD003136. doi: 10.1002/14651858.CD003136.pub2.",
+        'Lim J, McKean MC. "Adenotonsillectomy for obstructive sleep apnoea in children (Review)." '
+        "Cochrane Database Syst Rev. 2009;(2):CD003136.",
+    ],
+)
+async def test_the_label_of_a_cochrane_review_is_no_part_of_its_title(text: str) -> None:
+    row = await _row(text)
+    assert _summary(row) == (
+        "OK",
+        "19370581",
+        _summary(await _row(re.sub(r"(?i) \( ?review ?\)", "", text)))[2],
+    )
+    assert "title" in row["matched_fields"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{APNOEA} (Protocol). Cochrane Database Syst Rev 2009;(2):CD003136.",
+        f"{APNOEA} (a review). Cochrane Database Syst Rev 2009;(2):CD003136.",
+        f"{APNOEA.replace(' for', ' (Review) for')}. Cochrane Database Syst Rev 2009;(2):CD003136.",
+        f"{APNOEA.replace('Adenotonsillectomy', 'Tonsillectomy')} (Review). Cochrane Database Syst Rev 2009;(2):CD003136.",
+        f"{PANCREATIC} (Review). Chin Clin Oncol. 2017;6(6):58.",
+    ],
+)
+async def test_other_words_and_other_journals_keep_a_wrong_title(text: str) -> None:
+    row = await _row(text)
+    assert _summary(row)[0] == "FIX" and [item["field"] for item in row["corrections"]] == ["title"]
+
+
+async def test_the_label_does_not_lead_to_a_short_version_in_another_journal() -> None:
+    row = await _row(
+        "Lapitan MC, Cody JD, Grant A. Open retropubic colposuspension for urinary incontinence in women (Review). "
+        "Cochrane Database of Systematic Reviews 2009, Issue 2. Art. No.: CD002912."
+    )
+    assert _summary(row)[:2] == ("OK", "19370577") and not row["mismatched_fields"]
 
 
 # --- an erratum with the title of its paper ------------------------------------------------------------------

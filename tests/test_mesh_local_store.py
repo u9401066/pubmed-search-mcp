@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from pubmed_search.application.search.mesh_lookup import introduced_year
 from pubmed_search.domain.services.mesh_phrase_matching import matches_for, term_key
 from pubmed_search.infrastructure.mesh.records import MeshSourceError, iter_records
 from pubmed_search.infrastructure.mesh.store import MeshStoreError, MeshStoreReader, build_store, read_meta
@@ -138,6 +139,76 @@ def test_incremental_update_reports_and_applies_only_the_diff(tmp_path: Path) ->
     finally:
         reader.close()
     assert '"etag": "b"' in read_meta(target)["sources"]
+
+
+def as_schema_1(store: Path) -> None:
+    """Turn *store* into one written before the year and the previous indexing were kept."""
+    with sqlite3.connect(store) as db:
+        for column in ("year_introduced", "previous_indexing"):
+            db.execute(f"ALTER TABLE record DROP COLUMN {column}")
+        db.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
+
+
+def test_a_store_has_the_year_and_previous_indexing_of_a_heading(tmp_path: Path) -> None:
+    reader = MeshStoreReader(_build(tmp_path))
+    try:
+        emergence, delirium = reader.record("D000071257"), reader.record("D003693")
+        assert emergence and delirium
+        assert emergence.year_introduced == "2017"
+        assert emergence.previous_indexing[0] == "Anesthesia, General/adverse effects (1967-2016)"
+        # NLM's note on it names no year.
+        assert (delirium.year_introduced, delirium.previous_indexing) == (None, ())
+    finally:
+        reader.close()
+
+
+def test_a_store_of_the_earlier_schema_is_read_without_them_and_is_no_base(tmp_path: Path) -> None:
+    store = _build(tmp_path, "base.sqlite")
+    as_schema_1(store)
+    reader = MeshStoreReader(store)
+    try:
+        assert _lookup(reader, "postoperative delirium") == [("Emergence Delirium", "descriptor", "entry_term")]
+        emergence = reader.record("D000071257")
+        assert emergence and emergence.year_introduced is None and not reader.has_history
+    finally:
+        reader.close()
+    with pytest.raises(MeshStoreError, match="earlier schema"):
+        build_store(tmp_path / "next.sqlite", production_year=2026, sources={"descriptor": DESC}, base=store)
+    assert not (tmp_path / "next.sqlite").exists()
+
+
+@pytest.mark.parametrize(
+    ("history", "year"),
+    [
+        # The notes of NLM's 2026 file, and the years NCBI's MeSH database shows for them (2026-12-26).
+        ("2017", "2017"),
+        ("68; HEMOGLOBINURIA, BACILLARY was heading 1968-81", "1968"),
+        ("91(69); was see under CLOSTRIDIUM INFECTIONS 1969-90", "1991(1969)"),
+        ("2005 (1966); was check tag only (not a descriptor) 1966-2004", "2005(1966)"),
+        ("2016(68)", "2016(1968)"),
+        ("91(Aug 77); was see under HOSPITAL DEPARTMENTS 1977-90", "1991(Aug 1977)"),
+        ("97,75-93; was ALEUTIAN MINK DISEASE PARVOVIRUS 1994-96", "1997,1975-1993"),
+        ("2007 (1974-1977); for TUMOR NECROSIS FACTOR-BETA", "2007(1974-1977)"),
+        ("2004, 1963-1993; use CARCINOMA, INFILTRATING DUCT 1994-2003", "2004, 1963-1993"),
+        ("91(86)63; was see under TREES 1986-90; was heading 1963-85", "1991(1986)1963"),
+        ("91(75)72(66-71); was see under ANTIBODIES 1975-90", "1991(1975)1972(1966-1971)"),
+        ("91(82)73(66 only); was see under ANTIGENS, HETEROPHILE 1983-90", "1991(1982)1973(1966 only)"),
+        ("2008 (1968,1963)", "2008(1968,1963)"),
+        # NCBI shows the first part of these.
+        ("2011; 1963-1977; use FAMILY PRACTICE 1978-2010", "2011; 1963-1977"),
+        ("2011; 1997-2010 use Mind-Body Relations (Metaphysics)", "2011"),
+        ("92; 5-LIPOXYGENASE INHIBITORS was see LIPOXYGENASE INHIBITORS 1992", "1992"),
+        ("1992, use NATRIURETIC PEPTIDES, ATRIAL 1986-1991", "1992"),
+        ("2000(1992) was EPILEPSY, MYOCLONUS 1977-1991", "2000(1992)"),
+        ("95: was 5-OXOPROLYL-PEPTIDASE 1991-94", "1995"),
+        ("20090 (1998)", None),
+        ("was in Cat F & J 1967-82, was in Cat F & I 1963-66", None),
+        ("/blood was BLOOD ACID PHOSPHATASE 1963-67", None),
+        ("", None),
+    ],
+)
+def test_the_year_introduced_is_what_the_history_note_begins_with(history: str, year: str | None) -> None:
+    assert introduced_year(history) == year
 
 
 def test_incremental_base_must_be_the_same_production_year(tmp_path: Path) -> None:

@@ -19,7 +19,11 @@ from pubmed_search.application.search.strategy_lines import (
     parse_strategy,
     resolve_strategy,
 )
-from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics, issues_of_many
+from pubmed_search.domain.value_objects.query_diagnostics import (
+    PubMedQueryDiagnostics,
+    TranslationEntry,
+    issues_of_many,
+)
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 from pubmed_search.presentation.cli.inputs import TRIALS, read_identifiers
 from pubmed_search.shared.exceptions import PublicRequestError
@@ -107,6 +111,189 @@ def test_only_a_name_whose_surname_pubmed_does_not_know_is_quoted(
 ) -> None:
     diagnostics = PubMedQueryDiagnostics(query_translation=translation, phrases_not_found=unfound)
     assert reread_query(query, 5, diagnostics) == rewritten
+
+
+#: What ESearch made of ``Katzenbacher U[TAG]`` on 2026-12-26.
+@pytest.mark.parametrize(
+    ("field", "tags"),
+    [
+        ("Author", ["au", "Author Name", "auth", "AUTH", "full", "fau", "Full Author Name", " au ", "Author - Full"]),
+        ("Author - First", ["1au", "First Author Name", "First Author", "faut", "Author - First"]),
+        ("Author - Last", ["Last Author Name", "Last Author", "laut", "Author - Last"]),
+        ("Investigator", ["ir", "invr", "finv", "fir", "Full Investigator Name"]),
+        ("Investigator", ["Full Investigator", "Investigator - Full"]),
+    ],
+)
+def test_every_tag_that_means_an_author_is_read_alike(field: str, tags: list[str]) -> None:
+    unfound = PubMedQueryDiagnostics(query_translation=f"U[{field}]", phrases_not_found=("Katzenbacher",))
+    for tag in tags:
+        assert reread_query(f"Katzenbacher U[{tag}]", 440, unfound) == f'"Katzenbacher U"[{tag}]'
+        # A surname PubMed knows stays as it is, whatever the tag.
+        known = PubMedQueryDiagnostics(query_translation=f"kunz r[{field}]")
+        assert reread_query(f"Kunz R[{tag}]", 5, known) is None
+
+
+def test_a_tag_that_means_no_person_or_none_at_all_is_not_an_author() -> None:
+    unfound = PubMedQueryDiagnostics(query_translation='"U"[All Fields]', phrases_not_found=("Katzenbacher",))
+    editor = PubMedQueryDiagnostics(query_translation="Katzenbacher U[ed]", phrases_not_found=("U",))
+    assert reread_query("Katzenbacher U[authors]", 11041542, unfound) is None
+    assert reread_query("Katzenbacher U[ed]", 0, editor) is None
+    # Beside the same words as a name: only the clause whose tag is known as an author's is one.
+    both = PubMedQueryDiagnostics(
+        query_translation='"U"[Title/Abstract] OR U[Author]', phrases_not_found=("Katzenbacher",)
+    )
+    query = "Katzenbacher U[tiab] OR Katzenbacher U[au]"
+    assert reread_query(query, 435654, both) == 'Katzenbacher U[tiab] OR "Katzenbacher U"[au]'
+
+
+@pytest.mark.parametrize(
+    ("query", "translation", "unfound", "name"),
+    [
+        ("Katzenbacher Ulrich M[au]", "ulrich m[Author]", "Katzenbacher", '"Katzenbacher Ulrich M"[au]'),
+        (
+            "sepsis Katzenbacher Ulrich M[fau]",
+            '("sepsis"[MeSH Terms] OR "sepsis"[All Fields]) AND ulrich m[Author]',
+            "Katzenbacher",
+            '"Katzenbacher Ulrich M"[fau]',
+        ),
+        (
+            "Zzqtrex Smith John A[au] AND sepsis[ti]",
+            '(smith, john a[Author] OR smith john a[Author]) AND "sepsis"[Title]',
+            "Zzqtrex",
+            '"Zzqtrex Smith John A"[au]',
+        ),
+    ],
+)
+def test_an_unknown_word_before_a_name_is_left_and_the_warning_says_what_to_write(
+    query: str, translation: str, unfound: str, name: str
+) -> None:
+    diagnostics = PubMedQueryDiagnostics(query_translation=translation, phrases_not_found=(unfound,))
+    assert reread_query(query, 663, diagnostics) is None
+    (note,) = diagnostics.tag_notes(query)
+    assert note.endswith(f" counts. If {name.partition('[')[0]} is one name, write {name}")
+    assert f'did not find "{unfound}" and left it out' in note
+    # Two lines of a strategy have two names, so neither stands for the other.
+    many = issues_of_many({"1": diagnostics.issues(query), "2": diagnostics.issues(query)})
+    assert sum(name in line for line in many) == 2
+
+
+@pytest.mark.parametrize(
+    ("word", "target", "says"),
+    [
+        (
+            "COVID",
+            '"sars-cov-2"[MeSH Terms] OR "covid"[All Fields] OR "covid-19"[MeSH Terms]',
+            'searched "COVID" without a field and did not find "Katzenbacher" and left it out, so every "Ulrich M" '
+            'counts. If "Katzenbacher Ulrich M" is one name, write "Katzenbacher Ulrich M"[au]',
+        ),
+        # Garcia is no heading, and can be the first of two surnames.
+        (
+            "Garcia",
+            '"garcia"[All Fields] OR "garcia\'s"[All Fields]',
+            'searched "Garcia" without a field and did not find "Katzenbacher" and left it out, so every "Ulrich M" '
+            'counts. If "Garcia Katzenbacher Ulrich M" is one name, write "Garcia Katzenbacher Ulrich M"[au]',
+        ),
+    ],
+)
+def test_a_word_pubmed_took_for_a_heading_is_no_part_of_the_name(word: str, target: str, says: str) -> None:
+    """ESearch on 2026-12-26."""
+    diagnostics = PubMedQueryDiagnostics(
+        query_translation=f"({target.replace('-', ' ')}) AND ulrich m[Author]",
+        translation_set=(TranslationEntry(word, target), TranslationEntry("Ulrich M[au]", "ulrich m[Author]")),
+        phrases_not_found=("Katzenbacher",),
+    )
+    (note,) = diagnostics.tag_notes(f"{word} Katzenbacher Ulrich M[au]")
+    assert note == f'[au] applies only to "Ulrich M"; PubMed {says}'
+
+
+@pytest.mark.parametrize(
+    ("query", "count", "word", "ran", "translation"),
+    [
+        (
+            "sarcopenic[mh] OR sarcopenic care stress[ti]",
+            0,
+            "sarcopenic",
+            '[ti] applies only to "care stress"',
+            '"sarcopenic"[All Fields] AND "care stress"[Title]',
+        ),
+        (
+            "sarcopenic[ed] OR sarcopenic Smith J[au]",
+            3,
+            "sarcopenic",
+            '[au] applies only to "Smith J"',
+            '"sarcopenic"[All Fields] AND smith j[Author]',
+        ),
+        (
+            "sarcopenic[mh] OR sarcopenic LI[full]",
+            301,
+            "sarcopenic",
+            '[full] applies only to "LI"',
+            '"sarcopenic"[All Fields] AND LI[Author]',
+        ),
+        (
+            "dermato-oncologic[mh] OR dermato-oncologic LI[au]",
+            0,
+            "dermato-oncologic",
+            '[au] applies only to "LI"',
+            '"dermato-oncologic"[All Fields] AND LI[Author]',
+        ),
+    ],
+)
+def test_a_word_missing_only_under_the_tag_of_another_clause_was_searched(
+    query: str, count: int, word: str, ran: str, translation: str
+) -> None:
+    """ESearch on 2026-12-26: it names a term it did not find without the tag."""
+    diagnostics = PubMedQueryDiagnostics(query_translation=translation, phrases_not_found=(word,))
+    assert reread_query(query, count, diagnostics) is None
+    (note,) = diagnostics.tag_notes(query)
+    assert note.startswith(f'{ran}; PubMed searched "{word}" without a field. Tag every term')
+
+
+@pytest.mark.parametrize(
+    ("query", "tagged", "source", "target", "name"),
+    [
+        (
+            "Smith J, Zzqtrex Ulrich M[au]",
+            "ulrich m",
+            "Smith J",
+            "J, Smith[Full Investigator Name]",
+            "Zzqtrex Ulrich M",
+        ),
+        ("Smith J Zzqtrex U[au]", "U", "Smith J", "smith j[Author]", "Zzqtrex U"),
+        ("Smith JA Zzqtrex U[au]", "U", "Smith JA", "smith ja[Author]", "Zzqtrex U"),
+        ("H\u00e4gglund M Zzqtrex Ulrich M[au]", "ulrich m", "Hagglund M", "hagglund m[Author]", "Zzqtrex Ulrich M"),
+        ("Garcia, Zzqtrex U[au]", "U", "Garcia", '"garcia"[All Fields]', "Zzqtrex U"),
+        # Words written out, also in capitals, can be the first surnames of the same author.
+        ("Souza Silva Zzqtrex U[au]", "U", "Souza Silva", "souza silva[Author]", "Souza Silva Zzqtrex U"),
+        ("SOUZA DA ZZQTREX U[au]", "U", "SOUZA DA", "souza da[Author]", "SOUZA DA ZZQTREX U"),
+        # The comma within the name itself.
+        ("Zzqtrex, Ulrich M[au]", "ulrich m", "x", "x", "Zzqtrex, Ulrich M"),
+    ],
+)
+def test_the_name_to_write_does_not_join_two_authors(
+    query: str, tagged: str, source: str, target: str, name: str
+) -> None:
+    """ESearch on 2026-12-26."""
+    diagnostics = PubMedQueryDiagnostics(
+        query_translation=f"{target} AND {tagged}[Author]",
+        translation_set=(TranslationEntry(source, target),),
+        phrases_not_found=("Zzqtrex",),
+    )
+    (short,) = diagnostics.short_tags(query)
+    assert short.name == name
+    if tagged == "U":
+        assert reread_query(query, 0, diagnostics) == query.replace(f"{name}[au]", f'"{name}"[au]')
+
+
+def test_words_pubmed_did_not_find_are_not_said_to_be_searched() -> None:
+    diagnostics = PubMedQueryDiagnostics(
+        query_translation='"kangaroo"[All Fields] AND "care stress"[Title]', phrases_not_found=("Zzqtrex", "Yyxwqa")
+    )
+    (note,) = diagnostics.tag_notes("kangaroo Zzqtrex Yyxwqa care stress[ti]")
+    assert note.startswith(
+        '[ti] applies only to "care stress"; PubMed searched "kangaroo" without a field and did not find '
+        '"Zzqtrex Yyxwqa" and left it out. Tag every term'
+    )
 
 
 @pytest.mark.parametrize(

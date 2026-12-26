@@ -21,6 +21,7 @@ import pytest
 from pubmed_search.application.search import complete_set
 from pubmed_search.domain.value_objects.linked_pmids import LinkedPmids
 from pubmed_search.presentation import cli
+from pubmed_search.presentation.cli.options import build_parser
 from pubmed_search.presentation.cli.output import cell
 from pubmed_search.shared.exceptions import ServiceUnavailableError
 from tests.fixtures.pmc_live_shapes import (
@@ -61,6 +62,8 @@ class Library:
         self.unread: set[str] = set()
         self.diagnostics: dict[str, dict[str, Any]] = {}
         self.queries: list[str] = []
+        #: Records left out of a reference list although a reference has their DOI, by citing paper.
+        self.misnamed: dict[str, dict[str, str]] = {}
         #: Citations the citing record does not have, and the citing articles whose record was asked for them.
         self.wrong: set[tuple[str, str]] = set()
         self.looked_up: list[str] = []
@@ -124,6 +127,9 @@ class Library:
         if "PubMed" in self.broken:
             raise ServiceUnavailableError("down", service="PubMed")
         return {pmid: dict.fromkeys((await self.get_linked_pmids(pmid, relation)).pmids, "pubmed") for pmid in pmids}
+
+    async def get_reference_links(self, pmids: Sequence[str]) -> tuple[dict[str, dict[str, str]], Any]:
+        return await self.get_pubmed_links(pmids, "references"), {pmid: self.misnamed.get(pmid, {}) for pmid in pmids}
 
     async def get_recorded_citations(self, citations: Mapping[str, Sequence[str]]) -> dict[str, tuple[str, ...]]:
         self.looked_up += citations
@@ -528,6 +534,31 @@ def test_citations_of_a_book_are_said_to_be_partial(library: Library, shell: Any
     assert len(shell("citing", "2", "3", "--fields", "pmid")[2]) == 2
 
 
+def test_a_record_that_only_the_doi_of_a_reference_names_is_said_to_be_left_out(
+    library: Library, shell: Any, monkeypatch: Any
+) -> None:
+    library.add("1", "Paper", cites=["10"])
+    library.add("2", "Paper", cites=["10"])
+    library.add("10", "In both lists")
+    misnamed = library.misnamed = {"2": {"3416162": "10.1136/bmj.297.6644.319"}}
+
+    async def lists(pmids: Sequence[str], relation: str) -> dict[str, LinkedPmids]:
+        return {pmid: LinkedPmids(("10",), misnamed=misnamed.get(pmid, {})) for pmid in pmids}
+
+    monkeypatch.setattr(library, "get_linked_lists", lists)
+    code, out, err = shell("refs", "1", "2", "--fields", "pmid")
+    assert (code, out[1:]) == (0, ["10\t1|2"])
+    assert err[0].startswith("pubmed-search: not counted as references: the citation has the DOI of the PubMed")
+    assert err[0].endswith("(1): 2 -> 3416162 (10.1136/bmj.297.6644.319)")
+    assert len(shell("refs", "1", "--fields", "pmid")[2]) == 1
+
+    # The same is said where the lists are counted together; of the pairs within the set only when it is one.
+    assert err[0] in shell("shared", "1", "2")[2]
+    assert err[0] not in shell("shared", "1", "2", "--edges")[2]
+    library.add("3416162", "Intersalt")
+    assert err[0] in shell("shared", "1", "2", "3416162", "--edges")[2]
+
+
 def test_references_only_elink_has_are_named_and_marked(library: Library, shell: Any, monkeypatch: Any) -> None:
     library.add("1", "Paper", cites=["10", "11", "2"])
     library.add("2", "Paper", cites=["10", "11"])
@@ -573,6 +604,44 @@ def test_references_only_elink_has_are_named_and_marked(library: Library, shell:
     assert any(line.endswith("(1): 1 -> 11") for line in err)
     _, out, err = shell("shared", "1", "2", "--edges")
     assert out[1:] == ["1\t2"] and any(line.endswith("(1): 1 -> 2") for line in err)
+
+
+def test_a_citation_of_a_record_newer_than_the_citing_paper_is_named(library: Library, shell: Any) -> None:
+    # Dates as PubMed has them: a review of 2018 whose version of 2010 was cited in 2015.
+    library.add("29388197", "Vaccines for preventing influenza in the elderly", year=2018)
+    library.add("25772675", "An economic model of vaccination", year=2015, cites=["29388197", "26000000", "26000001"])
+    library.add("30000000", "A trial of vaccines", year=2019, cites=["29388197"])
+    # A paper that PubMed added seven years late.
+    library.add("32362957", "Severe viral infection", year=2013, cites=["29388197"])
+    # Cited while in press, and printed three years later but online the next year.
+    library.add("26000000", "A companion trial of vaccines", year=2016)
+    library.add("26000001", "A trial online first", year=2018)
+    library.records["26000001"]["epub_date"] = "2016-02-01"
+    note = "over a year newer than the citing paper"
+    named = ": 25772675 -> 29388197"
+
+    code, out, err = shell("citing", "29388197", "--fields", "pmid,year")
+    assert (code, len(out)) == (0, 4) and [line for line in err if note in line] == [err[0]]
+    assert err[0].endswith("(2): 32362957 -> 29388197; 25772675 -> 29388197")
+    assert not any(note in line for line in shell("citing", "29388197", "--since", "2019")[2])
+    assert any(line.endswith(named) for line in shell("refs", "25772675")[2])
+    assert any(line.endswith(named) for line in shell("shared", "25772675", "30000000")[2])
+    # Without a record that is read anyway, those are read whose PMIDs can tell: the paper added late has a higher one.
+    library.unread = {"32362957"}
+    err = shell("citing", "29388197", "--fields", "pmid")[2]
+    assert any(line.endswith("(1)" + named) for line in err) and not any("not checked" in line for line in err)
+    library.unread = set()
+    every = ("29388197", "25772675", "26000000", "26000001")
+    assert any(line.endswith(named) for line in shell("shared", *every, "--edges")[2])
+    assert any(note in line for line in shell("expand", "--included", "29388197", "--no-similar")[2])
+
+    # The record of a book has the date of its last revision, and what cannot be read is not judged.
+    library.records["29388197"]["book_accession"] = "NBK1"
+    assert not any(note in line for line in shell("citing", "29388197")[2])
+    del library.records["29388197"]["book_accession"]
+    library.unread = {"25772675"}
+    err = shell("shared", *every, "--edges")[2]
+    assert any("was not checked for them: 25772675" in line for line in err)
 
 
 def test_many_retracted_records_are_counted_when_the_column_marks_them(library: Library, shell: Any) -> None:
@@ -1309,6 +1378,80 @@ def test_parts_of_an_article(library: Library, shell: Any, article: list[Any]) -
     assert code == 0 and [json.loads(line)["section"] for line in out] == ["Methods", "Results > Table 1"]
 
 
+def test_table_rows_stand_between_pipes_where_the_text_is_printed(shell: Any, article: list[Any]) -> None:
+    rows = ["| Outcome | Drug | Control |", "|---|---|---|", r"| Delirium \| any | 8.5% | 12.1% |", "| Death | | 1% |"]
+    text = "\n".join(shell("fulltext", "PMC123", "--table", "1")[1])
+    assert text == "\n".join(("## Results > Table 1", "", "Table 1", "Outcomes", "", *rows))
+    assert [line for line in shell("fulltext", "PMC123")[1] if line.startswith("|")] == rows
+    # The rows that other programs read are as they were.
+    article_rows = map(json.loads, shell("fulltext", "PMC123", "--format", "jsonl")[1])
+    (table,) = [row for row in article_rows if row["section"] == "Results > Table 1"]
+    assert "Death | | 1%" in table["text"].splitlines()
+
+
+def test_grep_names_the_references_of_a_passage_when_asked(
+    shell: Any, article: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = ("fulltext", "PMC123", "--grep", "blinded|Delirium", "--fields", "+cites")
+    code, out, err = shell(*asked)
+    assert code == 0 and out[0] == "id\twhere\ttext\tcolumns\tcites"
+    assert "cites is empty, the source has no links from the text to a reference list: PMC123" in err[0]
+
+    linked = JATS.replace("were blinded.", 'were blinded [<xref ref-type="bibr" rid="b1">1</xref>].')
+    monkeypatch.setattr(sys.modules[__name__], "JATS", linked.replace("<ref><label>", '<ref id="b1"><label>'))
+    code, out, err = shell(*asked)
+    assert code == 0 and len(err) == 1
+    assert out[1] == "PMC123\tMethods\tPatients were blinded [1].\t\t1:123" and out[2].endswith("8.5%.\t\t")
+    rows = [json.loads(line) for line in shell(*asked[:4], "--fields", "text,cites", "--format", "jsonl")[1]]
+    assert rows[0] == {"text": "Patients were blinded [1].", "cites": ["1:123"]} and rows[1]["cites"] is None
+
+    monkeypatch.setattr(sys.modules[__name__], "JATS", linked)
+    assert (
+        "cites is empty, none of the links in the text leads to an entry of the reference list" in shell(*asked)[2][0]
+    )
+
+    code, _, err = shell("fulltext", "PMC123", "--fields", "+cites")
+    assert code == 2 and "--fields goes with --grep" in err[0]
+
+
+def test_grep_says_that_the_links_of_a_web_page_are_not_read(
+    shell: Any, article: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PMC5308117: the page has a link behind the sentence, but only those of the XML are read."""
+    from pubmed_search.infrastructure.sources.pmc_html import PMCArticlePageClient, parse_pmc_article_html
+    from tests.fixtures.pmc_html import FIXTURE_PMCID, pmc_article_page
+
+    async def read_page(self: PMCArticlePageClient, pmcid: str) -> str:
+        return json.dumps(parse_pmc_article_html(pmc_article_page(), pmcid=pmcid))
+
+    monkeypatch.setenv("PUBMED_FULLTEXT_PMC_HTML", "true")
+    monkeypatch.setenv("NCBI_EMAIL", "reader@university.edu")
+    monkeypatch.setattr(PMCArticlePageClient, "fetch_article_document", read_page)
+    code, out, err = shell("fulltext", FIXTURE_PMCID, "--grep", "and a citation", "--fields", "text,cites")
+    assert code == 0 and out[1] == "Synthetic introduction with inline markup and a citation.[1]\t"
+    assert "cites is empty, only the links in the XML of an article are read" in "\n".join(err)
+    assert f"this text is from PMC article page (HTML): {FIXTURE_PMCID}" in "\n".join(err)
+
+
+def test_records_cached_without_the_new_columns_are_read_again(
+    library: Library, shell: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library.add("1", "A trial")
+    library.records["1"] |= {"authors": ["Lee Ann"], "authors_full": [{"last_name": "Lee", "affiliations": ["Unit A"]}]}
+    new = {"orcids": ["0000-0002-1825-0097"], "received": "2023-01-07", "accepted": "2023-11-07"}
+    read = library.fetch_details
+
+    async def fetch_details(ids: list[str], *, max_age_seconds: float | None = None) -> list[dict[str, Any]]:
+        return [row | (new if max_age_seconds == 0 else {}) for row in await read(ids)]
+
+    monkeypatch.setattr(library, "fetch_details", fetch_details)
+    code, out, _ = shell("fetch", "1", "--fields", "orcids,received,accepted")
+    assert code == 0 and out[1] == "Lee Ann:0000-0002-1825-0097\t2023-01-07\t2023-11-07"
+    author = {"name": "Lee Ann", "group": False, "orcid": "0000-0002-1825-0097", "affiliations": ["Unit A"]}
+    # Names and places can hold every separator, so that in a table this cell is JSON.
+    assert json.loads(shell("fetch", "1", "--fields", "author_details")[1][1]) == [author]
+
+
 def test_a_table_that_lost_rows_is_said_to_be_incomplete(
     shell: Any, article: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1479,6 +1622,11 @@ def test_a_notice_that_there_is_only_a_pdf_is_not_the_text(
     assert "no readable full text" in err[0] and "abstract only" not in err[-1]
     code, out, err = shell("fulltext", "PMC123", "--grep", "hepatoma")
     assert (code, out[1:]) == (3, []) and "1 more in the reference list (--section references)" in " ".join(err)
+    # PMC5917486: the passages may be of the reference list alone, so the reason names no part as the one that was read.
+    asked = ("fulltext", "PMC123", "--grep", "hepatoma", "--section", "references", "--fields", "text,cites")
+    code, out, err = shell(*asked)
+    assert (code, out[1:]) == (3, [f"{reference}\t"])
+    assert "cites is empty, no full text was read: PMC123" in "\n".join(err)
     assert shell("fulltext", "PMC123", "--section", "methods")[:2] == (3, [])
 
 
@@ -1687,6 +1835,47 @@ def test_what_is_not_in_the_text_is_said(shell: Any, article: list[Any], monkeyp
     assert "no figures in the source; it has: Abstract" in shell("fulltext", "PMC123", "--section", "figures")[2][0]
 
 
+_FOLDER = "https://pmc-oa-opendata.s3.amazonaws.com/PMC123.1"
+
+
+@pytest.mark.parametrize(
+    ("files", "missing", "said"),
+    [
+        (1, 0, f"1 supplementary file not read: s0.pdf; at {_FOLDER}/s0.pdf"),
+        (2, 0, f"2 supplementary files not read: s0.pdf, s1.pdf; each at {_FOLDER}/ + its name"),
+        (
+            7,
+            0,
+            "7 supplementary files not read: s0.pdf, s1.pdf, s2.pdf, s3.pdf, s4.pdf and 2 more; all named at "
+            f"https://pmc.ncbi.nlm.nih.gov/articles/PMC123/, each at {_FOLDER}/ + its name",
+        ),
+        # Not all of them are among the files, so nothing is said of where one is.
+        (2, 1, "2 supplementary files not read: s0.pdf, s1.pdf; at https://pmc.ncbi.nlm.nih.gov/articles/PMC123/"),
+        (1, 1, "1 supplementary file not read: s0.pdf; at https://pmc.ncbi.nlm.nih.gov/articles/PMC123/"),
+    ],
+)
+def test_supplementary_files_are_named_with_their_address(
+    shell: Any, article: list[Any], monkeypatch: pytest.MonkeyPatch, files: int, missing: int, said: str
+) -> None:
+    media = "".join(
+        f'<supplementary-material><media xlink:href="s{number}.pdf"/></supplementary-material>'
+        for number in range(files)
+    )
+    source = JATS.replace("<article>", '<article xmlns:xlink="http://www.w3.org/1999/xlink">')
+    monkeypatch.setattr(
+        sys.modules[__name__], "JATS", source.replace("</body>", f"<sec><title>Files</title>{media}</sec></body>")
+    )
+    listing = {f"s{number}.pdf": f"{_FOLDER}/s{number}.pdf" for number in range(missing, files)}
+    lookup = AsyncMock(return_value=listing | dict.fromkeys(["s0.pdf"][:missing]))
+    monkeypatch.setattr("pubmed_search.infrastructure.sources.figure_client.FigureClient.image_urls", lookup)
+
+    assert f" | {said} | " in shell("fulltext", "PMC123")[1][2]
+    lookup.assert_awaited_once()
+
+    lookup.side_effect = OSError("no answer")
+    assert "; at https://pmc.ncbi.nlm.nih.gov/articles/PMC123/ | " in shell("fulltext", "PMC123")[1][2]
+
+
 def test_a_figure_caption_comes_with_the_address_of_its_image(
     shell: Any, article: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1705,11 +1894,11 @@ def test_a_figure_caption_comes_with_the_address_of_its_image(
     assert "Flow of patients.\nImage: https://files.example/a-g1.jpg" in text
     assert f"Survival.\nImage: no address found; see {page}" in text
     assert f"A video.\nImage: none in the source; see {page}" in text
-    assert lookup.await_args.kwargs == {"on_page": True}
+    assert lookup.await_args.kwargs["on_page"] is True
 
     # Pages are read for one requested article only, so in a batch the reader is told how to look there.
     text = "\n".join(shell("fulltext", "PMC123", "PMC124", "--section", "figures")[1])
-    assert lookup.await_args.kwargs == {"on_page": False}
+    assert lookup.await_args.kwargs == {"others": [], "on_page": False}
     assert f"not in the PMC Open Access files; read this article alone to look on its page, {page}" in text
 
     # The lookup failed or took too long: nothing is known of the file.
@@ -1738,6 +1927,30 @@ def test_a_match_in_a_table_footnote_prints_its_sentence(
     # What spans two sentences is still found.
     (line,) = shell("fulltext", "PMC123", "--grep", "means. Model")[1][1:]
     assert line.startswith(f"{where}Values are means. Model 2")
+
+
+def test_notices_without_an_abstract_are_named_when_pmc_has_their_text(library: Library, shell: Any) -> None:
+    """PMID 33632756 has no abstract; that of an erratum in Dovepress journals is only its own citation."""
+    cites = "[This corrects the article DOI: 10.2147/IDR.S1.]."
+    for pmid, kind, abstract, pmcid in (
+        ("1", "Published Erratum", "", "PMC1"),
+        ("2", "Published Erratum", cites, "PMC2"),
+        ("3", "Published Erratum", "The dose was 5 mg.", "PMC3"),
+        ("4", "Published Erratum", "", ""),
+        ("5", RCT, "", "PMC5"),
+    ):
+        library.add(pmid, f"Record {pmid}", kind)
+        library.records[pmid] |= {"abstract": abstract, "pmc_id": pmcid}
+    code, out, err = shell("fetch", "1", "2", "3", "4", "5", "--fields", "pmid,abstract")
+    assert code == 0 and len(out) == 6
+    # The page in PMC, the only place for some of them, is read for one article and not for a batch.
+    said = "no text of the change for 2 notices that PMC lists; read them one at a time with pubmed-search fulltext ID: 1 2"
+    assert " ".join(err).count(said) == 1
+    err = shell("fetch", "2", "3", "--fields", "pmid,abstract")[2]
+    assert "no text of the change for 1 notice that PMC lists; read it with pubmed-search fulltext 2" in " ".join(err)
+    # Not said when no abstract was asked for, or none is missing.
+    assert "PMC lists" not in " ".join(shell("fetch", "1", "2")[2])
+    assert "PMC lists" not in " ".join(shell("fetch", "3", "4", "5", "--fields", "pmid,abstract")[2])
 
 
 def test_an_unchecked_retraction_status_is_incomplete(library: Library, shell: Any, article: list[Any]) -> None:
@@ -2057,7 +2270,27 @@ def test_help_fits_a_screen_and_starts_without_the_server() -> None:
     )
     assert result.returncode == 0 and result.stderr == "set()"
     assert len(result.stdout.splitlines()) <= 30
-    assert len(re.findall(r"^  (?:pubmed-search|cut) .+", result.stdout, re.MULTILINE)) == 2
+    assert len(re.findall(r"^  (?:pubmed-search|cut) .+", result.stdout, re.MULTILINE)) == 3
+    assert re.search(r"fulltext PMC\d+ PMC\d+ .*-o \w+/ ", result.stdout)  # Several articles in one run.
+
+
+def test_the_examples_of_fulltext_read_several_articles_and_leave_out_parts(shell: Any, article: list[Any]) -> None:
+    text = "\n".join(shell("fulltext", "-h")[1]).replace("\\\n", "")
+    every, parts = (line.split()[1:] for line in re.findall(r"^  pubmed-search .+", text, re.MULTILINE))
+    read = build_parser("0").parse_args(every)
+    assert len(read.ids) > 1 and read.out_is_directory and read.images
+    read = build_parser("0").parse_args(parts)
+    assert len(read.ids) > 1 and read.section == ["abstract", "methods", "results", "figures"]
+
+    out = "\n".join(
+        shell("fulltext", "PMC123", *(word for name in read.section[:3] for word in ("--section", name)))[1]
+    )
+    assert re.findall(r"^## .+", out, re.MULTILINE) == [
+        "## Abstract",
+        "## Methods",
+        "## Results",
+        "## Results > Table 1",
+    ]
 
 
 def test_no_command_imports_the_server() -> None:
@@ -2082,6 +2315,18 @@ def test_a_reader_that_stops_early_is_no_error() -> None:
     process.stdout.close()
     assert process.stderr.read() == "pubmed-search: 200000 lines\n"
     assert process.wait(timeout=30) == 0
+
+
+def test_an_incomplete_command_does_not_wait_for_the_request_that_hangs() -> None:
+    code = (
+        "import asyncio, sys, time\nfrom pubmed_search.presentation import cli\n"
+        "from pubmed_search.presentation.cli.output import Output\n"
+        "async def fake(args):\n    asyncio.get_running_loop().run_in_executor(None, time.sleep, 60)\n"
+        "    return Output(['row'], '1 of 2', code=3, problems=['a source failed'])\n"
+        "cli._run = fake\nsys.argv = ['pubmed-search', 'search', 'x']\ncli.run()"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30, check=False)
+    assert (done.returncode, done.stdout) == (3, "row\n") and "INCOMPLETE" in done.stderr
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX signals")
@@ -2265,3 +2510,19 @@ def test_a_record_pattern_finds_words_as_typed_and_shows_them_as_published(wante
 
     values = {"title": "Outcomes", "abstract": "We enrolled 40. Median follow\u2010up was 2 years. No harm."}
     assert matching_text(text_pattern(wanted), values) == ["abstract: Median follow\u2010up was 2 years."]
+
+
+def test_count_says_once_what_pubmed_did_not_search_with(library: Library, shell: Any) -> None:
+    query = '(gout OR psoriasis)[tiab] AND "barking cough*"[tiab:~3]'
+    library.diagnostics[query] = {
+        "query_translation": '("gout"[All Fields] OR "psoriasis"[All Fields]) AND "barking cough*"[Title/Abstract]',
+        "provider_errors": {"fields_not_found": ["tiab"], "phrases_not_found": ["zzq"]},
+    }
+    _, out, err = shell("count", query)
+    assert "[tiab]" in dict(zip(*(line.split("\t") for line in out), strict=True))["not_found"]
+    assert [line for line in err if "[tiab] behind a parenthesis" in line] == [
+        "pubmed-search: line 1: PubMed ignored [tiab] behind a parenthesis: terms inside it without a tag of their own "
+        "were searched without a field. Tag every term"
+    ]
+    assert sum("ignored the distance" in line for line in err) == 1
+    assert "pubmed-search: PubMed did not find or use these terms: line 1: zzq" in err

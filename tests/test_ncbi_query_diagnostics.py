@@ -12,6 +12,7 @@ import copy
 import json
 import logging
 import pickle
+from dataclasses import replace
 from typing import Any
 from unittest.mock import patch
 
@@ -399,6 +400,123 @@ def test_a_tag_that_covers_only_the_last_words_is_found(
     diagnostics = _read(translation, **mapped)
     assert [(tag.field, tag.tagged, tag.untagged) for tag in diagnostics.short_tags(query)] == short
     assert ("applies only to" in " ".join(diagnostics.issue_messages(query))) is bool(short)
+
+
+_GROUP = '("gout"[MeSH Terms] OR "gout"[All Fields] OR ("psoriasis"[MeSH Terms] OR "psoriasis"[All Fields]))'
+_NOT_A_TAG = "is not a PubMed field tag"
+_AS_A_WORD = "behind a parenthesis PubMed searched it as a word, joined with AND, which can remove hits"
+
+
+@pytest.mark.parametrize(
+    ("query", "translation", "field", "note"),
+    [
+        # Live answers of PubMed on 2026-12-26. Its message "[" goes with the letters of a tag that it searched.
+        (
+            "(gout OR psoriasis)[tiab] AND cough[tiab]",
+            f'{_GROUP} AND "cough"[Title/Abstract]',
+            "tiab",
+            "PubMed ignored [tiab] behind a parenthesis: terms inside it without a tag of their own were searched "
+            "without a field. Tag every term.",
+        ),
+        (
+            '5" (gout OR psoriasis)[tiab] AND "cough"[tiab]',
+            f'{_GROUP} AND "cough"[Title/Abstract]',
+            "tiab",
+            "PubMed ignored [tiab] behind a parenthesis: terms inside it without a tag of their own were searched "
+            "without a field. Tag every term.",
+        ),
+        (
+            "cough[tiab] [ti]",
+            '"cough"[Title/Abstract]',
+            "ti",
+            "PubMed ignored [ti] behind another tag; a term takes one.",
+        ),
+        (
+            "(Lancet OR BMJ)[journal] AND journal impact factor",
+            '("lancet"[All Fields] OR "bmj"[Journal]) AND ("journal"[All Fields] AND "impact"[All Fields])',
+            "journal",
+            "PubMed ignored [journal] behind a parenthesis: terms inside it without a tag of their own were searched "
+            "without a field. Tag every term.",
+        ),
+        (
+            "(gout OR psoriasis) [xyz] AND cough[xyz]",
+            f'{_GROUP} AND "xyz"[All Fields] AND ("cough"[MeSH Terms] OR "cough"[All Fields])',
+            "xyz",
+            f"[xyz] {_NOT_A_TAG}; {_AS_A_WORD}.",
+        ),
+        ("(asthma OR copd)[ab]", f'{_GROUP} AND "ab"[All Fields]', "", f"[ab] {_NOT_A_TAG}; {_AS_A_WORD}."),
+        (
+            "gout[ti] [in children]",
+            '"gout"[Title] AND "children"[All Fields]',
+            "",
+            f"[in children] {_NOT_A_TAG}; behind another tag PubMed searched it as words, joined with AND, which can "
+            "remove hits.",
+        ),
+        # Which of the two PubMed searched as a word it does not say.
+        (
+            "(gout OR psoriasis)[tiab] AND cough[tiab] AND [children]",
+            f'{_GROUP} AND "cough"[Title/Abstract] AND "children"[All Fields]',
+            "tiab",
+            "PubMed did not apply [tiab] behind a parenthesis; tag every term.",
+        ),
+        (
+            "cough[ab]",
+            '"cough"[MeSH Terms] OR "cough"[All Fields]',
+            "ab",
+            f"[ab] {_NOT_A_TAG}, so PubMed ignored it.",
+        ),
+    ],
+)
+def test_a_known_tag_that_stands_behind_no_term_is_not_called_unknown(
+    query: str, translation: str, field: str, note: str
+) -> None:
+    letters = ("[", "]") if "searched it as" in note or "did not apply" in note else ()
+    named = (field,) if field else ()
+    diagnostics = replace(_read(translation), fields_not_found=named, output_messages=letters)
+    assert diagnostics.issue_messages(query) == [note]
+    assert misreading_note(diagnostics, zero_hits=False, query=query) == note.removesuffix(".")
+
+
+def test_tags_that_pubmed_skipped_and_searched_in_one_query_are_told_apart() -> None:
+    query = "(french OR german)[xyz] AND (Lancet OR BMJ)[journal] AND journal impact factor"
+    diagnostics = replace(
+        _read('"french"[All Fields] AND "xyz"[All Fields] AND "lancet"[All Fields] AND "journal"[All Fields]'),
+        fields_not_found=("journal",),
+        output_messages=("[", "]", "No items found."),
+    )
+    skipped, searched = diagnostics.issue_messages(query)
+    assert skipped.startswith("PubMed ignored [journal] behind a parenthesis")
+    assert searched == f"[xyz] {_NOT_A_TAG}; {_AS_A_WORD}."
+
+
+@pytest.mark.parametrize(
+    ("query", "translation", "says"),
+    [
+        # Live answers of PubMed on 2026-12-26.
+        ("hospitali?ed[tiab]", '"hospitali"[All Fields] AND "ed"[Title/Abstract]', "no wildcard ? and read a space"),
+        ("colo$r[tiab]", '"colo r"[Title/Abstract]', "no wildcard $ and read a space instead: colo$r. Write each"),
+        ("child$[tiab] AND gout[tiab]", '"child"[Title/Abstract] AND "gout"[Title/Abstract]', "instead: child$."),
+        ("an#sthesia[tiab]", '"an"[All Fields] AND "sthesia"[Title/Abstract]', "no wildcard # and"),
+        # PubMed says of this one itself that it does not find it.
+        ('"hospitali?ed"[tiab]', '"hospitali?ed"[tiab]', ""),
+        ("Is sepsis worse? A trial of US$100", '"sepsis"[All Fields] AND "worse"[All Fields]', ""),
+        ('"barking cough"[tiab:~3]', '"barking cough"[Title/Abstract:~3]', ""),
+        (
+            '"barking cough*"[tiab:~3]',
+            '"barking cough*"[Title/Abstract]',
+            'ignored the distance in "barking cough*"[tiab:~3], as it does for words with *, and searched the words as a',
+        ),
+        ('"barking cough"[tw:~3]', '"barking cough"[Text Word]', "~3], which only [ti], [tiab] and [ad] take, and"),
+        ('"barking zcoug*"[tiab:~3]', '"barking zcoug*"[tiab:~3]', ""),
+        # One word and a name lose nothing.
+        ('"asthma"[tiab:~3]', '"asthma"[Title/Abstract]', ""),
+        ('"Smith J"[au:~2]', '"Smith J"[Author]', ""),
+    ],
+)
+def test_a_wildcard_or_distance_that_pubmed_did_not_use_is_named(query: str, translation: str, says: str) -> None:
+    messages = _read(translation).issue_messages(query)
+    assert len(messages) == bool(says)
+    assert says in " ".join(messages)
 
 
 async def test_search_page_returns_diagnostics_and_warnings_while_ids_still_unpack() -> None:

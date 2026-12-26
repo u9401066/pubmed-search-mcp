@@ -325,7 +325,98 @@ class TestLinkedPmids:
         with _efetch(record, {"43062468": ("14981398",)}, known=("14981398",), dois=dois):
             found = await searcher.get_linked_lists(["43062468"], "references")
             recorded = await searcher.get_recorded_citations({"43062468": ["14981398"]})
+            alone = await self._linked_without_elink(searcher, record, dois)
         assert found["43062468"].sources == {"14981398": ("elink",)} and recorded == {"43062468": ()}
+        # Listed as a doubtful one or not at all, the record is named either way.
+        assert found["43062468"].misnamed == {} and alone.pmids == ()
+        assert alone.misnamed == {"14981398": "10.1016/j.ajog.2003.07.018"}
+
+    @staticmethod
+    async def _linked_without_elink(searcher, record, dois):
+        with _efetch(record, dois=dois):
+            return (await searcher.get_linked_lists(["43062468"], "references"))["43062468"]
+
+    async def test_a_paper_of_a_study_group_given_by_doi_is_a_reference(self):
+        """Cut from PMID 43210724: old records have the group behind the title, and Intersalt no author at all.
+
+        PMID 43231426 cuts the title of its reference and names a person whom the record does not list.
+        """
+        searcher, _, _ = self._searcher(icite_rows={"43210724": {"pmid": 43210724, "references": [21748590]}})
+        records = """<PubmedArticle><MedlineCitation><PMID Version="1">43210724</PMID></MedlineCitation><PubmedData>
+            <ReferenceList><Reference><Citation>DASH-Sodium Collaborative Research Group. (1999). The DASH diet, sodium
+            intake and blood pressure trial (DASH-Sodium): Rationale and design. Journal of the American Dietetic
+            Association, 99(8 Suppl. l), S96. https://doi.org/10.1016/S0002-8223(99)00423-X</Citation></Reference>
+            <Reference><Citation>Intersalt Cooperative Research Group. (1988). Intersalt: An international study of
+            electrolyte excretion and blood pressure. British Medical Journal, 297(6644), 319.
+            https://doi.org/10.1136/bmj.297.6644.319</Citation></Reference><Reference><Citation>Eich HT. Assessment of
+            residual bulky tumor. Strahlenther Onkol 2011;1:48. https://doi.org/10.1007/s00066-011-1001-z</Citation>
+            </Reference></ReferenceList></PubmedData></PubmedArticle>
+            <PubmedArticle><MedlineCitation><PMID Version="1">43231426</PMID></MedlineCitation><PubmedData>
+            <ReferenceList><Reference><Citation>Zhou B, Danaei G. Worldwide trends in hypertension prevalence and
+            progress in treatment. Lancet. 2021;398:957. https://doi.org/10.1016/s0140-6736(21)01330-1</Citation>
+            </Reference></ReferenceList></PubmedData></PubmedArticle>"""
+        dash = (
+            "The DASH Diet, Sodium Intake and Blood Pressure Trial (DASH-sodium): rationale and design. "
+            "DASH-Sodium Collaborative Research Group."
+        )
+        intersalt = (
+            "Intersalt: an international study of electrolyte excretion and blood pressure. Results for 24 hour urinary "
+            "sodium and potassium excretion. Intersalt Cooperative Research Group."
+        )
+        trends = "Worldwide trends in hypertension prevalence and progress in treatment and control from 1990 to 2019."
+        dois = {
+            "10450301": ("10.1016/s0002-8223(99)00423-x", dash, "Svetkey LP"),
+            "3416162": ("10.1136/bmj.297.6644.319", intersalt),
+            "21748590": ("10.1007/s00066-011-1001-z", "Abstracts of DEGRO 2011, the 17th Annual Congress."),
+            "34450083": ("10.1016/s0140-6736(21)01330-1", trends, "NCD Risk Factor Collaboration (NCD-RisC)"),
+        }
+        with _efetch(records, dois=dois):
+            found = await searcher.get_linked_lists(["43210724", "43231426"], "references")
+            links = await searcher.get_pubmed_links(["43210724"], "references")
+
+        first, second = found["43210724"], found["43231426"]
+        assert links == {"43210724": {"10450301": "pubmed", "3416162": "pubmed"}}
+        assert first.pmids == ("10450301", "3416162", "21748590")
+        # iCite lists the volume of abstracts, so nothing is missing from the list.
+        assert first.misnamed == {}
+        assert second.pmids == () and second.misnamed == {"34450083": "10.1016/s0140-6736(21)01330-1"}
+
+    @pytest.mark.parametrize(
+        ("citation", "same"),
+        [
+            ("McDonagh TA, Metra M. 2023 Focused update of the 2021 ESC guidelines. Eur J Heart Fail.", True),
+            ("Metra M. Another paper. Eur J Heart Fail.", False),
+        ],
+    )
+    def test_the_first_person_behind_a_group_is_a_first_author(self, citation, same):
+        """PMID 38169072, whose first author is "Authors/Task Force Members:" and whose title goes on after a colon."""
+        from pubmed_search.infrastructure.ncbi.reference_lists import Reference, parse_works
+
+        names = [("Authors/Task Force Members:", "CollectiveName"), ("McDonagh TA", "Author"), ("Metra M", "Author")]
+        row = {
+            "title": "2023 Focused Update of the 2021 ESC Guidelines: Developed by the task force of the ESC.",
+            "authors": [{"name": name, "authtype": kind} for name, kind in names],
+            "articleids": [{"idtype": "doi", "value": "10.1002/ejhf.3024"}],
+        }
+        (work,) = parse_works({"result": {"uids": ["38169072"], "38169072": row}}, "test")
+        assert work.is_cited_as(Reference(None, "10.1002/ejhf.3024", citation)) is same
+
+    @pytest.mark.parametrize(
+        "citation",
+        [
+            # The part of a series whose DOI was deposited for another part, and a kind of study both have.
+            "Li X. Clinical practice guidelines for sepsis. Part 3: antibiotics. 2020.",
+            "Li X. Sodium in the diet. A systematic review. 2020.",
+        ],
+    )
+    def test_one_sentence_of_a_title_does_not_name_the_paper(self, citation):
+        from pubmed_search.infrastructure.ncbi.reference_lists import Reference, Work
+
+        for title in (
+            "Clinical practice guidelines for sepsis. Part 2: fluids.",
+            "Potassium in the diet. A systematic review.",
+        ):
+            assert not Work("1", "10.1000/x", title, ("Marder",)).is_cited_as(Reference(None, "10.1000/x", citation))
 
     async def test_a_reference_without_an_identifier_is_in_the_record_by_author_and_title(self):
         """Cut from PMID 42566493 and 41627690: ELink links both, and the second names another version by PMID."""
