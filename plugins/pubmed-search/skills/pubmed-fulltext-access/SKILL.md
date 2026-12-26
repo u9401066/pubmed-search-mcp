@@ -5,17 +5,19 @@ description: "Read articles, tables, figures: 全文, PDF, PMC, open access, ful
 
 # 全文取得指南
 
-有 shell，而且要讀多篇、特定表格，或在全文中找數字時（已安裝套件時省略 `uvx -q --from pubmed-search-mcp@0.22.0`）：
+有 shell，而且要讀多篇、特定表格，或在全文中找數字時（已安裝套件時省略 `uvx -q --from pubmed-search-mcp@0.23.0`）：
 
 ```bash
-uvx -q --from pubmed-search-mcp@0.22.0 pubmed-search fulltext PMC9531607 --toc
-uvx -q --from pubmed-search-mcp@0.22.0 pubmed-search fulltext PMC9531607 --table 1,2 --format tsv
-uvx -q --from pubmed-search-mcp@0.22.0 pubmed-search fulltext pmids.txt --grep 'delirium.*%'
+uvx -q --from pubmed-search-mcp@0.23.0 pubmed-search fulltext PMC9531607 --toc
+uvx -q --from pubmed-search-mcp@0.23.0 pubmed-search fulltext PMC9531607 --table 1,2 --format tsv
+uvx -q --from pubmed-search-mcp@0.23.0 pubmed-search fulltext pmids.txt --grep 'delirium.*%'
 ```
 
 要多個表格時一次列出或用 `--table all`，不要每個表格呼叫一次，TSV 每行會先列出表格標籤；文章沒有的編號會在 stderr 列出，其他照常輸出。
 
-多篇時一次列出所有 ID；`-o DIR`（既有資料夾）每篇寫成一個檔案。圖說之下有圖片網址。
+多篇時一次列出所有 ID；`-o DIR/` 每篇寫成一個檔案，加 `--images` 一併存下圖檔（例如流程圖）。圖說之下有圖片網址。
+
+`--grep` 的 `columns` 是表格列的欄名。只取結果章節時，stderr 會列出放在其他標題下的表格，照它加 `--table`。補充檔案只列出檔名，沒有讀取：不要說文章沒有報告那項資料。
 
 不截斷；stderr 說某個表格不完整（INCOMPLETE）時，到原文核對該表。讀不到的文章約 15 秒內在 stderr 說明原因（來源標為開放的副本可等到 60 秒）、沒有等到的來源與連結，並印出標為 ABSTRACT ONLY 的摘要（來源有參考文獻時一併印出），結束碼是 3；引用時不要把摘要當全文，需要正文時改用 `get_fulltext`，照它的 `fulltext_plan` 進行。
 
@@ -84,6 +86,9 @@ get_fulltext(source=[{"kind":"pmcid","value":"PMC7096777"}, {"kind":"pmid","valu
 | `source_notices[].code = pdf_preview` | PDF 只有文章的前幾頁 | 不要當作全文；看其他來源 |
 | `source_notices[].code = conference_abstract` | PMC 的這筆紀錄是會議摘要，摘要就是全部內容 | 以摘要引用，不要再找章節 |
 | `source_notices[].code = texts_left_out` | 紀錄另附譯文、同儕審查、回覆或病例解答，沒有放進正文 | 需要那些內容時開 PMC 頁面；不要說全文裡沒有 |
+| `source_notices[].code = publication_status` | PubMed 連到撤稿、疑慮或更正公告，附公告的說明或查閱位置 | 引用數字前先看更正內容 |
+| `source_notices[].code = supplements_not_read` | 有補充檔案，伺服器沒有讀 | 不要說全文沒有報告；需要時開 PMC 頁面 |
+| `source_notices[].code = tables_elsewhere` | 要求的結果章節引用了放在其他標題下的表格 | 照訊息把表格加進 `sections` |
 | `source_notices[].code = text_from_pdf` | 文字抽取自 PDF，同一頁可能有其他文章的內容 | 引用前確認該段屬於這篇；乾淨的摘要在 `abstract` 章節 |
 | `source_notices[].code = other_version` | 取得的文字不是 PubMed 紀錄描述的版本（例如 preliminary report） | 數字可能與最終版不同；引用最終版的數字前先核對 |
 | `sources_skipped[]` 的 `pmc_html` = `not_configured` | 未設定 `NCBI_EMAIL`，伺服器不讀 PMC 頁面 | 照 plan 的 `host_fetch`；或請操作者設定 `NCBI_EMAIL` |
@@ -92,7 +97,7 @@ get_fulltext(source=[{"kind":"pmcid","value":"PMC7096777"}, {"kind":"pmid","valu
 
 ## 拿不到正文時：`fulltext_plan` 決策流程
 
-`get_fulltext` 沒有可用正文時，文字回應只有幾行：主要原因、沒有回答的來源、最合適的連結、下一步的名稱，以及標為「Abstract only」的摘要。細節在 `output_format="json"` 的 `fulltext_plan`（只有無結構的 PDF 抽取文字時也有，文字回應則列在「🧭 Fulltext plan」）。每一步都附 `why`、`legal`，只列出適用於這篇的步驟，依 `order` 執行，取得文字就停：
+`get_fulltext` 沒有可用正文時，文字回應只有幾行：主要原因、沒有回答的來源、文章自己的頁面、其他來源的連結（可能是其他版本）、下一步的名稱，以及標為「Abstract only」的摘要。細節在 `output_format="json"` 的 `fulltext_plan`（只有無結構的 PDF 抽取文字時也有，文字回應則列在「🧭 Fulltext plan」）。每一步都附 `why`、`legal`，只列出適用於這篇的步驟，依 `order` 執行，取得文字就停：
 
 | `step` | 何時出現 | Agent 用什麼做 |
 | --- | --- | --- |

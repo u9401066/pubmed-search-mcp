@@ -8,8 +8,8 @@ description: "Find papers on a topic in PubMed and other sources: 搜尋, 找論
 有 shell，而且要存檔、過濾或讀整批結果時，不必自己寫 E-utilities 腳本（已安裝套件時直接用 `pubmed-search`）：
 
 ```bash
-uvx -q --from pubmed-search-mcp@0.22.0 pubmed-search search 'remimazolam[tiab] AND delirium[tiab]' --all --type rct,meta -o hits.tsv
-cut -f1 hits.tsv | uvx -q --from pubmed-search-mcp@0.22.0 pubmed-search fetch - --fields pmid,title,abstract --format jsonl
+uvx -q --from pubmed-search-mcp@0.23.0 pubmed-search search 'remimazolam[tiab] AND delirium[tiab]' --all --type rct,meta -o hits.tsv
+cut -f1 hits.tsv | uvx -q --from pubmed-search-mcp@0.23.0 pubmed-search fetch - --fields pmid,title,abstract --format jsonl
 ```
 
 每筆一行，附研究類型、撤稿狀態與引用數，不截斷。`search` 只查 PubMed，照原樣執行查詢，沒有結果時指出是哪個部分；`--file` 一次執行多個查詢，`--grep` 只留文字相符的紀錄。`rct|protocol?` 是 PubMed 標為試驗、內容自述為計畫書的紀錄。`trials` 查 ClinicalTrials.gov，`mesh` 查詞的 MeSH 標題。要跨來源、或只想看前幾篇時，用 `unified_search`。
