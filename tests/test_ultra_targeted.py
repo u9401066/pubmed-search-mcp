@@ -224,12 +224,14 @@ class TestClientFindMethods:
             patch("pubmed_search.infrastructure.ncbi.citation.Entrez.read") as mock_read,
             patch.object(searcher, "fetch_details", return_value=[{"pmid": "999"}]),
         ):
-            mock_read.return_value = [{"LinkSetDb": [{"Link": [{"Id": "999"}]}]}]
+            mock_read.return_value = [
+                {"IdList": ["12345"], "LinkSetDb": [{"LinkName": "pubmed_pubmed", "Link": [{"Id": "999"}]}]}
+            ]
             mock_elink.return_value = MagicMock()
 
             results = await searcher.get_related_articles("12345", limit=5)
 
-            assert isinstance(results, list)
+            assert results == [{"pmid": "999"}]
 
 
 class TestFormatsSpecialCases:

@@ -140,14 +140,14 @@ def test_what_pubmed_did_with_the_words_of_several_queries_is_summed_up(library:
 
 def test_a_line_that_cannot_be_used_does_not_stop_the_others(library: Library, shell: Any) -> None:  # noqa: F811
     _topics(library)
-    lines = "(open\nketamine[ti]\n#MeToo in medicine\npop: sedation[ti] OR x\nold: pain OR ache\n"
+    lines = "(open\nketamine[ti]\n#MeToo in medicine\npop: sedation[ti] OR x\nPain: a history\n"
     code, out, err = shell("search", "--file", "-", "-n", "1", "--fields", "pmid", stdin=lines)
     assert code == 3
-    assert out[1:] == ["\t(open\t", "1\tketamine[ti]\t2", "\t#MeToo in medicine\t", "2\tpop\t2", "1\told\t3"]
+    assert out[1:] == ["\t(open\t", "1\tketamine[ti]\t2", "\t#MeToo in medicine\t", "2\tpop\t2", "1\tPain\t3"]
     assert "line 1 was not run" in err[0] and "line 3 was not run" in err[1] and "#MeToo" in err[1]
     # A name is said where it could be a word of the query.
     assert err[2].startswith(
-        "pubmed-search: what stands before the colon is the name of the line and was not searched: old ("
+        "pubmed-search: what stands before the colon is the name of the line and was not searched: Pain ("
     )
     assert "INCOMPLETE: 3 of 5 queries run" in err[3]
 
