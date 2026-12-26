@@ -74,6 +74,8 @@ _NO_STATEMENT_RE = re.compile(
 )
 #: PubMed's stand-in for a text that it does not have ("There were errors in the original publication [...].").
 _CUT_TEXT = "[...]"
+#: A quotation after which the notice goes on: cut, or it speaks of a table or figure, of which only words are quoted.
+_GOES_ON_RE = re.compile(r"^\.\.\. |(?:\.\.\.|:)$|\b(?:tables?|figures?|figs?\.?\s*\d+)\b", re.IGNORECASE)
 _APOLOGY_RE = re.compile(
     r"\W*(?:we|the\s+(?:\w+\s+)?(?:authors?|editors?|publisher|journal))\s+(?:\w+\s+)?apologi[sz]e", re.IGNORECASE
 )
@@ -264,7 +266,8 @@ async def _statements(
             except Exception as exc:
                 logger.warning("Reading a notice failed (%s)", type(exc).__name__)
         if found:
-            return f'notice {pmid} says: "{found}"'
+            rest = _rest_of(pmid, record) if _GOES_ON_RE.search(found) else ""
+            return f'notice {pmid} says: "{found}"{rest}'
         doi = str(record.get("doi") or "")
         place = f"PMID {pmid}"
         if record.get("pmc_id"):
@@ -281,6 +284,24 @@ async def _statements(
     return list(await asyncio.gather(*map(statement, pmids)))
 
 
+def _rest_of(pmid: str, notice: Mapping[str, Any]) -> str:
+    """Where a *notice* that is quoted in part, such as one with a corrected table, can be read whole."""
+    if notice.get("pmc_id"):
+        return f"; the whole notice is the full text of PMID {pmid}"
+    return f"; the whole notice: {doi_resolver_url(str(notice['doi']))}" if notice.get("doi") else ""
+
+
+def notices_to_read(records: Mapping[str, dict[str, Any]]) -> list[str]:
+    """The PMIDs of the notices among *records* whose abstract is empty or only names the article, and that PMC has."""
+    return [
+        pmid
+        for pmid, record in records.items()
+        if record.get("pmc_id")
+        and pubmed_integrity(record).get("is_notice")
+        and not re.search(r"\w", _CITED_ARTICLE_RE.sub("", str(record.get("abstract") or "")))
+    ]
+
+
 async def _read_notices(source: RecordSource, pmids: list[str]) -> Reading:
     try:
         return await asyncio.wait_for(read_articles(source, pmids), _NOTICE_SECONDS)
@@ -288,4 +309,4 @@ async def _read_notices(source: RecordSource, pmids: list[str]) -> Reading:
         return Reading(failed=pmids, reason=failure_reason(exc))
 
 
-__all__ = ["RecordStatus", "notice_statement", "read_status", "retrieve_with_status"]
+__all__ = ["RecordStatus", "notice_statement", "notices_to_read", "read_status", "retrieve_with_status"]

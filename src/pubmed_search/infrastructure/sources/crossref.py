@@ -25,9 +25,12 @@ Best Practices:
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import urllib.parse
 from typing import TYPE_CHECKING, Any
+
+from cachetools import TTLCache
 
 from pubmed_search.domain.value_objects.article_identifiers import normalize_doi
 from pubmed_search.infrastructure.provider_payload import is_provider_error_envelope
@@ -43,6 +46,9 @@ if TYPE_CHECKING:
     import httpx
 
 logger = logging.getLogger(__name__)
+
+_KEPT_WORKS = 512
+_KEPT_SECONDS = 3600.0
 
 # CrossRef API endpoint
 CROSSREF_API_BASE = "https://api.crossref.org"
@@ -525,12 +531,21 @@ class CrossRefClient(BaseAPIClient):
 
 
 class CrossrefTitles:
-    """Title search and DOI lookup on the shared Crossref client, which is created on first use."""
+    """Title search and DOI lookup on the shared Crossref client, which is created on first use.
+
+    An answer about a DOI is kept for a while: a list may cite one work twice, and is often checked again when corrected.
+    """
+
+    def __init__(self) -> None:
+        self._works: TTLCache[str, dict[str, Any] | None] = TTLCache(maxsize=_KEPT_WORKS, ttl=_KEPT_SECONDS)
 
     async def get_work(self, doi: str) -> dict[str, Any] | None:
         from pubmed_search.infrastructure.sources import get_crossref_client
 
+        with contextlib.suppress(KeyError):
+            return self._works[doi]
         work: dict[str, Any] | None = await get_crossref_client().get_work(doi)
+        self._works[doi] = work
         return work
 
     async def search_by_title(

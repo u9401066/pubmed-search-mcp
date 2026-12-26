@@ -16,6 +16,7 @@ import pytest
 from pubmed_search.domain.services.mesh_phrase_matching import term_key
 from pubmed_search.infrastructure.mesh.installation import KEEP_VERSIONS, MeshInstallation
 from pubmed_search.infrastructure.mesh.updater import NLM_MESH_XML_URL, MeshUpdater
+from tests.test_mesh_local_store import as_schema_1
 
 FIXTURES = Path(__file__).parent / "fixtures" / "mesh"
 DESC = (FIXTURES / "desc2026_sample.xml").read_bytes()
@@ -100,6 +101,27 @@ def test_first_update_installs_and_an_unchanged_check_downloads_nothing(tmp_path
     assert status["last_result"] == "up_to_date"
     assert status["sources"]["desc2026.gz"]["etag"] == nlm.etags["desc2026.gz"]
     assert not list((tmp_path / "mesh" / "downloads").glob("*"))
+
+
+def test_a_store_of_the_earlier_schema_serves_until_it_is_rebuilt_in_full(tmp_path: Path, nlm: FakeNLM) -> None:
+    updater = _updater(tmp_path, nlm)
+    updater.update()
+    version = updater.installation.current()
+    assert version is not None
+    as_schema_1(version.path)
+    installation = MeshInstallation(tmp_path / "mesh")
+    assert _lookup(installation, "postoperative delirium") == ["Emergence Delirium"]
+
+    # The files are unchanged, but the store lacks what this version keeps of them.
+    nlm.requests.clear()
+    result = updater.update()
+    assert result.status == "updated" and sorted(nlm.downloads()) == ["desc2026.gz", "supp2026.gz"]
+    assert result.report is not None and result.report.incremental is False
+    reader = installation.reader()
+    assert reader is not None and reader.has_history
+    record = reader.record("D000071257")
+    assert record is not None and record.year_introduced == "2017"
+    assert updater.update().status == "up_to_date"
 
 
 def test_changed_supplementary_file_is_applied_incrementally(tmp_path: Path, nlm: FakeNLM) -> None:

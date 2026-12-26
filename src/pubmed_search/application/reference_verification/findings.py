@@ -24,10 +24,13 @@ from .matching import (
     BOOK_LOOKUP_FAILED,
     BOOK_NEARLY_NAMED,
     BOOK_UNKNOWN,
+    FIRST_VERSION_ONLY,
     NO_PAGES,
     NOT_IN_CITATION,
+    NOT_IN_CROSSREF,
     NOT_IN_RECORD,
     SERIES_ONLY,
+    SERVER_NOT_NAMED,
 )
 
 if TYPE_CHECKING:
@@ -47,6 +50,12 @@ class Markup:
 
 PLAIN = Markup()
 _MAX_QUOTED_CHARS = 120
+_NO_VALUE_IN = {
+    NOT_IN_RECORD: " (none in PubMed)",
+    NO_PAGES: " (none in PubMed)",
+    NOT_IN_CROSSREF: " (none in Crossref)",
+    SERVER_NOT_NAMED: " (none in Crossref)",
+}
 #: What each search of PubMed went by.
 _SEARCHED_BY = {
     "pmid": "PMID",
@@ -81,6 +90,36 @@ def reference_verdict(row: dict[str, Any]) -> Verdict:
     return "CORRECTED" if integrity["status"] == STATUS_CORRECTED else "OK"
 
 
+def summary_remarks(rows: Iterable[dict[str, Any]]) -> list[str]:
+    """What a count of the verdicts hides, each with its number of references; empty when there is nothing."""
+    counts = dict.fromkeys(("online", "newer", "wrong", "erratum"), 0)
+    for row in rows:
+        verdict, integrity = reference_verdict(row), row["integrity"]
+        confirmed = "corrections_withheld_reason" not in row
+        counts["online"] += bool(row.get("cites_online_year") and confirmed)
+        counts["newer"] += confirmed and any(
+            notice.get("version") == "newer_version" for notice in integrity["notices"]
+        )
+        counts["wrong"] += verdict != "FIX" and bool(wrong_fields(row))
+        counts["erratum"] += verdict == "FIX" and integrity["status"] == STATUS_CORRECTED
+    remarks = {
+        "online": "cite the year of the online publication, not of the issue",
+        "newer": "have a newer version",
+        "wrong": "with a notice also have a wrong field",
+        "erratum": "to fix also have an erratum",
+    }
+    return [f"{count} {remarks[name]}" for name, count in counts.items() if count]
+
+
+def wrong_fields(row: dict[str, Any]) -> list[str]:
+    """The fields that differ from the record a verdict is about; empty where the match itself is in doubt.
+
+    A retraction is reported for the record at the cited place or identifier, so every difference from it counts.
+    """
+    noticed = reference_verdict(row) in {"RETRACTED", "CONCERN"}
+    return [item["field"] for item in row["corrections"] or (row.get("differences", []) if noticed else [])]
+
+
 def repeated_works(rows: Iterable[dict[str, Any]]) -> dict[str, list[int]]:
     """The works that several rows were found to be, ``PMID 1`` or ``doi 10.1/x``, with the position of each row.
 
@@ -104,20 +143,38 @@ def reference_findings(row: dict[str, Any], markup: Markup = PLAIN) -> list[str]
     What differs comes before the notices, which can be long, and a retracted work also says when
     nothing differs or nothing could: its verdict is about the notice, not about the fields.
     """
-    notices = integrity_text(row["integrity"], markup.text)
+    notices = _notices(markup, row)
     if row["matched_article"]:
         changes = _changes(markup, row["corrections"] or row.get("differences", []))
         if not changes and row["integrity"]["status"] in CAUTION_STATUSES:
             compared = BIBLIOGRAPHIC_FIELDS.intersection(row["matched_fields"])
             changes = "every field compared matches" if compared else "no field but the identifier was compared"
-        parts = [changes, notices, *_matched_parts(markup, row)]
+        parts = [changes, *notices, *_matched_parts(markup, row)]
     elif row["status"] == "unresolved":
-        parts = [notices, *_unresolved_parts(markup, row)]
+        parts = [*notices, *_unresolved_parts(markup, row)]
     else:
-        parts = [notices, _identifier(markup, row), markup.text("; ".join(row["notes"]))]
+        parts = [*notices, _identifier(markup, row), markup.text("; ".join(row["notes"]))]
     if row.get("holds_several_references"):
         parts.insert(0, "holds more than one reference: put each on a line of its own")
     return [part for part in parts if part]
+
+
+def _notices(m: Markup, row: dict[str, Any]) -> list[str]:
+    """The notices about the cited work; for a preprint those that PubMed has are about a journal article, which is named."""
+    integrity, preprint = row["integrity"], row.get("preprint")
+    if not preprint:
+        return [integrity_text(integrity, m.text)]
+    article = f"PMID {row['matched_article']['pmid']}"
+    if other := preprint.get("article_integrity"):
+        about = f"{article}, which is not the publication of the cited preprint, is "
+        return [integrity_text(integrity, m.text), integrity_text(other, m.text, about=about)]
+    about = f"{'its' if preprint.get('match_is_its_article') else 'the'} journal article {article} is "
+    of_article = [notice for notice in integrity["notices"] if notice["source"] == "pubmed"]
+    of_preprint = [notice for notice in integrity["notices"] if notice["source"] != "pubmed"]
+    return [
+        integrity_text({"notices": of_preprint}, m.text),
+        integrity_text(integrity | {"notices": of_article}, m.text, about=about),
+    ]
 
 
 def _label(field: str) -> str:
@@ -147,10 +204,11 @@ def _unchecked(m: Markup, row: dict[str, Any]) -> str:
         SERIES_ONLY: f"book (PubMed names the series, {journal})",
         BOOK_UNKNOWN: f"book (PubMed names only {journal})",
         BOOK_LOOKUP_FAILED: f"book (PubMed names only {journal}, and Crossref did not answer: check this one again)",
+        FIRST_VERSION_ONLY: f"year (Crossref has that of the first version, {row.get('preprint', {}).get('year')})",
         BOOK_NEARLY_NAMED: f'book (nearly the same name in Crossref: "{m.text(record.get("book", ""))}")',
     }
     fields = [
-        in_books.get(reason) or _label(field) + (" (none in PubMed)" if reason in {NOT_IN_RECORD, NO_PAGES} else "")
+        in_books.get(reason) or _label(field) + _NO_VALUE_IN.get(reason, "")
         for field, reason in row["fields_not_checked"].items()
     ]
     if not fields:
@@ -162,7 +220,7 @@ def _unchecked(m: Markup, row: dict[str, Any]) -> str:
 
 def _place(record: dict[str, Any]) -> str:
     issue = f"({record['issue']})" if record["issue"] else ""
-    return f"{record['year']};{record['volume']}{issue}:{record['pages']}"
+    return f"{record['year']};{record['volume']}{issue}:{record['pages']}".rstrip(":")
 
 
 def _shortened(text: str) -> str:
@@ -214,6 +272,15 @@ def _cited_place(m: Markup, place: dict[str, Any]) -> str:
     return f"PubMed has no article {'starting near' if place['page'].isdecimal() else 'at'} {lead}"
 
 
+def _published_as(m: Markup, article: dict[str, str] | None) -> str:
+    """The journal article of a preprint, by its PMID when PubMed has it."""
+    if not article:
+        return ""
+    where = " ".join(article[key] for key in ("journal_abbrev", "year") if key in article)
+    named = f"PMID {article['pmid']}, {m.text(where)}" if "pmid" in article else f"doi {m.inline(article['doi'])}"
+    return f", published as {named}"
+
+
 def _crossref(m: Markup, crossref: dict[str, Any]) -> str:
     if crossref["status"] in {"found", "similar"}:
         work = crossref["work"]
@@ -231,7 +298,8 @@ def _crossref(m: Markup, crossref: dict[str, Any]) -> str:
         evidence = "; ".join(part for part in parts if part)
         lead = "Crossref has it" if crossref["status"] == "found" else "Crossref has a similar work, which differs"
         record = f", PMID {work['pmid']}" if "pmid" in work else ""
-        return f"{lead}: {m.text(where)}, doi {m.inline(work['doi'])}{record} ({evidence})"
+        published = _published_as(m, crossref.get("published_as"))
+        return f"{lead}: {m.text(where)}, doi {m.inline(work['doi'])}{record} ({evidence}){published}"
     if crossref["status"] == "no_match":
         return "no matching work in Crossref"
     return f"Crossref not checked: {crossref['reason']}"
@@ -245,11 +313,21 @@ def _matched_parts(m: Markup, row: dict[str, Any]) -> list[str]:
     unread = row.get("text_not_read", "")
     online = row.get("cites_online_year")
     place = row.get("at_cited_place")
+    volume = row.get("volume_cited_as")
     parts = [
+        _preprint(m, row),
         order,
         initials and f"initials differ: {initials}",
-        f"{online['online']} is the year of the online publication, the issue is of {online['issue']}"
+        f"{online['online']} is the year of the online publication{' (Crossref)' * ('source' in online)}, "
+        f"the issue is of {online['issue']}"
         if online
+        else "",
+        "online year not checked: Crossref did not answer" if row.get("online_year_not_checked") else "",
+        "not checked whether the cited DOI is that of a preprint: Crossref did not answer"
+        if row.get("cited_doi_not_checked")
+        else "",
+        f"volume {volume['cited']} is the {volume['is_the']}: PubMed has {m.text(_place(row['matched_article']))}"
+        if volume
         else "",
         _subtitle(m, row),
         _unchecked(m, row),
@@ -269,6 +347,26 @@ def _matched_parts(m: Markup, row: dict[str, Any]) -> list[str]:
         others = ", ".join(f"{item['pmid']} ({_year_and_subtitle(m, item)})" for item in same_title)
         parts.append(f"same or nearly the same title: PMID {others}")
     return parts
+
+
+def _preprint(m: Markup, row: dict[str, Any]) -> str:
+    """That the entry cites a preprint, and that the record is its journal article as far as a source says so."""
+    if not (preprint := row.get("preprint")):
+        return ""
+    record = row["matched_article"]
+    article = f"PMID {record['pmid']}, {m.text(record['journal_abbrev'] or record['journal'])} {record['year']}"
+    if "doi" not in preprint:
+        compared = {True: " of that title", False: " of a similar title"}
+        return f"{article}, is a journal article{compared.get(row['comparison']['title'], '')}"
+    where = " ".join(part for part in (m.text(preprint["server"]), preprint["year"]) if part)
+    cited = f"cites the preprint, {where} (Crossref)"
+    if preprint.get("match_is_its_article"):
+        return f"{cited}, published as {article}"
+    published = f", published as doi {m.inline(preprint['published_as'])}" if "published_as" in preprint else ""
+    title = "the same title"
+    if not preprint["match_has_cited_title"]:
+        title = f'a similar title: "{m.text(_shortened(record["title"]))}"'
+    return f"{cited}{published}; {article}, has {title}"
 
 
 def _subtitle(m: Markup, evidence: dict[str, Any]) -> str:
@@ -315,7 +413,9 @@ def _unresolved_parts(m: Markup, row: dict[str, Any]) -> list[str]:
     weighed = row.get("closest_candidate")
     closest = [item for item in row.get("closest_records", []) if not weighed or item["pmid"] != weighed["pmid"]]
     queries = row["retry_queries"] if not weighed and not closest else []
+    trials = row.get("trial_registrations", [])
     if row["crossref"]["status"] == "found":
+        trials = []
         # The work itself is named, so what lies near it does not matter.
         closest = queries = []
     parts = [
@@ -327,6 +427,7 @@ def _unresolved_parts(m: Markup, row: dict[str, Any]) -> list[str]:
         f'an article or a chapter of the book "{m.text(cited["possible_book"])}": the text does not tell which'
         if "possible_book" in cited and row["crossref"]["status"] != "found"
         else "",
+        f"names a trial registration, which is no article: pubmed-search trials {' '.join(trials)}" if trials else "",
         _cited_place(m, row["cited_place"]),
         _crossref(m, row["crossref"]),
     ]
@@ -342,4 +443,13 @@ def _unresolved_parts(m: Markup, row: dict[str, Any]) -> list[str]:
     return parts
 
 
-__all__ = ["PLAIN", "Markup", "Verdict", "reference_findings", "reference_verdict", "repeated_works"]
+__all__ = [
+    "PLAIN",
+    "Markup",
+    "Verdict",
+    "reference_findings",
+    "reference_verdict",
+    "repeated_works",
+    "summary_remarks",
+    "wrong_fields",
+]

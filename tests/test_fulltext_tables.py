@@ -228,13 +228,31 @@ def test_a_label_in_a_heading_cell_with_nothing_beside_it_heads_rows() -> None:
     assert column_headings(row.columns) == "Variable | All |  | p"
 
 
-def test_headings_that_the_source_does_not_align_with_the_cells_are_named_as_such() -> None:
+def test_headings_that_the_source_does_not_align_with_the_cells_are_not_listed_beside_them() -> None:
     """PMC3409529, whose P values belong to the last three headings, and PMC2740339 with one heading too few."""
     rows = [["Markers", "n", "LRC", "DFS", "OS"], ["P value", "0.117", "0.019", "0.094"], ["p16+", "9", "8", "7", "6"]]
     table = TableContext(rows, [HEADING_ROW, 0, 0])
     assert [column_headings(table.columns(index)) for index in (1, 2)] == [
-        "5 headings for 4 cells, which the source does not align: Markers | n | LRC | DFS | OS",
+        "5 headings for 4 cells: not aligned in the source",
         "Markers | n | LRC | DFS | OS",
+    ]
+
+
+def test_a_heading_over_two_columns_and_a_label_over_two_rows_count_for_each_cell() -> None:
+    """The cells are counted after the spans are resolved, and a row that is still short after that is named."""
+    rows = [
+        '<tr><td rowspan="2">Sex</td><td>Male</td><td>1</td><td>2</td></tr>',
+        "<tr><td>Female</td><td>3</td><td>4</td></tr>",
+        "<tr><td>P value</td><td>0.2</td><td>0.3</td></tr>",
+    ]
+    table = (
+        '<table-wrap><label>Table 1</label><table><thead><tr><th>Variable</th><th>Group</th><th colspan="2">Rate</th>'
+        f"</tr></thead><tbody>{''.join(rows)}</tbody></table></table-wrap>"
+    )
+    found = search_sections(search_pattern("Female|P value"), select_sections(_parse(table), None).outline)
+    assert [(row.text, row.to_dict()["columns"]) for row in found] == [
+        ("Sex | Female | 3 | 4", "Variable | Group | Rate | Rate"),
+        ("P value | 0.2 | 0.3", "4 headings for 3 cells: not aligned in the source"),
     ]
 
 

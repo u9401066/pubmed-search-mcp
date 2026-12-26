@@ -10,6 +10,99 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-26
+
+The changes come from the second batch of gate 2 of the non-inferiority
+benchmark ([report](docs/reports/noninferiority_gate2b_2026-12-26.md)): what
+slowed or misled an agent was read from its transcripts and reproduced on other
+articles first.
+
+### Added
+
+- **`--format text`** for `search`, `fetch`, `citing`, `refs`, `similar`,
+  `shared` and `expand` prints records to be read: one line with PMID, year,
+  journal, type, first author and integrity, then the title and the whole
+  abstract by section. An abstract that PubMed has only in another form or
+  language is named as such.
+- **Columns on request:** `author_details` (every author with affiliations and
+  ORCID iD), `orcids`, `received`, `accepted`, `first_author` and
+  `last_author`; `fetch_article_details` takes the first four too. `--fields
+  all` writes them last, so the other columns keep their places.
+- **`fulltext --grep --fields +cites`** gives the references that the source
+  links in a passage as `NUMBER:PMID`, with the numbers of a range, and for
+  Cochrane reviews as `STUDY:PMID` with every report of the study. Links printed
+  behind the full stop belong to the sentence before it.
+- **`trials`** has the columns `acronym` and `org_study_id`.
+- **`mesh`** fills `year_introduced` and has `previous_indexing` and
+  `all_narrower` on request. The local MeSH store has a new layout: an older one
+  still answers without these values and is rebuilt at the next check, or by
+  `pubmed-search-mcp-mesh update`.
+- **Citations that cannot be right in time** are named: the cited record is more
+  than a year newer than the citing paper, mostly another version of the work.
+- **Errata that PubMed links by text only** are found by `check-refs` and
+  `verify_reference_list`, when their title repeats that of the paper. This
+  costs one search per 50 references without a notice, and at most 15 seconds.
+  `fetch`, `check-quotes` and `evidence_check` do not look for them, and say so.
+- **`refs`, `shared` and `get_article_references`** name records that have the
+  DOI of a reference but match neither its first author nor its title. They are
+  not counted, because such a DOI is often wrong.
+
+### Changed
+
+- **Full-text tables are complete Markdown:** every row stands between pipes,
+  with `|---|` below the heading rows at the top of a table that the source
+  marks. JSONL, TSV, `--grep` and `get_fulltext` keep their form.
+- **`search --file`** keeps the number written before a line in the column
+  `query`; a line without one still has its text there.
+- **Search terms and files given twice** are no longer dropped silently. Records
+  must match every `--grep`; in a full text a passage that matches any of them is
+  printed, with the number for each. `--included` and `--screened` add up. `--file`,
+  `--match`, `--compare`, `--condition`, `--intervention`, `--term` and
+  `--sponsor` refuse a second value; of any other option the last one counts.
+- **An unknown column** is refused with the closest names.
+- **The closing line** counts preprints without a linked journal version, which
+  can be published all the same, and in `check-refs` the references that have a
+  newer version, and those to fix that also have an erratum.
+- **Notices:** a correction that is quoted in part is followed by where to read
+  all of it; supplementary files are named with their own address when the PMC
+  Open Access files have them.
+- **The help** shows how to read many articles in one run and how to leave out
+  introduction and references.
+
+### Fixed
+
+- **Right references called wrong** by `check-refs` and
+  `verify_reference_list`: a preprint compared with its journal article; the year
+  of online publication when only Crossref has it; the issue or the year cited as
+  the volume of a Cochrane review; "(Review)" behind its title; a volume that
+  PubMed does not have, reported as a wrong issue.
+- **A "newer version" that was itself outdated:** versions are followed to the
+  last one, at most ten steps. Versions of a review that the reference does not
+  tell apart are named instead of choosing one. A version whose own record could
+  not be read is marked `not looked up: there may be a later one`.
+- **A cited preprint that Crossref marks as retracted** is `RETRACTED`, also when
+  PubMed has a journal article of that title. Preprints on SSRN, Preprints.org,
+  ChemRxiv, PsyArXiv, Authorea, Qeios and JMIR are compared with their own
+  Crossref record. A notice about the journal article of a cited preprint names
+  that article, and one about another article does not decide the verdict.
+- **`verify_reference_list`** names every source that did not answer. Before, a
+  failed source was left out of its Markdown reply.
+- **A command that ends incomplete** no longer waits for a request that hangs.
+- **Query warnings:** a tag behind parentheses, `(a OR b)[tiab]`, was called
+  unknown; the note now says what PubMed did. A distance that PubMed ignored and
+  the wildcards `?`, `#` and `$` are named.
+- **Author names with initials that PubMed does not know** are searched whole
+  under every author and investigator tag, and a query is no longer rewritten
+  when PubMed did search the word. With a written-out first name (`Surname Karl
+  M`) the query stays as typed, and the warning says that PubMed left the surname
+  out and what to write.
+- **Raised citation numbers ran into the text** (`ASAS4014-19`) when one link had
+  several; they now stand in brackets. Exponents and units are unchanged.
+- **`--grep` in tables** no longer lists column headings beside a row that has
+  more or fewer cells than there are headings.
+- **`trials --papers --fields`** refused `nct`, `pmid` and `link`.
+- **The benchmark grader** compared lists inside a cell in order.
+
 ## [0.23.0] - 2026-12-26
 
 The changes come from the deductions an agent gave in the first batch of gate 2

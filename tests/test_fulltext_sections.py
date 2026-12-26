@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from pubmed_search.application.fulltext.intake import split_text_sections
-from pubmed_search.application.fulltext.sections import fit_sections, requests_for, select_sections
+from pubmed_search.application.fulltext.sections import fit_sections, render_sections, requests_for, select_sections
 from pubmed_search.infrastructure.sources.jats import parse_jats_article
 
 
@@ -242,6 +242,80 @@ def test_raised_citations_and_exponents_stay_apart_from_numbers() -> None:
     )
 
     assert parsed["sections"][0]["content"] == "in 2020.[2] At 10^5 cells, by 2021.[3] and [4]."
+
+
+def _cite(*numbers: str) -> str:
+    return "".join(f'<xref ref-type="bibr" rid="r{number}">{number}</xref>' for number in numbers)
+
+
+@pytest.mark.parametrize(
+    ("source", "text"),
+    [
+        # Raised by style only, or by a <sup> within or around the link.
+        (f"ASAS40{_cite('14–19')} in week 16.", "ASAS40[14–19] in week 16."),
+        (f"in IBD.{_cite('16 18 25 26')} Next", "in IBD.[16 18 25 26] Next"),
+        ('of 46%.<xref ref-type="bibr" rid="r1"><sup>1, 2</sup></xref>', "of 46%.[1, 2]"),
+        (f"of 46%.<sup>{_cite('1')},{_cite('2')}</sup>", "of 46%.[1,2]"),
+        # Two links with nothing between them are two numbers.
+        (f"was lower [{_cite('13', '14')}].", "was lower [13,14]."),
+        (f"(TUBB4B{_cite('10')})", "(TUBB4B[10])"),
+        # In a round bracket as well: PMC7101178, PMC7954554.
+        (
+            f"(eg, rheumatic diseases,{_cite('14')} at &gt;5 mg in 1 year{_cite('15')})",
+            "(eg, rheumatic diseases,[14] at >5 mg in 1 year[15])",
+        ),
+        (f"(found elsewhere{_cite('8')},{_cite('9')})", "(found elsewhere[8],[9])"),
+        (f"(found elsewhere{_cite('8')}\u2013{_cite('12')}, {_cite('15')})", "(found elsewhere[8]\u2013[12], [15])"),
+        (f"(refs {_cite('8')},{_cite('9')})", "(refs 8,9)"),
+        (f"(Verhaeghen & Salthouse,{_cite('1997')})".replace("&", "&amp;"), "(Verhaeghen & Salthouse,1997)"),
+        # A bracket of the journal itself stays one bracket, however long.
+        (f"[{', '.join(_cite(str(n)) for n in range(1, 60))}]", f"[{', '.join(map(str, range(1, 60)))}]"),
+        (
+            f"[7-9.11-13{''.join(f'.{_cite(str(n))}' for n in range(17, 30))}]",
+            f"[7-9.11-13.{'.'.join(map(str, range(17, 30)))}]",
+        ),
+        (
+            f"({''.join(f'Lee {_cite(str(year))}; ' for year in range(2000, 2015))}Wu {_cite('2020')})",
+            f"({''.join(f'Lee {year}; ' for year in range(2000, 2015))}Wu 2020)",
+        ),
+        # What is not a citation is no number in brackets.
+        (f"see Smith {_cite('Smith 2019')}", "see Smith Smith 2019"),
+        (f"(see {_cite('7')})", "(see 7)"),
+        ("10<sup>5</sup> cells, 5 m<sup>2</sup>, s<sup>−1</sup>, 2<sup>nd</sup>", "10^5 cells, 5 m^2, s^−1, 2nd"),
+        ("a fall<sup>1, 2</sup>", "a fall^1, 2"),
+        ('12%<xref ref-type="table-fn" rid="n1"><sup>1</sup></xref>', "12%[1]"),
+        ('(<xref ref-type="table" rid="t1">1</xref>)', "(1)"),
+    ],
+)
+def test_reference_numbers_are_set_off_and_other_raised_text_is_not_taken_for_them(source: str, text: str) -> None:
+    assert _article(f"<p>{source}</p>")["sections"][0]["content"] == text
+
+
+@pytest.mark.parametrize("bracket", ["(eg, the guide", "[eg, the guide"])
+def test_a_bracket_that_is_never_closed_does_not_leave_later_citations_in_the_text(bracket: str) -> None:
+    """PMC7119119: "Infection Control in Health Care Facilities.11"."""
+    source = f"{bracket}. " + " ".join(f"The rate was {n}%.{_cite(str(n))}" for n in range(30, 44))
+    text = _article(f"<p>{source}</p>")["sections"][0]["content"]
+    assert text.endswith("The rate was 42%.[42] The rate was 43%.[43]")
+
+
+def test_the_rows_of_a_table_are_printed_between_pipes() -> None:
+    head = "<thead><tr><td colspan='2'>Harms</td></tr><tr><th>Arm</th><th>n | N</th></tr></thead>"
+    cells = "<tr><td>A|B</td><td/></tr>"
+    table = f"<table-wrap><label>Table 1</label>{{}}<table>{{}}<tbody>{cells}</tbody></table>{{}}</table-wrap>"
+    caption, foot = "<caption><p>Events</p></caption>", "<table-wrap-foot><p>N, all.</p></table-wrap-foot>"
+    (section,) = select_sections(_article(_sec("Results", table.format(caption, head, foot))), "Table 1").sections
+    assert section.content == "Table 1\nEvents\nHarms\nArm | n | N\nA|B |\nN, all."
+    assert render_sections([section]).split("\n") == [
+        *(f"## {section.title}", "", "Table 1", "Events", ""),
+        *("| Harms |", "| Arm | n \\| N |", "|---|---|", "| A\\|B | |", "", "N, all."),
+    ]
+    # The source marks no headings, so nothing says that the first row is one.
+    (section,) = select_sections(_article(_sec("Results", table.format("", "", ""))), "Table 1").sections
+    assert render_sections([section]).endswith("Table 1\n\n| A\\|B | |")
+    # Text with a pipe of its own is left as it is.
+    section = next(part for part in select_sections(_article("<p>P(A | B)</p>"), None).sections if "P(" in part.content)
+    assert render_sections([section]).endswith("\n\nP(A | B)")
 
 
 @pytest.mark.parametrize("request_", ["表2", "Table 2"])

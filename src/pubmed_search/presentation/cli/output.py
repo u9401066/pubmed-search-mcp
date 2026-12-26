@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import difflib
 import json
 import os
 import re
@@ -12,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from pubmed_search.application.records import missing_abstract
 from pubmed_search.domain.services.publication_integrity import CAUTION_STATUSES
 from pubmed_search.domain.value_objects.publication_types import count_publication_types
 from pubmed_search.shared.exceptions import PublicRequestError
@@ -40,6 +42,10 @@ _NAMED_NOTICES = 5
 _BREAKS_RE = re.compile(r"[\t\n\r\v\f\x1c-\x1e\x85\u2028\u2029]+")
 #: Names of this process's own open streams; no descriptor number is longer.
 _OWN_STREAM_RE = re.compile(r"/dev/(?:(stdout|stderr)|fd/(\d{1,9}))")
+
+
+#: What stands between the PMID and the integrity of a record in the line above its title.
+_HEAD_FIELDS = ("year", "journal", "type", "first_author")
 
 
 class WriteError(Exception):
@@ -83,9 +89,11 @@ class HeaderLine(str):
 
 
 def cell(value: Any) -> str:
-    """One TSV cell; unknown is empty and a list is joined with ``|``."""
+    """One TSV cell; unknown is empty, a list is joined with ``|``, and a list of objects is JSON."""
     if value is None:
         return ""
+    if isinstance(value, list) and value and isinstance(value[0], dict):
+        value = json.dumps(value, ensure_ascii=False)
     text = "|".join(map(str, value)) if isinstance(value, (list, tuple)) else str(value)
     return _BREAKS_RE.sub(" ", text)
 
@@ -121,26 +129,63 @@ def table(columns: Sequence[str], rows: Iterable[Mapping[str, Any]], form: str) 
     return [HeaderLine("\t".join(columns)), *(tsv_line(row.get(name) for name in columns) for row in rows)]
 
 
+def readable(columns: Sequence[str], rows: Iterable[Mapping[str, Any]]) -> list[str]:
+    """Each record as text to read: a head line, the title, the abstract with a line per section, and other columns.
+
+    A record starts with ``PMID``, and an empty line parts it from the next. Nothing is shortened. A row without
+    ``title`` belongs to a record that could not be read, or to none; one with ``hits`` unknown to a query not run.
+    """
+    lines: list[str] = []
+    for row in rows:
+        nothing = "not run" if "hits" in row and row["hits"] is None else "no record"
+        head = [f"PMID {row['pmid']}" if row.get("pmid") else nothing]
+        if "title" in row:
+            head += [cell(row.get(name)) or f"no {name.replace('_', ' ')}" for name in _HEAD_FIELDS]
+            head.append(f"integrity: {row['integrity']}")
+        elif row.get("pmid"):
+            head.append("not read")
+        lines += [""] if lines else []
+        lines.append(" | ".join(head))
+        if "title" in row:
+            lines.append(cell(row["title"]) or "no title")
+            lines += map(cell, (row["abstract"] or missing_abstract(row)).split("\n"))
+        for name in columns:
+            if name not in {"pmid", "title", "abstract", "integrity", *_HEAD_FIELDS}:
+                # Sentences, unlike PMIDs or headings, are read one by one.
+                entries = row.get(name) or () if name == "match" else (row.get(name),)
+                lines += [f"{name}: {text}" for text in map(cell, entries) if text]
+    return lines
+
+
 def chosen_columns(
-    requested: str | None, default: Sequence[str], known: Sequence[str], extra: Sequence[str] = ()
+    requested: str | None,
+    default: Sequence[str],
+    known: Sequence[str],
+    extra: Sequence[str] = (),
+    last: Sequence[str] = (),
 ) -> list[str]:
     """The columns ``--fields`` names, ``+a,b`` in addition to the default ones.
 
     The *extra* ones say how a record is tied to what was asked about, which is what the command
-    was run for, so they are always there.
+    was run for, so they are always there. ``all`` puts the *last* ones behind the others, because
+    scripts read the columns of earlier versions by their position.
     """
     default, known = [*default, *extra], [*known, *extra]
     if requested is None:
         return default
     names = [name.strip().lower() for name in requested.removeprefix("+").split(",") if name.strip()]
     if names == ["all"]:
-        return known
+        return sorted(known, key={*last}.__contains__)
     # "types" for "type", "author" for "authors".
     names = [
         next((form for form in (name, f"{name}s", name.removesuffix("s")) if form in known), name) for name in names
     ]
     if unknown := [name for name in names if name not in known]:
-        raise PublicRequestError(f"unknown field {', '.join(unknown)}; choose from {', '.join(known)}, or all")
+        closest = [
+            f"{name} (closest: {', '.join(near)})" if (near := difflib.get_close_matches(name, known)) else name
+            for name in unknown
+        ]
+        raise PublicRequestError(f"unknown field {', '.join(closest)}; choose from {', '.join(known)}, or all")
     if not names:
         raise PublicRequestError("--fields names no field")
     return list(dict.fromkeys([*default, *names] if requested.startswith("+") else [*names, *extra]))
@@ -280,6 +325,7 @@ __all__ = [
     "check_writable",
     "chosen_columns",
     "make_directory",
+    "readable",
     "record_summary",
     "shortened",
     "some",

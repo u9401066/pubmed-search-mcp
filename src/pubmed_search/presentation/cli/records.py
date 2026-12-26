@@ -6,12 +6,14 @@ import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from pubmed_search.application.fulltext.notices import notices_to_read
 from pubmed_search.application.record_filter import Narrowed, narrow, text_pattern
 from pubmed_search.application.records import (
     METRIC_FIELDS,
     Reading,
     citation_count,
     most_cited_first,
+    newer_keys,
     notice_dates,
     read_articles,
     read_metrics,
@@ -21,14 +23,21 @@ from pubmed_search.application.records import (
     unrecorded_citations,
 )
 from pubmed_search.application.untagged import Untagged, wording
-from pubmed_search.domain.value_objects.linked_pmids import BOOK_CITATIONS, ELINK_ONLY, LINK_SOURCES
+from pubmed_search.domain.services.publication_integrity import is_unlinked_preprint
+from pubmed_search.domain.value_objects.linked_pmids import (
+    BOOK_CITATIONS,
+    CITED_IS_NEWER,
+    DOI_MISNAMED,
+    ELINK_ONLY,
+    LINK_SOURCES,
+)
 from pubmed_search.domain.value_objects.publication_types import book_label, publication_type_terms
 from pubmed_search.shared.exceptions import PublicRequestError
 from pubmed_search.shared.progress import rows_known
 
 from .inputs import read_identifiers
-from .options import DEFAULT_FIELDS, FIELDS, OPTIONAL_FIELDS, RELATION_FIELDS
-from .output import EXIT_INCOMPLETE, EXIT_OK, Output, chosen_columns, record_summary, some, table
+from .options import DEFAULT_FIELDS, FIELDS, NEW_FIELDS, OPTIONAL_FIELDS, RELATION_FIELDS, TEXT_FIELDS
+from .output import EXIT_INCOMPLETE, EXIT_OK, Output, chosen_columns, readable, record_summary, some, table
 
 if TYPE_CHECKING:
     import argparse
@@ -39,20 +48,12 @@ if TYPE_CHECKING:
 
 #: Citing papers whose doubtful references are named one by one.
 _NAMED_PAPERS = 10
+_NAMED_NOTICES = 5
 #: Relation of each link command, and how its records are tied to the articles asked about.
 _LINKS: dict[str, tuple[LinkRelation, str]] = {
     "citing": ("citing", "citing"),
     "refs": ("references", "cited by"),
     "similar": ("related", "similar to"),
-}
-
-#: Columns read from a key that records cached by an earlier version lack.
-_NEWER_KEYS = {
-    "epub_year": "epub_date",
-    "crdt": "crdt",
-    "edat": "edat",
-    "language": "languages",
-    "registry": "accession_numbers",
 }
 
 
@@ -63,11 +64,10 @@ def record_columns(args: argparse.Namespace) -> list[str]:
         added = (*added, "match")
     if args.command == "search" and args.file is not None:
         added = (*added, "query", "hits")
-    return chosen_columns(args.fields, DEFAULT_FIELDS, (*FIELDS, *OPTIONAL_FIELDS.get(args.command, ())), added)
-
-
-def newer_keys(columns: Sequence[str]) -> list[str]:
-    return [_NEWER_KEYS[name] for name in columns if name in _NEWER_KEYS]
+    known = (*FIELDS, *OPTIONAL_FIELDS.get(args.command, ()))
+    if args.format == "text":
+        return list(dict.fromkeys([*TEXT_FIELDS, *chosen_columns(args.fields, TEXT_FIELDS, known, added, NEW_FIELDS)]))
+    return chosen_columns(args.fields, DEFAULT_FIELDS, known, added, NEW_FIELDS)
 
 
 async def record_output(
@@ -85,13 +85,14 @@ async def record_output(
     articles: Reading | None = None,
     cut: bool = False,
     listing: Sequence[tuple[str | None, Mapping[str, Any]]] | None = None,
+    citations: Mapping[str, Sequence[str]] | None = None,
 ) -> Output:
     """Read the values asked for and render one line per PMID, whatever could be read.
 
     *types* replaces the type of records that were included for what their text states. *articles* are the
     records when they were read already. *listing* gives the rows when a record may have several or a row
     none: the PMID and the values of its own; *facts* then say how many there are, *cut* whether more were
-    found, and *total* is ``None``.
+    found, and *total* is ``None``. *citations* are those the rows are listed for, citing paper to the papers cited.
     """
     columns = record_columns(args)
     wants_article = any(name in FIELDS and name not in METRIC_FIELDS and name != "pmid" for name in columns)
@@ -117,12 +118,22 @@ async def record_output(
         if articles.absent:
             problems.append(absent_records(articles.absent))
         incomplete = incomplete or bool(articles.failed or articles.absent)
+        if "abstract" in columns and (in_pmc := notices_to_read(articles.rows)):
+            # Some publishers withhold the XML, and the page in PMC is read for one article only.
+            several = len(in_pmc) > 1
+            named = " ".join(in_pmc[:_NAMED_NOTICES]) + (" ..." if len(in_pmc) > _NAMED_NOTICES else "")
+            problems.append(
+                f"PubMed has no text of the change for {len(in_pmc)} notice{'s' if several else ''} that PMC lists; read "
+                f"{'them one at a time' if several else 'it'} with pubmed-search fulltext{' ID:' if several else ''} {named}"
+            )
     dates: dict[str, list[str]] = {}
     if articles is not None and "notice_dates" in columns:
         dates, notices = await notice_dates(searcher, articles)
         if unread := [*notices.failed, *notices.absent]:
             problems.append(f"the records of {len(unread)} notices could not be read: {some(unread)}")
             incomplete = True
+    if citations:
+        problems += await order_problems(searcher, citations, articles)
     if metrics is not None and wants_metrics:
         if metrics.failed:
             problems.append(f"NIH iCite did not answer for {len(metrics.failed)} records ({metrics.reason})")
@@ -130,6 +141,8 @@ async def record_output(
         without = [pmid for pmid in written if citation_count(metrics.rows.get(pmid)) is None]
         if without and not metrics.failed:
             facts.append(f"{len(without)} without an iCite citation count (empty cell)")
+    if articles is not None:
+        facts += unlinked_preprints({pmid: articles.rows[pmid] for pmid in written}, columns)
     values = {
         pmid: {
             **(
@@ -148,12 +161,27 @@ async def record_output(
         for pmid, own in (listing if listing is not None else [(pmid, {}) for pmid in pmids])
     ]
     return Output(
-        table(columns, rows, args.format),
+        readable(columns, rows) if args.format == "text" else table(columns, rows, args.format),
         " | ".join([*([] if total is None else [f"{len(written)} of {total} records"]), *facts]),
         summary=record_summary(rows, columns),
         problems=problems,
         code=EXIT_INCOMPLETE if incomplete else EXIT_OK,
         cut=cut or (total is not None and len(written) < total),
+    )
+
+
+def unlinked_preprints(rows: Mapping[str, Mapping[str, Any]], columns: Sequence[str]) -> list[str]:
+    """One fact on the preprints among the records *rows*, when a column is written that is silent about them."""
+    if not {"integrity", "marks"} & {*columns}:
+        return []
+    unlinked = [pmid for pmid, row in rows.items() if is_unlinked_preprint(row)]
+    return (
+        [
+            f"{len(unlinked)} preprints without a later version linked in PubMed, which does not mean that none is "
+            f"published: {some(unlinked, 5)} (pubmed-search similar PMID may list it)"
+        ]
+        if unlinked
+        else []
     )
 
 
@@ -178,9 +206,35 @@ async def given_pmids(searcher: LiteratureSearcher, arguments: Sequence[str]) ->
 def elink_problem(references: Mapping[str, Sequence[str]]) -> list[str]:
     """One line for the citations that only ELink lists: citing paper to the papers cited."""
     pairs = {paper: cited for paper, cited in references.items() if cited}
+    return [f"{ELINK_ONLY} ({sum(map(len, pairs.values()))}): {_named_pairs(pairs)}"] if pairs else []
+
+
+def _named_pairs(pairs: Mapping[str, Sequence[str]]) -> str:
     named = "; ".join(f"{paper} -> {some(cited)}" for paper, cited in list(pairs.items())[:_NAMED_PAPERS])
     more = f"; and those of {len(pairs) - _NAMED_PAPERS} more papers" if len(pairs) > _NAMED_PAPERS else ""
-    return [f"{ELINK_ONLY} ({sum(map(len, pairs.values()))}): {named}{more}"] if pairs else []
+    return named + more
+
+
+def misnamed_problem(references: Mapping[str, Mapping[str, str]]) -> list[str]:
+    """One line for the records that a reference matched by DOI only: citing paper to these records."""
+    pairs = {paper: [f"{pmid} ({doi})" for pmid, doi in found.items()] for paper, found in references.items() if found}
+    return [f"{DOI_MISNAMED} ({sum(map(len, pairs.values()))}): {_named_pairs(pairs)}"] if pairs else []
+
+
+async def order_problems(
+    searcher: LiteratureSearcher, citations: Mapping[str, Sequence[str]], articles: Reading | None = None
+) -> list[str]:
+    """One line for the citations of a record that is newer than the citing paper: citing paper to the papers cited.
+
+    *articles* are records that were read already.
+    """
+    from pubmed_search.application.citation_network.publication_order import newer_than_citing, undated_citations
+
+    pairs, reading = await newer_than_citing(searcher, citations, articles.rows if articles else None)
+    problems = [f"{CITED_IS_NEWER} ({sum(map(len, pairs.values()))}): {_named_pairs(pairs)}"] if pairs else []
+    if note := undated_citations(reading):
+        problems.append(f"{note}: {some(reading.failed, 5)}")
+    return problems
 
 
 def unchecked_problem(reading: Reading | None) -> list[str]:
@@ -268,9 +322,9 @@ async def narrowed(
     years: tuple[int | None, int | None] = (None, None),
 ) -> Narrowing:
     """Read *pmids* and keep those whose text matches ``--grep`` and whose issue year is within *years*."""
-    pattern = None if args.grep is None else text_pattern(args.grep)
+    patterns = [text_pattern(regex) for regex in args.grep or ()]
     articles = await read_articles(searcher, pmids, needs=newer_keys(record_columns(args)))
-    kept = narrow(pmids, articles, pattern=pattern, years=years)
+    kept = narrow(pmids, articles, patterns=patterns, years=years)
     problems = []
     if articles.failed:
         problems.append(
@@ -295,7 +349,8 @@ def left_out(args: argparse.Namespace, counts: Sequence[Narrowed]) -> list[str]:
     if args.grep is not None:
         silent = sum(kept.without_abstract for kept in counts)
         without = f", {silent} of them without an abstract to search" if silent else ""
-        facts.append(f"{sum(kept.unmatched for kept in counts)} without a match for --grep left out{without}")
+        asked = "--grep" if len(args.grep) == 1 else "every --grep"
+        facts.append(f"{sum(kept.unmatched for kept in counts)} without a match for {asked} left out{without}")
     return facts
 
 
@@ -419,6 +474,13 @@ async def links(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
             citing, cited = (pmid, seed) if relation == "citing" else (seed, pmid)
             doubted.setdefault(citing, []).append(cited)
     problems += elink_problem(doubted)
+    problems += misnamed_problem({seed: found_for.misnamed for seed, found_for in lists.items()})
+    citations: dict[str, list[str]] = {}
+    if relation != "related":
+        for pmid in pmids[: args.limit]:
+            for seed in tied[pmid]:
+                citing, cited = (pmid, seed) if relation == "citing" else (seed, pmid)
+                citations.setdefault(citing, []).append(cited)
     for name, label in (("icite", "NIH iCite"), ("pubmed", "PubMed")):
         if only := sum(sources.get(pmid) == {name} for pmid in pmids):
             facts.append(f"{only} listed by {label} only")
@@ -436,6 +498,7 @@ async def links(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
         metrics=metrics,
         problems=problems,
         incomplete=incomplete,
+        citations=citations,
     )
 
 
@@ -448,9 +511,12 @@ __all__ = [
     "given_pmids",
     "left_out",
     "links",
+    "misnamed_problem",
     "narrowed",
+    "order_problems",
     "publication_types",
     "record_output",
     "unchecked_problem",
+    "unlinked_preprints",
     "untagged_problems",
 ]

@@ -87,6 +87,8 @@ _VALUES = (
     "submitted_date",
     "registered_date",
     "results_date",
+    "org_study_id",
+    "acronym",
 )
 _LISTS = (
     "conditions",

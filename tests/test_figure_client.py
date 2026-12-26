@@ -613,6 +613,17 @@ class TestFigureClient:
 
         assert list(found) == ["pmed.0030158.g001"] and bool(found["pmed.0030158.g001"]) is on_page
 
+    async def test_other_files_are_looked_up_in_the_listing_only(self, client):
+        key = "PMC1435778.1/pmed.0030158.sd001.doc"
+        listing = f"<ListBucketResult><Contents><Key>{key}</Key></Contents></ListBucketResult>"
+
+        with patch.object(client, "_make_request", AsyncMock(return_value=listing)) as request:
+            others = ["pmed.0030158.sd001.doc", "pmed.0030158.sd002.doc"]
+            found = await client.image_urls("PMC1435778", [], others=others, on_page=True)
+
+        assert found == {others[0]: f"https://pmc-oa-opendata.s3.amazonaws.com/{key}", others[1]: None}
+        assert not [call for call in request.await_args_list if "pmc.ncbi.nlm.nih.gov" in call.args[0]]
+
     async def test_a_file_of_which_nothing_is_known_is_not_said_to_be_missing(self, client):
         async def answer(url, **kwargs):
             raise ConnectionError

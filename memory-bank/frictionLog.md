@@ -236,3 +236,15 @@ transcript count is.
 - **Open:** three tasks did not use the command, from habit or doubt whether it
   has the dates; posted registry results by arm; supplements are named, not read.
 - **Re-measure:** the other 40 tasks of gate 2.
+
+### F18 - obstacles in the second batch of gate 2 (fixed, not yet measured again)
+
+- **Evidence:** 20 transcripts on 0.23.0
+  (`docs/reports/noninferiority-gate2b-2026/runs.json`). Data came from the
+  command in 17 tasks, but 11 of these also called the raw APIs: written before
+  the help was read (4), for columns we lacked (ORCID, received and accepted
+  dates, MeSH years), or to check our links (3, no difference).
+- **Fix:** 0.24.0, list in `docs/reports/noninferiority_gate2b_2026-12-26.md`.
+- **Open:** supplements are named with their address, not read; status as of a
+  date in `check-refs`; an agent that writes raw calls before reading any help.
+- **Re-measure:** the last 20 tasks of gate 2.

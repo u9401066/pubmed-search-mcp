@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from pubmed_search.application.records import Reading, failure_reason
 from pubmed_search.application.search.complete_set import WINDOW, complete_set
 from pubmed_search.application.search.empty_result import why_nothing
-from pubmed_search.application.search.strategy_lines import name_notes, parse_strategy, resolve_strategy
+from pubmed_search.application.search.strategy_lines import name_notes, parse_strategy, resolve_strategy, unnamed_lines
 from pubmed_search.application.untagged import MAX_READ, Untagged, untagged_hits, wording
 from pubmed_search.domain.value_objects.publication_types import filter_not_run, publication_type_filter
 from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics, issues_of_many
@@ -205,7 +205,8 @@ async def _add_untagged(
 
 async def _several(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
     """One row per query and record; a query without any keeps one row, so that no line disappears."""
-    named = parse_strategy(read_text(args.file))
+    text = read_text(args.file)
+    named, unnamed = parse_strategy(text), unnamed_lines(text)
     if not named:
         raise PublicRequestError(f"{'stdin' if args.file == '-' else args.file} has no query")
     refused: dict[str, str] = {}
@@ -242,8 +243,8 @@ async def _several(args: argparse.Namespace, searcher: LiteratureSearcher) -> Ou
     counts: dict[str, dict[str, Any]] = {}
     uncounted: dict[str, None] = {}
     for name, found in results.items():
-        # A line without a name is known by its text.
-        label = queries.get(name, named[name]) if name.isdigit() else name
+        # A line is known by the name or number written in front of it, one without by its text.
+        label = queries.get(name, named[name]) if name in unnamed else name
         if found is None:
             listing.append((None, {"query": label, "hits": None}))
             continue

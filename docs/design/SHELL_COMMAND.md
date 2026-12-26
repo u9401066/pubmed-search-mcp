@@ -1,6 +1,6 @@
 # 命令列入口：`pubmed-search`
 
-狀態：已實作，隨 v0.20.0 發布；v0.21.0 新增 `trials`、`mesh` 與 `--match`；v0.22.0 新增 `fields`、`search --file`、`--grep` 與 `expand --min-links`；v0.23.0 新增 `shared --merge` 與 `fulltext --images`。用法見[工具使用指南](../guides/TOOLS_USAGE_GUIDE.zh-TW.md#shell-指令-pubmed-search)。
+狀態：已實作，隨 v0.20.0 發布；v0.21.0 新增 `trials`、`mesh` 與 `--match`；v0.22.0 新增 `fields`、`search --file`、`--grep` 與 `expand --min-links`；v0.23.0 新增 `shared --merge` 與 `fulltext --images`；v0.24.0 新增 `--format text` 與 `fulltext --grep` 的 `cites` 欄。用法見[工具使用指南](../guides/TOOLS_USAGE_GUIDE.zh-TW.md#shell-指令-pubmed-search)。
 
 ## 為什麼要做
 
@@ -14,7 +14,7 @@ MCP 工具的回應一定會進入 context，所以有長度上限，也就一�
 ## 原則
 
 1. **同一套服務，不寫第二份邏輯。** 指令與 MCP 工具呼叫相同的 application 層；presentation 層只負責參數與輸出格式。
-2. **stdout 只有資料。** 預設是 TSV（有標題列、每筆一行、不跳脫、不截斷），`--format jsonl` 給程式使用。
+2. **stdout 只有資料。** 預設是 TSV（有標題列、每筆一行、不跳脫、不截斷），`--format jsonl` 給程式使用，`--format text` 給人或 agent 讀標題與摘要。
 3. **stderr 說明完整性。** 一行寫出總數、取得幾筆、哪個來源失敗；實際執行的查詢與輸入不同時一併寫出。
 4. **不默默給部分結果。** 結果不完整時，結束碼不是 0。
 5. **可以接起來。** 需要 PMID 的指令都能從 stdin 讀（`-`），也能直接讀別的指令輸出的 TSV。
@@ -71,6 +71,8 @@ MCP 工具的回應一定會進入 context，所以有長度上限，也就一�
 - **`type` 保留 PubMed 的標記，在旁邊寫出疑問。** PubMed 把計畫書與次級分析標為隨機試驗。改掉標記會讓篩選結果與 `[pt]` 不同，因此寫成 `rct|protocol?`、`rct|secondary_analysis?`。以有隨機或臨床試驗標記的真實紀錄人工判讀（2026-12-25）：依標題判為計畫書 320 篇，對 317；依摘要（尚未分派受試者，也沒有結果）330 篇，對 327；次級分析只採論文對自己的說明（標題，或「this secondary analysis」「METHODS: Post hoc analysis of … trial」），背景句提到的先前分析與試驗自己的合併分析不算；改規則後另抽未看過的紀錄，依標題與摘要中的那一句判讀：34 種主要期刊標記 716 篇，對 709，其他期刊 458 篇，對 455。沒有寫明的不標，因此沒有 `?` 不代表它是主要報告。
 - **`--compare` 沿用逐行計數，不呼叫既有的策略比較服務。** 後者（MCP 的 `analyze_search_query`）的區塊名稱與長度限制較嚴，也沒有每行的診斷與已知文獻。最少行數的組合在 100,000 種以內逐一試過；超過時改用近似解，並說明不保證最少。
 - **`count` 找不到 MeSH 標題時，順便說明正確的標題。** 這個查詢失敗時只多一行說明，不影響筆數與結束碼。
+- **多個 `--grep`：紀錄要全部相符，全文符合任何一個就印出。** 一筆紀錄是留或不留，兩個條件自然是「都要」；全文列出的是段落，兩個樣式很少在同一句，要求都相符會漏掉資料，因此與 `get_fulltext(find="a|b")` 一樣取聯集，並在 stderr 寫出每個樣式各有幾處。先前 argparse 只留最後一個，前面的無聲消失；`--file`、`--match`、`--condition` 等只能有一個值的選項，現在給第二個會被拒絕。
+- **預印本只說明，不自動配對正式論文。** PubMed 沒有連結時，標題與作者相近的論文可能是另一篇，因此只在 stderr 說明空白不代表沒有發表。
 - **不使用 tenant 狀態。** 指令只讀寫公開紀錄快取，與執行中的伺服器互不影響。
 
 ## 不做的

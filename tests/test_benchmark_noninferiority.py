@@ -49,3 +49,10 @@ def test_a_task_whose_weights_do_not_add_up_is_refused(tmp_path: Path) -> None:
     (tmp_path / "t.json").write_text(json.dumps({**TASK, "grading": TASK["grading"][:2]}), encoding="utf-8")
     with pytest.raises(SystemExit, match="weights"):
         load_tasks(tmp_path)
+
+
+def test_a_list_in_a_cell_is_compared_without_its_order() -> None:
+    rule = {"path": "rows", "kind": "map_accuracy", "id_field": "id", "fields": ["cites"], "weight": 1}
+    task = {**TASK, "key": {"rows": [{"id": 1, "cites": ["7", "8"]}, {"id": 2, "cites": []}]}, "grading": [rule]}
+    assert grade(task, {"rows": [{"id": 1, "cites": [8, "7"]}, {"id": 2, "cites": []}]})["perfect"]
+    assert grade(task, {"rows": [{"id": 1, "cites": ["7"]}, {"id": 2, "cites": None}]})["score"] == 0

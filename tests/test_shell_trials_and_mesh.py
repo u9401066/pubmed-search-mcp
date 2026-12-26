@@ -40,7 +40,7 @@ from pubmed_search.domain.value_objects.trial_numbers import (
     trial_address,
     trial_numbers,
 )
-from pubmed_search.infrastructure.mesh.installation import MeshInstallation
+from pubmed_search.infrastructure.mesh.installation import InstalledVersion, MeshInstallation
 from pubmed_search.infrastructure.mesh.runtime import reset_mesh_runtimes
 from pubmed_search.infrastructure.mesh.store import MeshStoreReader, build_store
 from pubmed_search.infrastructure.ncbi.strategy import SearchStrategyGenerator
@@ -657,6 +657,20 @@ def test_a_number_is_found_in_every_form_pubmed_holds(papers: Library, registry:
     ]
 
 
+def test_the_papers_of_a_trial_say_which_preprints_have_no_linked_version(
+    papers: Library, registry: Registry, shell: Any
+) -> None:
+    papers.add("6", "Drug for coma: a randomized trial", "Randomized Controlled Trial", "Preprint")
+    papers.records["6"]["abstract"] = "Registered in the Dutch trial register as NL63."
+    asked = ("trials", "NL63", "--papers")
+    said = "| 1 preprints without a later version linked in PubMed, which does not mean that none is published: 6 ("
+    assert said in " ".join(shell(*asked)[2])
+    # Only where the column that is silent about it is written, and only when there is one.
+    assert "preprints" not in " ".join(shell(*asked, "--fields", "title")[2])
+    papers.records["6"]["comments_corrections"] = [{"ref_type": "UpdateIn", "pmid": "9"}]
+    assert "preprints" not in " ".join(shell(*asked)[2])
+
+
 def test_a_short_number_needs_a_word_about_registration(papers: Library, registry: Registry, shell: Any) -> None:
     papers.add("5", "Human coronavirus NL63 in children: a randomized trial", "Randomized Controlled Trial")
     papers.add("6", "Drug for coma: a randomized trial", "Randomized Controlled Trial")
@@ -811,6 +825,36 @@ def test_a_dutch_number_is_not_looked_for_in_addresses(papers: Library, registry
     code, out, _ = shell("trials", "NL6803", "--papers")
     assert code == 0 and [row["pmid"] for row in _rows(out)] == ["7"]
     assert not any("[all]" in query for query in papers.queries)
+
+
+def test_the_columns_that_tie_a_paper_to_its_trial_can_be_named(
+    papers: Library, registry: Registry, shell: Any
+) -> None:
+    asked = ("trials", "NCT03429075", "--papers", "--fields")
+    plain = shell(*asked, "title,year")
+    assert plain[1][0] == "nct\tpmid\tlink\trole\tregistrations\tprimary_completion\ttitle\tyear"
+    # They stand first whether they are named or not, so the output does not change.
+    for fields in ("nct,pmid,title,year", "title,links,year,role"):
+        assert shell(*asked, fields)[:2] == plain[:2]
+    assert shell(*asked, "pmid")[1][0].split("\t") == plain[1][0].split("\t")[:6]
+    default = shell(*asked[:-1])[1][0]
+    assert shell(*asked, "+pmid")[1][0] == default and shell(*asked, "+doi")[1][0] == f"{default}\tdoi"
+    assert "unknown field jurnal (closest: journal)" in shell(*asked, "pmid,jurnal")[2][0]
+
+
+def test_the_sponsors_number_and_the_acronym_are_columns(library: Library, registry: Registry, shell: Any) -> None:
+    study = copy.deepcopy(TOPS["study"])
+    study["protocolSection"]["identificationModule"] |= {"orgStudyIdInfo": {"id": "CR103517"}, "acronym": "CREDENCE"}
+    registry.studies = [study, STUDIES[0]]
+    fields = ("--fields", "nct,org_study_id,acronym")
+    code, out, _ = shell("trials", "NCT02901626", _nct(STUDIES[0]), "jRCT1080220001", *fields)
+    assert code == 3
+    assert out[1:] == ["NCT02901626\tCR103517\tCREDENCE", f"{_nct(STUDIES[0])}\t\t", "jRCT1080220001\t\t"]
+    assert {"OrgStudyId", "Acronym"} <= set(registry.asked[0]["fields"].split(","))
+    # Only on request, and behind the others when all are asked for.
+    header = shell("trials", "NCT02901626")[1][0].split("\t")
+    assert not {"org_study_id", "acronym"} & {*header}
+    assert shell("trials", "NCT02901626", "--fields", "all")[1][0].endswith("\turl\torg_study_id\tacronym")
 
 
 def test_a_refused_number_is_shown_with_all_that_was_given(library: Library, registry: Registry, shell: Any) -> None:
@@ -1348,14 +1392,44 @@ def test_an_entry_term_leads_to_its_heading(library: Library, vocabulary: None, 
     assert entry["broader"] == "Gram-Positive Bacterial Infections"
     assert entry["narrower"].split("|") == ["Botulism", "Enterocolitis, Pseudomembranous", "Tetanus"]
     assert "Clostridium difficile Infection" in entry["entry_terms"].split("|")
-    assert entry["year_introduced"] == ""
+    assert entry["year_introduced"] == "1968"
+    assert "previous_indexing" not in entry and "all_narrower" not in entry
     assert heading["match"] == "heading"
     assert substance["search"] == '"remimazolam"[Supplementary Concept]'
     assert (partial["match"], partial["heading"]) == ("partial", "none")
     assert partial["candidates"].split("|") == ["Clostridium Infections", "Infections"]
     assert (none["match"], none["heading"], none["candidates"]) == ("none", "none", "")
     assert "3 of 5 terms have a heading | from the installed MeSH" in err[-1]
-    assert err[-1].endswith("which has no year introduced")
+    assert err[-1].endswith("from the installed MeSH vocabulary")
+
+
+def test_everything_below_a_heading_and_its_previous_indexing_are_columns_to_ask_for(
+    library: Library, vocabulary: None, shell: Any
+) -> None:
+    asked = "heading,year_introduced,narrower,all_narrower,previous_indexing"
+    code, out, _ = shell("mesh", "Gram-Positive Bacterial Infections", "bevonium", "--fields", asked)
+    assert code == 0 and out[0].split("\t") == asked.split(",")
+    gram_positive, substance = _rows(out)
+    assert (gram_positive["year_introduced"], gram_positive["narrower"]) == ("1992", "Clostridium Infections")
+    below = ["Botulism", "Clostridium Infections", "Enterocolitis, Pseudomembranous", "Tetanus"]
+    assert gram_positive["all_narrower"].split("|") == below
+    # As NLM writes it, here with the years abbreviated.
+    assert (substance["year_introduced"], substance["previous_indexing"]) == ("", "PIPERIDINES (71-81)")
+    assert shell("mesh", "Infections", "--fields", "year")[0] == 2
+
+
+def test_a_vocabulary_of_the_earlier_schema_says_what_it_lacks(
+    library: Library, vocabulary: None, shell: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reader = MeshInstallation.reader(None)  # type: ignore[arg-type]
+    assert reader is not None
+    monkeypatch.setattr(reader, "has_history", False)
+    version = InstalledVersion(reader.path, 2026, "2026-12-01T00:00:00Z", {**reader.meta, "schema_version": "1"})
+    monkeypatch.setattr(MeshInstallation, "current", lambda _self: version)
+    said = "which has no year_introduced until pubmed-search-mcp-mesh update is run"
+    _, out, err = shell("mesh", "Clostridium Infections")
+    assert _rows(out)[0]["year_introduced"] == "" and err[-1].endswith(said)
+    assert "which has no" not in shell("mesh", "Clostridium Infections", "--fields", "heading,all_narrower")[2][-1]
 
 
 def test_candidates_beyond_those_listed_are_counted(library: Library, vocabulary: None, shell: Any) -> None:
@@ -1379,8 +1453,10 @@ def test_without_a_local_vocabulary_ncbi_answers_and_is_named(
     assert entry["broader"] == "Gram-Positive Bacterial Infections"
     assert "Enterotoxemia" in entry["narrower"].split("|")
     assert (partial["match"], partial["candidates"]) == ("partial", "Clostridium Infections")
-    assert "from NCBI's MeSH database (no local vocabulary is installed" in err[-1]
+    assert "from NCBI's MeSH database (no local vocabulary is installed" in err[-1] and "which has no" not in err[-1]
     assert {call["term"] for call in ncbi if "term" in call} == {"difficile*[WORD] AND infection*[WORD]"}
+    _, out, err = shell("mesh", "Clostridium Infections", "--fields", "all_narrower,previous_indexing,heading")
+    assert _rows(out)[0]["all_narrower"] == "" and err[-1].endswith("which has no all_narrower")
 
 
 def test_a_mesh_source_that_fails_writes_nothing(

@@ -1,5 +1,13 @@
 # Progress (Updated: 2026-12-25)
 
+## 2026-12-26 — v0.24.0 second batch of gate 2 and its obstacles
+
+- Done: 20 tasks on 0.23.0 (all right after a blind ruling on one cell, data
+  taken from the command in 17), transcripts read for obstacles, seven repair
+  packages, each reviewed and repaired.
+- Open: the last 20 tasks of gate 2 on 0.24.0, written and verified; the gates
+  after that need a new budget from the user.
+
 ## 2026-12-25 — v0.23.0 first batch of gate 2 and its deductions
 
 - Done: 20 harder tasks on 0.22.0 (all right after a blind ruling on five

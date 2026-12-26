@@ -7,11 +7,20 @@ from typing import TYPE_CHECKING
 
 from pubmed_search.application.records import resolve_pmids
 from pubmed_search.shared.exceptions import PublicRequestError
+from pubmed_search.shared.progress import rows_known
 
 from .inputs import read_identifiers
 from .options import DEFAULT_PAGE
 from .output import EXIT_INCOMPLETE, EXIT_OK, Output, some, table
-from .records import absent_records, elink_problem, given_pmids, record_output, unchecked_problem
+from .records import (
+    absent_records,
+    elink_problem,
+    given_pmids,
+    misnamed_problem,
+    order_problems,
+    record_output,
+    unchecked_problem,
+)
 
 if TYPE_CHECKING:
     import argparse
@@ -66,6 +75,8 @@ async def shared(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
     """References that several papers have in common, or with ``--edges`` who in the set cites whom."""
     from pubmed_search.application.citation_network.listing import shared_references
 
+    if args.edges and args.format == "text":
+        raise PublicRequestError("--edges gives pairs of PMIDs: use --format tsv or jsonl")
     if args.merge and (args.by_pmid or args.edges):
         raise PublicRequestError(f"give --merge or {'--by-pmid' if args.by_pmid else '--edges'}, not both")
     same_work = _same_work(args.merge)
@@ -84,6 +95,14 @@ async def shared(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
         problems += elink_problem(
             {paper: [item for item in cited if item in given_too] for paper, cited in found.elink_only.items()}
         )
+        problems += misnamed_problem(
+            {
+                paper: {pmid: doi for pmid, doi in cited.items() if pmid in given_too}
+                for paper, cited in found.misnamed.items()
+            }
+        )
+        rows_known()
+        problems += await order_problems(searcher, found.set_edges)
         pairs = [{"citing": citing, "cited": cited} for citing, rows in found.set_edges.items() for cited in rows]
         return Output(
             table(["citing", "cited"], pairs, args.format),
@@ -97,6 +116,13 @@ async def shared(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
     problems += elink_problem(
         {paper: [item for item in cited if item in counted] for paper, cited in found.elink_only.items()}
     )
+    problems += misnamed_problem(found.misnamed)
+    citations: dict[str, list[str]] = {}
+    for record in works[: args.limit]:
+        # A work of several versions says itself which paper cites which.
+        for pmid, citing in (record.merged.cited_by if record.merged else {record.pmid: record.cited_by}).items():
+            for paper in citing:
+                citations.setdefault(paper, []).append(pmid)
     if merged := [record.pmid for record in works if record.versions]:
         problems.append(
             f"{len(merged)} works are counted over several PMIDs: pmid is the version most of the papers cite, "
@@ -138,6 +164,7 @@ async def shared(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
         },
         problems=problems,
         incomplete=incomplete,
+        citations=citations,
     )
 
 
@@ -177,6 +204,12 @@ async def expand(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
             f"NIH iCite lists no references for {len(unlisted)} of the included records ({', '.join(unlisted)}): "
             "their references come from PubMed alone, if any"
         )
+    citations: dict[str, list[str]] = {}
+    for item in found.chosen:
+        for relation, seed in found.linked_to[item.pmid]:
+            if relation != "similar_to":
+                citing, cited = (item.pmid, seed) if relation == "cites" else (seed, item.pmid)
+                citations.setdefault(citing, []).append(cited)
     problems += [*elink_problem(found.elink_only), *(unread := unchecked_problem(found.unchecked))]
     if found.known_linked:
         included = [pmid for pmid in found.known_linked if pmid in seeds.pmids]
@@ -218,6 +251,7 @@ async def expand(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
         },
         problems=problems,
         incomplete=bool(unknown or unread),
+        citations=citations,
     )
 
 

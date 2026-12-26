@@ -17,12 +17,13 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from pubmed_search.domain.services.article_mapper import article_from_crossref
 from pubmed_search.domain.services.publication_integrity import assess_integrity
-from pubmed_search.shared.article_identity import plain_title
+from pubmed_search.shared.article_identity import normalize_article_doi, plain_title
 from pubmed_search.shared.async_utils import RetryableOperationError
 
 from .locators import first_page_token, last_page_token
 from .matching import (
     NEAR_YEAR_TOLERANCE,
+    SERVER_RE,
     article_first_author,
     build_comparison,
     build_corrections,
@@ -61,6 +62,20 @@ BROAD_SEARCH_LIMIT = 10
 MAX_CLOSEST_RECORDS = 3
 _MIN_SHARED_WORDS = 2
 _MIN_SHARED_PART = 0.4
+_NOT_REPORTED = frozenset({"authors_full", "container", "epub_date", "is_preprint"})
+# Crossref names these servers in the DOI only.
+_SERVER_OF_DOI = {
+    "10.2139/ssrn.": "SSRN",
+    "10.2196/preprints.": "JMIR Preprints",
+    "10.20944/preprints": "Preprints.org",
+    "10.21203/rs.": "Research Square",
+    "10.22541/au.": "Authorea",
+    "10.22541/authorea.": "Authorea",
+    "10.26434/chemrxiv": "ChemRxiv",
+    "10.36227/techrxiv": "TechRxiv",
+}
+# JMIR puts the note behind the title itself.
+_PREPRINT_TITLE_RE = re.compile(r"\s*\(preprint\)$", re.IGNORECASE)
 #: What tells one work from another of the same title.
 _IDENTIFYING_FIELDS = frozenset({"first_author", "first_page"})
 
@@ -230,7 +245,7 @@ async def _crossref_answer(parsed: ParsedReference, crossref: CrossrefTitleSearc
 
 def _crossref_match(parsed: ParsedReference, work: dict[str, Any]) -> tuple[bool, float, dict[str, Any]] | None:
     """Compare one Crossref work: whether it is the cited one, its rank and the evidence; ``None`` for another work."""
-    record = _crossref_record(work, parsed.book)
+    record = crossref_record(work, parsed.book)
     # The parts of a chapter are known by the words between them, not by the record.
     reading = parsed if parsed.book else read_against(parsed, record)
     book = reading.book
@@ -248,12 +263,13 @@ def _crossref_match(parsed: ParsedReference, work: dict[str, Any]) -> tuple[bool
         is_same = is_same and comparison["journal"] is None and comparison["first_page"] is True
     integrity = assess_integrity([("crossref", work)]).to_dict() if is_same else None
     subtitle = omitted_subtitle(reading, record) if comparison["title"] else ""
+    published = related_dois(work, "is-preprint-of") if is_same else []
     return (
         is_same,
         score_candidate(reading, record, comparison),
         {
             "status": "found" if is_same else "similar",
-            "work": {key: value for key, value in record.items() if key not in {"authors_full", "container"}},
+            "work": {key: value for key, value in record.items() if key not in _NOT_REPORTED},
             "agreeing": [
                 "book" if book and field == "journal" else field for field, matched in comparison.items() if matched
             ],
@@ -262,33 +278,69 @@ def _crossref_match(parsed: ParsedReference, work: dict[str, Any]) -> tuple[bool
             **({"not_in_record": ["first_author"]} if parsed.first_author and not record["authors_full"] else {}),
             **({"integrity": integrity} if integrity else {}),
             **({"subtitle_not_cited": subtitle} if subtitle else {}),
+            **({"published_as": {"doi": published[0]}} if published else {}),
         },
     )
 
 
-def _crossref_record(work: dict[str, Any], book: str = "") -> dict[str, Any]:
+def crossref_date(work: dict[str, Any], kind: str) -> str:
+    """One of the dates that Crossref has for a work, ``published-online``, as PubMed writes one; ``""`` without it."""
+    parts = ((work.get(kind) or {}).get("date-parts") or [[]])[0] or []
+    return "-".join(f"{int(part):02d}" for part in parts if part)
+
+
+def related_dois(work: dict[str, Any] | None, kind: str) -> list[str]:
+    """The DOIs that Crossref ties to a work, as ``has-preprint`` or ``is-preprint-of``."""
+    links = ((work or {}).get("relation") or {}).get(kind) or []
+    found = (normalize_article_doi(link.get("id")) for link in links if link.get("id-type") == "doi")
+    return list(dict.fromkeys(filter(None, found)))
+
+
+def crossref_record(work: dict[str, Any], book: str = "") -> dict[str, Any]:
     """Shape one Crossref work like the PubMed rows the comparison rules read.
 
-    A chapter names its series beside its book: the one that is nearest to the cited *book* stands for the journal.
+    A chapter names its series beside its book: the one that is nearest to the cited *book* stands for the journal. A
+    preprint has its server there. The year is that of the issue, as in PubMed, when Crossref tells it from the online
+    one.
     """
     container = crossref_container(work, book)
     if book and container["books"]:
         work = work | {"container-title": container["books"][:1], "short-container-title": []}
     article = article_from_crossref(work)
+    is_preprint = is_preprint_work(work)
+    title = " ".join(plain_title(article.title).split())
     return {
         "container": container,
         "doi": article.doi or "",
-        "title": article.title or "",
-        "journal": article.journal or "",
+        "title": _PREPRINT_TITLE_RE.sub("", title) if is_preprint else title,
+        "journal": article.journal or _server(work),
         "journal_abbrev": article.journal_abbrev or "",
-        "year": str(article.year or ""),
+        "year": crossref_date(work, "published-print")[:4] or str(article.year or ""),
+        "epub_date": crossref_date(work, "published-online"),
         "volume": article.volume or "",
         "issue": article.issue or "",
         "pages": article.pages or "",
         "authors_full": [{"last_name": author.family_name} for author in article.authors if author.family_name],
         # Publishers often deposit the first author only.
         "authors_complete": False,
+        "is_preprint": is_preprint,
     }
+
+
+def is_preprint_work(work: dict[str, Any]) -> bool:
+    return work.get("type") == "posted-content" and work.get("subtype") == "preprint"
+
+
+def _server(work: dict[str, Any]) -> str:
+    """The server of a preprint as Crossref has it: the institution, the group or the form of the DOI; ``""`` without one."""
+    if work.get("type") != "posted-content":
+        return ""
+    names = [str(item.get("name") or "") for item in work.get("institution") or []]
+    # The group is the subject on most servers.
+    names += [group] if SERVER_RE.search(group := str(work.get("group-title") or "")) else []
+    doi = str(work.get("DOI") or "").casefold()
+    names += [server for opening, server in _SERVER_OF_DOI.items() if doi.startswith(opening)]
+    return next(filter(None, names), "")
 
 
 def crossref_container(work: dict[str, Any], book: str, article: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -383,8 +435,12 @@ __all__ = [
     "cited_place",
     "closest_records",
     "crossref_container",
+    "crossref_date",
+    "crossref_record",
     "crossref_work",
+    "is_preprint_work",
     "journals_named",
     "pending_follow_up",
     "place_neighbours",
+    "related_dois",
 ]

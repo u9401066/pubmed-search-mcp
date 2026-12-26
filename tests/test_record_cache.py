@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import sqlite3
 from contextlib import closing
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from Bio import Entrez
 
 from pubmed_search.infrastructure.cache import record_cache as record_cache_module
 from pubmed_search.infrastructure.cache.record_cache import PublicRecordCache, build_record_cache
@@ -154,6 +156,34 @@ async def test_fetch_details_reads_through_the_attached_cache(tmp_path: Path, mo
     await searcher.fetch_details(["1"], max_age_seconds=0)
 
     assert upstream.calls == [["1"], ["1"]]
+
+
+@pytest.mark.parametrize("readable", [True, False])
+async def test_a_record_read_for_its_references_is_not_read_again(
+    readable: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    doctype = '<!DOCTYPE PubmedArticleSet SYSTEM "https://dtd.nlm.nih.gov/ncbi/pubmed/out/pubmed_250101.dtd">'
+    record = f"""<?xml version="1.0"?>{doctype if readable else ""}<PubmedArticleSet><PubmedArticle>
+        <MedlineCitation Status="MEDLINE" Owner="NLM"><PMID Version="1">1</PMID><Article PubModel="Print"><Journal>
+        <JournalIssue CitedMedium="Print"><PubDate><Year>2015</Year></PubDate></JournalIssue><Title>Gut</Title></Journal>
+        <ArticleTitle>Read for its references</ArticleTitle></Article></MedlineCitation><PubmedData><ReferenceList>
+        <Reference><Citation>A</Citation><ArticleIdList><ArticleId IdType="pubmed">2</ArticleId></ArticleIdList>
+        </Reference></ReferenceList></PubmedData></PubmedArticle></PubmedArticleSet>"""
+    links = """<?xml version="1.0"?><!DOCTYPE eLinkResult PUBLIC "-//NLM//DTD elink 20101123//EN"
+        "https://eutils.ncbi.nlm.nih.gov/eutils/dtd/20101123/elink.dtd"><eLinkResult><LinkSet><DbFrom>pubmed</DbFrom>
+        <IdList><Id>1</Id></IdList></LinkSet></eLinkResult>"""
+    monkeypatch.setattr(Entrez, "efetch", lambda **_: io.BytesIO(record.encode()))
+    monkeypatch.setattr(Entrez, "elink", lambda **_: io.BytesIO(links.encode()))
+    searcher = LiteratureSearcher(email="test@example.invalid")
+    upstream = Upstream()
+    monkeypatch.setattr(searcher, "_fetch_details_upstream", upstream)
+    searcher.use_record_cache(PublicRecordCache(tmp_path / "records.sqlite", ttl_seconds=3600))
+
+    assert (await searcher.get_reference_links(["1"]))[0] == {"1": {"2": "pubmed"}}
+    (row,) = await searcher.fetch_details(["1"])
+
+    assert (row["title"], row.get("year")) == (("Read for its references", "2015") if readable else ("Record 1", None))
+    assert upstream.calls == ([] if readable else [["1"]])
 
 
 async def test_cancelling_one_waiter_does_not_cancel_the_shared_fetch(cache: PublicRecordCache) -> None:

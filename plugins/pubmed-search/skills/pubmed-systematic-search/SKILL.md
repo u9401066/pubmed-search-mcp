@@ -5,18 +5,18 @@ description: "Every matching record with a reproducible MeSH/Boolean strategy: �
 
 # 系統性回顧種子搜尋
 
-有 shell 時，用指令取得完整集合、比對、存檔，不必自己寫 E-utilities 腳本。與 MCP 工具同一套服務，每筆一行、不截斷；`--all` 也能取回超過 ESearch 9,999 筆上限的集合；結果不完整時結束碼是 3（已安裝套件時省略 `uvx -q --from pubmed-search-mcp@0.23.0`）：
+有 shell 時，用指令取得完整集合、比對、存檔，不必自己寫 E-utilities 腳本。與 MCP 工具同一套服務，每筆一行、不截斷；`--all` 也能取回超過 ESearch 9,999 筆上限的集合；結果不完整時結束碼是 3（已安裝套件時省略 `uvx -q --from pubmed-search-mcp@0.24.0`）：
 
 ```bash
 # 詞的 MeSH 標題、同義詞與上下位標題；只有部分相符時列出候選
-uvx -q --from pubmed-search-mcp@0.23.0 pubmed-search mesh 'Clostridioides difficile Infections' 'heart attack'
+uvx -q --from pubmed-search-mcp@0.24.0 pubmed-search mesh 'Clostridioides difficile Infections' 'heart attack'
 # 每一行：筆數、PubMed 沒有採用的詞、漏掉的已知文獻，以及最少要哪幾行才能全部找到（檔案每行 `名稱: 查詢`，可用 #名稱 引用）；--compare 列出兩行的交集與各自獨有的筆數
-uvx -q --from pubmed-search-mcp@0.23.0 pubmed-search count --file strategy.txt --seeds known.txt --compare mesh words
-uvx -q --from pubmed-search-mcp@0.23.0 pubmed-search search "$QUERY" --all -o hits.tsv
+uvx -q --from pubmed-search-mcp@0.24.0 pubmed-search count --file strategy.txt --seeds known.txt --compare mesh words
+uvx -q --from pubmed-search-mcp@0.24.0 pubmed-search search "$QUERY" --all -o hits.tsv
 # 納入與已讀清單進，查詢式漏掉的候選出
-uvx -q --from pubmed-search-mcp@0.23.0 pubmed-search expand --included included.tsv --screened hits.tsv -o more.tsv
+uvx -q --from pubmed-search-mcp@0.24.0 pubmed-search expand --included included.tsv --screened hits.tsv -o more.tsv
 # 已註冊的試驗與各自的論文：link 是連結來源，role 是論文自述的角色（mentioned 只在利益衝突等處提到，多半是別的研究）；不指定主要結果；背景文獻要加 --background
-uvx -q --from pubmed-search-mcp@0.23.0 pubmed-search trials --condition depression --intervention psilocybin --allocation randomized --all --papers -o trials.tsv
+uvx -q --from pubmed-search-mcp@0.24.0 pubmed-search trials --condition depression --intervention psilocybin --allocation randomized --all --papers -o trials.tsv
 ```
 
 需要 PRISMA-S 紀錄、篩選紀錄或多人分工時，仍用 pipeline 與 `evidence_ledger`：指令不保存狀態。

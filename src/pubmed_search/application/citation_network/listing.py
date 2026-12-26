@@ -48,6 +48,8 @@ from pubmed_search.domain.value_objects.publication_types import book_label, pub
 from pubmed_search.shared.article_identity import normalize_article_title
 from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
 
+from .publication_order import newer_than_citing
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
 
@@ -88,6 +90,10 @@ class LinkSearcher(Protocol):
     async def get_linked_lists(self, pmids: Sequence[str], relation: LinkRelation) -> dict[str, LinkedPmids]: ...
 
     async def get_pubmed_links(self, pmids: Sequence[str], relation: LinkRelation) -> dict[str, dict[str, str]]: ...
+
+    async def get_reference_links(
+        self, pmids: Sequence[str]
+    ) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]: ...
 
     async def get_recorded_citations(self, citations: Mapping[str, Collection[str]]) -> dict[str, tuple[str, ...]]: ...
 
@@ -192,6 +198,8 @@ class LinkedList:
         metrics_unavailable: iCite could not be read, so citation counts are unknown.
         of_book: The articles cite a book or chapter, see :data:`BOOK_CITATIONS`.
         unchecked: The reading of the records of citing articles, with those that could not be read.
+        newer: The citations on the page whose cited record is newer than the citing paper: citing to cited.
+        undated: The reading of the records that were compared for it. Both only with ``records``.
     """
 
     linked: LinkedPmids
@@ -202,6 +210,8 @@ class LinkedList:
     metrics_unavailable: bool = False
     of_book: bool = False
     unchecked: Reading = field(default_factory=Reading)
+    newer: dict[str, list[str]] = field(default_factory=dict)
+    undated: Reading = field(default_factory=Reading)
 
     @property
     def title_only(self) -> list[str]:
@@ -226,6 +236,10 @@ class SharedReferences:
         links_failed: Those records were asked for, and PubMed did not answer.
         listed: How many references PubMed and iCite list for each paper whose PubMed record was read.
         elink_only: The references of each paper that only ELink lists, see :data:`LINK_SOURCES`.
+        misnamed: What is not counted for each paper although it has the DOI, see :attr:`LinkedPmids.misnamed`.
+        newer: The citations of a listed reference, or between papers of the set, whose cited record is newer than
+            the citing paper: citing to cited.
+        undated: The reading of the records that were compared for it. Both only when records were asked for.
     """
 
     papers: int
@@ -240,6 +254,9 @@ class SharedReferences:
     links_failed: bool = False
     listed: dict[str, tuple[int, int]] = field(default_factory=dict)
     elink_only: dict[str, list[str]] = field(default_factory=dict)
+    misnamed: dict[str, dict[str, str]] = field(default_factory=dict)
+    newer: dict[str, list[str]] = field(default_factory=dict)
+    undated: Reading = field(default_factory=Reading)
 
     def likely_versions(self) -> list[tuple[str, str]]:
         """Pairs that count apart although their titles are nearly the same and their leading authors too."""
@@ -282,6 +299,11 @@ async def _records(
         )
         for pmid in pmids
     ]
+
+
+def _read(records: Sequence[LinkedRecord]) -> dict[str, Mapping[str, Any]]:
+    """The PubMed records among *records*, by PMID."""
+    return {record.pmid: record.article for record in records if record.in_pubmed}
 
 
 async def _untagged(
@@ -397,7 +419,12 @@ async def list_linked(
     if not metrics and not metrics_unavailable:
         await read_metrics(page, required=False)
     records = await _records(searcher, page, metrics)
-    return LinkedList(linked, pmids, page, records, untagged, metrics_unavailable, of_book, unchecked)
+    newer: dict[str, list[str]] = {}
+    undated = Reading()
+    if relation != "related":
+        citations = {pmid: page} if relation == "references" else {item: [pmid] for item in page}
+        newer, undated = await newer_than_citing(searcher, citations, _read(records))
+    return LinkedList(linked, pmids, page, records, untagged, metrics_unavailable, of_book, unchecked, newer, undated)
 
 
 def _title(links: CitationLinks | None) -> str:
@@ -628,12 +655,13 @@ async def shared_references(
     references = {pmid: listed[pmid].references if pmid in listed else () for pmid in papers}
     # iCite has no list yet for the newest papers, and for some a shorter one than PubMed.
     unlisted = [pmid for pmid in papers if not references[pmid]]
-    linked = await searcher.get_pubmed_links(unlisted, "references") if unlisted else {}
+    linked, misnamed = await searcher.get_reference_links(unlisted) if unlisted else ({}, {})
     icite_only = len(papers) - len(unlisted)
     links_failed = False
     if icite_only and len(papers) <= PUBMED_LINKS_LIMIT:
         try:
-            linked |= await searcher.get_pubmed_links([pmid for pmid in papers if references[pmid]], "references")
+            more = await searcher.get_reference_links([pmid for pmid in papers if references[pmid]])
+            linked, misnamed = linked | more[0], misnamed | more[1]
             icite_only = 0
         except PubMedSearchError:
             links_failed = True
@@ -644,6 +672,10 @@ async def shared_references(
     }
     for pmid, found in linked.items():
         references[pmid] = tuple(dict.fromkeys((*found, *references[pmid])))
+    misnamed = {
+        pmid: {item: doi for item, doi in found.items() if item not in references[pmid]}
+        for pmid, found in misnamed.items()
+    }
 
     cited_by: dict[str, list[str]] = defaultdict(list)
     for pmid in papers:
@@ -697,6 +729,14 @@ async def shared_references(
             )
         )
     top = [group for group, _ in page[:EDGE_REFERENCES]]
+    set_edges = _edges_among([[pmid] for pmid in papers], references)
+    newer: dict[str, list[str]] = {}
+    undated = Reading()
+    if records:
+        shown = {pmid for group, _ in page for pmid in group}.union(*set_edges.values())
+        newer, undated = await newer_than_citing(
+            searcher, {paper: [item for item in references[paper] if item in shown] for paper in papers}, _read(rows)
+        )
     return SharedReferences(
         papers=len(papers),
         without_references=[pmid for pmid in papers if not references.get(pmid)],
@@ -705,11 +745,14 @@ async def shared_references(
         records=rows,
         more=len(works) > offset + limit or len(window) < len(cited_by),
         edges=_edges_among(top, {pmid: item.references for pmid, item in links.items()}),
-        set_edges=_edges_among([[pmid] for pmid in papers], references),
+        set_edges=set_edges,
         icite_only=icite_only,
         links_failed=links_failed,
         listed=contributed,
         elink_only={pmid: found for pmid, found in elink_only.items() if found},
+        misnamed={pmid: found for pmid, found in misnamed.items() if found},
+        newer=newer,
+        undated=undated,
     )
 
 

@@ -263,18 +263,21 @@ class FigureClient(BaseAPIClient):
             result.notes.append("PMC did not answer in time, so image addresses marked unverified were not checked")
         return result
 
-    async def image_urls(self, pmcid: str, hrefs: Sequence[str], *, on_page: bool = False) -> dict[str, str | None]:
-        """The addresses of an article's image files; ``None`` for a file that is not there.
+    async def image_urls(
+        self, pmcid: str, hrefs: Sequence[str], *, others: Sequence[str] = (), on_page: bool = False
+    ) -> dict[str, str | None]:
+        """The addresses of an article's image files, and of its *others*; ``None`` for a file that is not there.
 
         A file is missing from the answer when the lookup failed or took too long: nothing is known of it.
         One request for the PMC Open Access files, which NCBI publishes for programs. Only with *on_page*,
-        for one article a reader asked for, the PMC page is read for the files that are not among them.
+        for one article a reader asked for, the PMC page is read for the images that are not among them.
         """
         pmcid = normalize_pmcid(pmcid)
-        figures = [ArticleFigure(figure_id="", label="", graphic_href=href) for href in hrefs]
+        files = [ArticleFigure(figure_id="", label="", graphic_href=href) for href in (*hrefs, *others)]
+        figures = files[: len(hrefs)]
 
         async def look() -> bool:
-            answered = await self._resolve_image_urls_from_oa_storage(pmcid, figures)
+            answered = await self._resolve_image_urls_from_oa_storage(pmcid, files)
             if on_page and any(_unresolved_figures(figures)):
                 answered = await self.resolve_image_urls_from_html(pmcid, figures) and answered
             return answered
@@ -282,7 +285,7 @@ class FigureClient(BaseAPIClient):
         answered = False
         with contextlib.suppress(asyncio.TimeoutError):
             answered = await asyncio.wait_for(look(), _CAPTION_IMAGE_SECONDS)
-        return {figure.graphic_href: figure.image_url for figure in figures if figure.image_url or answered}
+        return {figure.graphic_href: figure.image_url for figure in files if figure.image_url or answered}
 
     async def read_image(self, url: str, max_bytes: int) -> bytes:
         """One image file from the two places where NCBI keeps them, and from nowhere else.

@@ -11,6 +11,7 @@ list of candidates, never a choice.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, Protocol
 
@@ -40,6 +41,16 @@ if TYPE_CHECKING:
 #: Candidates that hold every word and stand before the headings of parts.
 _FIRST = 5
 
+_YEARS = r"(?:\d{4}|[6-9]\d)(?!\d)(?:-(?:\d{4}|[6-9]\d)(?!\d))?"
+_DATED = rf"(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+)?{_YEARS}"
+_IN_BRACKETS = rf"\({_DATED}(?:,\s*{_DATED})*(?:\s+only)?\)"
+#: The years a history note of NLM begins with: ``2008(1963); for ...``, ``2004, 1963-1993; use ...``, abbreviated in
+#: older ones: ``91(86)63; was ...``, ``90(Aug 77); was ...``. Those behind a semicolon count when nothing else is there.
+_INTRODUCED = re.compile(
+    rf"{_YEARS}(?:\s*{_IN_BRACKETS}|,\s*{_YEARS}|(?<=\)){_YEARS}"
+    rf"|;\s*(?:{_YEARS}|{_IN_BRACKETS})(?=\s*(?:;|$)))*"
+)
+
 MeshMatch = Literal["heading", "entry_term", "partial", "ambiguous", "none"]
 
 
@@ -50,12 +61,28 @@ class MeshNeighbours:
     Attributes:
         broader: Headings one step up, by tree number; none for the top of a tree.
         narrower: Headings one step down, by name.
+        all_narrower: Headings on every step down, by name.
+        year_introduced: As :func:`introduced_year` gives it.
+        previous_indexing: What NLM indexed the concept with before, with the years, as NLM writes it.
     """
 
     mesh_ui: str | None = None
     year_introduced: str | None = None
     broader: tuple[str, ...] = ()
     narrower: tuple[str, ...] = ()
+    all_narrower: tuple[str, ...] | None = None
+    previous_indexing: tuple[str, ...] | None = None
+
+
+def introduced_year(history: str) -> str | None:
+    """``1991(1975)`` of a history note that begins with ``91(75)``; ``None`` when it begins with no year.
+
+    Years in brackets are those of an earlier form of the heading, and years after a comma or a bracket those when it
+    was a heading before: ``2004, 1963-1993``, ``1991(1986)1963``. Only years of the 1900s are abbreviated.
+    """
+    if not (match := _INTRODUCED.match(history.strip())):
+        return None
+    return re.sub(r"(?<!\d)\d\d(?!\d)", r"19\g<0>", re.sub(r"(?<=[\d)])\s+\(", "(", match[0]))
 
 
 class MeshSource(Protocol):
@@ -240,6 +267,7 @@ __all__ = [
     "MeshSource",
     "advice_terms",
     "heading_advice",
+    "introduced_year",
     "look_up_terms",
     "plain_term",
     "subheading_clause",

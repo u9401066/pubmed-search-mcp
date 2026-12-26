@@ -16,6 +16,7 @@ from pubmed_search.application.records import record_values
 from pubmed_search.domain.services.publication_integrity import _REFERS_TO, assess_integrity
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 from pubmed_search.presentation.cli.fields import MEANINGS
+from pubmed_search.presentation.cli.options import FIELDS
 
 _HEADER = (
     '<?xml version="1.0" ?><!DOCTYPE PubmedArticleSet PUBLIC "-//NLM//DTD PubMedArticle, 1st January 2025//EN" '
@@ -24,9 +25,13 @@ _HEADER = (
 _DAY = "<Year>{}</Year><Month>{}</Month><Day>{}</Day>"
 _OF_2024 = _DAY.format("2024", "Oct", "23")
 _SEASON = "<Year>2011</Year><Season>Sep-Oct</Season>"
+_ABSTRACT = "<Abstract><AbstractText>We asked.</AbstractText></Abstract>"
+_OTHER = '<OtherAbstract Type="{}" Language="{}"><AbstractText>{}</AbstractText></OtherAbstract>'
 
 
-def _values(pmid: str, issue: str, *, online: str = "", inside: str = "", after: str = "") -> dict[str, Any]:
+def _values(
+    pmid: str, issue: str, *, online: str = "", inside: str = "", after: str = "", history: str = ""
+) -> dict[str, Any]:
     electronic = f'<ArticleDate DateType="Electronic">{online}</ArticleDate>' if online else ""
     xml = (
         f'{_HEADER}<PubmedArticleSet><PubmedArticle><MedlineCitation Status="MEDLINE" Owner="NLM">'
@@ -34,7 +39,7 @@ def _values(pmid: str, issue: str, *, online: str = "", inside: str = "", after:
         f'<JournalIssue CitedMedium="Internet"><PubDate>{issue}</PubDate></JournalIssue><Title>J</Title></Journal>'
         f"<ArticleTitle>Title {pmid}</ArticleTitle>{inside}<Language>eng</Language>"
         f"<PublicationTypeList><PublicationType>Journal Article</PublicationType></PublicationTypeList>{electronic}"
-        f"</Article>{after}</MedlineCitation><PubmedData><PublicationStatus>ppublish</PublicationStatus>"
+        f"</Article>{after}</MedlineCitation><PubmedData>{history}<PublicationStatus>ppublish</PublicationStatus>"
         f"</PubmedData></PubmedArticle></PubmedArticleSet>"
     )
     parsed: Any = Entrez.read(io.BytesIO(xml.encode()))
@@ -108,6 +113,26 @@ def test_a_trial_number_of_the_abstract_is_told_from_one_pubmed_lists() -> None:
 
 
 @pytest.mark.parametrize(
+    ("inside", "after", "kinds"),
+    [
+        ("", _OTHER.format("PIP", "eng", "The 1984 survey."), ["PIP (eng)"]),
+        (_ABSTRACT, _OTHER.format("PIP", "eng", "The 1984 survey."), None),
+        ("", _OTHER.format("PIP", "eng", " "), None),
+        (
+            "",
+            _OTHER.format("Publisher", "fre", "Un.") + _OTHER.format("AIDS", "eng", "One."),
+            ["Publisher (fre)", "AIDS (eng)"],
+        ),
+        ("", "", None),
+    ],
+)
+def test_the_other_abstract_is_named_where_a_record_has_no_abstract(
+    inside: str, after: str, kinds: list[str] | None
+) -> None:
+    assert _values("12316814", _OF_2024, inside=inside, after=after)["other_abstracts"] == kinds
+
+
+@pytest.mark.parametrize(
     ("pattern", "text", "matches"),
     [
         ("12579", "We enrolled 12,579 patients.", True),
@@ -132,3 +157,45 @@ def test_a_number_is_found_however_the_journal_writes_it(pattern: str, text: str
     found = matching_text(text_pattern(pattern), {"title": "T", "abstract": abstract})
     # What is shown is the sentence as printed.
     assert found == ([f"abstract: {text}"] if matches else [])
+
+
+_AUTHORS = """<AuthorList CompleteYN="Y">
+<Author ValidYN="Y"><LastName>Tsai</LastName><ForeName>Chi Sheng</ForeName><Initials>CS</Initials>
+<Identifier Source="ORCID">0000000218250097</Identifier><AffiliationInfo><Affiliation>Unit A.</Affiliation></AffiliationInfo>
+<AffiliationInfo><Affiliation>Unit B.</Affiliation></AffiliationInfo></Author>
+<Author ValidYN="Y"><CollectiveName>PAIN Group</CollectiveName>
+<AffiliationInfo><Affiliation>Unit C.</Affiliation></AffiliationInfo></Author>
+<Author ValidYN="Y"><LastName>Lee</LastName><Initials>A</Initials>
+<Identifier Source="ORCID">https://orcid.org/0000-0001-5109-370X</Identifier></Author></AuthorList>"""
+_LEE_ID, _TSAI_ID = "0000-0001-5109-370X", "0000-0002-1825-0097"
+
+
+def test_each_author_has_the_affiliations_and_the_orcid_that_pubmed_has() -> None:
+    row = _values("1", _OF_2024, inside=_AUTHORS)
+    assert row["authors"] == ["Tsai Chi Sheng", "PAIN Group", "Lee"]
+    assert row["orcids"] == [f"Tsai Chi Sheng:{_TSAI_ID}", f"Lee:{_LEE_ID}"]
+    assert row["author_details"] == [
+        {"name": "Tsai Chi Sheng", "group": False, "orcid": _TSAI_ID, "affiliations": ["Unit A.", "Unit B."]},
+        {"name": "PAIN Group", "group": True, "orcid": None, "affiliations": ["Unit C."]},
+        {"name": "Lee", "group": False, "orcid": _LEE_ID, "affiliations": []},
+    ]
+    assert "given names" in MEANINGS["authors"]
+
+
+def test_the_days_of_the_manuscript_are_those_of_the_history() -> None:
+    day = '<PubMedPubDate PubStatus="{}"><Year>2023</Year><Month>{}</Month><Day>7</Day></PubMedPubDate>'
+    history = "<History>{}</History>".format(day.format("received", 1) + day.format("accepted", 11))
+    row = _values("1", _OF_2024, history=history)
+    assert (row["received"], row["accepted"]) == ("2023-01-07", "2023-11-07")
+    without = _values("1", _OF_2024)
+    assert (without["received"], without["accepted"], without["orcids"]) == (None, None, None)
+
+
+def test_new_columns_stand_behind_those_a_script_may_count_on() -> None:
+    """``--fields all | cut -f12`` keeps its meaning."""
+    released = (
+        "pmid year journal type integrity citations title abstract doi pmcid authors pubtypes mesh keywords volume issue "
+        "pages epub_year epub_date issue_date crdt edat notice_pmid marks notices notice_dates refers_to rcr language "
+        "registry"
+    )
+    assert " ".join(FIELDS).startswith(f"{released} ")

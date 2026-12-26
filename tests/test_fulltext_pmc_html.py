@@ -232,6 +232,21 @@ def test_a_raised_letter_without_a_note_of_its_table_is_read_as_it_is_typed() ->
     assert section["tables"][0]["rows"] == [["H-2Kb", "74.3 [a]"]]
 
 
+def test_links_to_the_reference_list_of_a_page_are_set_off() -> None:
+    def link(target: str, text: str) -> str:
+        return f'<a href="#{target}" class="usa-link" aria-describedby="{target}">{text}</a>'
+
+    body = f"""<section id="s1"><h2 class="pmc_sec_title">Results</h2>
+<p>ASAS40{link("R14", "14–19")} and [{link("R13", "13")}{link("R14", "14")}], see Table {link("T1", "1")}.</p>
+<p>10<sup>5</sup> cells{link("R13", "<sup>13</sup>")} or more.<sup>{link("R13", "13")},{link("R14", "14")}</sup></p></section>
+<section id="refs" class="ref-list"><h2 class="pmc_sec_title">References</h2><ul class="ref-list">
+<li id="R13"><cite>A.</cite></li><li id="R14"><cite>B.</cite></li></ul></section>"""
+    parsed = parse_pmc_article_html(pmc_article_page(body=body), pmcid=FIXTURE_PMCID)
+    assert parsed["sections"][0]["content"] == (
+        "ASAS40[14–19] and [13,14], see Table 1.\n\n10^5 cells[13] or more.[13,14]"
+    )
+
+
 def test_an_image_in_the_text_of_a_page_is_marked_and_listed() -> None:
     """PMC5829663: the page has the corrected figure without a figure around it."""
     source = "https://cdn.ncbi.nlm.nih.gov/pmc/blobs/c45b/5829663/922073e8d4c4/bmjopen-2017-016526corr1f01.jpg"

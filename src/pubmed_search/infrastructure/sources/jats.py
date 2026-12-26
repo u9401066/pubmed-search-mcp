@@ -32,6 +32,7 @@ from xml.etree.ElementTree import TreeBuilder
 
 from defusedxml import ElementTree  # Security: prevent XML attacks
 
+from pubmed_search.application.fulltext.citations import Citations, listed_name, printed_length, shifted
 from pubmed_search.application.fulltext.explain import COVERED_COLUMN
 from pubmed_search.domain.services.mathml import MathNode, math_text
 from pubmed_search.domain.services.typography import drop_invisible
@@ -40,11 +41,22 @@ from pubmed_search.domain.value_objects.article_identifiers import (
     try_normalize_pmcid,
     try_normalize_pmid,
 )
+from pubmed_search.infrastructure.sources.citation_links import (
+    ListedWork,
+    RenderedParts,
+    before_space,
+    link_citations,
+    read_marks,
+    unmarked,
+)
 from pubmed_search.infrastructure.sources.notice_leads import PrintedItem, lead_of
 from pubmed_search.infrastructure.sources.table_text import (
     TableCell,
     cell_indent,
+    citation_text,
     footnote_mark,
+    in_square_bracket,
+    joined_citations,
     note_letters,
     superscript_text,
     table_row_cells,
@@ -53,7 +65,7 @@ from pubmed_search.infrastructure.sources.table_text import (
 from pubmed_search.shared.exceptions import ParseError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Callable, Iterable, Iterator, Sequence
     from xml.etree.ElementTree import Element
 
 logger = logging.getLogger(__name__)
@@ -78,6 +90,8 @@ _REVIEW_TYPES = frozenset(
     }
 )
 _WHITESPACE_RE = re.compile(r"[ \t\r\n]+")
+# Cochrane writes behind the name of a study what is known of it: "{published data only}", "[Computer program]".
+_STUDY_STATUS_RE = re.compile(r"\s*(?:\{[^{}]*\}|\[[^\[\]]*\])$")
 _BARE_DOI_RE = re.compile(r"10\.[0-9]{4,9}/\S+")
 # What some citations print before the PMID they tag.
 _NAMES_PMID_RE = re.compile(r"(?:PMID|PubMed(?:\s+ID)?|Medline)\W*$", re.IGNORECASE)
@@ -355,7 +369,9 @@ def parse_jats_article(
         its ``sections``, and ``abstract_record`` says so. A nested article that
         belongs to the record adds its own to all lists, below its title, and
         ``left_out`` has the number and kind of the other ones. ``supplements``
-        names the supplementary files.
+        names the supplementary files. A text with links to the reference list
+        comes with its ``citations`` (see :mod:`~pubmed_search.application.fulltext.citations`),
+        the abstract as ``abstract_citations``.
 
     Raises:
         ParseError: The payload is not well-formed XML. The message never
@@ -397,9 +413,12 @@ def _parse_article(article: Element, *, withheld: bool = False) -> dict[str, Any
     """What :func:`parse_jats_article` returns of one article, with the articles it consists of."""
     front_scope = next((found for tag in ("front", "front-stub") if (found := article.find(tag)) is not None), article)
     title_elem = _first_in_main(front_scope, "article-title")
+    link_citations(_iter_main(article), _listed_works(article))
+    abstract, abstract_citations = read_marks(_parse_abstract(front_scope))
     result: dict[str, Any] = {
         "title": inline_text(title_elem) if title_elem is not None else "",
-        "abstract": _parse_abstract(front_scope),
+        "abstract": abstract,
+        **({"abstract_citations": abstract_citations} if abstract_citations else {}),
         "sections": [],
         "references": _parse_references(article),
         "figures": _parse_figures(article),
@@ -497,7 +516,14 @@ def _add_part(result: dict[str, Any], part: Element) -> None:
         result["left_out"].append(f"the title of a part without text ({parsed['title'] or 'untitled'})")
         return
     if parsed["abstract"]:
-        sections.insert(0, {"title": "Abstract", "content": parsed["abstract"]})
+        sections.insert(
+            0,
+            {
+                "title": "Abstract",
+                "content": parsed["abstract"],
+                "citations": parsed.get("abstract_citations", ()),
+            },
+        )
     front = next((found for tag in ("front", "front-stub") if (found := part.find(tag)) is not None), None)
     people = [] if front is None else [*front.iter("name"), *front.iter("collab")]
     # A letter has no title.
@@ -508,6 +534,8 @@ def _add_part(result: dict[str, Any], part: Element) -> None:
     # A search goes through the texts, and the title of an abstract can be the only place that has a word.
     if sections[0]["title"] != "Body":
         sections.insert(0, {"title": "Body", "content": ""})
+    before = printed_length(f"{parsed['title']} {byline}")
+    sections[0]["citations"] = shifted(sections[0].get("citations", ()), before)
     sections[0]["content"] = "\n\n".join(filter(None, (parsed["title"], byline, sections[0]["content"])))
     for name in ("sections", "back_matter"):
         for section in parsed.get(name) or ():
@@ -529,9 +557,7 @@ def element_text(elem: Element) -> str:
     in several notations is rendered once. What exists only as an image leaves
     a mark, because an empty cell or a gap in a sentence would read as nothing.
     """
-    parts: list[str] = []
-    _render(elem, parts)
-    return _clean_lines(parts)
+    return unmarked(_marked_text(elem))
 
 
 def inline_text(elem: Element) -> str:
@@ -539,10 +565,22 @@ def inline_text(elem: Element) -> str:
     return " ".join(element_text(elem).split("\n"))
 
 
+def _marked_text(elem: Element) -> str:
+    """:func:`element_text` with a mark behind each link to the reference list."""
+    parts = RenderedParts()
+    _render(elem, parts)
+    return _clean_lines(parts)
+
+
+def _marked_line(elem: Element) -> str:
+    return " ".join(_marked_text(elem).split("\n"))
+
+
 def _clean_lines(parts: list[str]) -> str:
-    text = drop_invisible("".join(parts))
+    text = parts.marked() if isinstance(parts, RenderedParts) else "".join(parts)
+    text = before_space(drop_invisible(text))
     lines = (_WHITESPACE_RE.sub(" ", line).strip() for line in text.split("\n"))
-    return "\n".join(line for line in lines if line)
+    return "\n".join(line for line in lines if unmarked(line))
 
 
 def _render(elem: Element, parts: list[str]) -> None:
@@ -559,13 +597,11 @@ def _render(elem: Element, parts: list[str]) -> None:
             _render_content(child, raised)
         is_reference = tag == "xref" or elem.find(".//xref") is not None or elem.get("ref-type") == "table-fn"
         parts.append(superscript_text("".join(raised)[1:], is_reference=is_reference))
-    elif tag == "xref" and elem.get("ref-type") == "bibr" and not _in_bracket(parts):
-        # A citation number some journals raise by style only, so nothing sets it off ("in 2020.2").
+    elif _is_citation(elem):
         cited: list[str] = []
         _render_content(elem, cited)
-        number = "".join(cited)
-        parts.append(f"[{number}]" if number.strip().isdecimal() else number)
-    elif tag == "xref" and elem.get("ref-type") in {"fn", "table-fn"} and not _in_square_bracket(parts):
+        parts.append(citation_text("".join(cited), parts))
+    elif tag == "xref" and elem.get("ref-type") in {"fn", "table-fn"} and not in_square_bracket(parts):
         mark: list[str] = []
         _render_content(elem, mark)
         parts.append(footnote_mark("".join(mark)))
@@ -601,16 +637,17 @@ def _render(elem: Element, parts: list[str]) -> None:
         ):
             parts.append("PMID ")
         _render_content(elem, parts)
+    if tag in {"sup", "xref"} and isinstance(parts, RenderedParts):
+        parts.add_citations(elem)
 
 
-def _in_bracket(parts: list[str]) -> bool:
-    before = "".join(parts[-12:])
-    return _in_square_bracket(parts) or before.rfind("(") > before.rfind(")")
+def _is_citation(elem: Element) -> bool:
+    """A link to the reference list."""
+    return elem.tag == "xref" and elem.get("ref-type") == "bibr"
 
 
-def _in_square_bracket(parts: list[str]) -> bool:
-    before = "".join(parts[-12:])
-    return before.rfind("[") > before.rfind("]")
+def _cite_different_works(first: Element, second: Element) -> bool:
+    return _is_citation(first) and _is_citation(second) and first.get("rid") != second.get("rid")
 
 
 def _table_rows(group: Element, rows: Iterable[Element]) -> list[list[TableCell]]:
@@ -619,7 +656,7 @@ def _table_rows(group: Element, rows: Iterable[Element]) -> list[list[TableCell]
     return [
         [
             TableCell(
-                inline_text(cell),
+                _marked_line(cell),
                 cell.get("colspan"),
                 cell.get("rowspan"),
                 in_head or cell.tag == "th",
@@ -658,13 +695,15 @@ def _render_content(elem: Element, parts: list[str], *, skip: Element | None = N
                 tail = ", "
             elif elem.tag in {"name", "string-name"}:
                 tail = " "
+            elif not tail and _cite_different_works(child, children[index + 1]):
+                tail = joined_citations(parts, "".join(children[index + 1].itertext()))
         if tail:
             parts.append(tail)
 
 
 def _labelled_block_text(elem: Element) -> str:
     label = elem.find("term" if elem.tag == "def-item" else "label")
-    parts: list[str] = []
+    parts = RenderedParts()
     _render_content(elem, parts, skip=label)
     text = _clean_lines(parts)
     marker = inline_text(label) if label is not None else ""
@@ -694,7 +733,7 @@ def _math_node(elem: Element) -> MathNode:
 
 def _alternatives_text(elem: Element) -> str:
     """Text of one representation, the others repeat the same content; of a table, every panel."""
-    tables = [text for table in elem.findall("table") if (text := element_text(table))]
+    tables = [text for table in elem.findall("table") if (text := _marked_text(table))]
     if tables:
         return "\n" + "\n".join(tables) + "\n"
     # An image comes last: all it adds is a mark that there is one.
@@ -839,7 +878,7 @@ def _parse_abstract(scope: Element) -> str:
     abstract = main_abstract(scope)
     if abstract is None:
         return ""
-    text = element_text(abstract)
+    text = _marked_text(abstract)
     title = abstract.find("title")
     if title is not None and inline_text(title).lower() == "abstract":
         text = text.partition("\n")[2]
@@ -874,6 +913,7 @@ class _Block:
     tables: tuple[dict[str, Any], ...] = ()
     box: bool = False
     links: tuple[str, ...] = ()
+    citations: Citations = ()
 
 
 def _rows(table: Element) -> tuple[list[list[str]], list[float]]:
@@ -885,7 +925,7 @@ def _rows(table: Element) -> tuple[list[list[str]], list[float]]:
             for is_rows, children in groupby(group, key=lambda child: child.tag == "tr"):
                 if is_rows:
                     cells, found = table_row_cells(_table_rows(group, children))
-                    rows += cells
+                    rows += [[unmarked(cell) for cell in row] for row in cells]
                     levels += found
     return rows, levels
 
@@ -895,11 +935,12 @@ def _table(wrap: Element) -> dict[str, Any]:
 
     A table of several panels also has the ``text`` and ``header`` of each: their columns differ.
     """
-    text = element_text(wrap)
+    text, citations = read_marks(_marked_text(wrap))
     tables = list(wrap.iter("table"))
     read = [_rows(table) for table in tables]
     found: dict[str, Any] = {
         "text": text,
+        "citations": citations,
         "header": "",
         "rows": [row for rows, _ in read for row in rows],
         "row_levels": [level for _, levels in read for level in levels],
@@ -943,7 +984,9 @@ def _content_blocks(
             or (container.tag == "fn-group" and child.tag == "fn")
         ):
             links = tuple(name for xref in child.iter("xref") for name in (xref.get("rid") or "").split())
-            blocks.append(_Block(element_text(child), tuple(map(_table, child.iter("table-wrap"))), links=links))
+            text, citations = read_marks(_marked_text(child))
+            tables = tuple(map(_table, child.iter("table-wrap")))
+            blocks.append(_Block(text, tables, links=links, citations=citations))
             for cited in links:
                 table = floating.get(cited)
                 if table is not None:
@@ -963,9 +1006,10 @@ def _floating_blocks(article: Element, body: Element) -> dict[str, _Block]:
     for position, node in enumerate(floats):
         if node.tag not in {"table-wrap", "table-wrap-group", "boxed-text"} or (node.get("id") or "") in in_body:
             continue
-        text = element_text(node)
+        text, citations = read_marks(_marked_text(node))
         if text:
-            block = _Block(text, tuple(map(_table, node.iter("table-wrap"))), node.tag == "boxed-text")
+            tables = tuple(map(_table, node.iter("table-wrap")))
+            block = _Block(text, tables, node.tag == "boxed-text", citations=citations)
             ids = [value for inner in node.iter() if inner.tag == "table-wrap" and (value := inner.get("id"))]
             found.update(dict.fromkeys([node.get("id") or f"#{position}", *ids], block))
     return found
@@ -1084,7 +1128,13 @@ def _section(
     title: str, blocks: list[_Block], *, path: tuple[str, ...] = (), sec_types: tuple[str, ...] = ()
 ) -> dict[str, Any]:
     """The shared section model; heading context is present only when the article states it."""
+    citations: list[tuple[int, str]] = []
+    before = 0
+    for block in blocks:
+        citations += shifted(block.citations, before)
+        before += printed_length(block.text)
     context = {
+        "citations": tuple(citations),
         "path": list(path),
         "sec_types": list(sec_types),
         "tables": [table for block in blocks for table in block.tables if table["text"]],
@@ -1102,16 +1152,72 @@ def _parse_references(article: Element) -> list[dict[str, Any]]:
     found: dict[tuple[str, str], dict[str, Any]] = {}
     for ref in (node for node in _iter_main(article) if node.tag == "ref"):
         label = ref.find("label")
-        # One entry may hold several works (a, b, c). Both kinds of element repeat the same work.
-        for citation in ref.findall(".//mixed-citation") or ref.findall(".//element-citation"):
-            row = {
-                "label": inline_text(label) if label is not None else "",
-                "text": _citation_text(citation),
-                "pmid": _citation_id(citation, "pmid", try_normalize_pmid),
-                "doi": _citation_id(citation, "doi", _linked_doi),
-            }
+        for citation, known in _cited_works(ref):
+            row = {"label": inline_text(label) if label is not None else "", "text": _citation_text(citation), **known}
             found.setdefault((row["label"], row["text"]), row)
     return list(found.values())
+
+
+def _listed_works(article: Element) -> list[ListedWork]:
+    """The entries of the reference lists as the text can cite them; one that holds several works stands for all.
+
+    Cochrane reviews link the name of a study, the title of the nested list that holds its reports.
+    """
+    found: dict[str, ListedWork] = {}
+    nodes = list(_iter_main(article))
+    for position, ref in enumerate((node for node in nodes if node.tag == "ref"), start=1):
+        label = ref.find("label")
+        number = listed_name(inline_text(label)) if label is not None else ""
+        ids = [node.get("id") or "" for node in (ref, *ref.iter("mixed-citation"), *ref.iter("element-citation"))]
+        work = ListedWork(tuple(filter(None, ids)), number, _work_names(number or str(position), [ref]))
+        # The converted dialect repeats the list inside <body>.
+        found.setdefault(ids[0] or f"#{position}", work)
+    works = list(found.values())
+    for study in (inner for node in nodes if node.tag == "ref-list" for inner in node.findall("ref-list")):
+        title, reports = study.find("title"), study.findall("ref")
+        name = _STUDY_STATUS_RE.sub("", inline_text(title)) if title is not None else ""
+        if name and reports and (link := study.get("id")):
+            works.append(ListedWork((link,), None, _work_names(name, reports)))
+    return works
+
+
+def _work_names(name: str, refs: Sequence[Element]) -> tuple[str, ...]:
+    """What stands for the works of *refs*, one entry or several, which the text cites as *name*."""
+    # An entry can be a note without a citation.
+    known = [[(work["pmid"], work["doi"]) for _, work in _cited_works(ref)] or [("", "")] for ref in refs]
+    without = sum(("", "") in works for works in known)
+    unknown = "no PMID" if without < 2 else f"no PMID, {without} entries"
+    return tuple(
+        dict.fromkeys(
+            f"{name}:{pmid}" if pmid else f"{name} ({f'doi {doi}' if doi else unknown})"
+            for works in known
+            for pmid, doi in works
+        )
+    )
+
+
+def _cited_works(ref: Element) -> Iterator[tuple[Element, dict[str, str]]]:
+    """Each work of an entry, which may hold several (a, b, c), with its ``pmid`` and ``doi``.
+
+    Both kinds of element repeat the same work. The readable one is given; an id can stand in the other one alone.
+    """
+    structured = ref.findall(".//element-citation")
+    mixed = ref.findall(".//mixed-citation")
+    same: dict[Element, Element] = {}
+    if structured and mixed:
+        for holder in ref.iter():
+            pair = [holder.findall(tag) for tag in ("mixed-citation", "element-citation")]
+            if all(len(found) == 1 for found in pair):
+                same[pair[0][0]] = pair[1][0]
+    for citation in mixed or structured:
+        forms = [form for form in (citation, same.get(citation)) if form is not None]
+        yield (
+            citation,
+            {
+                kind: next((" ".join(found.split()) for form in forms if (found := _citation_id(form, kind, read))), "")
+                for kind, read in (("pmid", try_normalize_pmid), ("doi", _linked_doi))
+            },
+        )
 
 
 def _linked_doi(value: object) -> str | None:
@@ -1237,15 +1343,20 @@ def figure_caption(fig_elem: Element) -> tuple[str, str]:
     Panel descriptions may follow the graphic as direct ``<p>`` children of
     ``<fig>``; they belong to the caption.
     """
+    title, text = _marked_caption(fig_elem)
+    return unmarked(title), unmarked(text)
+
+
+def _marked_caption(fig_elem: Element) -> tuple[str, str]:
     title = ""
     paragraphs: list[Element] = []
     caption_elem = fig_elem.find("caption")
     if caption_elem is not None:
         title_elem = caption_elem.find("title")
-        title = inline_text(title_elem) if title_elem is not None else ""
+        title = _marked_line(title_elem) if title_elem is not None else ""
         paragraphs.extend(caption_elem.findall("p"))
     paragraphs.extend(fig_elem.findall("p"))
-    return title, " ".join(filter(None, map(inline_text, paragraphs)))
+    return title, " ".join(filter(None, map(_marked_line, paragraphs)))
 
 
 def graphic_references(elem: Element) -> list[str]:
@@ -1288,7 +1399,8 @@ def _parse_figures(article: Element) -> list[dict[str, Any]]:
 
         label_elem = fig_elem.find("label")
         label = inline_text(label_elem) if label_elem is not None else ""
-        caption_title, caption_text = figure_caption(fig_elem)
+        marked_title, marked_caption = _marked_caption(fig_elem)
+        caption_title, caption_text = unmarked(marked_title), unmarked(marked_caption)
         graphic_hrefs = graphic_references(fig_elem)
 
         if not label and not graphic_hrefs and not caption_text:
@@ -1301,6 +1413,7 @@ def _parse_figures(article: Element) -> list[dict[str, Any]]:
                 "caption_title": caption_title or None,
                 "caption_text": caption_text,
                 "graphic_hrefs": graphic_hrefs,
+                **({"citations": cited} if (cited := read_marks(f"{marked_title} {marked_caption}")[1]) else {}),
                 **({"lead": lead} if (lead := fig_elem.get("lead")) else {}),
             }
         )

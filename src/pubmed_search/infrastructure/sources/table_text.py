@@ -1,4 +1,4 @@
-"""Text rendering of HTML-model tables and superscripts, shared by the JATS and PMC page parsers.
+"""Text rendering of HTML-model tables, superscripts and citation numbers, shared by the JATS and PMC page parsers.
 
 Values are read by position, so merged cells are expanded: the text of a
 spanning data cell is repeated in every column and row it covers. A heading over
@@ -11,10 +11,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from pubmed_search.application.fulltext.explain import COVERED_COLUMN
 from pubmed_search.application.fulltext.table_context import HEADING_ROW
 from pubmed_search.domain.services.typography import drop_invisible
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 MERGED_CELLS_NOTICE = "[Merged cells in this table could not be expanded; values may not line up with their headers.]"
 _MAX_COLSPAN = 100
@@ -24,7 +28,19 @@ _MAX_EXPANDED_CHARS = 2_000_000
 _SPACE_WIDTHS = {" ": 1, "\u00a0": 1, "\u2002": 2, "\u2003": 4, "\u2004": 1.3, "\u2005": 1, "\u2009": 0.8, "\u3000": 4}
 _INDENT_STYLE_RE = re.compile(r"(?:padding-left|text-indent)\s*:\s*(\d+(?:\.\d+)?)\s*(em|rem|px|pt)?")
 _STYLE_UNITS = {"em": 4, "rem": 4, "px": 0.25, "pt": 0.33}
-_NUMERIC_SUPERSCRIPT_RE = re.compile(r"[+\-\u2212\u2013]?\d+(?:[.,/\u2013-]\d+)*")
+_NUMERIC_SUPERSCRIPT_RE = re.compile(r"[+\-\u2212\u2013]?\d+(?:(?:\s*[.,;/\u2013-]\s*|\s+)\d+)*")
+#: One reference number or several, as a journal prints them: "16 18 25 26", "14\u201319", "3, 7-9".
+_REFERENCE_NUMBERS_RE = re.compile(r"\d+(?:(?:\s*[,;\-\u2010-\u2015\u2212]\s*|\s+)\d+)*")
+#: Text in a round bracket that a number would run into, and the start of a list that was set off itself ("[8]," + "9").
+_RUNS_ON_RE = re.compile(r"(?:[^\W_]|[%)\"\u201d\u2019]|\](?:\s*[,;\-\u2010-\u2015\u2212]\s*)?)$")
+#: Behind the comma of a word a number would be read with what follows ("diseases,14 < 30 days"), but not a year.
+_WORD_COMMA_RE = re.compile(r"(?:[^\W\d_]|[%)\"\u201d\u2019])[,;]$")
+_YEAR_RE = re.compile(r"(?:18|19|20)\d\d")
+#: So many of the last parts rendered are looked at for a bracket that is still open.
+_BRACKET_PARTS = 12
+#: And so many for a long list of citations: one can name 270 works.
+_LIST_PARTS = 1000
+_NUMBER_LIST_RE = re.compile(r"[\d\s.,;\-\u2010-\u2015\u2212]*")
 _NOTE_LETTERS_RE = re.compile(r"[A-Za-z]{1,2}")
 
 
@@ -48,6 +64,49 @@ def superscript_text(text: str, *, is_reference: bool) -> str:
     if is_reference and text and text[0] not in "[(":
         return f"[{text}]"
     return f"^{text}" if _NUMERIC_SUPERSCRIPT_RE.fullmatch(text) else text
+
+
+def _in_bracket(before: Sequence[str], opening: str, closing: str) -> bool:
+    """Whether the text rendered so far, the parts *before*, ends within a bracket.
+
+    Some are never closed. One that opened further back therefore counts only where a number cannot run into the
+    text: after a space ("(Smith 2010; ...; Jones 2018") and in a list of nothing but numbers.
+    """
+    near = "".join(before[-_BRACKET_PARTS:])
+    if opening in near or closing in near:
+        return near.rfind(opening) > near.rfind(closing)
+    _, found, inside = "".join(before[-_LIST_PARTS:]).rpartition(opening)
+    if not found or closing in inside:
+        return False
+    return inside[-1:].isspace() or _NUMBER_LIST_RE.fullmatch(inside) is not None
+
+
+def in_square_bracket(before: Sequence[str]) -> bool:
+    """Whether the text rendered so far, the parts *before*, ends within a square bracket."""
+    return _in_bracket(before, "[", "]")
+
+
+def citation_text(text: str, before: Sequence[str]) -> str:
+    """The reference numbers of a link, set off in brackets from the text that they follow ("ASAS40" + "14\u201319").
+
+    Some journals raise them by style only, so the markup has nothing between them and the word or number before.
+    What is no number, such as "Smith 2019", stays as it is, and so do numbers in a bracket of the journal itself.
+    In a round one these are set off where they would run into the text: "(eg, ROBIS" + "9", but not "(refs. " + "9".
+    """
+    number = text.strip()
+    if not _REFERENCE_NUMBERS_RE.fullmatch(number) or in_square_bracket(before):
+        return text
+    if _in_bracket(before, "(", ")"):
+        behind = "".join(before[-_BRACKET_PARTS:])
+        follows_comma = _WORD_COMMA_RE.search(behind) and not _YEAR_RE.fullmatch(number)
+        if not (follows_comma or _RUNS_ON_RE.search(behind)):
+            return text
+    return f"[{number}]"
+
+
+def joined_citations(before: Sequence[str], following: str) -> str:
+    """What separates two links to references that have nothing between them ("[13" + "14]"): "," or nothing."""
+    return "," if "".join(before[-1:])[-1:].isdigit() and following[:1].isdigit() else ""
 
 
 def note_letters(text: str) -> frozenset[str]:
@@ -182,7 +241,10 @@ __all__ = [
     "MERGED_CELLS_NOTICE",
     "TableCell",
     "cell_indent",
+    "citation_text",
     "footnote_mark",
+    "in_square_bracket",
+    "joined_citations",
     "note_letters",
     "superscript_text",
     "table_row_cells",

@@ -171,7 +171,9 @@ def _failure(
     else:
         suggestion = "Not a transient failure: change the query or split it by year with filters='year:...'."
     message = reason or str(failed.error if failed is not None else "")
-    if ignored := misreading_note(diagnostics_from_snapshot(metadata.get("pubmed_history")), zero_hits=False):
+    history = metadata.get("pubmed_history") or {}
+    asked = str(history.get("logical_query") or history.get("physical_query") or "")
+    if ignored := misreading_note(diagnostics_from_snapshot(history), zero_hits=False, query=asked):
         message += f". {ignored}"
     if output_format in {"json", "toon"}:
         payload = {

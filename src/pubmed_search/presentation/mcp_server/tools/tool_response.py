@@ -17,6 +17,7 @@ import re
 from typing import Any, Union
 from urllib.parse import urlsplit, urlunsplit
 
+from pubmed_search.application.records import missing_abstract
 from pubmed_search.domain.services.publication_integrity import assess_integrity
 from pubmed_search.domain.value_objects.publication_types import book_label
 from pubmed_search.shared import PubMedSearchError, get_retry_delay, is_retryable_error
@@ -175,7 +176,6 @@ class ResponseFormatter:
 
 
 _EXCERPT_CHARS = 200
-NO_ABSTRACT = "no abstract in PubMed"
 
 
 def format_search_results(
@@ -226,14 +226,15 @@ def format_search_results(
         if not full_abstracts and len(abstract) > _EXCERPT_CHARS:
             abstract = f"{abstract[:_EXCERPT_CHARS]}..."
         if abstract or full_abstracts:
-            formatted_output += f"   Abstract: {safe_markdown.escape_markdown_inline(abstract or NO_ABSTRACT)}\n"
+            formatted_output += (
+                f"   Abstract: {safe_markdown.escape_markdown_inline(abstract or missing_abstract(paper))}\n"
+            )
         formatted_output += "\n"
 
     return formatted_output
 
 
 __all__ = [
-    "NO_ABSTRACT",
     "ResponseFormatter",
     "format_search_results",
     "public_source_failure",

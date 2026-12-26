@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .options import DEFAULT_FIELDS, FIELDS, OPTIONAL_FIELDS, RELATION_FIELDS
+from .options import DEFAULT_FIELDS, FIELDS, GREP_OPTIONAL_FIELDS, OPTIONAL_FIELDS, RELATION_FIELDS
 from .output import Output, table
 
 if TYPE_CHECKING:
@@ -25,14 +25,19 @@ MEANINGS = {
     "or design paper, or as a secondary or post hoc analysis; empty (null in jsonl) means no type known",
     "integrity": "the most serious of retracted, partially_retracted, expression_of_concern, corrected (has an erratum, "
     "still valid evidence), updated (no notice; another version exists: a newer one, or the article was republished); "
-    "else notice_record (is itself a retraction, concern or erratum notice, not a study) or none_found",
+    "else notice_record (is itself a retraction, concern or erratum notice, not a study) or none_found: PubMed links "
+    "no notice from the record. A few errata name their article by citation only and are not linked: check-refs looks for them",
     "citations": "NIH iCite's count; empty when it has none, as for the newest papers",
     "title": "title",
     "abstract": "abstract as plain text, each labelled section on its line in jsonl; a power is 10^6; "
-    "the label UNLABELLED and a second abstract (OtherAbstract) are left out",
+    "the label UNLABELLED is left out, and so is PubMed's OtherAbstract (PIP's, for example, or one for lay "
+    "readers or in another language), also when it is the only one, which --format text says",
     "doi": "DOI",
     "pmcid": "PubMed Central identifier, when the article is there",
-    "authors": "surname and initials, in order",
+    "authors": "surname and given names or initials, as PubMed has them, in order; a group by its name",
+    "author_details": "every author in order with name, group (true for a group author), orcid and affiliations; in TSV "
+    "as JSON. PubMed has the affiliation of the first author alone for most papers until 2013, and none for many older ones",
+    "orcids": "the authors with an ORCID iD in PubMed, as NAME:ID; that others have none there says nothing about them",
     "pubtypes": "every publication type PubMed lists",
     "mesh": "MeSH headings; empty for a record PubMed has not indexed yet",
     "keywords": "the authors' keywords",
@@ -48,10 +53,12 @@ MEANINGS = {
     "was first there is unknown",
     "edat": "PubMed's entry date (EDAT, [edat]); set to the publication date when an older article was added late, "
     "so crdt tells when it became findable. For a book or chapter the same as crdt",
+    "received": "day the journal received the manuscript; empty when the publisher did not tell PubMed",
+    "accepted": "day the journal accepted it, likewise",
     "notice_pmid": "the notices behind integrity, whichever kind it names; empty when PubMed cites the notice "
     "without a PMID",
     "marks": "every notice with its PMID (retracted:N, corrected:N), or with PubMed's citation when it has no PMID, and "
-    "the other versions: replaced_by:N, newer_version:N, republished_in:N, republished_from:N, "
+    "the other versions: replaced_by:N, newer_version:N (the next one, which may be outdated itself), republished_in:N, republished_from:N, "
     "retracted_and_republished_in:N (its notice or its replacement: PubMed does not say); on a notice "
     "republished_article:N",
     "notices": "every notice with PubMed's citation of it, which has its date",
@@ -63,11 +70,18 @@ MEANINGS = {
     "registry": "trial registrations and other numbers of PubMed's databank list; with ? a trial number only title or "
     "abstract have, which may be another trial than the one reported",
     "match": "with --grep: the title, sentences, headings, types and keywords that match, behind the field they are in",
-    "query": "with search --file: the name of the line, or its text",
+    "query": "with search --file: the name or number in front of the line, or the text of a line without one",
     "hits": "with search --file: records PubMed counts for that line with the filters",
-    "cites": "citing: which of the given articles it cites. expand: how many included records it cites",
+    "cites": "citing: which of the given articles it cites. expand: how many included records it cites. "
+    "fulltext --grep --fields +cites: the references of the passage, as 12:PMID with the number or name in the reference "
+    "list, else its position there; 12 (doi ...) or 12 (no PMID) when the list has none; in a Cochrane review the name "
+    "of the study with each of its reports. Only links of the article's XML count, and a range between two of them; "
+    "1-4 (only the linked ones listed): look up the others of that range",
     "cited_by": "refs, shared: which of the given articles cite it. expand: how many included records cite it",
     "similar_to": "similar: which of the given articles it is similar to. expand: to how many included records",
+    "first_author": "the first of authors",
+    "last_author": "the last of authors, which may be a group; empty where PubMed keeps only part of the list, or may "
+    "(10 authors in 1984 to 1995, 25 in 1996 to 1999)",
     "listed_by": "who lists the citation, or any of them when the row has several: pubmed, icite, or elink: "
     "only NCBI's ELink has it, it was not found by PMID or DOI in the citing paper's record, and is often a wrong match",
     "cited_in_set": "how many of the given papers cite it",
@@ -84,7 +98,7 @@ MEANINGS = {
 async def fields(args: argparse.Namespace, _searcher: LiteratureSearcher) -> Output:
     """One line per column: whether it is written by default, else the command it belongs to, and its meaning."""
     tied: dict[str, list[str]] = {"match": ["search", "fetch"], "query": ["search"], "hits": ["search"]}
-    for group in (RELATION_FIELDS, OPTIONAL_FIELDS):
+    for group in (RELATION_FIELDS, OPTIONAL_FIELDS, {"fulltext": GREP_OPTIONAL_FIELDS}):
         for command, names in group.items():
             for name in names:
                 tied.setdefault(name, []).append(command)

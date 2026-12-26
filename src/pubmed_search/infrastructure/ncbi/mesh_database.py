@@ -10,12 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 from typing import TYPE_CHECKING, Any
 
 from Bio import Entrez
 
-from pubmed_search.application.search.mesh_lookup import MeshNeighbours
+from pubmed_search.application.search.mesh_lookup import MeshNeighbours, introduced_year
 from pubmed_search.domain.services.mesh_phrase_matching import (
     MIN_TRUNCATED_CHARS,
     MeshRecord,
@@ -40,7 +39,6 @@ if TYPE_CHECKING:
 #: Records of a word search that are read; the search says how many there are.
 _MAX_WORD_RECORDS = 200
 _SUMMARY_BATCH = 200
-_YEAR_RE = re.compile(r"\d{4}(?:\(\d{4}\))?")
 
 
 class NCBIMeshDatabase:
@@ -66,9 +64,10 @@ class NCBIMeshDatabase:
         return {
             uid: MeshNeighbours(
                 mesh_ui=summary.get("ds_meshui") or None,
-                year_introduced=year[0] if (year := _YEAR_RE.match(str(summary.get("ds_yearintroduced")))) else None,
+                year_introduced=introduced_year(str(summary.get("ds_yearintroduced") or "")),
                 broader=tuple(names(above[uid])),
                 narrower=tuple(sorted(names(below[uid]))),
+                previous_indexing=tuple(map(str, summary.get("ds_previousindexing") or ())),
             )
             for uid, summary in own.items()
         }

@@ -10,7 +10,8 @@ cell texts, the ``row_levels`` of these (see :mod:`.table_context`) and, when it
 has several, its ``panels``, each with a ``text`` and ``header``; ``id`` is by what the ``links`` of a section name
 it; ``lead``, as in a figure, is what a correction notice says above the table
 of its version) and, optionally, ``back_matter`` in the same
-shape. This module turns them into one addressable outline in which each table
+shape. A text with links to the reference list has its ``citations``, as :mod:`.citations`
+describes them. This module turns them into one addressable outline in which each table
 is an entry below the section it belongs to. Every reported title can be asked for.
 """
 
@@ -21,12 +22,14 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass, replace
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from itertools import groupby, takewhile
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol
 
 from pubmed_search.domain.services.sentences import sentence_spans
 from pubmed_search.domain.services.typography import as_digits, as_typed, with_decimal_points
 
-from .table_context import TableContext, column_headings
+from .citations import Citations, cited_between, cut_out, listed_name, printed_length
+from .table_context import HEADING_ROW, TableContext, column_headings
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -89,11 +92,17 @@ _OWN_TEXT = " (own text)"
 _SUFFIX_RE = re.compile(r"\s*\((?:part (\d+)/(\d+)|own text)\)$", re.IGNORECASE)
 #: A longer sentence in the text around a table is a list, as of abbreviations, and is searched item by item.
 _LONG_SENTENCE = 200
+# ``[1]``, ``(Lee 2019)``, ``1,2`` or several of them, but no bracketed sentence, ...
+_LINK = r"(?:\[[^\[\]]{1,80}\]|\([^()]{1,80}(?<![.!?])\)|\d+(?:\s*[\u2013-]\s*\d+)?)"
+# ... in front of what can start a sentence, or at the end.
+_LEADING_LINKS_RE = re.compile(rf"{_LINK}(?:[,;]?\s*{_LINK})*[.,;]?(?=\s+[^\sa-z]|\s*$)")
 #: How much of the sentence that a notice has before a table stands in its title.
 _LEAD_CHARS = 120
 _LEAD_RE = re.compile(r' \(after ".*"\)$')
 #: Letters of a sentence that is looked for in printed pages; a heading such as "Results" is anywhere.
 _WHOLE_SENTENCE = 40
+#: A pipe within the cell of a Markdown table.
+_PIPE = r"\|"
 #: Stands for the caption of a figure that has none, such as a graphical abstract.
 _NO_CAPTION = "[no caption]"
 # What a reply that is too long leaves out first (see fit_sections).
@@ -122,6 +131,8 @@ class FulltextSection:
     """The ids that this text links to, such as those of tables."""
     is_running_text: bool = False
     """The text of printed pages, as from a PDF, which holds the abstract once more."""
+    citations: Citations = ()
+    """Where the source links this text to its reference list."""
 
     @property
     def title(self) -> str:
@@ -292,8 +303,37 @@ def requests_for(
 
 
 def render_sections(sections: Iterable[FulltextSection]) -> str:
-    """The selected text as one plain document."""
-    return "\n\n".join(f"## {section.title}\n\n{section.content}" for section in sections)
+    """The selected text as one Markdown document."""
+    return "\n\n".join(f"## {section.title}\n\n{_markdown(section)}" for section in sections)
+
+
+def _markdown(section: FulltextSection) -> str:
+    """The text of a section, each row of a table between pipes and apart from the text around it.
+
+    The line ``|---|---|`` follows the rows that the source marks as column headings. Where it marks none there
+    is no such line, because the first row can as well be data.
+    """
+    if not section.rows:
+        return section.content
+    blocks = []
+    for is_row, group in groupby(_table_lines(section), key=lambda item: item[1] is not None):
+        lines, numbers = zip(*group, strict=True)
+        if is_row:
+            lines = tuple(_markdown_rows(section, [number for number in numbers if number is not None]))
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def _markdown_rows(section: FulltextSection, numbers: Sequence[int]) -> list[str]:
+    rows = [section.rows[number] for number in numbers]
+    lines = [" ".join(f"| {' | '.join(cell.replace('|', _PIPE) for cell in row)} |".split()) for row in rows]
+    # A title across the table can stand above the headings.
+    titles = len(list(takewhile(lambda row: len(row) == 1, rows)))
+    marked = [number < len(section.row_levels) and section.row_levels[number] == HEADING_ROW for number in numbers]
+    if headings := len(list(takewhile(bool, marked[titles:]))):
+        below = titles + headings
+        lines.insert(below, f"|{'---|' * len(rows[below - 1])}")
+    return lines
 
 
 def reference_section(references: Iterable[Mapping[str, Any]]) -> FulltextSection | None:
@@ -307,7 +347,7 @@ def reference_section(references: Iterable[Mapping[str, Any]]) -> FulltextSectio
             # Whole identifiers only; a DOI is the same in any letter case.
             if value and not re.search(rf"(?<!\d){re.escape(str(value))}(?!\d)", text, re.IGNORECASE)
         ]
-        label = str(reference.get("label") or "").strip(" .[]()")
+        label = listed_name(str(reference.get("label") or ""))
         lines.append(" ".join(filter(None, (f"[{label}]" if label else "", text, *identifiers))))
     return FulltextSection(REFERENCES, "\n".join(lines)) if lines else None
 
@@ -383,13 +423,31 @@ class Passage(NamedTuple):
     text: str
     columns: tuple[str, ...] = ()
     """For each cell of a table row the headings above it."""
+    cites: tuple[str, ...] = ()
+    """The references that the source links in it, as ``12:31452104``: number in the list and PMID."""
 
     def to_dict(self) -> dict[str, str | None]:
-        """The passage as an output row."""
+        """The passage as an output row; what it cites is left to who asks for it."""
         return {"where": self.where, "text": self.text, "columns": column_headings(self.columns) or None}
 
 
-def search_sections(pattern: re.Pattern[str], sections: Iterable[FulltextSection]) -> list[Passage]:
+class Searchable(Protocol):
+    """What passages are looked for with: a compiled pattern, or :class:`AnyPattern`."""
+
+    def search(self, string: str, /) -> object: ...
+
+
+@dataclass(frozen=True)
+class AnyPattern:
+    """Several patterns of which one is enough; each keeps its own rule for letter case."""
+
+    patterns: tuple[re.Pattern[str], ...]
+
+    def search(self, string: str, /) -> bool:
+        return any(pattern.search(string) for pattern in self.patterns)
+
+
+def search_sections(pattern: Searchable, sections: Iterable[FulltextSection]) -> list[Passage]:
     """Every sentence, table line and reference that *pattern* matches, with its place in the article.
 
     A table row comes with its column headings, because its numbers mean nothing without them. A pattern also matches what typesetting only makes look different: "follow-up" finds the word with
@@ -408,16 +466,42 @@ def search_sections(pattern: re.Pattern[str], sections: Iterable[FulltextSection
         elif section.path == REFERENCES:
             pieces = ((section.title, line) for line in section.content.splitlines())
         else:
-            pieces = (
-                (section.title, paragraph[start:end])
-                for paragraph in section.content.splitlines()
-                for start, end in sentence_spans(paragraph)
-            )
+            found.extend(_sentences(pattern, section))
+            continue
         found.extend(Passage(where, text) for where, text in pieces if _is_match(pattern, text))
     return found
 
 
-def _passages_beside(abstract: str, pattern: re.Pattern[str], section: FulltextSection) -> Iterator[tuple[str, str]]:
+def _sentences(pattern: Searchable, section: FulltextSection) -> Iterator[Passage]:
+    """The matching sentences of a section, each with the references it cites."""
+    before = 0
+    for paragraph in section.content.splitlines():
+        for start, end in _cited_sentences(paragraph, section.citations, before):
+            if _is_match(pattern, text := paragraph[start:end]):
+                place = before + printed_length(paragraph[:start])
+                cites = cited_between(section.citations, place, place + printed_length(text))
+                yield Passage(section.title, text, cites=cites)
+        before += printed_length(paragraph)
+
+
+def _cited_sentences(text: str, citations: Citations, before: int) -> list[tuple[int, int]]:
+    """The sentences of *text*, which stands behind *before* characters.
+
+    Links between two sentences go with the first, which they support: ``Pain fell. [1] Costs rose.``
+    """
+    spans: list[tuple[int, int]] = []
+    for start, end in sentence_spans(text):
+        begin = start
+        if spans and (links := _LEADING_LINKS_RE.match(text, start, end)):
+            place = before + printed_length(text[:start])
+            if cited_between(citations, place, place + printed_length(links[0])):
+                spans[-1] = spans[-1][0], links.end()
+                begin = end - len(text[links.end() : end].lstrip())
+        spans += [(begin, end)] if begin < end else []
+    return spans
+
+
+def _passages_beside(abstract: str, pattern: Searchable, section: FulltextSection) -> Iterator[tuple[str, str]]:
     """The matching sentences of printed pages, without those that match only in a sentence of the abstract."""
     text = section.content
     repeated: list[tuple[int, int]] | None = None
@@ -457,37 +541,50 @@ def _repeated_sentences(abstract: str, text: str) -> list[tuple[int, int]]:
     return sorted(spans)
 
 
-def _is_match(pattern: re.Pattern[str], text: str) -> bool:
+def _is_match(pattern: Searchable, text: str) -> bool:
     typed = as_typed(text)
     forms = dict.fromkeys((text, typed, with_decimal_points(typed), with_decimal_points(as_digits(typed)[0])))
     return any(map(pattern.search, forms))
 
 
-def _table_passages(pattern: re.Pattern[str], section: FulltextSection) -> Iterator[Passage]:
-    """The matching rows of a rendered table, and of the text around them the matching sentences or list items."""
+def _table_lines(section: FulltextSection) -> Iterator[tuple[str, int | None]]:
+    """The lines of a rendered table, each with the number of the row it holds, or ``None`` for the text around them."""
     number = 0
-    context = TableContext(section.rows, section.row_levels)
     for line in filter(None, map(str.strip, section.content.splitlines())):
-        if number < len(section.rows) and line == " ".join(" | ".join(section.rows[number]).split()):
-            number += 1
+        is_row = number < len(section.rows) and line == " ".join(" | ".join(section.rows[number]).split())
+        yield line, number if is_row else None
+        number += is_row
+
+
+def _table_passages(pattern: Searchable, section: FulltextSection) -> Iterator[Passage]:
+    """The matching rows of a rendered table, and of the text around them the matching sentences or list items."""
+    context = TableContext(section.rows, section.row_levels)
+    at = 0
+    for line, number in _table_lines(section):
+        before, at = at, at + printed_length(line)
+        cites = cited_between(section.citations, before, at)
+        if number is not None:
             if _is_match(pattern, line):
-                place = context.place(number - 1)
-                where = f"{section.title}, row {number}" + (f", {place}" if place else "")
-                yield Passage(where, line, context.columns(number - 1))
+                place = context.place(number)
+                where = f"{section.title}, row {number + 1}" + (f", {place}" if place else "")
+                yield Passage(where, line, context.columns(number), cites)
             continue
         if not _is_match(pattern, line):
             continue
         pieces = [line]
         if " | " not in line:
-            sentences = [line[start:end] for start, end in sentence_spans(line)]
+            sentences = [line[start:end] for start, end in _cited_sentences(line, section.citations, before)]
             pieces = [
                 piece
                 for text in sentences
                 for piece in (re.split(r"(?<=;)\s+", text) if len(text) > _LONG_SENTENCE else [text])
             ]
-        # A match across two pieces is still a match.
-        for piece in [piece for piece in pieces if _is_match(pattern, piece)] or [line]:
-            yield Passage(f"{section.title}, text", piece)
+        if not any(_is_match(pattern, piece) for piece in pieces):
+            pieces = [line]  # A match across two pieces is still a match.
+        for piece in pieces:
+            start, before = before, before + printed_length(piece)
+            if _is_match(pattern, piece):
+                yield Passage(f"{section.title}, text", piece, cites=cited_between(section.citations, start, before))
 
 
 def _normalize(value: str) -> str:
@@ -625,6 +722,7 @@ def _outline(parsed: dict[str, Any], max_section_chars: int) -> tuple[FulltextSe
             kinds,
             links=frozenset(raw.get("links") or ()),
             is_running_text=bool(raw.get("running_text")),
+            citations=tuple(raw.get("citations") or ()),
         )
         rows.append((row, raw.get("tables") or ()))
         if not titles:
@@ -638,18 +736,23 @@ def _outline(parsed: dict[str, Any], max_section_chars: int) -> tuple[FulltextSe
             ("Figures", *(figure.get("path") or ()), _with_lead(str(figure.get("label") or "Figure"), figure)),
             " ".join(filter(None, (figure.get("caption_title"), figure.get("caption_text")))).strip() or _NO_CAPTION,
             images=tuple(figure.get("graphic_hrefs") or ()),
+            citations=tuple(figure.get("citations") or ()),
         )
         for figure in parsed.get("figures") or ()
     ]
     back_matter = [
         (
-            FulltextSection((BACK_MATTER, *(raw.get("path") or ()), raw["title"]), raw["content"]),
+            FulltextSection(
+                (BACK_MATTER, *(raw.get("path") or ()), raw["title"]),
+                raw["content"],
+                citations=tuple(raw.get("citations") or ()),
+            ),
             raw.get("tables") or (),
         )
         for raw in parsed.get("back_matter") or ()
     ]
     whole: list[tuple[FulltextSection, Sequence[dict[str, Any]]]] = [
-        (FulltextSection(("Abstract",), abstract), ()),
+        (FulltextSection(("Abstract",), abstract, citations=tuple(parsed.get("abstract_citations") or ())), ()),
         *((replace(row, kinds=row.kinds or inferred.get(row.path[0], frozenset())), tables) for row, tables in rows),
         *((figure, ()) for figure in figures),
         *back_matter,
@@ -657,11 +760,16 @@ def _outline(parsed: dict[str, Any], max_section_chars: int) -> tuple[FulltextSe
     pieces: list[FulltextSection] = []
     unlabelled = 0
     for row, tables in whole:
-        text = row.content
+        text, citations = row.content, row.citations
         for table in tables:
-            text = text.replace(table["text"], "", 1)
+            before, found, after = text.partition(table["text"])
+            text = before + after
+            citations = cut_out(citations, printed_length(before), printed_length(found))
         text = re.sub(r"\n{3,}", "\n\n", text).strip()
-        pieces.extend(replace(row, content=piece) for piece in _pieces(text, max_section_chars) if piece)
+        # Only a reply that is too long for one piece is cut, and it does not show what it cites.
+        whole_text = not max_section_chars or len(text) <= max_section_chars
+        own_text = replace(row, citations=citations if whole_text else ())
+        pieces.extend(replace(own_text, content=piece) for piece in _pieces(text, max_section_chars) if piece)
         for table in tables:
             label = table_label(table["text"])
             if not label:
@@ -685,6 +793,7 @@ def _outline(parsed: dict[str, Any], max_section_chars: int) -> tuple[FulltextSe
                 rows=cells,
                 row_levels=levels,
                 table_id=str(table.get("id") or ""),
+                citations=tuple(table.get("citations") or ()) if len(parts) == 1 else (),
             )
             pieces.extend(replace(whole_row, content=part) for part in parts)
     return _numbered_parts(pieces)

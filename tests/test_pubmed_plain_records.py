@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Any
 from unittest.mock import MagicMock
@@ -203,6 +204,7 @@ async def _fetch(**arguments: Any) -> str:
         "1": {"pmid": "1", "title": "[Trial | arm].", "abstract": abstract, "publication_types": []},
         "2": {"pmid": "2", "title": "Letter", "abstract": "", **_UPDATE_OF_PREPRINT},
         "4": {"pmid": "4", "title": "Muscle", "abstract": "1. Contraction was slow.", "publication_types": []},
+        "5": {"pmid": "5", "title": "Survey", "abstract": "", "other_abstracts": ["PIP (eng)"]},
     }
 
     class Searcher:
@@ -236,6 +238,14 @@ async def test_projection_says_no_notices_and_no_abstract() -> None:
 
     assert "| 1 | [Trial \\| arm]. | no notices | RESULTS: Hypotension" in text
     assert "| 2 | Letter | no notices | no abstract in PubMed |" in text
+
+
+async def test_a_reply_names_the_abstract_that_pubmed_has_instead_of_the_usual_one() -> None:
+    note = "no abstract, but PubMed has an OtherAbstract, not shown here: PIP (eng)"
+    assert f"Abstract: {note}" in await _fetch(pmids="5")
+    assert f"| 5 | {note} |" in await _fetch(pmids="5", fields="abstract")
+    rows = json.loads(await _fetch(pmids="2,5", fields="abstract", output_format="json"))["articles"]
+    assert rows == [{"pmid": "2", "abstract": ""}, {"pmid": "5", "abstract": "", "other_abstracts": ["PIP (eng)"]}]
 
 
 async def test_a_cut_reply_opens_with_the_continuation_call(monkeypatch: pytest.MonkeyPatch) -> None:

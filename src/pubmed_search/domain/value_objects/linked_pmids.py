@@ -15,6 +15,16 @@ LinkRelation = Literal["related", "citing", "references"]
 LINK_SOURCES = ("pubmed", "elink", "icite")
 #: What to know about a citation only ``elink`` lists.
 ELINK_ONLY = "listed only by NCBI's ELink, not found by PMID or DOI in the PubMed record of the citing paper, and often a wrong match"
+#: What to know about :attr:`LinkedPmids.misnamed`: what was compared, which is not all that a citation can name.
+DOI_MISNAMED = (
+    "not counted as references: the citation has the DOI of the PubMed record, but did not match it by first author "
+    "or title as PubMed writes them (a title under three words is not compared); check these"
+)
+#: What to know about a citation of a record that is from more than a year after the citing paper.
+CITED_IS_NEWER = (
+    "the cited record is over a year newer than the citing paper, which cites an earlier or unpublished version of it, "
+    "or the link is wrong"
+)
 #: What to know about the articles that cite a book or chapter.
 BOOK_CITATIONS = "a book or chapter, whose citations are recorded only in part"
 
@@ -32,6 +42,9 @@ class LinkedPmids:
         icite: How many NIH iCite lists; ``None`` when it was not asked or could not be read.
         sources: Who lists each PMID, some of :data:`LINK_SOURCES`.
         icite_unavailable: iCite was asked and could not be read, so the list may be short.
+        misnamed: The records, by PMID, whose DOI a reference has, which it gives, while neither first author nor
+            title matched, and that no source lists. The DOI is wrong, or the citation writes the name otherwise,
+            has a title too short to compare, or one that is cut or in another language.
     """
 
     pmids: tuple[str, ...] = ()
@@ -39,6 +52,7 @@ class LinkedPmids:
     icite: int | None = None
     icite_unavailable: bool = False
     sources: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    misnamed: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def elink_only(self) -> tuple[str, ...]:
@@ -50,4 +64,12 @@ class LinkedPmids:
         return replace(self, sources={**self.sources, **dict.fromkeys(pmids, ("elink",))}) if pmids else self
 
 
-__all__ = ["BOOK_CITATIONS", "ELINK_ONLY", "LINK_SOURCES", "LinkRelation", "LinkedPmids"]
+__all__ = [
+    "BOOK_CITATIONS",
+    "CITED_IS_NEWER",
+    "DOI_MISNAMED",
+    "ELINK_ONLY",
+    "LINK_SOURCES",
+    "LinkRelation",
+    "LinkedPmids",
+]

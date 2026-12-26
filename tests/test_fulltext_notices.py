@@ -68,7 +68,7 @@ async def test_one_failed_request_does_not_lose_the_status() -> None:
 async def test_a_notice_is_quoted_or_the_place_to_read_it_is_named() -> None:
     assert (await read_status(_source(), "30866856")).notice.endswith(
         'notice 31744458 says: "Following publication of the original article [1], the authors reported errors in '
-        'Tables 2, 4 and 5."'
+        'Tables 2, 4 and 5."; the whole notice is the full text of PMID 31744458'
     )
     unread = AsyncMock(return_value="")
     assert (await read_status(_source(), "33549193", unread)).notice.endswith(
@@ -85,6 +85,35 @@ async def test_a_notice_is_quoted_or_the_place_to_read_it_is_named() -> None:
         '"In the Original Investigation there were errors in Figure 2."'
         in (await read_status(_source(), "36630140", text)).notice
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "whole"),
+    [
+        ("The dose was given as 5 mg, which was wrong.", False),
+        ("The authors reported errors: the tablets and the configuration were wrong.", False),
+        ("The 95% CI in Table 2 was wrong.", True),
+        ("The legend of Fig. 3 was wrong.", True),
+        ("The sentence should read:", True),
+        ("The error is " + "very " * 200 + "large.", True),
+    ],
+)
+async def test_a_notice_quoted_in_part_says_where_it_goes_on(
+    monkeypatch: pytest.MonkeyPatch, text: str, whole: bool
+) -> None:
+    notice = {"publication_types": ["Published Erratum"], "abstract": text}
+    monkeypatch.setitem(RECORDS, "31744458", notice | {"pmc_id": "PMC6864949", "doi": "10.1000/x"})
+    said = (await read_status(_source(), "30866856")).notice
+    assert "notice 31744458 says: " in said
+    assert said.endswith("; the whole notice is the full text of PMID 31744458") is whole
+    assert said.count("whole notice") == whole
+
+    monkeypatch.setitem(RECORDS, "31744458", notice | {"doi": "10.1000/x"})
+    assert (await read_status(_source(), "30866856")).notice.endswith(
+        "; the whole notice: https://doi.org/10.1000/x"
+    ) is whole
+    monkeypatch.setitem(RECORDS, "31744458", notice)
+    assert "whole notice" not in (await read_status(_source(), "30866856")).notice
 
 
 async def test_retractions_are_read_first_and_notices_not_read_are_named(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .options import DEFAULT_PAGE, _command, _output_options, _positive, _year
+from .options import DEFAULT_PAGE, _command, _OnceAction, _output_options, _positive, _year
 
 if TYPE_CHECKING:
     import argparse
@@ -55,6 +55,8 @@ TRIAL_FIELDS = (
     "derived_pmids",
     "background_pmids",
     "url",
+    "org_study_id",
+    "acronym",
 )
 #: Columns of ``trials --papers`` that say how a paper is tied to a trial.
 PAIR_FIELDS = ("nct", "pmid", "link", "role", "registrations", "primary_completion")
@@ -66,7 +68,8 @@ Columns beside the default ones (--fields +arms,masking adds them, --fields all 
   primary_outcomes   measure [time frame]; secondary_outcomes
   start_date, primary_completion_date, completion_date   with _type: ACTUAL or ESTIMATED
   submitted_date     first sent to the registry; registered_date, results_date: when it posted trial and results
-  sponsor, collaborators, countries, keywords, secondary_ids, aliases (earlier numbers), official_title, url
+  org_study_id       the sponsor's own number of the study; secondary_ids: numbers elsewhere; aliases: earlier NCT ones
+  acronym, official_title, sponsor, collaborators, countries, keywords, url
   doubtful_pmids, derived_pmids, background_pmids   the registry's references that are not in result_pmids
 Values are the registry's codes: NA is its own 'not applicable', an empty cell is not stated.
 
@@ -127,12 +130,22 @@ def add_trial_options(commands: argparse._SubParsersAction[argparse.ArgumentPars
     trials.add_argument(
         "ids", nargs="*", metavar="NUMBER", help="registration numbers, a file, or - for stdin; instead of a search"
     )
-    trials.add_argument("--condition", metavar="TEXT", help="condition or disease, with the registry's synonyms")
     trials.add_argument(
-        "--intervention", metavar="TEXT", help="intervention or treatment, with the registry's synonyms"
+        "--condition", action=_OnceAction, metavar="TEXT", help="condition or disease, with the registry's synonyms"
     )
-    trials.add_argument("--term", metavar="TEXT", help="any other words; the registry's AND, OR, NOT and AREA[] work")
-    trials.add_argument("--sponsor", metavar="TEXT", help="lead sponsor or collaborator")
+    trials.add_argument(
+        "--intervention",
+        action=_OnceAction,
+        metavar="TEXT",
+        help="intervention or treatment, with the registry's synonyms",
+    )
+    trials.add_argument(
+        "--term",
+        action=_OnceAction,
+        metavar="TEXT",
+        help="any other words; the registry's AND, OR, NOT and AREA[] work",
+    )
+    trials.add_argument("--sponsor", action=_OnceAction, metavar="TEXT", help="lead sponsor or collaborator")
     trials.add_argument(
         "--status", action="append", metavar="LIST", help="recruiting, active, completed, terminated ..."
     )
@@ -158,7 +171,7 @@ def add_trial_options(commands: argparse._SubParsersAction[argparse.ArgumentPars
         "--fields",
         metavar="LIST",
         help=f"columns: a,b,c; +a,b adds to the default ones ({' '.join(TRIAL_DEFAULT_FIELDS)}); all; the others are "
-        f"below. With --papers: those of fetch, after {' '.join(PAIR_FIELDS)}",
+        f"below. With --papers: those of fetch, always after {' '.join(PAIR_FIELDS)}",
     )
     _output_options(trials)
 

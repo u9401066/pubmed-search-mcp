@@ -11,9 +11,15 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from pubmed_search.application.citation_network.listing import EDGE_REFERENCES, PUBMED_LINKS_LIMIT
+from pubmed_search.application.citation_network.publication_order import undated_citations
 from pubmed_search.application.records import record_values, unread_citations
 from pubmed_search.domain.services.publication_integrity import assess_integrity
-from pubmed_search.domain.value_objects.linked_pmids import BOOK_CITATIONS, ELINK_ONLY
+from pubmed_search.domain.value_objects.linked_pmids import (
+    BOOK_CITATIONS,
+    CITED_IS_NEWER,
+    DOI_MISNAMED,
+    ELINK_ONLY,
+)
 from pubmed_search.shared.markdown import escape_markdown_text
 from pubmed_search.shared.settings import load_settings
 
@@ -158,6 +164,22 @@ def _filter_text(selection: LinkSelection) -> str:
     return ", ".join(parts)
 
 
+def _named_citations(note: str, pairs: Mapping[str, Sequence[str]]) -> str:
+    """*note* as a sentence with the citations it is about: citing paper to the papers cited."""
+    named = "; ".join(f"{paper} -> {', '.join(cited)}" for paper, cited in list(pairs.items())[:_LISTED_UNTAGGED])
+    more = f"; and those of {len(pairs) - _LISTED_UNTAGGED} more papers" if len(pairs) > _LISTED_UNTAGGED else ""
+    return f"{note[0].upper()}{note[1:]} ({sum(map(len, pairs.values()))}): {named}{more}."
+
+
+def _newer_payload(result: LinkedList | SharedReferences) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    if result.newer:
+        payload["cited_is_newer"] = {"note": CITED_IS_NEWER, "references": result.newer}
+    if note := undated_citations(result.undated):
+        payload["dates_unchecked"] = {"note": note, "pmids": result.undated.failed}
+    return payload
+
+
 def format_linked_list(
     result: LinkedList, relation: LinkRelation, pmid: str, selection: LinkSelection, call: PageCall, fmt: ListFormat
 ) -> str:
@@ -184,8 +206,17 @@ def format_linked_list(
             )
     if only := result.linked.elink_only:
         notes.append(f"{ELINK_ONLY[0].upper()}{ELINK_ONLY[1:]} ({len(only)}): {', '.join(only)}.")
-    if note := unread_citations(result.unchecked):
-        notes.append(f"{note[0].upper()}{note[1:]}: {', '.join(result.unchecked.failed)}.")
+    if misnamed := result.linked.misnamed:
+        named = ", ".join(f"{found} ({escape_markdown_text(doi)})" for found, doi in misnamed.items())
+        notes.append(f"{DOI_MISNAMED[0].upper()}{DOI_MISNAMED[1:]} ({len(misnamed)}): {named}.")
+    if result.newer:
+        notes.append(_named_citations(CITED_IS_NEWER, result.newer))
+    for note, reading in (
+        (unread_citations(result.unchecked), result.unchecked),
+        (undated_citations(result.undated), result.undated),
+    ):
+        if note:
+            notes.append(f"{note[0].upper()}{note[1:]}: {', '.join(reading.failed)}.")
     if result.of_book:
         notes.append(f"PMID {pmid} is {BOOK_CITATIONS}.")
     if result.metrics_unavailable:
@@ -230,8 +261,11 @@ def _linked_json(
         payload["title_only_matches"] = result.title_only
     if result.linked.elink_only:
         payload["elink_only"] = {"note": ELINK_ONLY, "pmids": list(result.linked.elink_only)}
+    if result.linked.misnamed:
+        payload["misnamed"] = {"note": DOI_MISNAMED, "dois": dict(result.linked.misnamed)}
     if note := unread_citations(result.unchecked):
         payload["unchecked"] = {"note": note, "pmids": result.unchecked.failed}
+    payload |= _newer_payload(result)
     if result.of_book:
         payload["coverage"] = f"PMID {pmid} is {BOOK_CITATIONS}"
     return _paged_json(payload, call, more=selection.offset + len(result.records) < matched)
@@ -297,6 +331,8 @@ def format_shared_references(result: SharedReferences, set_note: str, call: Page
             "distinct_works": result.works,
             "reference_lists": _list_sources(result),
             **({"elink_only": {"note": ELINK_ONLY, "references": doubted}} if doubted else {}),
+            **({"misnamed": {"note": DOI_MISNAMED, "references": result.misnamed}} if result.misnamed else {}),
+            **_newer_payload(result),
             "offset": call.offset,
             "next": None,
             "citation_edges": result.edges,
@@ -316,10 +352,15 @@ def format_shared_references(result: SharedReferences, set_note: str, call: Page
     if missing:
         head += f" {len(missing):,} have no reference list in NIH iCite or PubMed"
         head += f": {', '.join(missing)}." if len(missing) <= _MAX_CALL_PMIDS else " and cannot count."
-    if only := doubted:
-        named = "; ".join(f"{paper} -> {', '.join(cited)}" for paper, cited in list(only.items())[:_LISTED_UNTAGGED])
-        more = f"; and those of {len(only) - _LISTED_UNTAGGED} more papers" if len(only) > _LISTED_UNTAGGED else ""
-        head += f" {ELINK_ONLY[0].upper()}{ELINK_ONLY[1:]} ({sum(map(len, only.values()))}): {named}{more}."
+    misnamed = {
+        paper: [f"{pmid} ({escape_markdown_text(doi)})" for pmid, doi in found.items()]
+        for paper, found in result.misnamed.items()
+    }
+    for note, only in ((ELINK_ONLY, doubted), (DOI_MISNAMED, misnamed), (CITED_IS_NEWER, result.newer)):
+        if only:
+            head += f" {_named_citations(note, only)}"
+    if note := undated_citations(result.undated):
+        head += f" {note[0].upper()}{note[1:]}."
     legend = (
         f"n/{result.papers}: papers of the set citing it (reference lists: {_list_sources(result)}); "
         "co-published versions are counted as one, shown by the version most of them cite, the lowest PMID among equals. "

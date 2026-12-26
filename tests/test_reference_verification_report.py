@@ -464,3 +464,234 @@ async def test_notice_titles_are_optional(monkeypatch: pytest.MonkeyPatch) -> No
     row = await ReferenceVerificationService(pubmed).verify_reference(WAKEFIELD_TEXT, index=1)
     assert row["integrity"]["status"] == "retracted"
     assert row["integrity"]["notices"][0]["citation"].startswith("Lancet. 2004")
+
+
+# --- errata that name their article by citation only ------------------------------
+
+# From the records that NCBI sent on 2026-12-26.
+_CCK2R = _record(
+    "26910279",
+    title="Assessment of cholecystokinin 2 receptor (CCK2R) in neoplastic tissue.",
+    authors=["Roy J"],
+    journal="Oncotarget",
+    journal_abbrev="Oncotarget",
+    year="2016",
+    volume="7",
+    issue="12",
+    pages="14605-15",
+    doi="10.18632/oncotarget.7522",
+) | {"comments_corrections": []}
+_CCK2R_TEXT = (
+    "Roy J. Assessment of cholecystokinin 2 receptor (CCK2R) in neoplastic tissue. Oncotarget. 2016;7(12):14605-15."
+)
+
+
+def _addendum(subject: str, title: str = f"Addendum: {_CCK2R['title']}") -> dict[str, Any]:
+    return _record(
+        "40042992",
+        title=title,
+        authors=["Roy J"],
+        journal="Oncotarget",
+        journal_abbrev="Oncotarget",
+        year="2025",
+        volume="16",
+        issue="",
+        pages="132",
+    ) | {
+        "publication_types": ["Journal Article", "Published Erratum"],
+        "comments_corrections": [{"ref_type": "ErratumFor", "pmid": "", "ref_source": subject}],
+    }
+
+
+@pytest.mark.parametrize("subject", ["Oncotarget. 7:14605.", "Oncotarget. 7(12):14605.", "10.18632/oncotarget.7522"])
+async def test_an_erratum_without_a_link_is_found_by_what_it_says_it_is_for(subject: str) -> None:
+    row = await _row([_CCK2R, _addendum(subject)], _CCK2R_TEXT)
+    assert (row["status"], row["integrity"]["status"]) == ("verified", "corrected")
+    (notice,) = row["integrity"]["notices"]
+    assert notice["pmid"] == "40042992" and "Addendum" in notice["title"]
+
+
+@pytest.mark.parametrize(
+    "notice",
+    [
+        _addendum("Oncotarget. 7:14606."),
+        _addendum("Oncotarget. 8:14605."),
+        _addendum("Oncotarget. 7(11):14605."),
+        _addendum("Oncogene. 7:14605."),
+        _addendum("10.18632/oncotarget.752"),
+        # The place alone could be that of a neighbour on the same page.
+        _addendum("Oncotarget. 7:14605.", "Addendum: Assessment of receptor X in tissue."),
+    ],
+)
+async def test_an_erratum_for_another_article_is_not_reported(notice: dict[str, Any]) -> None:
+    row = await _row([_CCK2R, notice], _CCK2R_TEXT)
+    assert (row["integrity"]["status"], row.get("source_warnings")) == ("none_found", None)
+
+
+async def test_errata_of_a_list_take_one_search_and_a_failed_one_is_said() -> None:
+    pubmed = FakePubMed([_CCK2R, POLACK, _addendum("Oncotarget. 7:14605.")])
+    text = f"1. {_CCK2R_TEXT}\n2. {POLACK_TEXT}"
+    rows = (await ReferenceVerificationService(pubmed).verify_reference_list(text))["results"]
+    assert [row["integrity"]["status"] for row in rows] == ["corrected", "none_found"]
+    assert len([query for query, _ in pubmed.search_calls if "published erratum[pt]" in query]) == 1
+
+    pubmed.fail_queries = ("published erratum[pt]",)
+    report = await ReferenceVerificationService(pubmed).verify_reference_list(text)
+    assert report["degraded_sources"] == ["PubMed erratum search"]
+    assert [row["integrity"]["status"] for row in report["results"]] == ["none_found", "none_found"]
+
+
+def _cited(pmid: str, title: str, author: str, place: str) -> tuple[dict[str, Any], str]:
+    """A record of PubMed, and a reference that cites it: ``J Abbrev|2016|7|27|42837-42842``."""
+    journal, year, volume, issue, pages = place.split("|")
+    record = _record(
+        pmid,
+        title=title,
+        authors=[author],
+        journal=journal,
+        journal_abbrev=journal,
+        year=year,
+        volume=volume,
+        issue=issue,
+        pages=pages,
+    )
+    return record | {"comments_corrections": []}, f"{author}. {title} {journal}. {year};{volume}({issue}):{pages}."
+
+
+def _notice_of(pmid: str, title: str, subject: str, journal: str = "Oncotarget") -> dict[str, Any]:
+    return _addendum(subject, title) | {"pmid": pmid, "journal": journal, "journal_abbrev": journal}
+
+
+GLIOMA = (
+    "Histological and molecular analysis of a progressive diffuse intrinsic pontine glioma and synchronous "
+    "metastatic lesions: a case report."
+)
+THYROID = (
+    "The role of oestrogen receptor {} in human thyroid cancer: contributions from coregulatory proteins and the "
+    "tyrosine kinase receptor HER2."
+)
+
+
+@pytest.mark.parametrize(
+    ("title", "author", "place", "notice"),
+    [
+        (GLIOMA, "Nazarian J", "Oncotarget|2016|7|27|42837-42", ("37171383", f"Addendum: {GLIOMA}", "42837-42842")),
+        (
+            THYROID.format("{alpha}"),
+            "Kavanagh DO",
+            "Endocr Relat Cancer|2010|17|1|255-64",
+            ("39591753", f"ERRATUM: {THYROID.format('alpha')}", "Endocr Relat Cancer. 17(1).", "Endocr Relat Cancer"),
+        ),
+    ],
+)
+async def test_an_erratum_that_gives_a_part_of_the_place_needs_the_whole_title(
+    title: str, author: str, place: str, notice: tuple[str, ...]
+) -> None:
+    article, text = _cited("1", title, author, place)
+    row = await _row([article, _notice_of(*notice)], text)
+    assert [item["pmid"] for item in row["integrity"]["notices"]] == [notice[0]]
+
+    pmid, notice_title, subject, *journal = notice
+    for other in (
+        _notice_of(pmid, f"{notice_title[:-1]}: part II.", subject, *journal),
+        _notice_of(pmid, title, subject, *journal),
+        _notice_of(pmid, notice_title, subject, "Cancer Res"),
+        _notice_of(pmid, notice_title, subject.replace("42842", "42843").replace("(1)", "(2)"), *journal),
+        _notice_of(pmid, notice_title, "Oncotarget. 7.", *journal),
+        _notice_of(pmid, notice_title, subject, *journal) | {"year": "2009"},
+    ):
+        assert (await _row([article, other], text))["integrity"]["status"] == "none_found"
+
+
+INFLUENZA = (
+    "Prevention and control of influenza{} Recommendations of the Advisory Committee on Immunization Practices (ACIP)."
+)
+LETTER = "Safety and Efficacy of the BNT162b2 mRNA Covid-19 Vaccine."
+SMOKING = "Electronic cigarettes for smoking cessation."
+
+
+@pytest.mark.parametrize(
+    ("alike", "subject"),
+    [
+        # The report of 2004 and that of 2005 have the same title and the same pages.
+        (
+            [
+                ("15163927", INFLUENZA.format(":"), "Harper SA", "MMWR Recomm Rep|2004|53|RR-6|1-40"),
+                ("16086456", INFLUENZA.format("."), "Harper SA", "MMWR Recomm Rep|2005|54|RR-8|1-40"),
+            ],
+            "1-40",
+        ),
+        (
+            [
+                ("33596348", LETTER, "Skowronski DM", "N Engl J Med|2021|384|16|1576-1577"),
+                ("33596350", LETTER, "Wang X", "N Engl J Med|2021|384|16|1577-1578"),
+            ],
+            "N Engl J Med. 384(16).",
+        ),
+        # Volume 1 of a Cochrane review is that of each January.
+        (
+            [
+                ("38189560", SMOKING, "Lindson N", "Cochrane Database Syst Rev|2024|1|1|CD010216"),
+                ("39878158", SMOKING, "Lindson N", "Cochrane Database Syst Rev|2025|1|1|CD010216"),
+            ],
+            "Cochrane Database Syst Rev. 1:CD010216.",
+        ),
+    ],
+)
+async def test_an_erratum_that_fits_two_articles_counts_for_neither(
+    alike: list[tuple[str, str, str, str]], subject: str
+) -> None:
+    (first, text), (second, _) = (_cited(*item) for item in alike)
+    notice = _notice_of("99", f"Erratum: {first['title']}", subject, first["journal"])
+    assert (await _row([first, notice], text))["integrity"]["status"] == "corrected"
+    assert (await _row([first, second, notice], text))["integrity"]["status"] == "none_found"
+
+
+async def test_an_unlinked_erratum_is_added_to_the_newer_version() -> None:
+    article = _CCK2R | {"comments_corrections": [{"ref_type": "UpdateIn", "pmid": "5", "ref_source": "Oncotarget"}]}
+    newer, _ = _cited("5", "Receptors again.", "Roy J", "Oncotarget|2020|11|1|1-9")
+    row = await _row([article, newer, _addendum("Oncotarget. 7:14605.")], _CCK2R_TEXT)
+    assert row["integrity"]["status"] == "corrected"
+    assert [item["pmid"] for item in row["integrity"]["notices"]] == ["40042992", "5"]
+    (finding,) = [text for text in reference_findings(row) if "corrected" in text]
+    assert "Addendum" in finding and 'updated: newer version 5 2020 "Receptors again."' in finding
+
+
+async def test_the_reply_names_a_failed_source_and_claims_no_more_than_was_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    records = [_CCK2R, _addendum("Oncotarget. 7:14605.")]
+    reply = await _tool(monkeypatch, records, _CCK2R_TEXT)
+    assert "INCOMPLETE" not in reply and "have none in PubMed" not in reply
+    monkeypatch.setattr(FakePubMed, "search_page", _failing_search(FakePubMed.search_page))
+    reply = await _tool(monkeypatch, records, _CCK2R_TEXT)
+    assert "INCOMPLETE, not every source answered: PubMed erratum search" in reply
+
+
+def _failing_search(search: Any) -> Any:
+    async def search_page(self: FakePubMed, query: str, *args: Any, **kwargs: Any) -> Any:
+        if "published erratum[pt]" in query:
+            raise RuntimeError("down")
+        return await search(self, query, *args, **kwargs)
+
+    return search_page
+
+
+async def test_a_slow_erratum_search_costs_little_time_and_no_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    pubmed = FakePubMed([_CCK2R, WAKEFIELD, *NOTICES])
+    search = pubmed.search_page
+
+    async def search_page(query: str, *args: Any, **kwargs: Any) -> Any:
+        if "published erratum[pt]" in query:
+            await asyncio.sleep(30)
+        return await search(query, *args, **kwargs)
+
+    monkeypatch.setattr(pubmed, "search_page", search_page)
+    # The shell gives the follow-up minutes, which are not for this search.
+    monkeypatch.setattr("pubmed_search.application.reference_verification.service.ERRATUM_SEARCH_MAX_SECONDS", 0.2)
+    service = ReferenceVerificationService(pubmed, follow_up_timeout_seconds=300, total_timeout_seconds=600)
+    started = asyncio.get_running_loop().time()
+    report = await service.verify_reference_list(f"1. {_CCK2R_TEXT}\n2. {WAKEFIELD_TEXT}")
+    assert asyncio.get_running_loop().time() - started < 5
+    assert report["degraded_sources"] == ["PubMed erratum search"]
+    assert all(notice["title"] for notice in report["results"][1]["integrity"]["notices"])

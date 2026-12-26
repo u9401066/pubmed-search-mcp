@@ -49,19 +49,29 @@ class CountSource(Protocol):
     ) -> dict[str, Any]: ...
 
 
+def _lines(text: str) -> list[tuple[str | None, str]]:
+    """The name written in front of each query, if any, and the query."""
+    lines = [line for line in map(str.strip, text.splitlines()) if line and not line.startswith("# ") and line != "#"]
+    return [(match[1], match[2]) if (match := _NAMED_RE.fullmatch(line)) else (None, line) for line in lines]
+
+
 def parse_strategy(text: str) -> dict[str, str]:
     """``name: query`` per line; a line without a name gets its number, and ``# `` starts a comment.
 
     Lines that would have the same name are told apart as ``name (line 2)``, which no ``#name`` can mean.
     """
-    lines = [line for line in map(str.strip, text.splitlines()) if line and not line.startswith("# ") and line != "#"]
-    matches = [_NAMED_RE.fullmatch(line) for line in lines]
-    names = [match[1] if match else str(number) for number, match in enumerate(matches, start=1)]
+    lines = _lines(text)
+    names = [name or str(number) for number, (name, _query) in enumerate(lines, start=1)]
     lines_named = Counter(names)
     return {
-        name if lines_named[name] == 1 else f"{name} (line {number})": match[2] if match else line
-        for number, (name, match, line) in enumerate(zip(names, matches, lines, strict=True), start=1)
+        name if lines_named[name] == 1 else f"{name} (line {number})": query
+        for number, (name, (_given, query)) in enumerate(zip(names, lines, strict=True), start=1)
     }
+
+
+def unnamed_lines(text: str) -> set[str]:
+    """The names :func:`parse_strategy` made up: numbers of lines that nobody wrote."""
+    return {str(number) for number, (name, _query) in enumerate(_lines(text), start=1) if name is None}
 
 
 def _references(query: str) -> list[str]:
@@ -243,4 +253,5 @@ __all__ = [
     "parse_strategy",
     "resolve_strategy",
     "smallest_cover",
+    "unnamed_lines",
 ]

@@ -56,6 +56,8 @@ from pubmed_search.infrastructure.sources.jats import is_licence_notice, is_pdf_
 from pubmed_search.infrastructure.sources.table_text import (
     TableCell,
     cell_indent,
+    citation_text,
+    joined_citations,
     note_letters,
     superscript_text,
     table_row_cells,
@@ -184,6 +186,8 @@ _TABLE_CONTAINER_TAGS = frozenset({"table", "tbody", "tfoot", "thead"})
 _PARAGRAPH_TAGS = frozenset({"p", "ul", "ol", "dl", "blockquote", "pre"})
 # Set here on a raised letter that marks a note of its table.
 _MARKS_NOTE = "data-marks-note"
+# Set here on a link to an entry of the reference list, with the id of that entry.
+_CITES = "data-cites"
 _PMCID_IN_URL_RE = re.compile(r"/articles/(PMC\d+)", re.IGNORECASE)
 _SUPPLEMENT_LINK_RE = re.compile(r"/articles/instance/\d+/bin/[^/?#]+$")
 _PUBMED_LINK_RE = re.compile(r"pubmed\.ncbi\.nlm\.nih\.gov/(\d+)")
@@ -360,8 +364,33 @@ def _is_dropped(node: _Element) -> bool:
     return node.tag in _DROP_TAGS or "hidden" in node.attrs or node.attrs.get("aria-hidden") == "true"
 
 
+def _is_reference_list(node: _Element) -> bool:
+    return node.tag == "section" and "ref-list" in node.classes
+
+
+def _mark_citations(root: _Element) -> None:
+    """Mark every link whose target is an entry of the reference list; the page does not say so of the link."""
+    entries = {
+        node.attrs.get("id")
+        for ref_list in root.find_all(_is_reference_list)
+        for node in ref_list.iter()
+        if node.tag == "li"
+    }
+    for node in root.iter():
+        target = node.attrs.get("href", "")
+        if node.tag == "a" and target[:1] == "#" and target[1:] in entries:
+            node.attrs[_CITES] = target
+
+
+def _cited(node: _Element | str | None) -> str:
+    """What a link to the reference list names; empty for anything else."""
+    return node.attrs.get(_CITES, "") if isinstance(node, _Element) else ""
+
+
 def _collect_text(node: _Element, parts: list[str]) -> None:
+    before: _Element | str | None = None
     for child in node.children:
+        previous, before = before, child
         if isinstance(child, str):
             parts.append(child)
             continue
@@ -377,8 +406,16 @@ def _collect_text(node: _Element, parts: list[str]) -> None:
             parts.append(math_text(_math_node(child)))
             continue
         if child.tag == "sup":
-            linked = _MARKS_NOTE in child.attrs or child.find(lambda node: node.tag == "a") is not None
-            parts.append(superscript_text(_text(child), is_reference=linked))
+            linked = _MARKS_NOTE in child.attrs or _cited(node) or child.find(lambda inner: inner.tag == "a")
+            raised = ["["]  # Citations inside are already bracketed as a group.
+            _collect_text(child, raised)
+            parts.append(superscript_text(_visible("".join(raised)[1:]), is_reference=bool(linked)))
+            continue
+        if cited := _cited(child):
+            number = _raw_text(child)
+            if _cited(previous) not in {"", cited}:
+                parts.append(joined_citations(parts, number))
+            parts.append(citation_text(number, parts))
             continue
         block = child.tag in _BLOCK_TAGS
         if block:
@@ -395,9 +432,11 @@ def _math_node(node: _Element) -> MathNode:
 
 def _text(node: _Element | None) -> str:
     """Visible text of one element with whitespace collapsed to single spaces."""
-    if node is None:
-        return ""
-    return " ".join(drop_invisible(_raw_text(node)).split())
+    return "" if node is None else _visible(_raw_text(node))
+
+
+def _visible(text: str) -> str:
+    return " ".join(drop_invisible(text).split())
 
 
 def _raw_text(node: _Element) -> str:
@@ -666,7 +705,7 @@ def _loose_images(body: _Element) -> list[_Element]:
 
 def _parse_references(body: _Element) -> list[dict[str, Any]]:
     references: list[dict[str, Any]] = []
-    for ref_list in body.find_all(lambda node: node.tag == "section" and "ref-list" in node.classes):
+    for ref_list in body.find_all(_is_reference_list):
         for item in ref_list.find_all(lambda node: node.tag == "li"):
             if _find_within(item, lambda node: node.tag == "li", _SHORT_SEARCH_DEPTH) is not None:
                 continue
@@ -800,6 +839,7 @@ def parse_pmc_article_html(html: str, *, pmcid: str | None = None, page_url: str
         logger.warning("PMC page layout changed: no article body container was found")
         raise_provider_schema_error(_SERVICE_NAME)
 
+    _mark_citations(body)
     try:
         abstract = _parse_abstract(body)
         sections: list[dict[str, Any]] = []

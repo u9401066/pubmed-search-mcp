@@ -15,6 +15,8 @@ from pubmed_search.application.reference_verification.findings import (
     reference_findings,
     reference_verdict,
     repeated_works,
+    summary_remarks,
+    wrong_fields,
 )
 from pubmed_search.infrastructure.sources.crossref import CrossrefTitles
 from pubmed_search.shared.exceptions import PublicRequestError
@@ -27,7 +29,6 @@ if TYPE_CHECKING:
     import argparse
 
     from pubmed_search.application.evidence_check import ItemResult
-    from pubmed_search.application.reference_verification.findings import Verdict
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
 #: References verified together; each batch has a time limit of its own.
@@ -63,7 +64,7 @@ async def check_refs(args: argparse.Namespace, searcher: LiteratureSearcher) -> 
             {
                 "n": start + row["index"],
                 "verdict": verdict,
-                "wrong_fields": _wrong_fields(row, verdict),
+                "wrong_fields": wrong_fields(row) or None,
                 "pmid": (row["matched_article"] or {}).get("pmid") or None,
                 "detail": " | ".join(reference_findings(row)) or None,
                 "reference": row["input_reference"],
@@ -89,8 +90,6 @@ async def check_refs(args: argparse.Namespace, searcher: LiteratureSearcher) -> 
     else:
         code = EXIT_OK if verdicts.keys() <= {"OK", "CORRECTED"} else EXIT_FOUND
     checked = len(rows) - verdicts["NOT_CHECKED"]
-    online = sum(1 for row in checks if row.get("cites_online_year") and "corrections_withheld_reason" not in row)
-    also_wrong = sum(1 for row in rows if row["wrong_fields"] and row["verdict"] != "FIX")
     if args.format == "jsonl":
         # The parts of ``detail`` a program would otherwise have to read out of the text.
         columns = columns if args.fields else list(REFERENCE_FIELDS)
@@ -100,8 +99,7 @@ async def check_refs(args: argparse.Namespace, searcher: LiteratureSearcher) -> 
         table(columns, rows, args.format),
         f"{checked} of {len(rows)} references checked | "
         + ", ".join(f"{count} {verdict}" for verdict, count in verdicts.most_common())
-        + (f" | {online} cite the year of the online publication, not of the issue" if online else "")
-        + (f" | {also_wrong} with a notice also have a wrong field" if also_wrong else "")
+        + "".join(f" | {remark}" for remark in summary_remarks(checks))
         + f" | {_elapsed(started)}",
         summary=[tsv_line(("verdict", verdict, count)) for verdict, count in verdicts.most_common()],
         problems=problems,
@@ -123,15 +121,6 @@ def _printed(row: dict[str, Any], *, whole: bool) -> dict[str, Any]:
         for name in REFERENCE_FIELDS[len(REFERENCE_DEFAULT_FIELDS) :]
     }
     return row | structured
-
-
-def _wrong_fields(row: dict[str, Any], verdict: Verdict) -> list[str] | None:
-    """The fields that differ from the record a verdict is about; ``None`` where the match itself is in doubt.
-
-    A retraction is reported for the record at the cited place or identifier, so every difference from it counts.
-    """
-    differing = row["corrections"] or (row.get("differences", []) if verdict in {"RETRACTED", "CONCERN"} else [])
-    return [item["field"] for item in differing] or None
 
 
 def _quotes(text: str) -> list[EvidenceItem]:

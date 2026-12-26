@@ -63,6 +63,8 @@ _PROGRESS_SECONDS = (15, 30)
 _STUCK_SECONDS = 5.0
 #: The command under way, or the last one, and its event loop, for the signal handlers.
 _running: tuple[Progress, asyncio.AbstractEventLoop] | None = None
+#: Whether the process is this command alone, and may end while a request still hangs.
+_own_process = False
 
 
 def _say(text: str) -> None:
@@ -110,6 +112,8 @@ async def _watched(args: argparse.Namespace) -> int:
 
     from pubmed_search.shared.progress import Progress, current_progress
 
+    from .output import EXIT_INCOMPLETE
+
     async def tell() -> None:
         seconds = 0
         for pause in chain(_PROGRESS_SECONDS, repeat(_PROGRESS_SECONDS[-1])):
@@ -126,7 +130,7 @@ async def _watched(args: argparse.Namespace) -> int:
         output = await _run(args)
         progress.finishing = True
         progress.exit_code = _finish(args, output)
-        if progress.stop.is_set():
+        if progress.stop.is_set() or (_own_process and progress.exit_code == EXIT_INCOMPLETE):
             # A request may still hold a worker thread, which the end of the loop would wait for.
             _leave(progress.exit_code)
         return progress.exit_code
@@ -338,6 +342,9 @@ def _terminated(_signal: int, _frame: FrameType | None) -> None:
 
 def run() -> None:
     """Console entry point."""
+    global _own_process
+
+    _own_process = True
     signal.signal(signal.SIGINT, _interrupted)
     signal.signal(signal.SIGTERM, _terminated)
     # The same bytes on every platform, whatever the locale says.

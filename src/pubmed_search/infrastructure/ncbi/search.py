@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from io import BytesIO
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from Bio import Entrez
@@ -134,6 +135,8 @@ _MONTHS = {
 }
 # ``e250061``, ``eaaf9547``, ``3479``, ``bcr2016218959``, ``2024.12.11.628068``, ``arXiv:2303.03793v1``.
 _ARTICLE_NUMBER_RE = re.compile(r"(?:arXiv:)?[A-Za-z]{0,5}\d[\w.-]{0,24}")
+# PubMed also has some without hyphens, and older ones as an address.
+_ORCID_RE = re.compile(r"\b(\d{4})-?(\d{4})-?(\d{4})-?(\d{3}[\dXx])\b")
 
 
 class ESearchIdList(tuple[list[str], int, str, str]):  # noqa: SLOT001 - instance __dict__ carries diagnostics
@@ -562,6 +565,16 @@ class SearchMixin:
         except Exception as exc:
             raise_ncbi_infrastructure_error("fetch_details", exc)
 
+    async def _keep_records(self, payload: bytes, pmids: list[str]) -> None:
+        """Keep the records of an EFetch reply that was read for their references, so that they are not read again."""
+        if self._record_cache is None:
+            return
+        try:
+            papers = await asyncio.to_thread(Entrez.read, BytesIO(payload))
+            await self._record_cache.put(self._parse_fetch_results(papers, expected_pmids=pmids))
+        except Exception as exc:  # the reply served its purpose, and the records are read when needed
+            logger.warning("The records of a reference list were not kept (%s)", type(exc).__name__)
+
     def _parse_fetch_results(
         self,
         papers: Any,
@@ -666,6 +679,7 @@ class SearchMixin:
             "title": title,
             "authors": authors,
             "authors_full": authors_full,
+            "orcids": self._extract_orcids(article_data),
             "abstract": abstract_text,
             "abstract_sections": abstract_sections,
             "keywords": keywords,
@@ -681,6 +695,11 @@ class SearchMixin:
             "epub_date": epub_date,
             **self._extract_entry_dates(pubmed_data),
             **({"original_title": original} if (original := original_title(article_data)) else {}),
+            **(
+                {"other_abstracts": others}
+                if not abstract_text and (others := self._extract_other_abstracts(medline_citation))
+                else {}
+            ),
             **journal_info,
             **({} if self._lists_all_authors(article_data, journal_info["year"]) else {"authors_complete": False}),
         }
@@ -735,6 +754,7 @@ class SearchMixin:
             "title": plain_title(document.get("ArticleTitle")) or book_title,
             "authors": authors,
             "authors_full": authors_full,
+            "orcids": self._extract_orcids({"AuthorList": record_authors}),
             "abstract": abstract_text,
             "abstract_sections": abstract_sections,
             "keywords": self._extract_keywords(document),
@@ -761,7 +781,8 @@ class SearchMixin:
     def _extract_entry_dates(pubmed_data: dict) -> dict[str, str]:
         """``crdt``, the day the record entered PubMed, and ``edat``, PubMed's entry date, as ``2020-12-10``.
 
-        The history of the XML names them ``entrez`` and ``pubmed``. PubMed sets
+        ``received`` and ``accepted`` are the days of the manuscript, which only a part of the publishers send.
+        The history of the XML names the first two ``entrez`` and ``pubmed``. PubMed sets
         the second to the publication date of an article that was added late, and
         both of a book or chapter to the day of its last revision or publication.
         """
@@ -772,7 +793,12 @@ class SearchMixin:
             key: "-".join(str(days[status].get(part) or "").zfill(2) for part in ("Year", "Month", "Day"))
             if status in days
             else ""
-            for key, status in (("crdt", "entrez"), ("edat", "pubmed"))
+            for key, status in (
+                ("crdt", "entrez"),
+                ("edat", "pubmed"),
+                ("received", "received"),
+                ("accepted", "accepted"),
+            )
         }
 
     @staticmethod
@@ -824,13 +850,7 @@ class SearchMixin:
                     fore_name = author.get("ForeName", "")
                     initials = author.get("Initials", "")
 
-                    # Extract affiliations if available
-                    affiliations = []
-                    if "AffiliationInfo" in author:
-                        for aff_info in author["AffiliationInfo"]:
-                            if "Affiliation" in aff_info:
-                                affiliations.append(aff_info["Affiliation"])
-
+                    affiliations = self._extract_affiliations(author)
                     authors.append(f"{last_name} {fore_name}".strip())
                     author_entry = {
                         "last_name": last_name,
@@ -842,9 +862,30 @@ class SearchMixin:
                     authors_full.append(author_entry)
                 elif "CollectiveName" in author:
                     authors.append(author["CollectiveName"])
-                    authors_full.append({"collective_name": author["CollectiveName"]})
+                    group = {"collective_name": author["CollectiveName"]}
+                    if affiliations := self._extract_affiliations(author):
+                        group["affiliations"] = affiliations
+                    authors_full.append(group)
 
         return authors, authors_full
+
+    @staticmethod
+    def _extract_affiliations(author: dict) -> list[str]:
+        return [item["Affiliation"] for item in author.get("AffiliationInfo") or () if "Affiliation" in item]
+
+    @staticmethod
+    def _extract_orcids(article_data: dict) -> list[str]:
+        """The ORCID iD of each of the ``authors``, ``""`` for one without: ``0000-0002-1825-0097``."""
+        found = []
+        for author in article_data.get("AuthorList") or ():
+            if "LastName" in author or "CollectiveName" in author:
+                given = (
+                    _ORCID_RE.search(str(item))
+                    for item in author.get("Identifier") or ()
+                    if getattr(item, "attributes", {}).get("Source") == "ORCID"
+                )
+                found.append(next(("-".join(match.groups()).upper() for match in given if match), ""))
+        return found
 
     def _extract_abstract(self, article_data: dict) -> tuple[str, list[dict[str, Any]]]:
         """Return the abstract as plain text and where its structured sections lie.
@@ -876,6 +917,16 @@ class SearchMixin:
                 )
             text += body
         return text, sections
+
+    @staticmethod
+    def _extract_other_abstracts(medline_citation: dict) -> list[str]:
+        """Type and language of each ``OtherAbstract``, such as ``PIP (eng)``; a record can have one and no abstract."""
+        found = []
+        for other in medline_citation.get("OtherAbstract") or []:
+            if any(plain_abstract_text(str(part)) for part in other.get("AbstractText") or []):
+                attributes = getattr(other, "attributes", {})
+                found.append(f"{attributes.get('Type') or 'no type'} ({attributes.get('Language') or 'no language'})")
+        return list(dict.fromkeys(found))
 
     def _extract_journal_info(self, article_data: dict) -> dict[str, str]:
         """Extract journal information from article data."""

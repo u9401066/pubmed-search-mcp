@@ -330,6 +330,8 @@ class FakePubMed:
                 return first <= record["year"] <= (last or first)
             case "AID":
                 return text == _fold(record["doi"])
+            case "pt":
+                return text in map(_fold, record.get("publication_types", ()))
         raise AssertionError(f"Unexpected field in {token[0]}")
 
 
