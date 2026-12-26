@@ -14,7 +14,7 @@ The PubMed search code can be traced to November 25, 2025 in `med-paper-assistan
 
 | Choose a version | Start here |
 | --- | --- |
-| Published v0.22.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.22.0` as its argument. Set `NCBI_EMAIL` to your research contact. The stdio command publishes 14 core research tools; set `PUBMED_TOOL_PROFILE=full` for all **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
+| Published v0.23.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.23.0` as its argument. Set `NCBI_EMAIL` to your research contact. The stdio command publishes 14 core research tools; set `PUBMED_TOOL_PROFILE=full` for all **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
 | Development checkout | Build the plugin from this checkout with the command below to test local changes. |
 
 ```sh
@@ -25,16 +25,16 @@ Select the generated directory in your agent's plugin installer. Keep the checko
 
 Four blinded review cases tested whether MeSH previews improve search decisions. [Methods, screening costs and results](docs/reports/mesh-preflight-2017/README.md)
 
-## What's new in v0.22.0
+## What's new in v0.23.0
 
-An agent with a shell did 20 new tasks with v0.21.0 without being told about the plugin. It used these tools in 19, answered all 20 perfectly, and then rated what it had used: the command 84 of 100, its own API calls 82, the MCP tools 68. v0.22.0 fixes what it marked down. [Report (繁中)](docs/reports/noninferiority_gate1_2026-12-25.md)
+An agent with a shell did 20 harder tasks with v0.22.0 without being told about the plugin. It used these tools in 16 and got all 20 right after two independent judges had settled five disputed cells. It rated the command 85 of 100 and its own API calls 90. v0.23.0 fixes what it marked down. [Report (繁中)](docs/reports/noninferiority_gate2a_2026-12-25.md)
 
-- **Full text says what is missing**: every panel of a table is printed, not only the first; a page that only points to a PDF no longer counts as full text; meeting abstracts and letters in one record are read whole. `get_fulltext` takes up to 10 articles and `find` returns only the sentences you look for.
-- **Several questions at once**: `search --file` runs one query per line, `--grep` keeps the records whose text matches, and a search that finds nothing names the part that emptied it.
-- **Citations in both directions**: `expand --min-links 2` lists the records linked to two or more of your papers and names the link.
-- **References in other languages and book chapters** are matched and checked; a reference that is not found lists the closest records.
-- **Trials**: arms, masking and dates, papers that carry the registration number, and numbers of 17 other registries such as jRCT, ISRCTN and ChiCTR.
-- **Behind a proxy**, a fixed list of public hosts (PMC, Crossref, DOAJ, Zenodo, NCBI) is now read by default; publisher sites still need `PUBMED_TRUST_OUTBOUND_PROXY=true`.
+- **Table rows that can be read alone**: `fulltext --grep` and `get_fulltext(find=...)` give a matching table row with its column headings and its place in the table. `--images` saves the figures.
+- **Corrections say what they corrected**: a corrected or retracted article quotes its notice, or says where to read it.
+- **Many PMIDs at once**: a list of about 30 or more PMIDs in one argument no longer fails, and links of 200 papers take about 15 s instead of 100 s.
+- **Reference lists are more complete**: cited books and chapters are included, and a doubtful link is marked. `shared --merge` counts versions of one work once.
+- **Reference checking**: a year of online publication or a missing subtitle is no longer called an error when nothing else fits, and references that match one record twice are named.
+- **Unknown authors**: a name PubMed does not know no longer returns papers by everyone with the same initials.
 
 v0.20.0 introduced the shell command and made 14 core tools the default over stdio (`PUBMED_TOOL_PROFILE=full` publishes all 46). Every release is in the [changelog](CHANGELOG.md).
 

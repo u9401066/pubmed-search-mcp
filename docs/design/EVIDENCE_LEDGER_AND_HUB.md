@@ -103,11 +103,11 @@ seeds it and adjudicates; several screeners (Haiku) loop `next_batch` and
 
 An agent can judge what it reads, but it cannot know what its query missed. The
 includes point at the missing studies, and the ledger already holds the
-includes. `expand` (`recall-expand/2`) adds one round of candidates:
+includes. `expand` (`recall-expand/3`) adds one round of candidates:
 
 1. **Seeds** are the ledger's effective includes (at most 500).
 2. **Neighbours** are each seed's references and citing papers (the union of
-   iCite and PubMed's links) and PubMed's 100 most similar articles with their scores.
+   iCite and PubMed) and PubMed's 100 most similar articles with their scores.
 3. **Rank.** A candidate's citation score is the sum over the seeds it is linked
    to of 1 / √(size of that seed's neighbourhood), so a link to a paper cited by
    thousands counts less. Its similarity score is the sum of the seeds'

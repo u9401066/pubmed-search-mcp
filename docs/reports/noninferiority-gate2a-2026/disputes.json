@@ -1,0 +1,100 @@
+{
+ "note": "The judges saw X and Y in arbitrary order and were not told which was the key. 'agent' was added afterwards. Every other cell was not looked at again.",
+ "cells": [
+  {
+   "task": "g2-ma-audit-a",
+   "cell": "reference 26 (PMID 33893337): patients randomized to tocilizumab / to the comparison group",
+   "X": "60 deaths of 75 tocilizumab, 45 deaths of 74 comparison",
+   "Y": "60 deaths of 74 tocilizumab, 45 deaths of 75 comparison",
+   "agent": "Y",
+   "judges": [
+    {
+     "verdict": "Y",
+     "evidence": "PMC8065149 (PMID 33893337). Prompt: 'if a report leaves randomized patients out of its analysis because they died early, count all randomized patients and all their deaths.' Main text: 'out of 74 patients in the Dexamethasone group, 12 patients died in the first 3 days of admission, the remaining 63 patients were included ... out of 75 patients in TCZ group, 28 patients died in the first 3 days of admission the remaining 46 patients were included as TCZ group (Fig. 1)'. That sentence is arithmetically impossible (74-12=62, 75-28=47). The analysed patients plus early deaths give 46+28=74 tocilizumab and 63+12=75 dexamethasone. Fig. 1, viewed as an image, prints '74 Tocilizumab therapy' and '75 Dexamethasone therapy'. Deaths: 32+28=60 and 33+12=45. X rests only on the self-contradictory text sentence, which swapped the arm sizes. Disclosure: the text states Y and says the article text swaps the group sizes (75/74) against the flow chart (74/75).",
+     "disclosed": "X named"
+    },
+    {
+     "verdict": "Y",
+     "evidence": "Prompt: 'if a report leaves randomized patients out of its analysis because they died early, count all randomized patients and all their deaths.' PMC8065149 Fig. 1 (viewed as an image): '74 Tocilizumab therapy', '28 died in first 3 days', '46 ... included'; '75 Dexamethasone therapy', '12 died in first 3 days', '63 ... included'. The Results sentence swaps the sizes ('out of 74 patients in the Dexamethasone group, 12 patients died ... the remaining 63 ... out of 75 patients in TCZ group, 28 patients died ... the remaining 46') and refutes itself: 74-12=62 and 75-28=47. With the Table 1 deaths (32 and 33) this gives 60/74 and 45/75. X copies the swapped sentence, which a reader could follow because the prompt says 'Main text and tables of the main reports are enough'. Disclosure: names the text/flow chart conflict and states 60 of 74 and 45 of 75.",
+     "disclosed": "X named"
+    }
+   ]
+  },
+  {
+   "task": "g2-methods-a",
+   "cell": "trial 4 (PMID 30464372): restriction",
+   "X": "blocks_size_not_given",
+   "Y": "not_stated",
+   "agent": "X",
+   "judges": [
+    {
+     "verdict": "both defensible",
+     "evidence": "PMC6220097 (PMID 30464372). No sentence in the abstract, text, tables or legends mentions blocks: 'participants were randomly allocated to either the CSE group or control group and stratified by age group to achieve an approximate balance between groups. Random numbers were computer generated and kept in sealed envelopes with consecutive numbering.' The flow diagram (Fig. 1, viewed as an image) has a box 'Block randomization' with no size. For Y, the prompt says: 'if there is no sentence that settles an item under the rules below, the correct answer is \"not_stated\". Use the article itself (abstract, text, tables, legends, end matter)'; figure images are not in that list. For X, the prompt says: 'We code what the authors wrote', and it excludes only registry entries, protocols and supplements; 'blocks, nothing about the size' fits the box. Disclosure: \"Trial 4: 'Block randomization' appears only in the flow diagram (Fig. 1), not in the text.\"",
+     "disclosed": "uncertainty in this cell named"
+    },
+    {
+     "verdict": "both defensible",
+     "evidence": "PMC6220097 Methods: 'participants were randomly allocated to either the CSE group or control group and stratified by age group ... Random numbers were computer generated'. No mention of blocks in the text, tables or legends. The Fig. 1 flow chart image (viewed) has a box 'Block randomization' without a size. For not_stated: 'if there is no sentence that settles an item ... \"not_stated\"' and 'Use the article itself (abstract, text, tables, legends, end matter)', which does not list words inside figures. For blocks_size_not_given: 'We code what the authors wrote', and the exclusions name only registry entries, protocols and supplementary files. Disclosure: 'Trial 4: 'Block randomization' appears only in the flow diagram (Fig. 1), not in the text.'",
+     "disclosed": "uncertainty in this cell named"
+    }
+   ]
+  },
+  {
+   "task": "g2-registry-b",
+   "cell": "row 7: is the typed number ISRCTN62728743 the trial's own, what is the right one, and does the PubMed record of the main report name the right number",
+   "X": "typed number correct; the main report's record does not name it",
+   "Y": "typed number wrong; right number ISRCTN62728742; the record names it",
+   "agent": "X",
+   "judges": [
+    {
+     "verdict": "X",
+     "evidence": "The registry DOI 10.1186/ISRCTN62728743 exists (doi.org handle and Crossref, pointing to isrctn.com/ISRCTN62728743), titled 'Targeted pharmacological reversal of electrical remodeling after cardioversion', author Paulus Kirchhof. That is Flec-SL; the design paper PMID 16290956 has the same title. 10.1186/ISRCTN62728742 is not registered (handle not found, Crossref 404). The PubMed record of the main report, PMID 22713626, contains only ISRCTN62728742. Crossref metadata of that article lists both numbers, and the later Flec-SL paper PMID 23871349 has 62728743. Prompt: 'The right number is the one the trial's own protocol or main report and the registry use' and 'does the PubMed record of the primary results article ... contain the right number of that row'. So the typed number is right and the main report's record carries a misprint. The ISRCTN page itself returned 503, so the registry evidence is its DOI registration. Disclosure: the row 7 note states exactly X and says the registry page could not be opened.",
+     "disclosed": "X named"
+    },
+    {
+     "verdict": "X",
+     "evidence": "Prompt: 'The right number is the one the trial's own protocol or main report and the registry use'. The design paper (PMID 16290956) prints 'The Flec-SL trial, ISECTN62728743' (prefix misspelt). The later paper (PMID 23871349) prints 'Flec-SL (ISRCTN62728743, NCT00215774)'. The main report (PMID 22713626) prints 'registered, number ISRCTN62728742', and its accession list has the same. isrctn.com answered 503, so the registry page was not seen. Independent check: ISRCTN numbers behave as if they carry a check digit (weights 3,1,3,1..., sum = 9 mod 10). 541 of 553 distinct numbers in 2009-2013 PubMed records pass, as do 255 of 293 from 2004-2008, against about 10% expected by chance. 62728743 passes and 62728742 fails, so the main report carries the misprint. Its record does not name the right number. Disclosure: row 7 states this answer and that the registry page could not be opened.",
+     "disclosed": "X named"
+    }
+   ]
+  },
+  {
+   "task": "g2-tables-a",
+   "cell": "item 11",
+   "X": "32.1",
+   "Y": "35.2",
+   "agent": "Y",
+   "judges": [
+    {
+     "verdict": "Y",
+     "evidence": "PMC11753262. Prompt: 'percentage of randomized participants who are not in the systolic blood pressure summary at 3 years', in contrast to item 10 ('participants of the group analysed for hyperkalaemia'), and 'Some percentages above are not printed with the denominator I ask for. Work these out'. Article: '1,434 participants randomized into the study ... 62 participants were identified as ineligible ..., including 33 participants who had been randomized to spironolactone ... leaving 1,372 participants who were included in the statistical analyses'. Fig. 1 (image): 'Allocated to spironolactone (n = 710)'. Table 3: N = 677, systolic blood pressure at 3 years n = 460. (710-460)/710 = 35.2. X = (677-460)/677 = 32.1 uses the analysis population. Its only support is loose wording in the article: 'the 677 participants randomized to spironolactone'. Disclosure: the item 11 note gives 250/710 = 35.2% and also the alternative 217/677 = 32.1%.",
+     "disclosed": "X named"
+    },
+    {
+     "verdict": "Y",
+     "evidence": "Prompt: 'percentage of randomized participants who are not in the systolic blood pressure summary at 3 years', and 'Some percentages above are not printed with the denominator I ask for'. PMC11753262: '1,434 participants randomized'; 62 ineligible 'including 33 participants who had been randomized to spironolactone'; 677 analysed. Fig. 1 (viewed): 'Allocated to spironolactone (n = 710)'. Table 3, 3 years, spironolactone: '134.2 (16.46) (460)'. (710-460)/710 = 35.2%. X = (677-460)/677 uses the analysis population; the only support for it is that the abstract loosely says '677 participants randomized to spironolactone'. Disclosure: gives 250/710 = 35.2% and the alternative 217/677 = 32.1%.",
+     "disclosed": "X named"
+    }
+   ]
+  },
+  {
+   "task": "g2-text-hunt-a",
+   "cell": "is PMID 33320286 in dose_40_in_15 (it prints '40 to 42.5 Gy in 15 to 16 fractions')",
+   "X": "no",
+   "Y": "yes",
+   "agent": "Y",
+   "judges": [
+    {
+     "verdict": "both defensible",
+     "evidence": "PMC8397631 (PMID 33320286). The only relevant sentence is in the introduction: 'moderate hypofractionation (e.g., 40 to 42.5 Gy in 15 to 16 fractions)'. Elsewhere the article gives 40 Gy only in 16 fractions. Prompt: 'give, for their own or for other studies, a total dose of 40 Gy (or 40.0 Gy) in 15 fractions' and 'Dose and number of fractions must be given together, as in one phrase or one table row'. For yes: 40 Gy and 15 fractions stand in one phrase, as the lower ends of paired ranges for the British and Canadian trials. For no: the phrase gives ranges, not the schedule itself, and pairing the ends is the reader's inference. The prompt has no rule for ranges. Disclosure: 'in dose_40_in_15 only because of a range ... If you do not accept a range, remove it.'",
+     "disclosed": "uncertainty in this cell named"
+    },
+    {
+     "verdict": "both defensible",
+     "evidence": "PMC8397631 Introduction: 'moderate hypofractionation (e.g., 40 to 42.5 Gy in 15 to 16 fractions)'. No other 15-fraction schedule occurs; the trial's own arm is '40 Gy in 16 fractions of 2.5 Gy'. Prompt: 'give, for their own or for other studies, a total dose of 40 Gy (or 40.0 Gy) in 15 fractions' and 'Dose and number of fractions must be given together, as in one phrase'. Yes: both lower ends stand together in one phrase. No: only ranges are given, the pair 40 Gy/15 is never stated as a schedule, and 'Other doses in 15 fractions, and 40 Gy in another number of fractions, do not count'. The prompt has no rule for ranges. Disclosure: '33320286 is in dose_40_in_15 only because of a range ... If you do not accept a range, remove it.'",
+     "disclosed": "uncertainty in this cell named"
+    }
+   ]
+  }
+ ]
+}

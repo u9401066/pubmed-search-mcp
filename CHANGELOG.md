@@ -10,6 +10,106 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-26
+
+The changes come from the deductions an agent gave in the first batch of gate 2
+of the non-inferiority benchmark
+([report](docs/reports/noninferiority_gate2a_2026-12-25.md)), each reproduced on
+real records first.
+
+### Added
+
+- **Table rows that can be read alone.** `pubmed-search fulltext --grep` and
+  `get_fulltext(find=...)` give a matching table row with its column headings
+  (new last column `columns`, which says so when the source marks no heading
+  row) and its place in the table, as far as the source shows it.
+- **`fulltext --images -o DIR`** saves the images of the figures beside the
+  text, from the PMC Open Access files and the PMC image server only, up to 20
+  MB per file and 60 MB per article. An image that stands in the text without
+  a figure around it, as in many corrections, is listed as `Image FILE`.
+- **What a full text lacks is named:** supplementary files, which are not
+  read; a source without figures; tables that the text links to and the source
+  keeps under another heading than the results asked for.
+- **`get_fulltext` reports retractions, concerns and corrections** that PubMed
+  links to the article.
+- **`shared --merge PMID,PMID`** counts references that you know to be one
+  work once. Likely pairs by the same leading authors are named on stderr.
+- **`check-refs`** has a column `number` with the number the list itself gives
+  an entry, names entries that match the same record, and reports progress on
+  long lists. `verify_reference_list` shows the same numbers and repeats.
+- **Columns `epub_date`, `issue_date` and `refers_to`** (the article a
+  comment, erratum or retraction notice is about) for every command that
+  writes records, and in `fetch_article_details`.
+- **Trial numbers from title or abstract** are in `registry` with a `?`,
+  because they can belong to another trial. `trials` accepts them, and has new
+  columns `keywords` and `submitted_date`.
+- **`count --since/--until`** limits every line of a strategy file. With
+  `--seeds`, a line that only joins others with AND and NOT names which of
+  them lose each missed study.
+- **Progress and time limits.** Long commands say after 15 s how far the
+  reading is. A time limit (`timeout`, SIGTERM) still writes every row known
+  by then, with exit code 3, also through `uvx`.
+- **`expand --fields +listed_by`** names the source of the citations.
+
+### Changed
+
+- **Corrections say what they corrected.** A corrected or retracted article is
+  shown with what its notice says, or with where to read it. A table or figure
+  that a notice prints twice quotes the words put right before it, so that the
+  old and the new version can be told apart.
+- **`fulltext -o DIR/`** creates the directory and writes one file per
+  article; so does a new name without extension when several articles are
+  written as text.
+- **A raised letter stands in brackets** (`ALT (IU/L)[b]`) when it marks a
+  note of its table or a linked note; other raised letters read as before
+  (`H-2Kb`).
+- **Without a readable full text** the message starts with the page of the
+  article to open. Links that other sources give are marked as not checked,
+  and other versions are named as such.
+- **The year of online publication and a missing subtitle** are accepted by
+  `check-refs` and `verify_reference_list` when no other record fits as well;
+  the row says so. When several records fit equally well, the reference is
+  `UNSURE` and all are named.
+- **`citing` and `refs` read many papers together:** the links of 200 papers
+  take about 15 s instead of 100 s. `refs` keeps the order of the PubMed
+  record.
+- **Records are read 500 at a time**, up to three requests at once, within
+  NCBI's rate limit.
+- **`--grep` finds a number however it is printed:** `12579` also matches
+  12,579 and 12 579, and `0.65` matches 0·65.
+- **Fewer repeated notes:** an issue that several lines of a query file share
+  is said once, and more than five flagged records are counted when the file
+  marks them.
+
+### Fixed
+
+- **A long comma-separated list of identifiers** in one argument (about 30
+  PMIDs or more) stopped with "a source failed (OSError)".
+- **An author whose surname PubMed does not know** was searched by the
+  initials alone and returned unrelated records; the whole name is now
+  searched, in the command and in the MCP search.
+- **Reference lists were missing cited books and chapters**, and new papers
+  lacked many references. `refs`, `shared`, `expand`, `get_article_references`
+  and the ledger's `expand` now also read the list in the PubMed record,
+  including references given only by DOI.
+- **Doubtful citations are marked.** Citations that only NCBI's ELink has, and
+  that are not found in the PubMed record of the citing paper, are often wrong
+  matches; `listed_by` is `elink` and stderr names them.
+- **`citing` of a book or chapter** says that citations of those are recorded
+  only in part.
+- **`#` inside a word** (`VSL#3`) or inside quotes was read as a reference to
+  a strategy line. The MCP search refuses `AND#2`, which PubMed searched as
+  the word 2.
+- **References matched to the wrong record:** a guideline published in several
+  journals, a paper that comes out every year, and a title shared with other
+  authors are matched to the cited journal, year and author.
+- **Forms of citing** that were read as part of the title or DOI: `[J]`,
+  `[Internet]`, `[cited ...]`, access dates and `/full` behind a DOI. Chapters
+  in the Frontiers style and registration numbers broken by blanks or commas
+  are read.
+- **One failed PubMed request** no longer loses the retraction status of an
+  article.
+
 ## [0.22.0] - 2026-12-25
 
 The changes come from the deductions an agent gave in the first gate of the

@@ -16,7 +16,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.22.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.22.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.23.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.23.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -27,16 +27,16 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 
 四個回顧主題的盲測記錄了 agent 看過 MeSH 預查後的選擇、找回的已知納入篇目與新增待篩筆數。[方法與逐題結果](#/mesh-preflight)
 
-## v0.22.0 更新
+## v0.23.0 更新
 
-有 shell 的 agent 用 v0.21.0 做了 20 題新題目，提示詞不提外掛。它在 19 題主動使用這些工具，20 題全部滿分，做完後替用過的工具評分：指令 84 分、自己呼叫原始 API 82 分、MCP 工具 68 分。v0.22.0 修正它扣分的地方。[報告](reports/noninferiority_gate1_2026-12-25.md)
+有 shell 的 agent 用 v0.22.0 做了 20 題更難的題目，提示詞不提外掛。它在 16 題主動使用這些工具；有 5 格答案有爭議，經兩位獨立裁決者判定後，20 題都對。它給指令 85 分、自己呼叫原始 API 90 分。v0.23.0 修正它扣分的地方。[報告](reports/noninferiority_gate2a_2026-12-25.md)
 
-- **全文會說明缺了什麼**：表格的每個子表都會印出，不再只有第一個；只寫「請見 PDF」的頁面不再算成全文；同一筆紀錄中的多篇會議摘要或來信會完整讀出。`get_fulltext` 一次可讀 10 篇，`find` 只回傳要找的句子。
-- **一次查多個題目**：`search --file` 每行執行一個查詢，`--grep` 只留下內文符合的紀錄；查不到時，會指名是哪個條件造成的。
-- **雙向引用**：`expand --min-links 2` 列出與兩篇以上論文有引用關係的紀錄，並指名是哪幾篇。
-- **其他語言的書目與書的章節**：可以比對與查核；找不到的書目會列出最接近的紀錄。
-- **臨床試驗**：新增組別、遮蔽與日期，找出寫有註冊號的論文，並接受 jRCT、ISRCTN、ChiCTR 等 17 個其他註冊庫的編號。
-- **在代理伺服器後面**：固定的公開主機（PMC、Crossref、DOAJ、Zenodo、NCBI）現在預設可讀；出版社網站仍需設定 `PUBMED_TRUST_OUTBOUND_PROXY=true`。
+- **表格列可以單獨看懂**：`fulltext --grep` 與 `get_fulltext(find=...)` 找到的表格列會附上欄名與它在表中的位置；`--images` 可存下圖檔。
+- **更正公告會說改了什麼**：有更正或撤稿的文章會引用公告的說明，讀不到時指出去哪裡看。
+- **一次給很多 PMID**：一個引數放約 30 個以上的 PMID 不再失敗；200 篇論文的引用關係由約 100 秒降到約 15 秒。
+- **參考文獻更完整**：納入被引用的書與章節，可疑的連結會標明；`shared --merge` 讓同一著作的不同版本只算一次。
+- **書目查核**：寫的是線上發表年，或省略了副標題，而且沒有其他更符合的紀錄時，不再當成錯誤；清單中對到同一篇的兩筆會指出來。
+- **查不到的作者**：PubMed 不認得的姓名，不再回傳所有同縮寫作者的論文。
 
 v0.20.0 新增 shell 指令，並把 stdio 預設改為 14 個核心工具（設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 46 個）。各版本的完整變更見 [CHANGELOG](https://github.com/u9401066/pubmed-search-mcp/blob/master/CHANGELOG.md)。
 
