@@ -12,6 +12,7 @@ from pubmed_search.infrastructure.sources.base_client import APIRequestError
 from pubmed_search.infrastructure.sources.ncbi_extended import (
     DEFAULT_EMAIL,
     NCBIExtendedClient,
+    with_other_rsid,
 )
 from pubmed_search.shared.async_utils import RetryableOperationError
 from pubmed_search.shared.exceptions import InvalidParameterError
@@ -702,6 +703,41 @@ class TestNormalizeClinvar:
             "conditions": ["Malignant melanoma", "Colorectal cancer"],
         }
         assert variant["oncogenicity_classification"]["description"] == "Oncogenic"
+
+    async def test_dbsnp_number_and_cdna_change(self, client):
+        leiden = {
+            "variation_xrefs": [{"db_source": "OMIM", "db_id": "612309.0001"}, {"db_source": "dbSNP", "db_id": "6025"}],
+            "cdna_change": "c.1601G>A",
+        }
+        other = {"variation_xrefs": [{"db_source": "dbSNP", "db_id": "6027"}], "cdna_change": "c.6665A>G"}
+        variant = client._normalize_clinvar({"uid": "642", "variation_set": [leiden]})
+        assert (variant["rsid"], variant["cdna_change"]) == ("rs6025", "c.1601G>A")
+        haplotype = client._normalize_clinvar({"uid": "1", "variation_set": [leiden, other]})
+        assert (haplotype["rsid"], haplotype["cdna_change"]) == ("rs6025; rs6027", "c.1601G>A; c.6665A>G")
+        unnumbered = {"variation_xrefs": [], "cdna_change": "c.526="}
+        haplotype = client._normalize_clinvar({"uid": "3", "variation_set": [leiden, unnumbered, other]})
+        assert haplotype["rsid"] == "rs6025; -; rs6027"
+        assert haplotype["cdna_change"] == "c.1601G>A; c.526=; c.6665A>G"
+        without = client._normalize_clinvar({"uid": "2"})
+        assert (without["rsid"], without["cdna_change"]) == ("", "")
+
+    async def test_record_that_names_the_number_in_an_alias_is_not_another_variant(self, client):
+        """ClinVar 128852 has rs1047891, into which dbSNP merged rs7422339; 3520 is a wrong hit of that search."""
+        cps1 = {
+            "variation_xrefs": [{"db_source": "dbSNP", "db_id": "1047891"}],
+            "cdna_change": "c.4217C>A",
+            "aliases": ["T1405N", "p.T1412N:ACC>AAC", "CPS1, THR1405ASN (rs7422339, rs1047891)"],
+        }
+        mthfr = {
+            "variation_xrefs": [{"db_source": "dbSNP", "db_id": "1801133"}],
+            "aliases": ["MTHFR, 677C-T, ALA222VAL (rs1801133)", "C667T"],
+        }
+        right = client._normalize_clinvar({"uid": "128852", "variation_set": [cps1]})
+        wrong = client._normalize_clinvar({"uid": "3520", "variation_set": [mthfr]})
+        assert (right["rsid"], right["alias_rsid"]) == ("rs1047891", "rs7422339")
+        assert "alias_rsid" not in wrong
+        assert with_other_rsid("rs7422339", [right, wrong]) == [wrong]
+        assert with_other_rsid("rs742233", [right, wrong]) == [right, wrong]
 
     async def test_position_on_a_superseded_assembly_names_that_assembly(self, client):
         variant = client._normalize_clinvar({"uid": "1", "variation_set": [{"variation_loc": [NCBI36_LOCATION]}]})

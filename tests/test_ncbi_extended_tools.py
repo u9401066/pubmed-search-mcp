@@ -299,6 +299,33 @@ class TestSearchClinvarTool:
             result = await tools["search_clinvar"](query="BRCA1")
         parsed = json.loads(result)
         assert parsed["count"] == 1
+        assert "left_out" not in parsed
+
+    @pytest.mark.asyncio
+    async def test_records_with_another_dbsnp_number_are_counted_not_shown(self, tools):
+        """ClinVar's search for rs6025 also returns 1940, which is LRRK2 c.6055G>A."""
+        numbers = {"226007": "rs6025", "1940": "rs34637584", "7": "rs6025; rs6027", "8": ""}
+        mock_client = AsyncMock()
+        mock_client.search_clinvar.return_value = [{"clinvar_id": key, "rsid": rs} for key, rs in numbers.items()]
+        with patch("pubmed_search.infrastructure.sources.get_ncbi_extended_client", return_value=mock_client):
+            bare = json.loads(await tools["search_clinvar"](query="RS6025"))
+            worded = json.loads(await tools["search_clinvar"](query="rs6025 LRRK2"))
+            none = await tools["search_clinvar"](query="rs7")
+        assert [variant["clinvar_id"] for variant in bare["variants"]] == ["226007", "7", "8"]
+        assert (bare["count"], bare["left_out"]) == (3, {"count": 1, "rsids": ["rs34637584"]})
+        assert worded["count"] == 4 and "left_out" not in worded
+        # A record without a number is not known to be another variant.
+        assert json.loads(none)["count"] == 1
+
+        mock_client.search_clinvar.return_value = [
+            {"clinvar_id": "1940", "rsid": "rs34637584", "title": "NM_198578.4(LRRK2):c.6055G>A (p.Gly2019Ser)"}
+        ]
+        with patch("pubmed_search.infrastructure.sources.get_ncbi_extended_client", return_value=mock_client):
+            nothing = await tools["search_clinvar"](query="rs6025")
+            cut = await tools["search_clinvar"](query="rs6025", limit=1)
+        assert "No results found" in nothing
+        assert "another dbSNP number: rs34637584 = NM_198578.4(LRRK2):c.6055G>A" in nothing
+        assert "raise limit" in cut and "raise limit" not in nothing
 
     @pytest.mark.asyncio
     async def test_overlong_query_is_rejected_before_client_creation(self, tools):

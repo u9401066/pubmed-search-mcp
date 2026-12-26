@@ -508,6 +508,47 @@ def test_tags_that_pubmed_skipped_and_searched_in_one_query_are_told_apart() -> 
         ),
         ('"barking cough"[tw:~3]', '"barking cough"[Text Word]', "~3], which only [ti], [tiab] and [ad] take, and"),
         ('"barking zcoug*"[tiab:~3]', '"barking zcoug*"[tiab:~3]', ""),
+        # A * behind fewer than four characters, spaces included.
+        (
+            "fat*[tiab] AND zebrafish*[tiab]",
+            '"fat"[Title/Abstract] AND "zebrafish*"[Title/Abstract]',
+            "ignored the * in fat* (a term needs 4 characters before its first *) and searched fat. Write the word forms",
+        ),
+        ('"a b*"[tiab] OR "a bc*"[tiab]', '"a b"[Title/Abstract] OR "a bc*"[Title/Abstract]', 'the * in "a b*" ('),
+        ("fat* AND rib* gout", '"fat"[All Fields] AND ("rib"[All Fields] AND "gout"[All Fields])', "in fat*, rib* ("),
+        (
+            '"fat* mass"[tiab] OR "fatt* mass"[tiab] OR "rib* fra*"[tiab] OR *itis[tiab]',
+            '"fat mass"[Title/Abstract] OR "fatt* mass"[Title/Abstract] OR "rib fra"[Title/Abstract] OR '
+            '"itis"[Title/Abstract]',
+            'in "fat* mass", "rib* fra*", *itis (a term needs 4 characters before its first *) and searched fat mass, rib',
+        ),
+        ("li*[au] OR smit*[au]", 'li[Author] OR "smit*"[Author]', "in li* ("),
+        ("il6*[tiab] OR il-6*[tiab] OR co-*[tiab]", '"il6"[tiab] OR "il 6*"[tiab] OR "co"[tiab]', "in il6*, co-* ("),
+        (
+            "rib fra*[tiab] OR in vi*[tiab] OR m*n[tiab] OR nih*[gr] OR \u03b22*[tiab]",
+            '"rib fra*"[Title/Abstract] OR "in vi*"[Title/Abstract] OR "m*n"[Title/Abstract] OR '
+            '"nih*"[Grants and Funding] OR "beta2*"[Title/Abstract]',
+            "",
+        ),
+        # A short word with * ran in a phrase, and its letters stand alone elsewhere.
+        ("body fat*[tiab] AND fat[tiab]", '"body fat*"[Title/Abstract] AND "fat"[Title/Abstract]', ""),
+        (
+            "body fat*[tiab] AND fat*[tiab]",
+            '"body fat*"[Title/Abstract] AND "fat"[Title/Abstract]',
+            "ignored the * in fat* (a term needs 4 characters before its first *) and searched fat. Write",
+        ),
+        (
+            "zebra body fat* AND fat",
+            '"zebra"[All Fields] AND "body"[All Fields] AND "fat"[All Fields] AND "fat"[All Fields]',
+            "in fat* (",
+        ),
+        ("202*[dp] AND aspirin[ti]", "202*[dp] AND aspirin[ti]", ""),
+        # One * is named once.
+        (
+            "gut* microbio*[tiab] AND gut[tiab]",
+            '"gut microbio"[Title/Abstract] AND "gut"[Title/Abstract]',
+            "ignored the * in gut* microbio* (a term needs 4 characters before its first *) and searched gut microbio. ",
+        ),
         # One word and a name lose nothing.
         ('"asthma"[tiab:~3]', '"asthma"[Title/Abstract]', ""),
         ('"Smith J"[au:~2]', '"Smith J"[Author]', ""),
@@ -517,6 +558,42 @@ def test_a_wildcard_or_distance_that_pubmed_did_not_use_is_named(query: str, tra
     messages = _read(translation).issue_messages(query)
     assert len(messages) == bool(says)
     assert says in " ".join(messages)
+
+
+def test_a_dropped_star_within_words_that_pubmed_split_is_named_beside_the_short_tag() -> None:
+    # PubMed on 2026-12-26, shortened.
+    translation = (
+        '("nurses"[MeSH Terms] OR "nurses"[All Fields]) AND "hip fractures"[Title/Abstract] AND 2020/01/01[Date]'
+    )
+    tag, star = _read(translation).issue_messages("nurses hip* fractures[tiab] AND 2020[dp]")
+    assert tag.startswith('[tiab] applies only to "hip* fractures"; PubMed searched "nurses" without a field')
+    assert star.startswith("PubMed ignored the * in hip* fractures (a term")
+    assert "and searched hip fractures. " in star
+
+
+def test_a_wildcard_that_ran_in_the_last_words_of_a_phrase_is_not_called_ignored() -> None:
+    # PubMed on 2026-12-26: the tag reaches "body fat*" only, which is a note of its own.
+    translation = (
+        '("equidae"[MeSH Terms] OR "zebra"[All Fields]) AND "body fat*"[Title/Abstract] AND "fat"[Title/Abstract]'
+    )
+    assert "ignored" not in " ".join(_read(translation).issue_messages("zebra body fat*[tiab] AND fat[tiab]"))
+
+
+@pytest.mark.parametrize(
+    ("query", "quoted", "bare", "named"),
+    [
+        # Live answers of PubMed on 2026-12-26.
+        ('"Rib Fractures"[sh]', ('"Rib Fractures"[sh]',), (), '"Rib Fractures"'),
+        ("aspirin[mh] AND rib fractures[sh] OR therapy[sh]", (), ("fractures",), "rib fractures"),
+        ('"Rib Fracturs"[mh] AND therapy[sh]', ('"Rib Fracturs"[mh]',), (), ""),
+    ],
+)
+def test_a_heading_with_the_tag_of_a_subheading_is_told_its_own(
+    query: str, quoted: tuple[str, ...], bare: tuple[str, ...], named: str
+) -> None:
+    diagnostics = replace(_read(query), quoted_phrases_not_found=quoted, phrases_not_found=bare)
+    note = f"[sh] takes only a subheading such as therapy; a heading takes [mh]: {named}"
+    assert diagnostics.tag_notes(query) == ([note] if named else [])
 
 
 async def test_search_page_returns_diagnostics_and_warnings_while_ids_still_unpack() -> None:

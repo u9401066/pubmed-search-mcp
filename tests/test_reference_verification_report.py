@@ -281,7 +281,7 @@ async def test_a_journal_pubmed_does_not_know_is_not_an_empty_place(monkeypatch:
     empty = await _tool(monkeypatch, [POLACK], INVENTED_TEXT.format(journal="N Engl J Med", page="9000-9010"))
     assert "PubMed has no article starting near N Engl J Med 383 p 9000" in empty
     number = await _tool(monkeypatch, [POLACK], INVENTED_TEXT.format(journal="N Engl J Med", page="e44"))
-    assert "PubMed has no article at N Engl J Med 383 p e44" in number
+    assert "PubMed has N Engl J Med 383, but no article with the number e44" in number
 
 
 @pytest.mark.parametrize(
@@ -688,7 +688,7 @@ async def test_a_slow_erratum_search_costs_little_time_and_no_title(monkeypatch:
 
     monkeypatch.setattr(pubmed, "search_page", search_page)
     # The shell gives the follow-up minutes, which are not for this search.
-    monkeypatch.setattr("pubmed_search.application.reference_verification.service.ERRATUM_SEARCH_MAX_SECONDS", 0.2)
+    monkeypatch.setattr("pubmed_search.application.reference_verification.service.LIST_SEARCH_MAX_SECONDS", 0.2)
     service = ReferenceVerificationService(pubmed, follow_up_timeout_seconds=300, total_timeout_seconds=600)
     started = asyncio.get_running_loop().time()
     report = await service.verify_reference_list(f"1. {_CCK2R_TEXT}\n2. {WAKEFIELD_TEXT}")

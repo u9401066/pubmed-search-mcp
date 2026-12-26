@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -23,7 +24,7 @@ from pubmed_search.domain.value_objects.linked_pmids import LinkedPmids
 from pubmed_search.presentation import cli
 from pubmed_search.presentation.cli.options import build_parser
 from pubmed_search.presentation.cli.output import cell
-from pubmed_search.shared.exceptions import ServiceUnavailableError
+from pubmed_search.shared.exceptions import RateLimitError, ServiceUnavailableError
 from tests.fixtures.pmc_live_shapes import (
     EFETCH_ABSTRACT_COLLECTION,
     EFETCH_CONFERENCE_ABSTRACT_WITH_FIGURE,
@@ -1240,6 +1241,9 @@ def test_identifiers_nobody_knows_are_named(library: Library, shell: Any) -> Non
         (("fulltext", "1", "2", "--table", "1", "--format", "tsv"), "jsonl"),
         (("fulltext", "1", "--table", "1", "--section", "methods", "--format", "tsv"), "jsonl"),
         (("fulltext", "1", "--table", " , "), "such as 1,3 or S1, or all"),
+        (("fulltext", "1", "--table", "1", "--section", "methods", "--format", "tsv"), "jsonl"),
+        (("fulltext", "1", "--images", "--skip", "references,figures", "-o", "new"), "use it alone"),
+        (("fulltext", "1", "--images", "--skip", "figures", "-o", "new"), "use it alone"),
     ],
 )
 def test_wrong_arguments_exit_2_with_one_message(
@@ -1347,14 +1351,16 @@ def test_the_whole_article_is_printed(library: Library, shell: Any, article: lis
     code, out, err = shell("fulltext", "PMC123")
     text = "\n".join(out)
     assert code == 0 and len(err) == 1
-    assert out[0] == "# A trial" and "PMID 1" in out[2] and "no retraction" in out[2]
+    assert out[0] == "# A trial" and "PMID 1" in out[2] and "integrity in PubMed: none_found" in out[2]
+    # A search of saved texts for a notice finds only the articles that have one.
+    assert not re.search("retract|correct", text, re.IGNORECASE)
     assert text.count("Filler sentence.") == 5000 and "Costs rose." in text
 
 
 def test_parts_of_an_article(library: Library, shell: Any, article: list[Any]) -> None:
     toc = [line.split("\t") for line in shell("fulltext", "PMC123", "--toc")[1]]
-    assert toc[0] == ["id", "section", "chars", "table_rows"]
-    assert ["PMC123", "Results > Table 1", "3"] in [[*row[:2], row[3]] for row in toc]
+    assert toc[0] == ["id", "section", "chars", "table_rows", "caption"]
+    assert ["PMC123", "Results > Table 1", "3", "Outcomes"] in [[*row[:2], *row[3:]] for row in toc]
     assert toc[-1][1] == "References" and "123" in shell("fulltext", "PMC123", "--section", "references")[1][-1]
     assert shell("fulltext", "PMC123", "--grep", "Table 6")[1][1].startswith("PMC123\tSupplement\t")
 
@@ -1510,7 +1516,9 @@ def test_tables_the_article_lacks_are_named_once_beside_those_it_has(shell: Any,
     code, out, err = shell("fulltext", "PMC123", "--table", "1,2,3", "--format", "tsv")
     assert code == 3
     assert [line.split("\t")[0] for line in out] == ["Table 1"] * 3
-    assert err[0].endswith("PMC123: no Table 2, Table 3; it has: Results > Table 1; Results > Table S1")
+    assert err[0].endswith(
+        "PMC123: no Table 2, Table 3; it has: Results > Table 1 (Outcomes); Results > Table S1 (Harms)"
+    )
     assert len(err) == 2 and len(two_tables) == 1
 
     # What is asked for beside "all" is not dropped.
@@ -1520,6 +1528,71 @@ def test_tables_the_article_lacks_are_named_once_beside_those_it_has(shell: Any,
     # The format follows the request, not what the article turns out to have.
     assert shell("fulltext", "PMC123", "--table", "1", "--format", "tsv")[1][0] == "Outcome\tDrug\tControl"
     assert shell("fulltext", "PMC123", "--table", "1,9", "--format", "tsv")[1][0].startswith("Table 1\t")
+
+
+def test_tables_are_picked_by_words_of_their_caption(shell: Any, two_tables: list[Any]) -> None:
+    code, out, err = shell("fulltext", "PMC123", "--table", "harm", "--format", "tsv")
+    assert code == 0 and out == ["Harm\tn", "Nausea\t4"]
+    assert "PMC123: picked by caption or heading for 'harm': Results > Table S1" in err[0]
+    # Words of the cells, or the middle of a word, are no caption; a number is never looked for in one.
+    for absent in ("nausea", "arms", "7"):
+        code, out, err = shell("fulltext", "PMC123", "--table", absent)
+        assert (code, out) == (3, []) and "Results > Table S1 (Harms)" in err[0]
+
+
+def test_words_find_a_caption_also_when_a_heading_has_them(
+    shell: Any, two_tables: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    more = """<sec><title>Differences in outcomes</title><table-wrap><label>Table 3</label><table><tr><td>x</td></tr>
+</table></table-wrap></sec>"""
+    head, _, rest = JATS.partition("</body>")
+    monkeypatch.setattr(sys.modules[__name__], "JATS", f"{head}{more}</body>{rest}")
+    code, out, err = shell("fulltext", "PMC123", "--table", "outcomes", "--format", "tsv")
+    assert code == 0 and {line.split("\t")[0] for line in out} == {"Table 1", "Table 3"}
+    assert "for 'outcomes': Results > Table 1, Differences in outcomes > Table 3" in err[0]
+    # A whole heading is asked for as such.
+    code, out, err = shell("fulltext", "PMC123", "--table", "Differences in outcomes", "--format", "tsv")
+    assert (code, out, len(err)) == (0, ["x"], 1)
+
+
+def test_a_table_request_stays_one_beside_parts_to_leave_out(shell: Any, two_tables: list[Any]) -> None:
+    one = shell("fulltext", "PMC123", "--table", "1")[1]
+    assert shell("fulltext", "PMC123", "--table", "1", "--skip", "back matter")[1] == one
+    assert shell("fulltext", "PMC123", "--table", "1", "--skip", "methods", "--format", "tsv")[1][0].startswith(
+        "Outcome"
+    )
+    code, out, err = shell("fulltext", "PMC123", "--table", "all", "--skip", "Table S1")
+    assert (code, out) == (0, one) and "PMC123: left out by --skip: Results > Table S1" in err[0]
+    code, out, err = shell("fulltext", "PMC123", "--table", "1", "--skip", "results")
+    assert (code, out, len(err)) == (0, [], 2) and "left out by --skip: Results > Table 1" in err[0]
+
+
+def test_parts_that_are_left_out(shell: Any, article: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    def headings(*asked: str) -> list[str]:
+        code, out, _ = shell("fulltext", "PMC123", *asked)
+        assert code == 0
+        return [line[3:] for line in out if line.startswith("## ")]
+
+    everything = headings()
+    assert headings("--skip", "references", "--skip", "nosuch", "--skip", "back matter") == everything[:-1]
+    assert headings("--skip", "table 1") == [name for name in everything if name != "Results > Table 1"]
+    # Names can stand between commas, and one that left nothing out is told.
+    assert headings("--skip", "methods, references") == headings("--skip", "methods", "--skip", "references")
+    err = shell("fulltext", "PMC123", "--skip", "methods,backmatter")[2]
+    assert len(err) == 2 and "--skip left nothing out for backmatter; --toc lists the names" in err[0]
+    # A word within a heading does not name it.
+    assert headings("--skip", "supp") == everything
+    topics = JATS.replace("<title>Supplement<", "<title>Discussion topics<")
+    with monkeypatch.context() as patched:
+        patched.setattr(sys.modules[__name__], "JATS", topics)
+        assert "Discussion topics" in headings("--skip", "discussion")
+    assert "Results" not in "".join(shell("fulltext", "PMC123", "--grep", "8.5%", "--skip", "results")[1])
+
+    # A section of two parts goes only when both are named.
+    joined = JATS.replace('sec-type="results"><title>Results<', "><title>Results and discussion<")
+    monkeypatch.setattr(sys.modules[__name__], "JATS", joined)
+    assert "Results and discussion" in headings("--skip", "discussion")
+    assert not any("discussion" in name for name in headings("--skip", "discussion", "--skip", "results"))
 
 
 def test_all_tables_of_an_article_without_any(shell: Any, article: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1598,11 +1671,142 @@ def test_an_article_without_text_gives_its_abstract_and_says_so(
 
     assert shell("fulltext", "1", "--grep", "costs")[1][1:] == ["1\tAbstract only\tCosts rose.\t"]
     assert json.loads(shell("fulltext", "1", "--format", "jsonl")[1][0])["section"] == "Abstract only"
-    assert shell("fulltext", "1", "--section", "abstract")[1][0] == "## Abstract only"
     # The abstract does not stand in for another part.
     for part in (("--section", "methods"), ("--table", "1")):
         code, out, _ = shell("fulltext", "1", *part)
         assert (code, out) == (3, [])
+
+
+def test_abstracts_alone_are_read_from_pubmed(library: Library, shell: Any, article: list[Any]) -> None:
+    library.records["1"] |= {"abstract": "Delirium fell. Costs rose.", "doi": "10.1016/x"}
+    library.records["1"]["comments_corrections"] = [{"ref_type": "RetractionIn", "pmid": "77"}]
+    code, out, err = shell("fulltext", "1", "--section", "abstract")
+    assert (code, out) == (0, ["## Abstract", "", "Delirium fell. Costs rose."])
+    assert "RETRACTED: 77" in err[0] and "1 of 1 abstracts read" in err[-1] and article == []
+
+    library.add("2", "Another trial")
+    code, out, err = shell("fulltext", "1", "2", "--section", "abstract")
+    assert "ABSTRACT ONLY, from PubMed, the full text was not asked for" in out[2] and "RETRACTED: 77" in out[2]
+    assert article == []
+    assert code == 3 and "INCOMPLETE: 1 of 2 abstracts read" in err[-1]
+
+    article.clear()
+    shell("fulltext", "1", "--section", "abstract", "--section", "methods")
+    assert len(article) == 1
+
+
+def test_an_article_without_an_abstract_in_pubmed_is_named_and_its_text_not_asked_for(
+    library: Library, shell: Any, article: list[Any]
+) -> None:
+    """PMID 31891581, an editorial with a text in PMC, and 10480842, a letter of which PMC gives none."""
+    library.records["1"]["abstract"] = "Costs rose."
+    library.add("2", "An editorial")
+    library.records["2"]["pmc_id"] = "PMC124"
+    for ids in (("2",), ("1", "2")):
+        code, _, err = shell("fulltext", *ids, "--section", "abstract")
+        assert code == 3
+        assert err[:-1] == ["pubmed-search: no abstract in PubMed: 2; run fulltext ID for the text"]
+    assert "1 of 2 abstracts read" in err[-1]
+    assert article == []
+
+
+def test_an_abstract_that_pubmed_has_in_another_language_only_is_read_from_the_article(
+    library: Library, shell: Any, article: list[Any]
+) -> None:
+    """PMID 41473471: PubMed keeps the Korean abstract, the text in PMC has the English one."""
+    library.records["1"]["other_abstracts"] = ["Publisher (kor)"]
+    shell("fulltext", "1", "--section", "abstract")
+    assert len(article) == 1
+
+
+def test_a_batch_asks_once_more_after_a_failure_of_the_moment(
+    library: Library, shell: Any, article: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pubmed_search.infrastructure.sources.europe_pmc import EuropePMCClient
+
+    library.add("2", "Another trial")
+    library.records["2"] |= {"pmc_id": "PMC124", "abstract": "Costs rose."}
+    asked: list[str] = []
+    failures = 1
+
+    class EuropePMC(EuropePMCClient):
+        async def get_fulltext_xml(self, pmcid: str) -> str | None:
+            asked.append(pmcid)
+            if pmcid == "PMC124" and asked.count(pmcid) <= failures:
+                raise RateLimitError("busy", retry_after=0.0)
+            return JATS if pmcid != "PMC999" else None
+
+    monkeypatch.setattr("pubmed_search.presentation.cli.fulltext.get_europe_pmc_client", EuropePMC)
+    monkeypatch.setattr("pubmed_search.application.fulltext.retry._PAUSE_SECONDS", 0.0)
+    code, _, err = shell("fulltext", "PMC123", "PMC124", "--toc")
+    assert code == 0 and "2 of 2 articles read" in err[-1] and asked.count("PMC124") == 2
+
+    asked.clear()
+    failures = 9
+    code, _, err = shell("fulltext", "PMC999", "PMC123", "PMC124", "-o", "ft/")
+    assert code == 3 and asked.count("PMC124") == 2 and asked.count("PMC999") == 1
+    assert "temporary failure, not read, run again: PMC124 (europe_pmc rate limited)" in err[0]
+    assert "PMC999: PMC gave no text" in err[1]
+    assert not any("PMC124" in line for line in err[1:])
+    assert "1 of 3 articles read" in err[-1] and "temporary failure for 1" in err[-1]
+
+    # One article is not asked for twice; its message begins with the failure.
+    asked.clear()
+    code, _, err = shell("fulltext", "PMC124", "--toc")
+    assert code == 3 and asked.count("PMC124") == 1
+    assert "PMC124: not read; temporary failure, ask again: europe_pmc rate limited; open https://pmc" in err[0]
+
+
+def test_the_heading_of_an_abstract_names_a_temporary_failure(
+    shell: Any, article: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pubmed_search.application.fulltext import FulltextService
+    from pubmed_search.application.fulltext.coverage import FulltextSourceError
+    from pubmed_search.application.fulltext.service import FulltextServiceResult
+
+    limited = FulltextServiceResult(
+        pmid="1",
+        pmcid="PMC123",
+        abstract="Delirium fell.",
+        sources_tried=["ncbi_pmc"],
+        source_errors=[FulltextSourceError("ncbi_pmc", "rate_limited")],
+    )
+    monkeypatch.setattr(FulltextService, "retrieve", AsyncMock(return_value=limited))
+    code, out, err = shell("fulltext", "1")
+    assert code == 3 and "ABSTRACT ONLY, the full text was not read: temporary failure, run again" in out[2]
+    assert "no readable full text" not in " ".join((*out, *err))
+
+
+def test_what_unread_articles_of_a_batch_share_is_said_once(
+    shell: Any, article: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pubmed_search.application.fulltext import FulltextService
+    from pubmed_search.application.fulltext.coverage import PDF_READER_MISSING
+    from pubmed_search.application.fulltext.service import FulltextServiceResult
+
+    async def retrieve(self: FulltextService, request: Any, **_: Any) -> FulltextServiceResult:
+        return FulltextServiceResult(
+            pmid=request.identifier,
+            doi=f"10.1016/{request.identifier}",
+            sources_without_copy=["core", "pmc"],
+            failed_links=[("https://a.example/x.pdf", PDF_READER_MISSING)],
+            pdf_links=[{"url": "https://b.example/3", "access": "green", "version": "acceptedVersion"}]
+            if request.identifier == "3"
+            else [],
+        )
+
+    monkeypatch.setattr(FulltextService, "retrieve", retrieve)
+    err = [line.removeprefix("pubmed-search: ") for line in shell("fulltext", "1", "2", "3")[2]]
+    assert [line for line in err if "b.example" in line or "free copy" in line] == [
+        "3: a PDF was found, not read; free copy, not checked: https://b.example/3 (accepted manuscript)"
+    ]
+    assert [line for line in err if "10.1016" in line] == [
+        "1: a PDF was found, not read; https://doi.org/10.1016/1",
+        "2: a PDF was found, not read; https://doi.org/10.1016/2",
+    ]
+    assert [line for line in err if "[pdf]" in line] == [
+        "a PDF was found, but no PDF reader is installed (pubmed-search-mcp[pdf] adds one): 3 articles"
+    ]
 
 
 def test_a_notice_that_there_is_only_a_pdf_is_not_the_text(
@@ -1631,18 +1835,18 @@ def test_a_notice_that_there_is_only_a_pdf_is_not_the_text(
 
 
 @pytest.mark.parametrize(
-    ("pmcid", "one", "several"),
+    ("pmcid", "page", "several"),
     [
-        (None, "open https://doi.org/10.1016/x in a browser", "open https://doi.org/10.1016/x in a browser"),
+        (None, "https://doi.org/10.1016/x", ["1: no readable full text; https://doi.org/10.1016/x"]),
         (
             "PMC5",
-            "open https://pmc.ncbi.nlm.nih.gov/articles/PMC5/ in a browser",
-            "try it alone, or open https://pmc.ncbi.nlm.nih.gov/articles/PMC5/ in a browser",
+            "https://pmc.ncbi.nlm.nih.gov/articles/PMC5/",
+            ["1: PMC gave no text", "run fulltext ID for each alone, which also reads its page in PMC: 1, 2"],
         ),
     ],
 )
 def test_the_link_to_open_is_a_page_of_the_article_itself(
-    shell: Any, article: list[Any], monkeypatch: pytest.MonkeyPatch, pmcid: str | None, one: str, several: str
+    shell: Any, article: list[Any], monkeypatch: pytest.MonkeyPatch, pmcid: str | None, page: str, several: list[str]
 ) -> None:
     """PMID 37423228, for which Unpaywall lists a preprint, and PMID 41216552, for which it lists another paper."""
     from pubmed_search.application.fulltext import FulltextService
@@ -1658,9 +1862,11 @@ def test_the_link_to_open_is_a_page_of_the_article_itself(
 
     monkeypatch.setattr(FulltextService, "retrieve", retrieve)
     err = shell("fulltext", "1")[2][0]
-    assert f"no readable full text; {one}" in err
+    assert f"no readable full text; open {page} in a browser" in err
     assert "not checked: https://doi.org/10.2139/ssrn.4307691 (submitted version or preprint), https://files" in err
-    assert f"1: no readable full text; {several}" in shell("fulltext", "1", "2")[2][0]
+    # In a batch one line for each, and what they share once.
+    err = shell("fulltext", "1", "2")[2]
+    assert [line.removeprefix("pubmed-search: ") for line in err if "1:" in line or "alone" in line] == several
 
 
 def test_the_abstracts_of_a_meeting_are_searched(
@@ -1773,6 +1979,14 @@ def test_images_are_saved_beside_the_text(
     assert "image of Fig 2 not saved: HTTP 404; it is at https://files.example/x/a-g2.jpg" in " ".join(err)
     assert "no image address for Fig 3;" in " ".join(err)
 
+    # A batch does not look on the page of the article, so it names the command that does.
+    monkeypatch.setattr(f"{client}.image_urls", AsyncMock(return_value={}))
+    code, _, err = shell("fulltext", "PMC123", "PMC124", "--images", "-o", "two")
+    assert code == 3 and "2 of 2 articles read | images missing for 2" in err[-1]
+    said = [line for line in err if "--images" in line]
+    assert len(said) == 1 and "missing for PMC123, PMC124; run each alone" in said[0]
+    assert said[0].endswith("pubmed-search fulltext PMC123 -o two/ --images")
+
     for wrong in (
         ["--images"],
         ["--images", "--toc", "-o", "new"],
@@ -1830,6 +2044,10 @@ def test_what_is_not_in_the_text_is_said(shell: Any, article: list[Any], monkeyp
     code, _, err = shell("fulltext", "PMC123", "--section", "results")
     assert code == 0
     assert "the text cites Table 1, which the source has under Methods; add --table 1" in err[0]
+    err = shell("fulltext", "PMC123", "--skip", "Methods, methods")[2]
+    assert "Table 1 stands under Methods and went with it; to read only these: --table 1" in err[0] and len(err) == 2
+    # Nothing is missing that was named itself.
+    assert len(shell("fulltext", "PMC123", "--skip", "methods,tables")[2]) == 1
     code, out, err = shell("fulltext", "PMC123", "--section", "results", "--table", "1")
     assert "8.5%" in "\n".join(out) and len(err) == 1
     assert "no figures in the source; it has: Abstract" in shell("fulltext", "PMC123", "--section", "figures")[2][0]
@@ -2011,7 +2229,7 @@ def test_only_a_single_article_counts_as_an_explicit_read(library: Library, shel
     shell("fulltext", "PMC123")
     code, _, err = shell("fulltext", "PMC123", "PMC999", "--toc")
     assert [request.explicit_article_read for request in article] == [True, False, False]
-    assert code == 3 and "PMC999: no readable full text" in err[0] and "1 of 2 articles read" in err[-1]
+    assert code == 3 and "PMC999: PMC gave no text" in err[0] and "1 of 2 articles read" in err[-1]
 
 
 # --- references --------------------------------------------------------------------------------
@@ -2276,21 +2494,26 @@ def test_help_fits_a_screen_and_starts_without_the_server() -> None:
 
 def test_the_examples_of_fulltext_read_several_articles_and_leave_out_parts(shell: Any, article: list[Any]) -> None:
     text = "\n".join(shell("fulltext", "-h")[1]).replace("\\\n", "")
-    every, parts = (line.split()[1:] for line in re.findall(r"^  pubmed-search .+", text, re.MULTILINE))
+    every, parts = (shlex.split(line)[1:] for line in re.findall(r"^  pubmed-search .+", text, re.MULTILINE))
     read = build_parser("0").parse_args(every)
     assert len(read.ids) > 1 and read.out_is_directory and read.images
     read = build_parser("0").parse_args(parts)
-    assert len(read.ids) > 1 and read.section == ["abstract", "methods", "results", "figures"]
+    assert len(read.ids) > 1 and read.skip == ["introduction", "discussion", "back matter", "references"]
 
-    out = "\n".join(
-        shell("fulltext", "PMC123", *(word for name in read.section[:3] for word in ("--section", name)))[1]
+    code, out, err = shell("fulltext", "PMC123", *(word for name in read.skip for word in ("--skip", name)))
+    # A heading that no name covers stays, and a part that the article lacks is no error.
+    assert (
+        code == 0
+        and len(err) == 2
+        and [line for line in out if line.startswith("## ")]
+        == [
+            "## Abstract",
+            "## Methods",
+            "## Results",
+            "## Results > Table 1",
+            "## Supplement",
+        ]
     )
-    assert re.findall(r"^## .+", out, re.MULTILINE) == [
-        "## Abstract",
-        "## Methods",
-        "## Results",
-        "## Results > Table 1",
-    ]
 
 
 def test_no_command_imports_the_server() -> None:

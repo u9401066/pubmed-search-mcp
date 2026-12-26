@@ -12,6 +12,7 @@ import toons
 
 from pubmed_search.application.fulltext.coverage import PDF_WITHOUT_TEXT
 from pubmed_search.application.session.manager import SessionManager
+from pubmed_search.infrastructure.sources.crossref import CrossRefClient
 from pubmed_search.infrastructure.sources.fulltext_download import (
     FulltextResult,
     PDFLink,
@@ -584,6 +585,8 @@ class TestGetFulltext:
         mock_client.get_article.return_value = {
             "pmid": "41817525",
             "doi": "10.1001/jamanetworkopen.2026.1515",
+            "title": "JAMA OA Paper.",
+            "volume": "9",
         }
 
         mock_unpaywall = AsyncMock()
@@ -600,6 +603,8 @@ class TestGetFulltext:
         }
         mock_core = AsyncMock()
         mock_core.search.return_value = {"results": []}
+        crossref = CrossRefClient(email="fixture@example.org")
+        crossref.get_work = AsyncMock(return_value={"title": ["JAMA OA Paper"], "volume": "9"})
         mock_downloader = AsyncMock()
         mock_downloader.get_fulltext.return_value = FulltextResult(
             doi="10.1001/jamanetworkopen.2026.1515",
@@ -626,6 +631,7 @@ class TestGetFulltext:
                 "pubmed_search.infrastructure.sources.fulltext_download.FulltextDownloader",
                 return_value=mock_downloader,
             ),
+            patch("pubmed_search.infrastructure.sources.get_crossref_client", return_value=crossref),
         ):
             result = await tools["get_fulltext"](source=PMIDSource(kind="pmid", value="41817525"), output_format="json")
 

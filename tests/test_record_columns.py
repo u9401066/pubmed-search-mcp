@@ -199,3 +199,60 @@ def test_new_columns_stand_behind_those_a_script_may_count_on() -> None:
         "registry"
     )
     assert " ".join(FIELDS).startswith(f"{released} ")
+
+
+def _headings(*headings: tuple[tuple[str, str], ...]) -> str:
+    """Name and major-topic mark of each heading and its subheadings, as in PMID 18843666."""
+    parts = [
+        f'<DescriptorName UI="D1" MajorTopicYN="{major}">{name}</DescriptorName>'
+        + "".join(f'<QualifierName UI="Q1" MajorTopicYN="{mark}">{text}</QualifierName>' for text, mark in rest)
+        for (name, major), *rest in headings
+    ]
+    return "<MeshHeadingList>" + "".join(f"<MeshHeading>{part}</MeshHeading>" for part in parts) + "</MeshHeadingList>"
+
+
+_MIDWIFERY = _headings(
+    (("Midwifery", "N"), ("economics", "N"), ("methods", "Y")),
+    (("Humans", "N"),),
+    (("Continuity of Patient Care", "Y"), ("organization &amp; administration", "N")),
+)
+
+
+def test_mesh_full_has_the_subheadings_and_marks_the_major_topics() -> None:
+    row = _values("18843666", _OF_2024, after=_MIDWIFERY)
+    assert row["mesh"] == ["Midwifery", "Humans", "Continuity of Patient Care"]
+    assert row["mesh_full"] == [
+        "Midwifery/economics/*methods",
+        "Humans",
+        "*Continuity of Patient Care/organization & administration",
+    ]
+    assert _values("1", _OF_2024)["mesh_full"] is None
+
+
+@pytest.mark.parametrize(
+    ("pattern", "heading"),
+    [
+        ("midwifery.*methods", "Midwifery/economics/*methods"),
+        ("economics/methods", "Midwifery/economics/*methods"),
+        (r"/\*methods", "Midwifery/economics/*methods"),
+        # What matched the plain heading still does.
+        ("^Midwifery$", "Midwifery/economics/*methods"),
+        ("^continuity of patient care$", "*Continuity of Patient Care/organization & administration"),
+    ],
+)
+def test_a_pattern_reads_the_subheadings_when_asked(pattern: str, heading: str) -> None:
+    row = _values("18843666", _OF_2024, after=_MIDWIFERY)
+    assert matching_text(text_pattern(pattern), row, subheadings=True) == [f"mesh_full: {heading}"]
+
+
+def test_grants_are_as_pubmed_prints_them() -> None:
+    grants = (
+        '<Language>eng</Language><GrantList CompleteYN="Y"><Grant><GrantID>R01 HL066391</GrantID><Acronym>HL</Acronym>'
+        "<Agency>NHLBI NIH HHS</Agency><Country>United States</Country></Grant>"
+        "<Grant><Agency>Wellcome Trust</Agency><Country>United Kingdom</Country></Grant></GrantList>"
+    )
+    assert _values("24041942", _OF_2024, inside=grants)["grants"] == [
+        {"id": "R01 HL066391", "acronym": "HL", "agency": "NHLBI NIH HHS", "country": "United States"},
+        {"id": None, "acronym": None, "agency": "Wellcome Trust", "country": "United Kingdom"},
+    ]
+    assert _values("1", _OF_2024)["grants"] is None

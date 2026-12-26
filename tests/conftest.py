@@ -42,6 +42,12 @@ def _no_inherited_claude_project_dir(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _no_pmc_article_pages(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read no PMC page unless a test asks for it: behind a local proxy the network guard would let the request out."""
+    monkeypatch.setenv("PUBMED_FULLTEXT_PMC_HTML", "false")
+
+
 @pytest.fixture
 def git_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Initialize a test-owned repository even when pytest is invoked from a Git hook."""

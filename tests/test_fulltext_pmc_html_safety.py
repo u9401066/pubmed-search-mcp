@@ -2,7 +2,7 @@
 
 Built from the review's reproductions (scratchpad repro r5, r8, r10, r12):
 linear-time HTML parsing on the provider path (H1), the per-process and
-per-tenant hourly page budgets and the contact-address requirement (M6),
+per-tenant hourly page budgets and how the reader names itself (M6),
 CAPTCHA detection and 403 handling (L1), the declared-article check without a
 canonical tag (L2), off-NCBI redirects (L3), layout drift (L4), and a cooldown
 applied while a read waits for the limiter (L6).
@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -23,6 +25,7 @@ from pubmed_search.application.fulltext import FulltextRequest, FulltextService
 from pubmed_search.application.fulltext.coverage import classify_source_failure
 from pubmed_search.infrastructure.sources import pmc_html
 from pubmed_search.infrastructure.sources.base_client import ProviderSchemaError
+from pubmed_search.infrastructure.sources.fulltext_builder import build_fulltext_service
 from pubmed_search.infrastructure.sources.fulltext_download import FulltextResult, PDFLinkDiscoveryResult
 from pubmed_search.infrastructure.sources.pmc_html import (
     PageVolumeBudget,
@@ -32,8 +35,10 @@ from pubmed_search.infrastructure.sources.pmc_html import (
     parse_article_html,
     parse_pmc_article_html,
 )
+from pubmed_search.infrastructure.sources.runtime import SourceRuntime, bind_source_runtime
 from pubmed_search.shared.async_utils import get_rate_limiter
 from pubmed_search.shared.exceptions import RateLimitError
+from pubmed_search.shared.settings import load_settings
 from pubmed_search.shared.tenancy import TenantIdentity, bind_tenant
 from tests.fixtures.pmc_html import (
     ABSTRACT_ONLY_BODY,
@@ -41,6 +46,11 @@ from tests.fixtures.pmc_html import (
     PMC_ARTICLE_PAGE,
     pmc_article_page,
 )
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -101,7 +111,7 @@ def test_crafted_pages_parse_or_fail_typed_in_well_under_a_second(body: str) -> 
 
 
 # ----------------------------------------------------------------------------
-# M6: hourly volume budgets and a real contact address
+# M6: hourly volume budgets and how the reader names itself
 # ----------------------------------------------------------------------------
 
 
@@ -147,8 +157,21 @@ def test_placeholder_contact_addresses_are_not_a_configuration() -> None:
     assert not is_configured_contact("pubmed-search@example.com")
     assert not is_configured_contact("pubmed-search-mcp@example.com")
     assert is_configured_contact("ops@university.edu")
-    with pytest.raises(ValueError, match="contact"):
-        PMCArticlePageClient(email="pubmed-search@example.com")
+
+
+@pytest.mark.parametrize("email", [None, "", "pubmed-search@example.com"])
+def test_without_an_address_the_page_reader_names_its_version_and_repository_and_no_address(email: str | None) -> None:
+    project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+
+    agent = PMCArticlePageClient(email=email)._headers()["User-Agent"]
+
+    assert agent == f"{project['name']}/{project['version']} (+{project['urls']['Repository']})"
+    assert "@" not in agent
+
+
+def test_a_configured_address_is_sent_as_before() -> None:
+    headers = PMCArticlePageClient(email=" ops@university.edu ")._headers()
+    assert headers["User-Agent"] == "pubmed-search-mcp/1.0 (mailto:ops@university.edu)"
 
 
 def _downloader() -> MagicMock:
@@ -160,23 +183,39 @@ def _downloader() -> MagicMock:
     return downloader
 
 
-async def test_without_a_contact_address_the_page_is_skipped_as_not_configured() -> None:
-    service = FulltextService(
-        europe_pmc_client_factory=MagicMock,
-        unpaywall_client_factory=AsyncMock,
-        core_client_factory=MagicMock,
-        downloader_factory=_downloader,
-        structured_xml_fetcher=AsyncMock(return_value=None),
-        article_page_fetcher=None,
-        article_page_unavailable="not_configured",
-        deadline_seconds=30.0,
-    )
-    result = await service.retrieve(FulltextRequest(pmcid=FIXTURE_PMCID, explicit_article_read=True))
+@pytest.mark.parametrize(("enabled", "explicit", "reads"), [("true", True, 1), ("true", False, 0), ("false", True, 0)])
+async def test_without_an_address_only_one_explicitly_requested_page_is_read(
+    monkeypatch: pytest.MonkeyPatch, enabled: str, explicit: bool, reads: int
+) -> None:
+    monkeypatch.setenv("NCBI_EMAIL", "pubmed-search@example.com")
+    monkeypatch.setenv("PUBMED_FULLTEXT_PMC_HTML", enabled)
+    monkeypatch.setenv("PUBMED_FULLTEXT_NCBI_PMC_FALLBACK", "false")
+    monkeypatch.setenv("INSTITUTIONAL_DIRECT_FETCH", "false")
+    europe_pmc = MagicMock(get_fulltext_xml=AsyncMock(return_value=None))
+    requested: list[httpx.Request] = []
 
-    assert "pmc_html" not in result.sources_tried
-    assert [(row.source, row.reason) for row in result.sources_skipped] == [("pmc_html", "not_configured")]
-    host_fetch = next(step for step in result.fulltext_plan if step["step"] == "host_fetch")
-    assert "NCBI_EMAIL" in host_fetch["why"]
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(request)
+        return httpx.Response(200, text=PMC_ARTICLE_PAGE, headers={"content-type": "text/html"})
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    page = PMCArticlePageClient(client=http, resolver=_public_resolver)
+    with (
+        patch("pubmed_search.infrastructure.sources.pmc_html.PMCArticlePageClient", return_value=page),
+        patch("pubmed_search.infrastructure.sources.fulltext_download.FulltextDownloader", side_effect=_downloader),
+    ):
+        with bind_source_runtime(SourceRuntime()):
+            service = build_fulltext_service(
+                load_settings(),
+                europe_pmc_client=europe_pmc,
+                unpaywall_client_factory=AsyncMock,
+                core_client_factory=MagicMock,
+            )
+            result = await service.retrieve(FulltextRequest(pmcid=FIXTURE_PMCID, explicit_article_read=explicit))
+
+    assert len(requested) == reads
+    assert result.has_retrieved_text is bool(reads)
+    assert ("pmc_html" in result.sources_completed) is bool(reads)
 
 
 # ----------------------------------------------------------------------------
