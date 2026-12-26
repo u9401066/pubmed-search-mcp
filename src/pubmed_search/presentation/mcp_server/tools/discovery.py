@@ -32,7 +32,7 @@ from pubmed_search.application.records import (
     fetch_with,
     missing_abstract,
     newer_keys,
-    notice_dates,
+    notice_values,
 )
 from pubmed_search.domain.services.publication_integrity import STATUS_NONE_FOUND, assess_integrity, refers_to
 from pubmed_search.domain.value_objects import MAX_PMIDS_PER_REQUEST, IdentifierValidationError
@@ -193,11 +193,17 @@ ARTICLE_FIELDS = (
     "notice_dates",
     "refers_to",
     "design",
+    "grants",
+    "notice_titles",
+    "mesh_full",
 )
 
 
+_LIST_FIELDS = frozenset(
+    {"authors", "publication_types", "mesh_terms", "mesh_full", "keywords", "notice_dates", "notice_titles"}
+)
 #: Record keys that are shown only when a field asks for them.
-_ON_REQUEST_KEYS = frozenset({"received", "accepted", "orcids"})
+_ON_REQUEST_KEYS = frozenset({"received", "accepted", "orcids", "grants", "mesh_full"})
 #: What to ask for when complete records of many papers do not fit into one answer.
 _SHORTER = (
     'Records of many papers are shorter with fields="title,year,abstract", and with '
@@ -234,6 +240,8 @@ def _project_article(article: dict[str, Any], fields: tuple[str, ...]) -> dict[s
             row["author_details"] = author_details(article)
         elif field == "orcids":
             row["orcids"] = author_orcids(article)
+        elif field == "grants":
+            row["grants"] = list(article.get("grants") or ())
         elif field == "journal":
             row["journal"] = _journal(article)
         elif field == "design":
@@ -245,7 +253,7 @@ def _project_article(article: dict[str, Any], fields: tuple[str, ...]) -> dict[s
             row["design"] = beside_type(design.family, design, **text)
         elif field == "year":
             row["year"] = str(article.get("year") or "")
-        elif field in {"authors", "publication_types", "mesh_terms", "keywords", "notice_dates"}:
+        elif field in _LIST_FIELDS:
             row[field] = [str(value) for value in article.get(field) or []]
         else:
             row[field] = article.get(field) or ""
@@ -298,8 +306,8 @@ def _projection_cell(field: str, row: dict[str, Any]) -> str:
         return escape_markdown_table_cell(missing_abstract(row))
     if field == "integrity" and value == STATUS_NONE_FOUND:
         return "no notices"
-    if field == "author_details":
-        value = [json.dumps(author, ensure_ascii=False) for author in value]
+    if field in {"author_details", "grants"}:
+        value = [json.dumps(entry, ensure_ascii=False) for entry in value]
     return escape_markdown_table_cell("; ".join(value) if isinstance(value, list) else value)
 
 
@@ -804,7 +812,8 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                     '"publication_types,integrity" or "title,year,abstract". crdt: day the record entered PubMed '
                     "(book: last revised or published); notice_dates: that of each notice about it; refers_to: "
                     "what a comment or notice is about; author_details: every author with affiliations and ORCID iD; "
-                    "received, accepted: days of the manuscript. One of: " + ", ".join(ARTICLE_FIELDS)
+                    "received, accepted: days of the manuscript; notice_titles: tell an editor's note from an erratum; "
+                    "mesh_full: headings with subheadings, * before a major topic. One of: " + ", ".join(ARTICLE_FIELDS)
                 ),
             ),
         ] = None,
@@ -862,9 +871,9 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
         try:
             if needs := newer_keys(projection or ()):
                 rows = await fetch_with(searcher, normalized_pmids, needs)
-                if "notice_dates" in (projection or ()):
-                    dates, _notices = await notice_dates(searcher, Reading(rows))
-                    rows = {pmid: {**row, "notice_dates": dates[pmid]} for pmid, row in rows.items()}
+                if {"notice_dates", "notice_titles"} & {*(projection or ())}:
+                    of_notices, _notices = await notice_values(searcher, Reading(rows))
+                    rows = {pmid: {**row, **of_notices.get(pmid, {})} for pmid, row in rows.items()}
                 results = list(rows.values())
             else:
                 results = await searcher.fetch_details(normalized_pmids)

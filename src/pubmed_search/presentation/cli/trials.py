@@ -296,9 +296,11 @@ async def _papers(
     listed = {pair.pmid: articles.rows[pair.pmid] for pair in papers.pairs if pair.pmid in articles.rows}
     facts += unlinked_preprints(listed, columns)
     facts.append(f"{len(papers.pairs)} links to {distinct} papers, {len(alone)} trials without one")
+    unfound = [nct for nct in alone if nct not in unsearched]
+    in_full_text = f' (Europe PMC also searches full texts: "{unfound[0]}")' if unfound else ""
     facts.append(
-        "a paper that names its trial only in the full text or misspells its number is not found, so a trial without "
-        "one may still be published; none is called the primary report"
+        f"a paper that names its trial only in the full text{in_full_text} or misspells its number is not found, so a "
+        "trial without one may still be published; none is called the primary report"
     )
     roles = Counter(pair.role or "not stated" for pair in papers.pairs)
     return Output(

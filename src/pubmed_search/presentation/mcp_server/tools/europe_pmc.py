@@ -59,7 +59,7 @@ from pubmed_search.application.fulltext.sections import (
 )
 from pubmed_search.application.fulltext.service import DEFAULT_STRUCTURED_HEDGE_SECONDS
 from pubmed_search.application.fulltext.table_context import column_headings
-from pubmed_search.application.records import read_abstract
+from pubmed_search.application.records import read_record
 from pubmed_search.domain.value_objects.article_identifiers import IdentifierValidationError, parse_article_identifier
 from pubmed_search.infrastructure.http.safe_outbound import untrusted_proxy_in_use
 from pubmed_search.infrastructure.sources import get_core_client, get_europe_pmc_client, get_unpaywall_client
@@ -950,7 +950,7 @@ async def _read_article(
         supplied_fulltext_lookup=bind_supplied_fulltext_lookup(),
         access_context=lambda page: build_fulltext_access_context(settings, article_page_enabled=page),
         hedge_seconds=_BATCH_HEDGE_SECONDS if batch > 1 else DEFAULT_STRUCTURED_HEDGE_SECONDS,
-        abstract_reader=partial(read_abstract, searcher) if searcher else None,
+        record_reader=partial(read_record, searcher) if searcher else None,
     )
     try:
         reading = service.retrieve(request, progress=_progress, log=_log)

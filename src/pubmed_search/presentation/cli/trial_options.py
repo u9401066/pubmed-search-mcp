@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .options import DEFAULT_PAGE, _command, _OnceAction, _output_options, _positive, _year
+from .options import DEFAULT_PAGE, _command, _OnceAction, _output_options, _positive, _year_not_day
 
 if TYPE_CHECKING:
     import argparse
@@ -57,6 +57,8 @@ TRIAL_FIELDS = (
     "url",
     "org_study_id",
     "acronym",
+    "primary_outcome_descriptions",
+    "secondary_outcome_descriptions",
 )
 #: Columns of ``trials --papers`` that say how a paper is tied to a trial.
 PAIR_FIELDS = ("nct", "pmid", "link", "role", "registrations", "primary_completion")
@@ -65,7 +67,8 @@ _EPILOG = """\
 Columns beside the default ones (--fields +arms,masking adds them, --fields all prints every one):
   arms               TYPE: label [interventions]; arm_descriptions and intervention_descriptions have the text
   masking            with who is masked; intervention_model, study_type
-  primary_outcomes   measure [time frame]; secondary_outcomes
+  primary_outcomes   measure [time frame]; secondary_outcomes; primary_outcome_descriptions and
+                     secondary_outcome_descriptions have the text
   start_date, primary_completion_date, completion_date   with _type: ACTUAL or ESTIMATED
   submitted_date     first sent to the registry; registered_date, results_date: when it posted trial and results
   org_study_id       the sponsor's own number of the study; secondary_ids: numbers elsewhere; aliases: earlier NCT ones
@@ -152,8 +155,12 @@ def add_trial_options(commands: argparse._SubParsersAction[argparse.ArgumentPars
     trials.add_argument("--allocation", action="append", metavar="LIST", help="randomized, non-randomized, na")
     trials.add_argument("--phase", action="append", metavar="LIST", help="early1, 1, 2, 3, 4, na; a,b for either")
     trials.add_argument("--results", choices=("yes", "no"), help="whether results are posted in the registry")
-    trials.add_argument("--since", type=_year, metavar="YEAR", help="--date in or after this year")
-    trials.add_argument("--until", type=_year, metavar="YEAR", help="--date in or before this year")
+    for option, days, help_text in (
+        ("--since", "DAY,MAX", "--date in or after this year"),
+        ("--until", "MIN,DAY", "--date in or before this year"),
+    ):
+        year = _year_not_day(f"a day goes in --term, for the start: AREA[StartDate]RANGE[{days}]", "-")
+        trials.add_argument(option, type=year, metavar="YEAR", help=help_text)
     trials.add_argument(
         "--date",
         choices=("start", "primary-completion", "completion", "registered", "results"),

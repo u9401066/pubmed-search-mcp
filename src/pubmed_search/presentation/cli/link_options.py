@@ -83,7 +83,7 @@ def add_link_options(commands: argparse._SubParsersAction[argparse.ArgumentParse
     )
     expand.add_argument("--no-similar", action="store_true", help="citations only, without PubMed's similar articles")
     expand.add_argument("--all", action="store_true", help="every record")
-    _year_options(expand)
+    _year_options(expand, day_in="")
     _record_options(expand, f"records written (default {DEFAULT_PAGE}, with --min-links all)", "expand")
 
 
