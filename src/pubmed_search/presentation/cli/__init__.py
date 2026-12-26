@@ -2,7 +2,11 @@
 
 Design: ``docs/design/SHELL_COMMAND.md``. Data goes to stdout, one record per
 line; stderr gets one line that says how complete it is, plus one line per
-problem. The command keeps no state and never imports the MCP server.
+problem, and says how far a long read has come. SIGTERM, which ``timeout`` sends,
+ends the reading of records and prints what there is; it can come several times,
+because ``timeout`` signals its group too and ``uvx`` passes signals on. Only a
+reader that takes nothing for some seconds after it ends the writing. The
+command keeps no state and never imports the MCP server.
 """
 
 from __future__ import annotations
@@ -11,13 +15,17 @@ import asyncio
 import errno
 import logging
 import os
+import select
 import signal
 import sys
+import time
 import warnings
+from _thread import start_new_thread
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from importlib import import_module
 from io import TextIOWrapper
+from itertools import chain, repeat
 from typing import TYPE_CHECKING, Any, TextIO, cast
 
 from .options import build_parser
@@ -26,6 +34,8 @@ if TYPE_CHECKING:
     import argparse
     from collections.abc import Iterable, Sequence
     from types import FrameType
+
+    from pubmed_search.shared.progress import Progress
 
     from .output import Output
 
@@ -45,6 +55,14 @@ _COMMANDS = {
     "check-quotes": ("references", "check_quotes"),
     "fields": ("fields", "fields"),
 }
+
+
+#: Seconds until a command says how far it is, and then between two such lines.
+_PROGRESS_SECONDS = (15, 30)
+#: Seconds without a line taken by the reader after which a signalled command gives up writing.
+_STUCK_SECONDS = 5.0
+#: The command under way, or the last one, and its event loop, for the signal handlers.
+_running: tuple[Progress, asyncio.AbstractEventLoop] | None = None
 
 
 def _say(text: str) -> None:
@@ -78,9 +96,43 @@ async def _run(args: argparse.Namespace) -> Output:
             output = cast("Output", await command(args, searcher))
             if isinstance(output.lines, AsyncGenerator):
                 output.lines = await _streamed(output, output.lines, to_stdout=args.out is None, headed=_headed(args))
+            if _running is not None:
+                # Closing the connections takes a moment, and all is known.
+                _running[0].finishing = True
             return output
         finally:
             await runtime.close()
+
+
+async def _watched(args: argparse.Namespace) -> int:
+    """Run the command, say how far a long one is, and write its result; returns the exit code."""
+    global _running
+
+    from pubmed_search.shared.progress import Progress, current_progress
+
+    async def tell() -> None:
+        seconds = 0
+        for pause in chain(_PROGRESS_SECONDS, repeat(_PROGRESS_SECONDS[-1])):
+            await asyncio.sleep(pause)
+            seconds += pause
+            if reads := progress.open_reads():
+                _say(f"{seconds} s, reading {reads}")
+
+    progress = Progress()
+    current_progress.set(progress)
+    _running = progress, asyncio.get_running_loop()
+    told = None if args.quiet else asyncio.create_task(tell())
+    try:
+        output = await _run(args)
+        progress.finishing = True
+        progress.exit_code = _finish(args, output)
+        if progress.stop.is_set():
+            # A request may still hold a worker thread, which the end of the loop would wait for.
+            _leave(progress.exit_code)
+        return progress.exit_code
+    finally:
+        if told is not None:
+            told.cancel()
 
 
 def _headed(args: argparse.Namespace) -> bool:
@@ -113,8 +165,18 @@ def _write(stream: TextIO, lines: Any) -> bool:
     """
     from .output import WriteError
 
+    progress = _running[0] if _running is not None else None
+
+    def counted() -> Iterable[str]:
+        for line in lines:
+            yield f"{line}\n"
+            if progress is not None:
+                progress.written += 1
+
+    if progress is not None:
+        progress.writing = True
     try:
-        stream.writelines(f"{line}\n" for line in lines)
+        stream.writelines(counted())
         stream.flush()
     except OSError as exc:
         # Python flushes stdout once more at exit; point it somewhere that accepts the rest.
@@ -123,6 +185,9 @@ def _write(stream: TextIO, lines: Any) -> bool:
         if isinstance(exc, BrokenPipeError) or (os.name == "nt" and exc.errno == errno.EINVAL):
             return False
         raise WriteError(f"stdout could not be written: {exc.strerror}") from None
+    finally:
+        if progress is not None:
+            progress.writing = False
     return True
 
 
@@ -154,31 +219,14 @@ def _execute(args: argparse.Namespace) -> int:
     from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
     from pubmed_search.shared.proxy_env import sanitize_no_proxy_env
 
-    from .output import (
-        EXIT_INCOMPLETE,
-        EXIT_USAGE,
-        HeaderLine,
-        SourceFailedError,
-        WriteError,
-        check_writable,
-        write_file,
-    )
+    from .output import EXIT_INCOMPLETE, EXIT_USAGE, SourceFailedError, WriteError, check_writable, shortened
 
     sanitize_no_proxy_env(os.environ)
     try:
         _check_years(args)
         if args.out is not None:
             check_writable(args.out, directory=args.command == "fulltext")
-        output = asyncio.run(_run(args))
-        lines = cast("Iterable[str]", output.lines)
-        if args.out is not None:
-            files = {args.out: lines}
-            if args.out.is_dir():
-                files = {args.out / name: part for name, part in output.files.items()}
-            for path, part in files.items():
-                write_file(path, part)
-            lines = [] if args.quiet else [*(f"file\t{path}" for path in files), *output.summary]
-        _write(sys.stdout, lines if _headed(args) else (line for line in lines if not isinstance(line, HeaderLine)))
+        return asyncio.run(_watched(args))
     except PublicRequestError as exc:
         _say(f"error: {exc}")
         return EXIT_USAGE
@@ -188,11 +236,30 @@ def _execute(args: argparse.Namespace) -> int:
     except SourceFailedError as exc:
         _say(f"INCOMPLETE: nothing written, {exc}")
         return EXIT_INCOMPLETE
-    except (PubMedSearchError, OSError) as exc:
+    except (PubMedSearchError, ConnectionError, TimeoutError) as exc:
         _say(f"INCOMPLETE: nothing written, a source failed ({failure_reason(exc)})")
         return EXIT_INCOMPLETE
     except Exception as exc:
-        _say(f"INCOMPLETE: nothing written, internal error ({type(exc).__name__}: {exc})")
+        _say(f"INCOMPLETE: nothing written, internal error ({type(exc).__name__}: {shortened(str(exc))})")
+        return EXIT_INCOMPLETE
+
+
+def _finish(args: argparse.Namespace, output: Output) -> int:
+    """Write the data, then what is missing and how complete it is; returns the exit code."""
+    from .output import EXIT_INCOMPLETE, HeaderLine, WriteError, write_file
+
+    lines = cast("Iterable[str]", output.lines)
+    try:
+        if args.out is not None:
+            files = {args.out: lines}
+            if args.out.is_dir():
+                files = {args.out / name: part for name, part in output.files.items()}
+            for path, part in files.items():
+                write_file(path, part)
+            lines = [] if args.quiet else [*(f"file\t{path}" for path in files), *output.summary]
+        _write(sys.stdout, lines if _headed(args) else (line for line in lines if not isinstance(line, HeaderLine)))
+    except WriteError as exc:
+        _say(f"INCOMPLETE: {exc}")
         return EXIT_INCOMPLETE
     for problem in output.problems:
         _say(problem)
@@ -201,15 +268,78 @@ def _execute(args: argparse.Namespace) -> int:
     return output.code
 
 
+def _leave(code: int) -> None:
+    sys.stdout.flush()
+    os._exit(code)
+
+
+def _typed() -> bool:
+    """Whether Ctrl-C can be meant for this process: it is in the foreground of a terminal, or cannot tell."""
+    for stream in range(3):
+        try:
+            return os.tcgetpgrp(stream) == os.getpgrp()
+        except OSError:
+            continue
+        except AttributeError:  # Windows, where only a keyboard sends SIGINT
+            return True
+    return False
+
+
+def _let_finish(progress: Progress) -> None:
+    """Let the result be written, however often a signal comes, unless nobody reads it."""
+
+    def watch() -> None:
+        written, since = -1, 0.0
+        while True:
+            if not progress.writing or progress.written != written:
+                written, since = progress.written, time.monotonic()
+            elif time.monotonic() - since > _STUCK_SECONDS:
+                # The reader of stdout may be that of stderr, and then this line would wait for it too.
+                if select.select([], [2], [], 0)[1]:
+                    os.write(2, b"pubmed-search: INCOMPLETE: interrupted, and the output is no longer read\n")
+                os._exit(3)
+            time.sleep(0.2)
+
+    if not progress.watched:
+        progress.watched = True
+        # Not threading.Thread, whose locks the interrupted code may hold.
+        start_new_thread(watch, ())
+
+
 def _interrupted(_signal: int, _frame: FrameType | None) -> None:
+    if _running is not None:
+        if _running[0].exit_code is not None:
+            _leave(_running[0].exit_code)
+        if _running[0].finishing and not _typed():
+            _let_finish(_running[0])
+            return
     # A request may still hold a worker thread that a normal exit would wait for.
     os.write(2, b"pubmed-search: interrupted\n")
     os._exit(130)
 
 
+def _terminated(_signal: int, _frame: FrameType | None) -> None:
+    """End with the rows there are, when they are known and only values of them are still being read."""
+    reads = ""
+    if _running is not None:
+        progress, loop = _running
+        if progress.exit_code is not None:
+            _leave(progress.exit_code)
+        if progress.partial and not progress.finishing:
+            progress.finishing = True
+            loop.call_soon_threadsafe(progress.stop.set)
+        if progress.finishing:
+            _let_finish(progress)
+            return
+        reads = progress.open_reads()
+    os.write(2, f"pubmed-search: INCOMPLETE: interrupted{f' while reading {reads}' if reads else ''}\n".encode())
+    os._exit(3)
+
+
 def run() -> None:
     """Console entry point."""
     signal.signal(signal.SIGINT, _interrupted)
+    signal.signal(signal.SIGTERM, _terminated)
     # The same bytes on every platform, whatever the locale says.
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         if isinstance(stream, TextIOWrapper):

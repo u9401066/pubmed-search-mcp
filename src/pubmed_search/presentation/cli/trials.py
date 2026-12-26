@@ -71,6 +71,11 @@ async def _trials(args: argparse.Namespace) -> tuple[TrialSet, list[str], list[s
             problems.append(f"{len(moved)} earlier numbers: {some(moved)}")
         if given.without:
             problems.append(f"{given.without} input rows without a registration number were skipped")
+        if given.only_marked:
+            problems.append(
+                f"{len(given.only_marked)} numbers stand only in a title or abstract (marked ? in registry), which can "
+                f"name another trial than the one reported: {some(given.only_marked)}"
+            )
         if found.folded:
             same = [f"{number} is {nct}" for number, nct in found.folded.items()]
             problems.append(f"{len(same)} numbers of other registries belong to a trial listed here: {some(same)}")

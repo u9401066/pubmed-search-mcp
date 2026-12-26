@@ -28,7 +28,8 @@ MEANINGS = {
     "else notice_record (is itself a retraction, concern or erratum notice, not a study) or none_found",
     "citations": "NIH iCite's count; empty when it has none, as for the newest papers",
     "title": "title",
-    "abstract": "abstract, each labelled section on its line in jsonl",
+    "abstract": "abstract as plain text, each labelled section on its line in jsonl; a power is 10^6; "
+    "the label UNLABELLED and a second abstract (OtherAbstract) are left out",
     "doi": "DOI",
     "pmcid": "PubMed Central identifier, when the article is there",
     "authors": "surname and initials, in order",
@@ -38,8 +39,11 @@ MEANINGS = {
     "volume": "volume",
     "issue": "issue",
     "pages": "pages, or the article number",
-    "epub_year": "year of the electronic publication, when PubMed gives its date",
-    "crdt": "day the record entered PubMed (CRDT): what a search on an earlier day could not find. Not so for a book or "
+    "epub_year": "year of epub_date",
+    "epub_date": "day of the electronic publication (ArticleDate, DEP); empty when PubMed gives none",
+    "issue_date": "date of the issue (PubDate, DP), as exact as PubMed has it: 2020-09-10, 2022-02, 2011 Sep-Oct; "
+    "of an article without an issue the electronic date, of a book empty",
+    "crdt": "day the record entered PubMed (CRDT, entrez in the history): what a search on an earlier day could not find. Not so for a book or "
     "chapter: it has the day of the last revision (StatPearls, GeneReviews) or the date of publication, and when it "
     "was first there is unknown",
     "edat": "PubMed's entry date (EDAT, [edat]); set to the publication date when an older article was added late, "
@@ -52,16 +56,20 @@ MEANINGS = {
     "republished_article:N",
     "notices": "every notice with PubMed's citation of it, which has its date",
     "notice_dates": "day each notice entered PubMed (its crdt), as PMID:DATE; read only when asked for",
+    "refers_to": "the article a comment or notice is about: comment_on:N, erratum_for:N, retraction_of:N, "
+    "partial_retraction_of:N, expression_of_concern_for:N, update_of:N (this is the newer version); empty when PubMed links none, as for many letters",
     "rcr": "NIH iCite's relative citation ratio; 1 is the median of NIH-funded papers of field and year",
     "language": "language of the article",
-    "registry": "trial registration and other databank numbers PubMed lists",
+    "registry": "trial registrations and other numbers of PubMed's databank list; with ? a trial number only title or "
+    "abstract have, which may be another trial than the one reported",
     "match": "with --grep: the title, sentences, headings, types and keywords that match, behind the field they are in",
     "query": "with search --file: the name of the line, or its text",
     "hits": "with search --file: records PubMed counts for that line with the filters",
     "cites": "citing: which of the given articles it cites. expand: how many included records it cites",
     "cited_by": "refs, shared: which of the given articles cite it. expand: how many included records cite it",
     "similar_to": "similar: which of the given articles it is similar to. expand: to how many included records",
-    "listed_by": "the sources that list the link: pubmed, icite",
+    "listed_by": "who lists the citation, or any of them when the row has several: pubmed, icite, or elink: "
+    "only NCBI's ELink has it, it was not found by PMID or DOI in the citing paper's record, and is often a wrong match",
     "cited_in_set": "how many of the given papers cite it",
     "co_published": "other PMIDs of the same work, counted together",
     "versions": "the journal of each of those versions, with the given papers that cite it: PMID journal <- PMID,PMID",

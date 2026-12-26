@@ -33,6 +33,9 @@ _COUNTED_TAGS = (
     "Case Reports",
 )
 
+#: Retracted and doubted records a summary names one by one.
+_NAMED_NOTICES = 5
+
 #: Tabs and everything a reader may take for the end of a line.
 _BREAKS_RE = re.compile(r"[\t\n\r\v\f\x1c-\x1e\x85\u2028\u2029]+")
 #: Names of this process's own open streams; no descriptor number is longer.
@@ -144,7 +147,10 @@ def chosen_columns(
 
 
 def record_summary(rows: Sequence[Mapping[str, Any]], columns: Sequence[str] = ("type",)) -> list[str]:
-    """Counts by type when that column is written, and every retraction or concern, with its notice."""
+    """Counts by type when that column is written, and the retractions and concerns.
+
+    Each is named with its notice; many of them are counted when the written column ``integrity`` marks them.
+    """
     lines = [tsv_line(("records", len({row["pmid"] for row in rows if row.get("pmid")})))]
     if "type" in columns and any("type" in row for row in rows):
         # A row without the key belongs to a record that could not be read.
@@ -161,6 +167,9 @@ def record_summary(rows: Sequence[Mapping[str, Any]], columns: Sequence[str] = (
         if tags := [(tag, found[tag] - 1) for tag in _COUNTED_TAGS if found[tag] > 1]:
             lines.append(tsv_line(("PubMed [pt] count", _counts(tags))))
     noted = {row["pmid"]: row for row in rows if row.get("integrity") in CAUTION_STATUSES}
+    if len(noted) > _NAMED_NOTICES and "integrity" in columns:
+        kinds = Counter(row["integrity"] for row in noted.values())
+        return [*lines, tsv_line(("integrity", f"{_counts(kinds.most_common())} (marked in column integrity)"))]
     for row in noted.values():
         # Without a notice in PubMed the marks say what it has, such as where the article was republished.
         notice = "|".join(row.get("notice_pmid") or ())
@@ -193,6 +202,30 @@ def check_writable(path: Path, *, directory: bool = False) -> None:
         raise PublicRequestError(f"--out {path}: no such directory")
     if not os.access(path if path.exists() else path.parent, os.W_OK):
         raise PublicRequestError(f"--out {path} is not writable")
+
+
+def make_directory(path: Path) -> None:
+    """Create the directory that several files go to, unless it is there.
+
+    Raises:
+        PublicRequestError: It cannot be created.
+    """
+    try:
+        path.mkdir(exist_ok=True)
+    except OSError as exc:
+        raise PublicRequestError(f"--out {path}: no such directory, and it cannot be made: {exc.strerror}") from None
+
+
+def write_image(path: Path, data: bytes) -> None:
+    """Write an image file.
+
+    Raises:
+        WriteError: The file could not be written.
+    """
+    try:
+        path.write_bytes(data)
+    except OSError as exc:
+        raise WriteError(f"{path} could not be written: {exc.strerror}") from None
 
 
 def write_file(path: Path, lines: Iterable[str]) -> None:
@@ -246,10 +279,12 @@ __all__ = [
     "cell",
     "check_writable",
     "chosen_columns",
+    "make_directory",
     "record_summary",
     "shortened",
     "some",
     "table",
     "tsv_line",
     "write_file",
+    "write_image",
 ]

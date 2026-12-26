@@ -52,15 +52,15 @@ PubMed and related literature. Choose before writing a script against E-utilitie
 1. With a shell, for a whole result set, many IDs, or links to filter or join, run{on_path}
   {command} search 'QUERY' --all -o hits.tsv
 One line per record with study type, retraction status, citations; exit code 3 if incomplete. ID can be a file or - (stdin). Subcommands (-h for options):
-- search QUERY: --all reads sets beyond 9,999; --type rct,meta; --grep REGEX; --file: many queries
+- search QUERY: --all beyond 9,999 too; --type rct,meta; --grep REGEX; --file: many queries
 - count QUERY: hits, terms PubMed dropped; --seeds: known studies missed
 - fetch ID: --fields +abstract,notice_pmid adds the retraction notice
-- fields: column meanings
-- citing ID, refs ID: PubMed links united with NIH iCite; similar ID
-- shared ID: references a set has in common; --edges: who cites whom
-- expand --included ID: records tied to a set, either direction
+- fields: columns: epub_date, issue_date, refers_to (what a comment or erratum is about)
+- citing ID, refs ID: PubMed and NIH iCite; similar ID
+- shared ID: common references; --edges: who cites whom
+- expand --included ID: records tied to a set
 - fulltext ID: --table 1,3, --grep REGEX
-- trials --condition X: registered trials; --papers: their publications
+- trials --condition X: outcomes, dates, keywords; --papers
 - mesh TERM: its MeSH heading
 - check-refs FILE, check-quotes FILE: a verdict per line
 

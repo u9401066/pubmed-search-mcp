@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
+from typing import Any
 
 DEFAULT_PAGE = 50
 DEFAULT_FIELDS = ("pmid", "year", "journal", "type", "integrity", "citations", "title")
@@ -20,12 +22,15 @@ FIELDS = (
     "issue",
     "pages",
     "epub_year",
+    "epub_date",
+    "issue_date",
     "crdt",
     "edat",
     "notice_pmid",
     "marks",
     "notices",
     "notice_dates",
+    "refers_to",
     "rcr",
     "language",
     "registry",
@@ -40,9 +45,9 @@ RELATION_FIELDS = {
 }
 
 #: Columns a command knows beside FIELDS, printed when asked for.
-OPTIONAL_FIELDS = {"citing": ("listed_by",), "refs": ("listed_by",)}
+OPTIONAL_FIELDS = dict.fromkeys(("citing", "refs", "expand"), ("listed_by",))
 
-REFERENCE_DEFAULT_FIELDS = ("n", "verdict", "pmid", "wrong_fields", "detail", "reference")
+REFERENCE_DEFAULT_FIELDS = ("n", "verdict", "pmid", "wrong_fields", "detail", "reference", "number")
 REFERENCE_FIELDS = (*REFERENCE_DEFAULT_FIELDS, "corrections", "differences", "notices", "record")
 _DESCRIPTION = """\
 PubMed from the shell: data on stdout, one record per line; one line on stderr
@@ -53,13 +58,13 @@ says how complete it is and what was run.
   fetch ID...         records by PMID, PMCID or DOI
   citing | refs | similar ID...   citing articles, references, similar articles
   shared ID...        references several papers have in common
-  expand              records tied to several papers in either direction; --min-links 2: to two or more
+  expand              records tied to several papers, in either direction
   fulltext ID...      open-access full text; --toc, --section, --table, --grep
-  trials              ClinicalTrials.gov by field or NCT number; --papers for their papers
+  trials              ClinicalTrials.gov: outcomes with time frames, dates, keywords; --papers
   mesh TERM...        the MeSH heading of a term, its entry terms and neighbours
   check-refs FILE     check a reference list against PubMed
   check-quotes FILE   check quotes against the titles and abstracts they cite
-  fields              what each column of a record means
+  fields              all columns: online and issue date, what a comment or erratum is about
 
 ID is an identifier, a file, or - for stdin; any output with a pmid column can
 be the input of the next command. Every record has its study type, retraction
@@ -81,7 +86,7 @@ def _fields_option(parser: argparse.ArgumentParser, command: str = "") -> None:
     added = RELATION_FIELDS.get(command)
     always = f". Always added: {' '.join(added)}" if added else ""
     if command in OPTIONAL_FIELDS:
-        always += ". Also known: listed_by, the sources that list the link (pubmed, icite)"
+        always += ". Also: listed_by, who lists the link (pubmed, elink, icite)"
     parser.add_argument("--fields", metavar="LIST", help=_FIELDS_HELP + always)
 
 
@@ -117,19 +122,27 @@ def _command(
     )
 
 
+class _OutAction(argparse.Action):
+    """Keeps the path, and whether it was written with a slash at its end, which ``Path`` drops."""
+
+    def __call__(self, parser: Any, namespace: argparse.Namespace, values: Any, _option: str | None = None) -> None:
+        namespace.out = Path(values)
+        namespace.out_is_directory = values.endswith(("/", os.sep))
+
+
 def _output_options(
     parser: argparse.ArgumentParser,
     formats: tuple[str, ...] = ("tsv", "jsonl"),
     out: str = "write the data there and print a summary",
 ) -> None:
     parser.add_argument("--format", choices=formats, default=formats[0], help=f"default {formats[0]}")
-    parser.add_argument("-o", "--out", type=Path, metavar="FILE", help=out)
+    parser.add_argument("-o", "--out", action=_OutAction, metavar="FILE", help=out)
+    parser.set_defaults(out_is_directory=False)
     parser.add_argument(
         "-q",
         "--quiet",
         action="store_true",
-        help="no column names on stdout, no summary, and no closing line when every record found is written; "
-        "problems are still named",
+        help="no column names, summary or closing line on the screen; what is missing or left out is still said",
     )
 
 
@@ -145,15 +158,14 @@ def _filter_options(parser: argparse.ArgumentParser, sort: tuple[str, ...]) -> N
         action="append",
         metavar="TYPE",
         help="PubMed's own tag: rct, trial, meta, systematic review, review, guideline or any publication type; "
-        "a,b for either. A type includes the narrower ones of PubMed, as [pt] does: rct has Equivalence Trial, meta "
-        "Network Meta-Analysis, trial every phase, Pragmatic Clinical Trial and rct, review meta and systematic review. "
-        "How many state the type without its tag, as new records do, is said on stderr",
+        "a,b for either. Narrower types count too, as in [pt]: trial has every phase and rct, review has meta and "
+        "systematic review. How many state the type without its tag, as new records do, is said on stderr",
     )
     parser.add_argument(
         "--untagged",
         action="store_true",
-        help="with --type rct, trial, meta or systematic review: also records that state it in title or abstract; "
-        "their type is the one stated, with ?",
+        help="with --type rct, trial, meta or systematic review: also those that only state it in title or abstract, "
+        "their type with ?",
     )
     _year_options(parser)
     date = "" if "relevance" in sort else "; date is newest PMID first"
@@ -165,13 +177,19 @@ def _grep_option(parser: argparse.ArgumentParser) -> None:
         "--grep",
         metavar="REGEX",
         help="only records with a match in the title, a section of the abstract (all of it without sections), or one "
-        "MeSH heading, publication type or keyword; column match has the text around it. A pattern with a capital letter is case-sensitive. How many were left out is said on stderr",
+        "MeSH heading, publication type or keyword; column match has the text. 12579 finds 12,579 and 12 579 too, 0.65 finds 0\u00b765. A capital letter "
+        "makes it case-sensitive. stderr says how many were left out",
     )
 
 
 def _year_options(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--since", type=_year, metavar="YEAR", help="published in or after, in print or online")
-    parser.add_argument("--until", type=_year, metavar="YEAR", help="published in or before, in print or online")
+    parser.add_argument(
+        "--since",
+        type=_year,
+        metavar="YEAR",
+        help="published in or after, in print or online: either date is enough, and column year is the print one",
+    )
+    parser.add_argument("--until", type=_year, metavar="YEAR", help="published in or before, likewise")
 
 
 def _mesh_options(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -257,8 +275,7 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         "  drug: remimazolam[tiab] OR CNS7056[tiab]\n"
         "  final: #drug AND delirium[tiab]\n\n"
         "not_found lists the terms PubMed dropped or could not find; for a MeSH heading that does not\n"
-        "exist stderr names the right one, or those that come close (see mesh). --fields line,count leaves the\n"
-        "query and its translation out.\n\n"
+        "exist stderr names the right one, or those that come close (see mesh).\n\n"
         "  pubmed-search count --file strategy.txt --seeds known.txt --compare mesh words",
     )
     count.add_argument("queries", nargs="*", metavar="QUERY")
@@ -270,6 +287,7 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         help="records every line should find, as a,b,c, a file or -; shows those it misses, and the fewest lines "
         "that together find them all",
     )
+    _year_options(count)
     count.add_argument(
         "--compare",
         nargs=2,
@@ -290,18 +308,28 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     _output_options(fetch)
 
     for name, text in (
-        ("citing", "Articles that cite the given ones (PubMed and NIH iCite), newest first."),
+        (
+            "citing",
+            "Articles that cite the given ones (PubMed and NIH iCite), newest first. Books and chapters that cite\n"
+            "an article are not listed, and those that cite a book or chapter only in part.",
+        ),
         ("refs", "References of the given articles (PubMed and NIH iCite) that have a PMID."),
         ("similar", "Articles PubMed computes as similar, most similar first."),
     ):
         column = RELATION_FIELDS[name][0]
         several = f"Several articles give the union; column {column} names those a record is tied to."
-        both = "\nBoth directions at once, or only records linked to K of them: expand --min-links K --no-similar."
+        both = (
+            "\nOnly those tied to 2 or more: ... --fields pmid | awk -F'\\t' 'split($NF, tied, \"|\") > 1'\n"
+            "Both directions at once: expand --min-links 2 --no-similar."
+        )
         link = _command(commands, name, text, several + ("" if name == "similar" else both))
         link.add_argument("ids", nargs="+", metavar="ID", help="an identifier, a file, or - for stdin")
         _filter_options(link, ("listed", "date", "citations"))
         link.add_argument(
-            "--match", metavar="QUERY", help="only those a PubMed query also finds, such as 'delirium[mesh]'"
+            "--match",
+            metavar="QUERY",
+            help="only those a PubMed query also finds: 'delirium[mesh]', '1[uid] OR 2[uid]' for given records, "
+            "'all[sb] NOT review[pt]' for all but reviews",
         )
         link.add_argument("--all", action="store_true", help="every record, which is the default")
         _record_options(link, "records written (default: all)", name)
@@ -313,12 +341,11 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         "fulltext",
         "Full text of open-access articles as plain Markdown, never shortened.",
         "Abstract, body, tables, figure and supplement legends, back matter and the reference list. Figures are\n"
-        "given as the address of the image; supplementary files are not read. An article without readable text\n"
-        "gives its abstract, marked ABSTRACT ONLY. Several articles are printed as they are read, each\n"
-        "under its heading. Row 1 of a table is its first heading row, in --grep and in --table --format tsv.\n"
-        "TSV prints the cells of one table; for 1,3 or all each line starts with the label of its table.\n"
-        "An article nobody hands out is refused after about 15 s, with the reasons, what was not waited for and\n"
-        "the links; a copy that a source lists as open, or a file that is arriving, may take up to 60 s.\n"
+        "given as the image address; supplementary files are named, not read. Without readable text:\n"
+        "the abstract, marked ABSTRACT ONLY. Row 1 of a table is its first heading row, in --grep and in\n"
+        "--table --format tsv. TSV prints the cells of one table; for 1,3 or all each line starts with the\n"
+        "label of its table. An article nobody hands out is refused after about 15 s, with reasons and links;\n"
+        "one listed as open may take up to 60 s.\n"
         "In heading rows \u2190 marks a column covered by the heading to its left; data that spans is repeated.",
     )
     fulltext.add_argument("ids", nargs="+", metavar="ID", help="one or more identifiers, a file, or - for stdin")
@@ -333,7 +360,7 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     part.add_argument(
         "--grep",
         metavar="REGEX",
-        help="matching sentences and table rows with their place; a pattern with a capital letter is case-sensitive; "
+        help="matching sentences and table rows with their place and headings; a capital letter makes it case-sensitive; "
         "hits in the reference list are only counted, unless --section references asks for them",
     )
     fulltext.add_argument(
@@ -345,8 +372,10 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     _output_options(
         fulltext,
         ("text", "tsv", "jsonl"),
-        "write the data there and print a summary; a directory: one file per article",
+        "write the data there and print a summary; one file per article in DIR/, or for several articles as text "
+        "in a name without extension",
     )
+    fulltext.add_argument("--images", action="store_true", help="with -o DIR: also save the figure images")
 
     add_trial_options(commands)
     _mesh_options(commands)
@@ -358,18 +387,19 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         "(1. or 1) or (1) or [1], which may wrap), or separated by blank lines with their continuation lines indented.\n"
         "Vancouver, AMA, APA, Harvard, MLA, Chicago, Nature, Elsevier and similar styles are read.",
         "OK every field that could be compared matches; not checked names the rest. A title may be cited in\n"
-        "English or in the language of the paper\n"
-        "FIX a field is wrong: cited -> PubMed; authors: a cited co-author is not on the record | RETRACTED, CONCERN\n"
-        "Only surnames decide about co-authors; initials that fit nobody of that name are mentioned in detail\n"
-        "CORRECTED matches, and has an erratum | UNSURE PubMed cannot confirm the match, or\n"
-        "the text could not be read well enough to call it not found, or it seems to hold two references\n"
-        "Words behind the pages that are no known addition are quoted in detail as not read\n"
+        "English or in the language of the paper, and without its subtitle. The year may be that of the online\n"
+        "publication: detail names that of the issue\n"
+        "FIX a field is wrong: cited -> PubMed; authors: a cited co-author is not on the record, by surname alone\n"
+        "RETRACTED, CONCERN | CORRECTED matches, and has an erratum\n"
+        "UNSURE PubMed cannot confirm the match, several records fit, the text could not be read well enough to\n"
+        "call it not found, or it seems to be two references\n"
         "wrong_fields names the fields that differ, also of a RETRACTED or CONCERN one. It is empty for UNSURE,\n"
         "which does not mean that the fields are right: detail says what differs.\n"
         "NOT_FOUND no PubMed record, which is no proof of fabrication: detail names what was searched by, the closest\n"
         "records and what Crossref has | NOT_CHECKED a source or this program failed\n"
         "Exit 1 unless every line is OK or CORRECTED. Whether a work supports a claim is not checked.\n"
-        "The table shows how each reference starts; --fields +reference prints it whole.\n"
+        "n counts entries, number is the list's own. The table shows how each reference starts;\n"
+        "--fields +reference prints it whole.\n"
         "--format jsonl adds corrections and notices as lists, and record: what PubMed has, with its DOI. For\n"
         "UNSURE, where record may be another paper, what differs is in differences instead of corrections.\n"
         "A reference that is not found takes 5 to 10 seconds, a right one far less than one.",

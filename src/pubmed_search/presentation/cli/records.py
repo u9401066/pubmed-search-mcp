@@ -11,17 +11,20 @@ from pubmed_search.application.records import (
     METRIC_FIELDS,
     Reading,
     citation_count,
-    failure_reason,
     most_cited_first,
     notice_dates,
     read_articles,
     read_metrics,
     record_values,
     resolve_pmids,
+    unread_citations,
+    unrecorded_citations,
 )
 from pubmed_search.application.untagged import Untagged, wording
-from pubmed_search.domain.value_objects.publication_types import publication_type_terms
-from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
+from pubmed_search.domain.value_objects.linked_pmids import BOOK_CITATIONS, ELINK_ONLY, LINK_SOURCES
+from pubmed_search.domain.value_objects.publication_types import book_label, publication_type_terms
+from pubmed_search.shared.exceptions import PublicRequestError
+from pubmed_search.shared.progress import rows_known
 
 from .inputs import read_identifiers
 from .options import DEFAULT_FIELDS, FIELDS, OPTIONAL_FIELDS, RELATION_FIELDS
@@ -31,9 +34,11 @@ if TYPE_CHECKING:
     import argparse
     from collections.abc import Mapping, Sequence
 
-    from pubmed_search.domain.value_objects.linked_pmids import LinkRelation
+    from pubmed_search.domain.value_objects.linked_pmids import LinkedPmids, LinkRelation
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
+#: Citing papers whose doubtful references are named one by one.
+_NAMED_PAPERS = 10
 #: Relation of each link command, and how its records are tied to the articles asked about.
 _LINKS: dict[str, tuple[LinkRelation, str]] = {
     "citing": ("citing", "citing"),
@@ -91,6 +96,7 @@ async def record_output(
     columns = record_columns(args)
     wants_article = any(name in FIELDS and name not in METRIC_FIELDS and name != "pmid" for name in columns)
     wants_metrics = any(name in METRIC_FIELDS for name in columns)
+    rows_known()
 
     articles, metrics = await asyncio.gather(
         read_articles(searcher, pmids, needs=newer_keys(columns))
@@ -169,6 +175,20 @@ async def given_pmids(searcher: LiteratureSearcher, arguments: Sequence[str]) ->
     return resolved.pmids, resolved.unknown, problems
 
 
+def elink_problem(references: Mapping[str, Sequence[str]]) -> list[str]:
+    """One line for the citations that only ELink lists: citing paper to the papers cited."""
+    pairs = {paper: cited for paper, cited in references.items() if cited}
+    named = "; ".join(f"{paper} -> {some(cited)}" for paper, cited in list(pairs.items())[:_NAMED_PAPERS])
+    more = f"; and those of {len(pairs) - _NAMED_PAPERS} more papers" if len(pairs) > _NAMED_PAPERS else ""
+    return [f"{ELINK_ONLY} ({sum(map(len, pairs.values()))}): {named}{more}"] if pairs else []
+
+
+def unchecked_problem(reading: Reading | None) -> list[str]:
+    """One line for the citing articles whose records could not be read to check what PubMed's link service says."""
+    note = unread_citations(reading) if reading else ""
+    return [f"{note}: {some(reading.failed, 5)}"] if reading and note else []
+
+
 async def by_citations(
     searcher: LiteratureSearcher, pmids: list[str], limit: int | None, problems: list[str]
 ) -> tuple[list[str], Reading, bool]:
@@ -214,6 +234,7 @@ def untagged_problems(args: argparse.Namespace, untagged: Untagged) -> list[str]
         problems.append(
             f"{untagged.unread} records use words of {named} but are not tagged so, and were not read "
             f"({untagged.reason}): how many are of that type is unknown"
+            + ("" if args.untagged or untagged.failed else " (--untagged reads them)")
         )
     return problems
 
@@ -300,7 +321,12 @@ async def fetch(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
 
 async def links(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
     """``citing``, ``refs`` and ``similar``: the union over the articles asked about."""
-    from pubmed_search.application.citation_network.listing import LinkSelection, list_linked
+    from pubmed_search.application.citation_network.listing import (
+        LinkSelection,
+        read_links,
+        select_linked,
+        unconfirmed,
+    )
     from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
 
     from .strategy import checked_query
@@ -326,48 +352,39 @@ async def links(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
         messages = PubMedQueryDiagnostics.from_snapshot(snapshot).issue_messages(match or "")
         unread_clauses.update(dict.fromkeys(messages))
 
+    found = await read_links(searcher, seeds, relation)
+    lists: dict[str, LinkedPmids] = found.rows
+    if found.failed:
+        incomplete = True
+        problems.append(
+            f"the articles {verb} {len(found.failed)} of {len(seeds)} could not be read ({found.reason}): "
+            f"{some(found.failed)}"
+        )
+    if unasked := [seed for seed, listed in lists.items() if listed.icite_unavailable]:
+        incomplete = True
+        problems.append(f"NIH iCite did not answer for PMID {some(unasked)}; only the links PubMed has are listed")
+    without = [seed for seed, listed in lists.items() if not listed.pmids and not listed.icite_unavailable]
+    # Citations of books are recorded in part, so every article given has to be told from one.
+    if asked := list(lists) if relation == "citing" else without:
+        known = await read_articles(searcher, asked)
+        if absent := [seed for seed in without if seed in known.absent]:
+            incomplete = True
+            problems.append(absent_records(absent))
+        if unlinked := [seed for seed in without if seed not in absent]:
+            problems.append(f"PubMed and NIH iCite list no articles {verb} {len(unlinked)} of them: {some(unlinked)}")
+        if relation == "citing" and (books := [pmid for pmid, row in known.rows.items() if book_label(row)]):
+            problems.append(f"{some(books)}: {BOOK_CITATIONS}")
     tied: dict[str, list[str]] = {}
-    linked: set[str] = set()
-    sources: dict[str, set[str]] = {}
-    untagged: list[Untagged] = []
-    without = []
-    for seed in seeds:
-        try:
-            found = await list_linked(searcher, seed, relation, selection, check=check)
-        except PubMedSearchError as exc:
-            incomplete = True
-            problems.append(f"the articles {verb} PMID {seed} could not be read ({failure_reason(exc)})")
-            continue
-        linked.update(found.linked.pmids)
-        untagged.append(found.untagged)
-        for pmid in found.pmids:
+    for seed in (seed for seed in seeds if seed in lists):
+        for pmid in lists[seed].pmids:
             tied.setdefault(pmid, []).append(seed)
-            sources.setdefault(pmid, set()).update(found.linked.sources.get(pmid, ()))
-        if found.linked.icite_unavailable:
-            incomplete = True
-            problems.append(f"NIH iCite did not answer for PMID {seed}; only the links PubMed has are listed")
-        elif not found.linked.pmids:
-            without.append(seed)
-    if without:
-        known = await read_articles(searcher, without)
-        if known.absent:
-            incomplete = True
-            problems.append(absent_records(known.absent))
-        if listed := [seed for seed in without if seed not in known.absent]:
-            problems.append(f"PubMed and NIH iCite list no articles {verb} {len(listed)} of them: {some(listed)}")
+    pmids, untagged = await select_linked(searcher, list(tied), selection, articles=len(lists), check=check)
     stated: dict[str, str] = {}
     if args.type:
-        unread = [item for item in untagged if item.unread != 0]
-        merged = Untagged(
-            {pmid: key for item in untagged for pmid, key in item.designs.items()},
-            unread=None if any(item.unread is None for item in unread) else sum(item.unread or 0 for item in unread),
-            reason=unread[0].reason if unread else "",
-        )
-        problems += untagged_problems(args, merged)
-        incomplete = incomplete or any(item.failed for item in untagged)
-        stated = merged.types if args.untagged else {}
+        problems += untagged_problems(args, untagged)
+        incomplete = incomplete or bool(untagged.failed)
+        stated = untagged.types if args.untagged else {}
     problems += [f"--match: {message}" for message in unread_clauses]
-    pmids = list(tied)
     metrics = None
     if args.sort == "citations":
         pmids, metrics, unranked = await by_citations(searcher, pmids, args.limit, problems)
@@ -376,9 +393,34 @@ async def links(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
         pmids.sort(key=int, reverse=True)
     facts = [f"{verb} {f'PMID {seeds[0]}' if len(seeds) == 1 else f'{len(seeds)} articles'}"]
     if selection.filtered:
-        facts.append(f"{len(linked)} before the filters")
+        facts.append(f"{len(tied)} before the filters")
+    listed_pmids = frozenset(pmids[: args.limit])
+    if relation == "citing":
+        rows_known()
+        doubtful: dict[str, list[str]] = {}
+        for seed, found_for in lists.items():
+            for pmid in unconfirmed(found_for, listed_pmids):
+                doubtful.setdefault(pmid, []).append(seed)
+        missing, reading = await unrecorded_citations(searcher, doubtful)
+        lists = {
+            seed: found_for.without_record([pmid for pmid in found_for.pmids if seed in missing.get(pmid, ())])
+            for seed, found_for in lists.items()
+        }
+        unread = unchecked_problem(reading)
+        problems += unread
+        incomplete = incomplete or bool(unread)
+    sources: dict[str, set[str]] = {}
+    for found_for in lists.values():
+        for pmid, names in found_for.sources.items():
+            sources.setdefault(pmid, set()).update(names)
+    doubted: dict[str, list[str]] = {}
+    for seed, found_for in lists.items():
+        for pmid in (item for item in found_for.elink_only if item in listed_pmids):
+            citing, cited = (pmid, seed) if relation == "citing" else (seed, pmid)
+            doubted.setdefault(citing, []).append(cited)
+    problems += elink_problem(doubted)
     for name, label in (("icite", "NIH iCite"), ("pubmed", "PubMed")):
-        if only := sum(sources[pmid] == {name} for pmid in pmids):
+        if only := sum(sources.get(pmid) == {name} for pmid in pmids):
             facts.append(f"{only} listed by {label} only")
     return await record_output(
         searcher,
@@ -387,7 +429,7 @@ async def links(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
         total=len(pmids),
         facts=facts,
         extra={
-            pmid: {column: ties, "listed_by": [name for name in ("pubmed", "icite") if name in sources[pmid]] or None}
+            pmid: {column: ties, "listed_by": [name for name in LINK_SOURCES if name in sources.get(pmid, ())] or None}
             for pmid, ties in tied.items()
         },
         types=stated,
@@ -401,6 +443,7 @@ __all__ = [
     "Narrowing",
     "absent_records",
     "by_citations",
+    "elink_problem",
     "fetch",
     "given_pmids",
     "left_out",
@@ -408,5 +451,6 @@ __all__ = [
     "narrowed",
     "publication_types",
     "record_output",
+    "unchecked_problem",
     "untagged_problems",
 ]

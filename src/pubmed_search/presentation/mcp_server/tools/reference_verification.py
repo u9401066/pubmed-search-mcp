@@ -15,7 +15,12 @@ from pubmed_search.application.reference_verification import (
     ReferenceVerificationInputError,
     ReferenceVerificationService,
 )
-from pubmed_search.application.reference_verification.findings import Markup, reference_findings, reference_verdict
+from pubmed_search.application.reference_verification.findings import (
+    Markup,
+    reference_findings,
+    reference_verdict,
+    repeated_works,
+)
 from pubmed_search.infrastructure.sources.crossref import CrossrefTitles
 from pubmed_search.shared.markdown import escape_markdown_code, escape_markdown_inline
 from pubmed_search.shared.markdown import escape_markdown_text as esc
@@ -58,13 +63,19 @@ def _row_line(row: dict[str, Any]) -> str:
     head = " ".join(
         part
         for part in (
-            f"{row['index']}. {status}",
+            f"{_place(row)} {status}",
             f"PMID {esc(pmid)}" if pmid else "",
             f"({esc(cited)})" if cited else "",
         )
         if part
     )
     return " | ".join([head, *reference_findings(row, _MARKDOWN)])
+
+
+def _place(row: dict[str, Any]) -> str:
+    """The number the list gives an entry, and its position when that is another one."""
+    number = row.get("number") or str(row["index"])
+    return f"{number}." if number == str(row["index"]) else f"{number} (entry {row['index']})."
 
 
 def _markdown(report: dict[str, Any]) -> str:
@@ -74,12 +85,16 @@ def _markdown(report: dict[str, Any]) -> str:
     counts = flagged + ", ".join(f"{count} {status}" for status, count in report["summary"].items() if count)
     source = f"{esc(report['source_name'])}: " if report["source_name"] else ""
     lines = [_row_line(row) for row in rows]
+    repeated = "; ".join(
+        f"entries {', '.join(map(str, places))} {esc(work)}" for work, places in repeated_works(rows).items()
+    )
+    note = f"Same work in several entries: {repeated}\n" if repeated else ""
     budget = load_settings().response_budget_chars or None
 
     def render(shown: int) -> str:
         rest = f"verify_reference_list on references {shown + 1}-{len(rows)}"
         return (
-            f"{source}{len(rows)} references: {counts}\n_{_LEGEND}_\n\n"
+            f"{source}{len(rows)} references: {counts}\n{note}_{_LEGEND}_\n\n"
             + "\n".join(lines[:shown])
             + markdown_budget_note(shown, len(rows), budget, rest)
         )
@@ -110,8 +125,9 @@ def register_reference_verification_tools(mcp: MCPServer, searcher: LiteratureSe
           Co-authors are compared by surname; ``initials differ`` is a remark.
         - ``partial_match``: fields differ or PubMed cannot confirm them. The
           search does not trust the cited year, volume, page, PMID or DOI;
-          "confirm the match" marks one too weakly corroborated to correct.
-          A title may be cited in English or in the paper's language.
+          "confirm the match" marks a weak match or one of several.
+          English or original titles, titles without their subtitle and
+          online years match.
         - ``unresolved``: no PubMed record. The line says what occupies the
           cited pages, whether Crossref has the title or chapter, and the
           closest records; compare them, for one may be the cited work under
@@ -123,7 +139,7 @@ def register_reference_verification_tools(mcp: MCPServer, searcher: LiteratureSe
         Args:
             reference_text: One reference per line, or a numbered list; up to
                 200,000 characters, 4,000 per entry.
-            source_name: Optional file label for the report.
+            source_name: Label for the report.
             max_references: Longer lists are rejected, not truncated.
             output_format: "markdown" (default) or "json", the full report
                 with parsed fields, matched records and per-field evidence.

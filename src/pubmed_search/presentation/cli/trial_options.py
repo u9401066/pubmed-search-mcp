@@ -41,11 +41,13 @@ TRIAL_FIELDS = (
     "primary_completion_date_type",
     "completion_date",
     "completion_date_type",
+    "submitted_date",
     "registered_date",
     "results_date",
     "sponsor",
     "collaborators",
     "countries",
+    "keywords",
     "secondary_ids",
     "aliases",
     "official_title",
@@ -62,9 +64,9 @@ Columns beside the default ones (--fields +arms,masking adds them, --fields all 
   arms               TYPE: label [interventions]; arm_descriptions and intervention_descriptions have the text
   masking            with who is masked; intervention_model, study_type
   primary_outcomes   measure [time frame]; secondary_outcomes
-  start_date, primary_completion_date, completion_date    each with _type: ACTUAL or ESTIMATED
-  registered_date, results_date   first posted in the registry: the registration, its results
-  sponsor, collaborators, countries, secondary_ids, aliases (earlier numbers), official_title, url
+  start_date, primary_completion_date, completion_date   with _type: ACTUAL or ESTIMATED
+  submitted_date     first sent to the registry; registered_date, results_date: when it posted trial and results
+  sponsor, collaborators, countries, keywords, secondary_ids, aliases (earlier numbers), official_title, url
   doubtful_pmids, derived_pmids, background_pmids   the registry's references that are not in result_pmids
 Values are the registry's codes: NA is its own 'not applicable', an empty cell is not stated.
 
