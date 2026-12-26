@@ -42,6 +42,8 @@ def _plain(value: Any) -> Any:
 
 
 def _same(answer: Any, key: Any, tolerance: float) -> bool:
+    if isinstance(key, list):  # a list in a cell is a set: no task asks for an order
+        return isinstance(answer, list) and {_identifier(x) for x in answer} == {_identifier(x) for x in key}
     answer, key = _plain(answer), _plain(key)
     if isinstance(key, float) and not isinstance(answer, bool):
         try:
