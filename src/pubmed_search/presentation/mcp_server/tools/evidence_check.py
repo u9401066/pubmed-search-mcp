@@ -100,6 +100,7 @@ def register_evidence_check_tools(mcp: MCPServer, searcher: LiteratureSearcher) 
         title or abstract; ``number`` appears inside its quote; and the
         record's integrity notices by title. Retractions, expressions of
         concern and notices cited as studies fail; corrections are shown.
+        Only verify_reference_list looks for errata that PubMed does not link.
         With ``expected_pmids`` (e.g. the included set of a screening), it
         also reports expected records the answer misses, cited records outside
         the set, and records cited twice.

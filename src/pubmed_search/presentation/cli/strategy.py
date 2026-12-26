@@ -150,7 +150,10 @@ async def count(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
                 *diagnostics.phrases_ignored,
             ] or None
             if name in given and row["not_found"]:
-                unused_terms[name] = row["not_found"]
+                # The issues below say what PubMed did with a tag.
+                tags = {f"[{field}]" for field in diagnostics.fields_not_found}
+                if terms := [term for term in row["not_found"] if term not in tags]:
+                    unused_terms[name] = terms
                 unreadable = subheading_problems(run)
                 missing = unresolved_mesh_terms(run, diagnostics)
                 no_heading[name] = [clause for clause in missing if clause.clause not in unreadable]

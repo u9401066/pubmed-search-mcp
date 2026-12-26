@@ -59,7 +59,7 @@ One line per record with study type, retraction status, citations; exit code 3 i
 - citing ID, refs ID: PubMed and NIH iCite; similar ID
 - shared ID: common references; --edges: who cites whom
 - expand --included ID: records tied to a set
-- fulltext ID: --table 1,3, --grep REGEX
+- fulltext ID ID: -o DIR/, --table 1,3, --grep
 - trials --condition X: outcomes, dates, keywords; --papers
 - mesh TERM: its MeSH heading
 - check-refs FILE, check-quotes FILE: a verdict per line

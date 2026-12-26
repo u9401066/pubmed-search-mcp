@@ -45,7 +45,8 @@ ReferenceLimit = Annotated[int, Field(ge=1, le=MAX_REFERENCES)]
 
 _LEGEND = (
     "cited -> PubMed. `verified`: every field that could be compared matches (claim support is not assessed); "
-    "matched rows without a notice have none in PubMed; `unresolved` is not proof of fabrication."
+    "a matched row without a notice has none that PubMed links, and an erratum it does not link can be missed; "
+    "`unresolved` is not proof of fabrication."
 )
 
 
@@ -89,6 +90,8 @@ def _markdown(report: dict[str, Any]) -> str:
         f"entries {', '.join(map(str, places))} {esc(work)}" for work, places in repeated_works(rows).items()
     )
     note = f"Same work in several entries: {repeated}\n" if repeated else ""
+    if failed := report["degraded_sources"]:
+        note += f"INCOMPLETE, not every source answered: {', '.join(failed)}\n"
     budget = load_settings().response_budget_chars or None
 
     def render(shown: int) -> str:

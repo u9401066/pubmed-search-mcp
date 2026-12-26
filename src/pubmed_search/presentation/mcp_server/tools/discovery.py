@@ -15,6 +15,7 @@ Phase 2.1 Updates:
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 from dataclasses import dataclass
@@ -24,7 +25,15 @@ from pydantic import Field
 
 from pubmed_search.application.chronicle.citation_source import SearcherCitationSource
 from pubmed_search.application.citation_network.listing import LinkSelection, list_linked, shared_references
-from pubmed_search.application.records import Reading, fetch_with, notice_dates
+from pubmed_search.application.records import (
+    Reading,
+    author_details,
+    author_orcids,
+    fetch_with,
+    missing_abstract,
+    newer_keys,
+    notice_dates,
+)
 from pubmed_search.domain.services.publication_integrity import STATUS_NONE_FOUND, assess_integrity, refers_to
 from pubmed_search.domain.value_objects import MAX_PMIDS_PER_REQUEST, IdentifierValidationError
 from pubmed_search.domain.value_objects.publication_types import book_label, publication_type_terms
@@ -61,7 +70,6 @@ from .citation_lists import (
     format_shared_references,
 )
 from .tool_input import ExplicitPMIDBatchInput, PMIDBatchInput, PMIDText  # noqa: TC001 - runtime MCP schema annotations
-from .tool_response import NO_ABSTRACT
 from .tool_session import last_search_note
 
 if TYPE_CHECKING:
@@ -168,6 +176,8 @@ ARTICLE_FIELDS = (
     "doi",
     "pmc_id",
     "authors",
+    "author_details",
+    "orcids",
     "abstract",
     "publication_types",
     "mesh_terms",
@@ -176,6 +186,8 @@ ARTICLE_FIELDS = (
     "issue_date",
     "crdt",
     "edat",
+    "received",
+    "accepted",
     "integrity",
     "marks",
     "notice_dates",
@@ -184,8 +196,8 @@ ARTICLE_FIELDS = (
 )
 
 
-#: Dates of the records themselves; one cached by an earlier version lacks them.
-_DATE_FIELDS = frozenset({"crdt", "edat", "notice_dates"})
+#: Record keys that are shown only when a field asks for them.
+_ON_REQUEST_KEYS = frozenset({"received", "accepted", "orcids"})
 #: What to ask for when complete records of many papers do not fit into one answer.
 _SHORTER = (
     'Records of many papers are shorter with fields="title,year,abstract", and with '
@@ -218,6 +230,10 @@ def _project_article(article: dict[str, Any], fields: tuple[str, ...]) -> dict[s
             row["marks"] = list(assess_integrity([("pubmed", article)]).marks)
         elif field == "refers_to":
             row["refers_to"] = list(refers_to(article))
+        elif field == "author_details":
+            row["author_details"] = author_details(article)
+        elif field == "orcids":
+            row["orcids"] = author_orcids(article)
         elif field == "journal":
             row["journal"] = _journal(article)
         elif field == "design":
@@ -233,6 +249,8 @@ def _project_article(article: dict[str, Any], fields: tuple[str, ...]) -> dict[s
             row[field] = [str(value) for value in article.get(field) or []]
         else:
             row[field] = article.get(field) or ""
+            if field == "abstract" and article.get("other_abstracts"):
+                row["other_abstracts"] = article["other_abstracts"]
     return row
 
 
@@ -261,8 +279,7 @@ def _format_projection(
     header = [f"PubMed returned no record for: {', '.join(missing)}", ""] if missing else []
     header += ["| PMID | " + " | ".join(fields) + " |", "|" + "---|" * (len(fields) + 1)]
     lines = [
-        f"| {row['pmid']} | " + " | ".join(_projection_cell(field, row[field]) for field in fields) + " |"
-        for row in rows
+        f"| {row['pmid']} | " + " | ".join(_projection_cell(field, row) for field in fields) + " |" for row in rows
     ]
 
     def render(shown: int) -> str:
@@ -275,11 +292,14 @@ def _format_projection(
     return fit_markdown_records_to_budget(len(rows), render, budget_chars=budget)
 
 
-def _projection_cell(field: str, value: Any) -> str:
+def _projection_cell(field: str, row: dict[str, Any]) -> str:
+    value = row[field]
     if field == "abstract" and not value:
-        return NO_ABSTRACT
+        return escape_markdown_table_cell(missing_abstract(row))
     if field == "integrity" and value == STATUS_NONE_FOUND:
         return "no notices"
+    if field == "author_details":
+        value = [json.dumps(author, ensure_ascii=False) for author in value]
     return escape_markdown_table_cell("; ".join(value) if isinstance(value, list) else value)
 
 
@@ -301,6 +321,7 @@ def _format_fetch_article_details_json(
 ) -> str:
     """Format fetch_article_details as an agent-oriented JSON envelope."""
     structured_output_format = preferred_structured_output_format(output_format)
+    articles = [{key: value for key, value in row.items() if key not in _ON_REQUEST_KEYS} for row in articles]
     lead_pmid = next((str(article.get("pmid")) for article in articles if article.get("pmid")), None)
     pmid_csv, pmid_note = hint_pmids([article.get("pmid") for article in articles], listed_in="pmids_requested")
 
@@ -782,7 +803,8 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                     "Comma-separated fields to return instead of full records, e.g. "
                     '"publication_types,integrity" or "title,year,abstract". crdt: day the record entered PubMed '
                     "(book: last revised or published); notice_dates: that of each notice about it; refers_to: "
-                    "what a comment or notice is about. One of: " + ", ".join(ARTICLE_FIELDS)
+                    "what a comment or notice is about; author_details: every author with affiliations and ORCID iD; "
+                    "received, accepted: days of the manuscript. One of: " + ", ".join(ARTICLE_FIELDS)
                 ),
             ),
         ] = None,
@@ -838,9 +860,9 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
 
         logger.info("Fetching details for %s PMID values", len(normalized_pmids))
         try:
-            if projection is not None and (dated := _DATE_FIELDS.intersection(projection)):
-                rows = await fetch_with(searcher, normalized_pmids, ["crdt", "edat"])
-                if "notice_dates" in dated:
+            if needs := newer_keys(projection or ()):
+                rows = await fetch_with(searcher, normalized_pmids, needs)
+                if "notice_dates" in (projection or ()):
                     dates, _notices = await notice_dates(searcher, Reading(rows))
                     rows = {pmid: {**row, "notice_dates": dates[pmid]} for pmid, row in rows.items()}
                 results = list(rows.values())

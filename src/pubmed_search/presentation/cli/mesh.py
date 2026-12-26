@@ -11,7 +11,8 @@ from pubmed_search.infrastructure.mesh.vocabulary import LocalMeshUnavailableErr
 from pubmed_search.shared.exceptions import PublicRequestError
 
 from .inputs import read_text
-from .output import Output, SourceFailedError, some, table, tsv_line
+from .options import MESH_DEFAULT_FIELDS, MESH_FIELDS
+from .output import Output, SourceFailedError, chosen_columns, some, table, tsv_line
 
 if TYPE_CHECKING:
     import argparse
@@ -19,22 +20,6 @@ if TYPE_CHECKING:
     from pubmed_search.application.search.mesh_lookup import MeshEntry
     from pubmed_search.domain.services.mesh_phrase_matching import MeshRecord
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
-
-_COLUMNS = (
-    "term",
-    "match",
-    "heading",
-    "id",
-    "search",
-    "matched_term",
-    "kind",
-    "year_introduced",
-    "tree_numbers",
-    "broader",
-    "narrower",
-    "entry_terms",
-    "candidates",
-)
 
 
 def _row(entry: MeshEntry) -> dict[str, Any]:
@@ -52,6 +37,8 @@ def _row(entry: MeshEntry) -> dict[str, Any]:
             "broader": list(around.broader),
             "narrower": list(around.narrower),
             "entry_terms": list(record.entry_terms),
+            "all_narrower": None if around.all_narrower is None else list(around.all_narrower),
+            "previous_indexing": None if around.previous_indexing is None else list(around.previous_indexing),
         }
     else:
         row["candidates"] = [_name(record) for record in entry.candidates]
@@ -63,6 +50,7 @@ def _name(record: MeshRecord) -> str:
 
 
 async def mesh(args: argparse.Namespace, _searcher: LiteratureSearcher) -> Output:
+    columns = chosen_columns(args.fields, MESH_DEFAULT_FIELDS, MESH_FIELDS)
     lines = read_text(args.file).splitlines() if args.file else []
     terms = list(dict.fromkeys(term for given in (*args.terms, *lines) if (term := given.strip())))
     if not terms:
@@ -90,11 +78,14 @@ async def mesh(args: argparse.Namespace, _searcher: LiteratureSearcher) -> Outpu
         for entry in entries
         if entry.unread
     ]
+    lacking = " or ".join(name for name in answer.lacks if name in columns)
+    if lacking and answer.remedy:
+        lacking += f" until {answer.remedy} is run"
     matches = Counter(entry.match for entry in entries)
     return Output(
-        table(_COLUMNS, map(_row, entries), args.format),
+        table(columns, map(_row, entries), args.format),
         f"{len(entries) - len(without)} of {len(entries)} terms have a heading | from {answer.source}"
-        + ("" if answer.has_years else ", which has no year introduced"),
+        + (f", which has no {lacking}" if lacking else ""),
         summary=[tsv_line(("match", match, count)) for match, count in matches.most_common()],
         problems=problems,
     )

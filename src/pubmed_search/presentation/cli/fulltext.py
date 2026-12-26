@@ -24,6 +24,7 @@ from pubmed_search.application.fulltext.explain import (
 from pubmed_search.application.fulltext.images import read_images
 from pubmed_search.application.fulltext.notices import retrieve_with_status
 from pubmed_search.application.fulltext.sections import (
+    AnyPattern,
     FulltextSection,
     find_sections,
     find_tables,
@@ -47,7 +48,18 @@ from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchErro
 from pubmed_search.shared.settings import load_settings
 
 from .inputs import read_identifiers
-from .output import EXIT_INCOMPLETE, HeaderLine, Output, make_directory, some, table, tsv_line, write_image
+from .options import GREP_FIELDS, GREP_OPTIONAL_FIELDS
+from .output import (
+    EXIT_INCOMPLETE,
+    HeaderLine,
+    Output,
+    chosen_columns,
+    make_directory,
+    some,
+    table,
+    tsv_line,
+    write_image,
+)
 
 if TYPE_CHECKING:
     import argparse
@@ -74,7 +86,10 @@ class _Article:
 
 
 async def fulltext(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
-    pattern = _pattern(args.grep)
+    patterns = {regex: text_pattern(regex) for regex in args.grep or ()}
+    if args.fields is not None and not patterns:
+        raise PublicRequestError("--fields goes with --grep")
+    columns = chosen_columns(args.fields, GREP_FIELDS, (*GREP_FIELDS, *GREP_OPTIONAL_FIELDS))
     if args.format == "tsv" and not (args.toc or args.table or args.grep):
         raise PublicRequestError("--format tsv needs --toc, --table or --grep; an article is text or jsonl")
     given = read_identifiers(args.ids)
@@ -97,7 +112,7 @@ async def fulltext(args: argparse.Namespace, searcher: LiteratureSearcher) -> Ou
     output = Output((), "")
     if given.without:
         output.problems.append(f"{given.without} input rows without a PMID were skipped")
-    output.lines = _printed(args, searcher, service, given.values, pattern, output)
+    output.lines = _printed(args, searcher, service, given.values, patterns, columns, output)
     return output
 
 
@@ -125,17 +140,18 @@ async def _printed(
     searcher: LiteratureSearcher,
     service: FulltextService,
     identifiers: Sequence[str],
-    pattern: re.Pattern[str] | None,
+    patterns: dict[str, re.Pattern[str]],
+    grep_columns: Sequence[str],
     output: Output,
 ) -> AsyncGenerator[str]:
     """The lines of each article in the order given, as soon as it and those before it are read.
 
-    *output* is kept up to date with every article.
+    *grep_columns* are those of the passages that *pattern* finds. *output* is kept up to date with every article.
     """
     batch = len(identifiers) > 1
     slots = asyncio.Semaphore(_CONCURRENCY)
 
-    form = "grep" if pattern else "toc" if args.toc else "table" if args.table and not args.section else "sections"
+    form = "grep" if patterns else "toc" if args.toc else "table" if args.table and not args.section else "sections"
     figure_images = form == "sections" and (not (args.section or args.table) or _names_figures(args.section))
 
     async def read(identifier: str) -> _Article:
@@ -156,9 +172,13 @@ async def _printed(
     headed = form in {"sections", "table"} and args.format == "text" and (batch or not (args.section or args.table))
     several_files = args.out is not None and args.out.is_dir()
     suffix = _SUFFIXES["tsv" if args.format == "text" and form in {"grep", "toc"} else args.format]
-    header = HeaderLine(tsv_line(_COLUMNS[form])) if form in {"grep", "toc"} and args.format != "jsonl" else None
+    columns = grep_columns if form == "grep" else _COLUMNS[form]
+    header = HeaderLine(tsv_line(columns)) if form in {"grep", "toc"} and args.format != "jsonl" else None
     done = matches = abstracts = printed = 0
+    matched = dict.fromkeys(patterns, 0)
+    wanted = AnyPattern(tuple(patterns.values()))
     with_supplements: list[str] = []
+    unlinked: dict[str, list[str]] = {}
     output.done = _progress(0, 0, len(identifiers))
     if header and not several_files:
         yield header
@@ -216,14 +236,24 @@ async def _printed(
             if form == "table" and not sections and not missing:
                 output.problems.append(f"{identifier}: the article has no tables")
             rows: list[dict[str, Any]] = []
-            if pattern:
+            if patterns:
                 cited = [section for section in sections if section is references and not args.section]
+                searched = [item for item in sections if item not in cited]
                 rows = [
-                    passage.to_dict()
-                    for passage in search_sections(pattern, [item for item in sections if item not in cited])
+                    {**passage.to_dict(), "cites": list(passage.cites) or None}
+                    for passage in search_sections(wanted, searched)
                 ]
                 matches += len(rows)
-                if left := len(search_sections(pattern, cited)):
+                if len(patterns) > 1:
+                    for regex, pattern in patterns.items():
+                        matched[regex] += len(search_sections(pattern, searched))
+                if (
+                    rows
+                    and "cites" in columns
+                    and not (selection and any(item.citations for item in selection.outline))
+                ):
+                    unlinked.setdefault(_why_unlinked(article.result), []).append(identifier)
+                if left := len(search_sections(wanted, cited)):
                     output.problems.append(f"{identifier}: {left} more in the reference list (--section references)")
             elif form == "toc":
                 rows = [
@@ -254,13 +284,13 @@ async def _printed(
             output.done = " | ".join(
                 [
                     _progress(done, abstracts, len(identifiers)),
-                    *([f"{matches} matches"] if pattern else []),
+                    *([f"{matches} matches{_of_each(matched)}"] if patterns else []),
                     *(["a part asked for is not in the article"] if missing else []),
                     *(["a table is INCOMPLETE"] if incomplete else []),
                     *([] if batch else _provenance(article.result)),
                 ]
             )
-            if pattern:
+            if patterns:
                 output.summary = [f"matches\t{matches}"]
             else:
                 size = f"{sum(len(section.content) for section in sections)} characters"
@@ -286,8 +316,9 @@ async def _printed(
                 printed += 1
                 if headed:
                     yield f"{_heading(identifier, article, _lone_part(sections, references))}\n"
-            for line in _rendered(args, form, identifier, rows, sections):
+            for line in _rendered(args, form, columns, identifier, rows, sections):
                 yield line
+        output.problems += [f"cites is empty, {why}: {some(articles)}" for why, articles in unlinked.items()]
         if with_supplements:
             output.problems.append(f"supplementary files not read: {some(with_supplements)}")
     finally:
@@ -297,7 +328,6 @@ async def _printed(
 
 _SUFFIXES = {"text": ".md", "tsv": ".tsv", "jsonl": ".jsonl"}
 _COLUMNS = {
-    "grep": ("id", "where", "text", "columns"),
     "toc": ("id", "section", "chars", "table_rows"),
     "table": ("id", "table", "cells"),
     "sections": ("id", "section", "text", "rows"),
@@ -311,19 +341,20 @@ def _progress(done: int, abstracts: int, asked: int) -> str:
 def _rendered(
     args: argparse.Namespace,
     form: str,
+    columns: Sequence[str],
     identifier: str,
     rows: Sequence[dict[str, Any]],
     sections: Sequence[FulltextSection],
 ) -> list[str]:
     """What one article prints in the form asked for."""
     if args.format == "jsonl":
-        return table(_COLUMNS[form], [{"id": identifier, **row} for row in rows], "jsonl")
+        return table(columns, [{"id": identifier, **row} for row in rows], "jsonl")
     if form == "table" and args.format == "tsv":
         # Tables differ in their columns, so rows of several say which one they belong to.
         several = _names_several_tables(args.table)
         return [tsv_line([row["table"], *row["cells"]] if several else row["cells"]) for row in rows]
     if form in {"grep", "toc"}:
-        return [tsv_line({"id": identifier, **row}.get(name) for name in _COLUMNS[form]) for row in rows]
+        return [tsv_line({"id": identifier, **row}.get(name) for name in columns) for row in rows]
     return [render_sections(sections)] if sections else []
 
 
@@ -339,13 +370,29 @@ def _without_text(
     return [] if args.table else known
 
 
+def _why_unlinked(result: FulltextServiceResult) -> str:
+    """Why the text says of no passage which references it cites."""
+    selection = result.section_selection
+    if selection is None or not selection.body_available:
+        return "no full text was read"
+    if not (result.structured_xml and selection.structured):
+        source = result.fulltext_source_name or "another source"
+        return f"only the links in the XML of an article are read, and this text is from {source}"
+    if any(section.links for section in selection.outline):
+        return "none of the links in the text leads to an entry of the reference list"
+    return "the source has no links from the text to a reference list"
+
+
 def _lone_part(sections: Sequence[FulltextSection], references: FulltextSection | None) -> str:
     """What is printed of an article without a body, whose reference list may follow its abstract."""
     return "reference list" if sections and sections[0] is references else "abstract"
 
 
-def _pattern(regex: str | None) -> re.Pattern[str] | None:
-    return None if regex is None else text_pattern(regex)
+def _of_each(matched: dict[str, int]) -> str:
+    """How many passages each of several patterns matches; a passage that several match is printed once."""
+    if len(matched) < 2:
+        return ""
+    return f" of any pattern ({', '.join(f'{regex}: {count}' for regex, count in matched.items())})"
 
 
 def _names_several_tables(requests: Sequence[str]) -> bool:

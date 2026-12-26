@@ -60,10 +60,20 @@ def add_link_options(commands: argparse._SubParsersAction[argparse.ArgumentParse
         "repeat until a round finds nothing.",
     )
     expand.add_argument(
-        "--included", nargs="+", required=True, metavar="ID", help="the papers to start from: identifiers, a file, or -"
+        "--included",
+        action="extend",
+        nargs="+",
+        required=True,
+        metavar="ID",
+        help="the papers to start from: identifiers, a file, or -",
     )
     expand.add_argument(
-        "--screened", nargs="+", default=[], metavar="ID", help="records to leave out, such as every one read so far"
+        "--screened",
+        action="extend",
+        nargs="+",
+        default=[],
+        metavar="ID",
+        help="records to leave out, such as every one read so far",
     )
     expand.add_argument(
         "--min-links",

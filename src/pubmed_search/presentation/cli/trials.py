@@ -30,6 +30,7 @@ from pubmed_search.shared.exceptions import PublicRequestError
 from .inputs import TRIALS, read_identifiers
 from .options import DEFAULT_FIELDS, DEFAULT_PAGE, FIELDS
 from .output import EXIT_INCOMPLETE, EXIT_OK, Output, SourceFailedError, chosen_columns, some, table, tsv_line
+from .records import unlinked_preprints
 from .trial_options import PAIR_FIELDS, TRIAL_DEFAULT_FIELDS, TRIAL_FIELDS
 
 if TYPE_CHECKING:
@@ -132,8 +133,9 @@ async def trials(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
     if args.background and not args.papers:
         raise PublicRequestError("--background goes with --papers; the column background_pmids has them per trial")
     if args.papers:
-        columns = chosen_columns(args.fields, DEFAULT_FIELDS[1:], [f for f in FIELDS if f != "pmid"])
-        columns = [*PAIR_FIELDS, *columns]
+        columns = chosen_columns(args.fields, DEFAULT_FIELDS[1:], (*PAIR_FIELDS, *FIELDS[1:]))
+        # What ties a paper to its trial comes first in every row, also when --fields names it.
+        columns = list(dict.fromkeys((*PAIR_FIELDS, *columns)))
     else:
         columns = chosen_columns(args.fields, TRIAL_DEFAULT_FIELDS, TRIAL_FIELDS)
     try:
@@ -291,6 +293,8 @@ async def _papers(
     order = {nct: index for index, nct in enumerate(completion)}
     rows.sort(key=lambda row: order[row["nct"]])
     distinct = len({pair.pmid for pair in papers.pairs if pair.pmid})
+    listed = {pair.pmid: articles.rows[pair.pmid] for pair in papers.pairs if pair.pmid in articles.rows}
+    facts += unlinked_preprints(listed, columns)
     facts.append(f"{len(papers.pairs)} links to {distinct} papers, {len(alone)} trials without one")
     facts.append(
         "a paper that names its trial only in the full text or misspells its number is not found, so a trial without "
