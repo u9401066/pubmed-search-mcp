@@ -12,7 +12,8 @@ from typing import Any, Literal, cast
 
 from Bio import Entrez
 
-from pubmed_search.application.search.pubmed_query import require_operators_read, without_misread_names
+from pubmed_search.application.search.pubmed_query import require_operators_read, reread_query
+from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
 
 from .base import (
     DEFAULT_ENTREZ_TOOL,
@@ -334,12 +335,15 @@ class BatchMixin:
             return _parse_esearch_snapshot(record, use_history=use_history)
 
         try:
+            asked = full_query
             snapshot = await read_snapshot()
-            while snapshot["count"] == 0 and (
-                reread := without_misread_names(full_query, snapshot["query_translation"])
-            ):
+            unfound: list[str] = []
+            while reread := reread_query(full_query, snapshot["count"], PubMedQueryDiagnostics.from_snapshot(snapshot)):
                 full_query = reread
+                unfound += snapshot["provider_errors"]["phrases_not_found"]
                 snapshot = await read_snapshot()
+            errors = snapshot["provider_errors"]
+            errors["phrases_not_found"] = list(dict.fromkeys([*unfound, *errors["phrases_not_found"]]))
         except Exception as exc:
             raise_ncbi_infrastructure_error(
                 "history_search",
@@ -353,6 +357,7 @@ class BatchMixin:
             **snapshot,
             "logical_query": query,
             "physical_query": full_query,
+            "reread": full_query != asked,
             "retmax": retmax,
             "use_history": use_history,
         }

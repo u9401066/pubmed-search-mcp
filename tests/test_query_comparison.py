@@ -233,6 +233,20 @@ async def test_public_table_and_artifact_resume_after_restart(tmp_path: Path, mo
         assert evidence["relaxed_query"] == "(Cochlear Implants[mh]) AND (Speech Intelligibility[mh])"
 
 
+async def test_an_author_pubmed_searched_by_initials_alone_is_not_counted() -> None:
+    async def probe(query: str, _limit: int) -> dict[str, Any]:
+        unknown = "Oduya" in query
+        return {
+            "count": 13,
+            "pmids": [],
+            "translation": "LC[Author]" if unknown else "sepsis[Title]",
+            "warnings": ["PhraseNotFound: Oduya"] if unknown else [],
+        }
+
+    with pytest.raises(ValueError, match=r'"Oduya LC"\[au\]'):
+        await compare_queries(None, QueryComparison(blocks={"a": "Oduya LC[au]", "b": "sepsis[ti]"}), probe)
+
+
 async def test_a_line_number_is_refused_before_any_count() -> None:
     pubmed = PubMed({})
     with pytest.raises(ValueError, match="#1 is a line number"):

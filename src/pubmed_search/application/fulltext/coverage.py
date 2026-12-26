@@ -59,7 +59,10 @@ FulltextSourceNoticeCode = Literal[
     "table_incomplete",
     "conference_abstract",
     "texts_left_out",
+    "supplements_not_read",
+    "tables_elsewhere",
     "text_from_pdf",
+    "publication_status",
     "abstract_page_only",
     "publisher_page_undecided",
     "no_pdf_reader",
@@ -177,6 +180,9 @@ NOTICE_MESSAGES: dict[FulltextSourceNoticeCode, str] = {
     "table_incomplete": "Not every row of a table in the source is in this text.",
     "conference_abstract": "This record in PMC is a conference abstract; the abstract is all of its text.",
     "texts_left_out": "This record also holds texts about the article, which are not part of this one.",
+    "supplements_not_read": "This article has supplementary files, which were not read.",
+    "tables_elsewhere": "The text cites a table that the source has under another heading.",
+    "publication_status": "PubMed names a retraction, a concern or a correction of this article.",
     "text_from_pdf": (
         "This text was extracted from a PDF, whose pages can also hold parts of other articles; "
         "check that a passage belongs to this one."

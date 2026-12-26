@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from pubmed_search.application.records import resolve_pmids
@@ -10,7 +11,7 @@ from pubmed_search.shared.exceptions import PublicRequestError
 from .inputs import read_identifiers
 from .options import DEFAULT_PAGE
 from .output import EXIT_INCOMPLETE, EXIT_OK, Output, some, table
-from .records import absent_records, given_pmids, record_output
+from .records import absent_records, elink_problem, given_pmids, record_output, unchecked_problem
 
 if TYPE_CHECKING:
     import argparse
@@ -26,7 +27,9 @@ def _list_problems(found: SharedReferences, papers: int) -> list[str]:
         problems.append(f"{len(without)} of {papers} papers have no reference list: {', '.join(without)}")
     if found.icite_only:
         why = "PubMed did not answer" if found.links_failed else "read only in smaller sets"
-        problems.append(f"{found.icite_only} reference lists are NIH iCite's alone, without PubMed's links ({why})")
+        problems.append(
+            f"{found.icite_only} reference lists are NIH iCite's alone, without those of PubMed, which alone name books ({why})"
+        )
     for side, name in enumerate(("PubMed", "NIH iCite")):
         if only := [pmid for pmid, counts in found.listed.items() if counts[side] and not counts[1 - side]]:
             problems.append(
@@ -45,22 +48,42 @@ def _version_values(record: LinkedRecord) -> dict[str, object]:
         values["versions"] = [
             f"{pmid} {merged.journals[pmid]} <- {','.join(citing)}" for pmid, citing in merged.cited_by.items()
         ]
-        values["merged_on"] = f"title, year {merged.year}, authors {', '.join(merged.authors)}"
+        values["merged_on"] = (
+            "--merge" if merged.given else f"title, year {merged.year}, authors {', '.join(merged.authors)}"
+        )
     return values
+
+
+def _same_work(groups: list[str]) -> list[list[str]]:
+    """The PMIDs that each ``--merge`` counts as one work; one value may hold several groups."""
+    found = [group.split(",") for value in groups for group in value.split()]
+    if wrong := [group for group in found if len(group) < 2 or not all(map(re.compile(r"[1-9]\d*").fullmatch, group))]:
+        raise PublicRequestError(f"--merge {','.join(wrong[0])}: give two or more PMIDs with commas between them")
+    return found
 
 
 async def shared(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
     """References that several papers have in common, or with ``--edges`` who in the set cites whom."""
     from pubmed_search.application.citation_network.listing import shared_references
 
+    if args.merge and (args.by_pmid or args.edges):
+        raise PublicRequestError(f"give --merge or {'--by-pmid' if args.by_pmid else '--edges'}, not both")
+    same_work = _same_work(args.merge)
     papers, unknown, problems = await given_pmids(searcher, args.ids)
     if len(papers) < 2:
         raise PublicRequestError("shared needs at least two papers; use refs for the references of one")
-    # No list of references is longer; the cut below is by how many papers cite a work.
-    found = await shared_references(searcher, papers, limit=10**9, records=False, merge_versions=not args.by_pmid)
+    # No list of references is longer; the cut below is by how many papers cite a work. The pairs need no reference.
+    limit = 1 if args.edges else 10**9
+    found = await shared_references(
+        searcher, papers, limit=limit, records=False, merge_versions=not args.by_pmid, same_work=same_work
+    )
     incomplete = bool(unknown) or found.links_failed
     problems += _list_problems(found, len(papers))
     if args.edges:
+        given_too = set(papers)
+        problems += elink_problem(
+            {paper: [item for item in cited if item in given_too] for paper, cited in found.elink_only.items()}
+        )
         pairs = [{"citing": citing, "cited": cited} for citing, rows in found.set_edges.items() for cited in rows]
         return Output(
             table(["citing", "cited"], pairs, args.format),
@@ -70,15 +93,28 @@ async def shared(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
             code=EXIT_INCOMPLETE if incomplete else EXIT_OK,
         )
     works = [record for record in found.records if len(record.cited_by) >= args.min]
+    counted = {pmid for record in works[: args.limit] for pmid in (record.pmid, *record.versions)}
+    problems += elink_problem(
+        {paper: [item for item in cited if item in counted] for paper, cited in found.elink_only.items()}
+    )
     if merged := [record.pmid for record in works if record.versions]:
         problems.append(
-            f"{len(merged)} works are counted over several PMIDs; versions says who cites which, merged_on why they "
-            f"count as one (--by-pmid counts each): {some(merged, 5)}"
+            f"{len(merged)} works are counted over several PMIDs: pmid is the version most of the papers cite, "
+            f"co_published the others, versions who cites which, merged_on why (--by-pmid counts each): "
+            f"{some(merged, 5)}"
         )
-    if alike := [record.pmid for record in works if record.near_identical]:
+    likely = found.likely_versions()
+    listed = {record.pmid for record in works}
+    if unmerged := [",".join(pair) for pair in likely if not listed.isdisjoint(pair)]:
         problems.append(
-            f"{len(alike)} have nearly the same title as a reference they were not merged with, which near_identical "
-            f"names with the reason: {some(alike, 5)}"
+            f"{len(unmerged)} pairs with a similar title and the same leading authors count apart, near_identical says why; "
+            f"--merge PMID,PMID counts one that is the same work once: {' '.join(unmerged)}"
+        )
+    paired = {pmid for pair in likely for pmid in pair}
+    if alike := [record.pmid for record in works if record.near_identical and record.pmid not in paired]:
+        problems.append(
+            f"{len(alike)} have nearly the same title as another reference, which near_identical names with the reason "
+            f"why they count apart: {some(alike, 5)}"
         )
     if apart := [f"{one} and {other} ({why})" for one, other, why in found.only_together(args.min)]:
         problems.append(
@@ -130,6 +166,7 @@ async def expand(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
         years=(args.since, args.until),
         min_links=minimum,
         similar=not args.no_similar,
+        check_citing=True,
     )
     unknown = [*seeds.unknown, *known.unknown]
     problems = [absent_records(unknown)] if unknown else []
@@ -138,8 +175,9 @@ async def expand(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
     if unlisted := found.without_icite_references:
         problems.append(
             f"NIH iCite lists no references for {len(unlisted)} of the included records ({', '.join(unlisted)}): "
-            "their references come from PubMed's links alone, if any"
+            "their references come from PubMed alone, if any"
         )
+    problems += [*elink_problem(found.elink_only), *(unread := unchecked_problem(found.unchecked))]
     if found.known_linked:
         included = [pmid for pmid in found.known_linked if pmid in seeds.pmids]
         screened_too = [pmid for pmid in found.known_linked if pmid not in seeds.pmids]
@@ -151,7 +189,11 @@ async def expand(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
             f"{' and '.join(named)} records are linked to {minimum} or more of the included ones too, and are not listed"
         )
     ties = "linked by citation" if args.no_similar else "tied"
-    facts = [f"{ties} to {len(seeds.pmids)} included records and not among {len(known.pmids)} screened"]
+    facts = [f"{ties} to {len(seeds.pmids)} included records, which are not listed"]
+    if known.pmids:
+        facts.append(f"nor are {len(known.pmids)} screened")
+    if found.among_seeds:
+        facts.append(f"{found.among_seeds} citations among the included (shared --edges)")
     if minimum:
         facts.append(f"{minimum} or more links; {found.fewer_links} more have fewer")
     if found.outside_years:
@@ -169,12 +211,13 @@ async def expand(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
                 "cites": item.cites,
                 "cited_by": item.cited_by,
                 "similar_to": item.similar_to,
+                "listed_by": list(found.listed_by[item.pmid]) or None,
                 "linked_to": [f"{relation}:{seed}" for relation, seed in found.linked_to[item.pmid]],
             }
             for item in found.chosen
         },
         problems=problems,
-        incomplete=bool(unknown),
+        incomplete=bool(unknown or unread),
     )
 
 

@@ -22,18 +22,22 @@ import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
-from pubmed_search.domain.services.publication_integrity import assess_integrity
+from pubmed_search.domain.services.publication_integrity import assess_integrity, refers_to
 from pubmed_search.domain.services.study_design import classify_study_design
 from pubmed_search.domain.services.trial_report import beside_type
 from pubmed_search.domain.value_objects.article_identifiers import ArticleIdentifier, parse_article_identifier
 from pubmed_search.domain.value_objects.publication_types import book_label
+from pubmed_search.domain.value_objects.trial_numbers import record_numbers
 from pubmed_search.shared.article_identity import normalize_article_doi
+from pubmed_search.shared.progress import StoppedError, report_progress, unless_stopped
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+    from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 
-#: Records per request, for PubMed and for iCite.
-BATCH = 200
+#: Records per request: 500 take PubMed about 2.5 s.
+_RECORD_BATCH = 500
+#: Citation counts or reference lists per request; a request that fails leaves so many unknown.
+_BATCH = 200
 #: Requests in flight at once; the clients keep their own rate limits.
 _CONCURRENCY = 3
 #: PMIDs per search of an explicit list (1,800 in one query take longer than four queries of 500).
@@ -90,7 +94,7 @@ class Reading:
         absent: PMIDs the source answered for without a row.
     """
 
-    rows: dict[str, dict[str, Any]] = field(default_factory=dict)
+    rows: dict[str, Any] = field(default_factory=dict)
     failed: list[str] = field(default_factory=list)
     reason: str = ""
     absent: list[str] = field(default_factory=list)
@@ -110,27 +114,42 @@ def failure_reason(error: BaseException) -> str:
     return str(kind) if kind else type(cause or error).__name__
 
 
-async def _read(
+async def read_batches(
     pmids: Iterable[str],
-    read: Callable[[list[str]], Awaitable[dict[str, dict[str, Any]]]],
+    read: Callable[[list[str]], Awaitable[dict[str, Any]]],
     *,
+    what: str,
+    size: int = _BATCH,
     budget_seconds: float | None = None,
 ) -> Reading:
+    """Rows by PMID, read *size* at a time; *what* names them for whoever shows the progress."""
     loop = asyncio.get_running_loop()
     deadline = None if budget_seconds is None else loop.time() + budget_seconds
 
-    async def in_time(batch: list[str]) -> dict[str, dict[str, Any]]:
-        return await asyncio.wait_for(read(batch), None if deadline is None else deadline - loop.time())
-
     unique = list(dict.fromkeys(pmids))
-    batches = [unique[start : start + BATCH] for start in range(0, len(unique), BATCH)]
-    rows: dict[str, dict[str, Any]] = {}
+    batches = [unique[start : start + size] for start in range(0, len(unique), size)]
+    rows: dict[str, Any] = {}
+    answered: set[str] = set()
+
+    async def in_time(batch: list[str]) -> None:
+        found = await asyncio.wait_for(read(batch), None if deadline is None else deadline - loop.time())
+        rows.update(found)
+        answered.update(batch)
+        report_progress(what, len(answered), len(unique))
+
+    report_progress(what, 0, len(unique))
     reason = ""
+    stopped = False
     for _attempt in range(2):
         missed: list[list[str]] = []
         for start in range(0, len(batches), _CONCURRENCY):
             group = batches[start : start + _CONCURRENCY]
-            results = await asyncio.gather(*map(in_time, group), return_exceptions=True)
+            try:
+                results = await unless_stopped(asyncio.gather(*map(in_time, group), return_exceptions=True))
+            except StoppedError:
+                stopped, reason = True, "interrupted"
+                missed += [batch for batch in batches[start:] if batch[0] not in answered]
+                break
             for batch, result in zip(group, results, strict=True):
                 if isinstance(result, Exception):
                     reason = failure_reason(result)
@@ -138,19 +157,53 @@ async def _read(
                     missed.append(batch)
                 elif isinstance(result, BaseException):
                     raise result
-                else:
-                    rows.update(result)
             if all(isinstance(result, Exception) for result in results):
                 # Every request of the group failed: the source is down, so the rest is not asked for.
                 missed += batches[start + _CONCURRENCY :]
                 break
-        retry = len(missed) < len(batches)
+        retry = not stopped and len(missed) < len(batches)
         batches = missed
         if not missed or not retry:
             break
+    report_progress(what, len(unique), len(unique))
     failed = [pmid for batch in batches for pmid in batch]
-    unread = set(failed)
-    return Reading(rows, failed, reason, [pmid for pmid in unique if pmid not in rows and pmid not in unread])
+    absent = [pmid for pmid in unique if pmid in answered and pmid not in rows]
+    return Reading({pmid: rows[pmid] for pmid in unique if pmid in rows}, failed, reason, absent)
+
+
+class RecordedCitations(Protocol):
+    """Source that tells which citations the PubMed records of the citing articles have."""
+
+    async def get_recorded_citations(self, citations: Mapping[str, Collection[str]]) -> dict[str, tuple[str, ...]]: ...
+
+
+async def unrecorded_citations(
+    source: RecordedCitations, citations: Mapping[str, Collection[str]]
+) -> tuple[dict[str, list[str]], Reading]:
+    """Which of *citations*, citing PMID to those it is said to cite, its PubMed record does not have.
+
+    Returns:
+        These by citing PMID, and the reading, whose ``failed`` are the citing articles nothing is known of.
+    """
+    found = await read_batches(
+        citations,
+        lambda batch: source.get_recorded_citations({pmid: citations[pmid] for pmid in batch}),
+        what="reference lists of citing articles",
+    )
+    missing = {
+        citing: [item for item in citations[citing] if item not in recorded] for citing, recorded in found.rows.items()
+    }
+    return {citing: items for citing, items in missing.items() if items}, found
+
+
+def unread_citations(reading: Reading) -> str:
+    """What to say of the citing articles that :func:`unrecorded_citations` could not read; empty without any."""
+    return (
+        f"the reference lists of {len(reading.failed)} citing articles could not be read ({reading.reason}): whether "
+        "they have the citation, or it is a wrong match of NCBI's ELink, is unknown"
+        if reading.failed
+        else ""
+    )
 
 
 async def fetch_with(source: RecordSource, pmids: list[str], needs: Sequence[str]) -> dict[str, dict[str, Any]]:
@@ -164,7 +217,9 @@ async def fetch_with(source: RecordSource, pmids: list[str], needs: Sequence[str
 
 async def read_articles(source: RecordSource, pmids: Sequence[str], *, needs: Sequence[str] = ()) -> Reading:
     """PubMed records by PMID, each with the keys in *needs*."""
-    return await _read(pmids, lambda batch: fetch_with(source, batch, needs))
+    return await read_batches(
+        pmids, lambda batch: fetch_with(source, batch, needs), what="PubMed records", size=_RECORD_BATCH
+    )
 
 
 async def read_metrics(source: MetricSource, pmids: Iterable[str], *, budget_seconds: float | None = None) -> Reading:
@@ -177,7 +232,7 @@ async def read_metrics(source: MetricSource, pmids: Iterable[str], *, budget_sec
         rows = await source.get_citation_metrics(batch, fields=list(_ICITE_KEYS))
         return {pmid: {key: row.get(key) for key in _ICITE_KEYS} for pmid, row in rows.items()}
 
-    return await _read(pmids, read, budget_seconds=budget_seconds)
+    return await read_batches(pmids, read, what="citation counts", budget_seconds=budget_seconds)
 
 
 def metric_value(metrics: Mapping[str, Any] | None, key: str) -> float | None:
@@ -225,6 +280,15 @@ async def read_abstract(source: RecordSource, pmid: str) -> str | None:
     return _labelled_abstract((await read_articles(source, [pmid])).rows.get(pmid, {}))
 
 
+def _registrations(article: Mapping[str, Any]) -> list[str]:
+    """The entries of the databank list, then the trial numbers only title or abstract have, each with ``?``."""
+    listed, written = record_numbers(article)
+    return [
+        *(article.get("accession_numbers") or ()),
+        *sorted(f"{number.value}?" for number in written - listed),
+    ]
+
+
 def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Every value a row can show; without a PubMed record only what iCite knows.
 
@@ -262,12 +326,15 @@ def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] 
         "issue": row.get("issue") or None,
         "pages": row.get("pages") or None,
         "epub_year": _year(row.get("epub_date")),
+        "epub_date": row.get("epub_date") or None,
+        "issue_date": row.get("issue_date") or None,
         "crdt": row.get("crdt") or None,
         "edat": row.get("edat") or None,
         "notice_pmid": list(integrity.notice_pmids) or None,
         "marks": list(integrity.marks) or None,
         "notices": list(integrity.notice_texts) or None,
-        "registry": list(row.get("accession_numbers") or ()) or None,
+        "refers_to": list(refers_to(row)) or None,
+        "registry": _registrations(row) or None,
         "language": list(row["languages"] if "languages" in row else filter(None, [row.get("language")])) or None,
     }
 
@@ -360,7 +427,10 @@ __all__ = [
     "notice_dates",
     "read_abstract",
     "read_articles",
+    "read_batches",
     "read_metrics",
     "record_values",
     "resolve_pmids",
+    "unread_citations",
+    "unrecorded_citations",
 ]

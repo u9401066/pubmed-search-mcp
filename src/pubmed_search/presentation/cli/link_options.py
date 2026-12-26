@@ -16,23 +16,31 @@ def add_link_options(commands: argparse._SubParsersAction[argparse.ArgumentParse
         "shared",
         "References that several papers have in common, most shared first.",
         "One work published in several journals counts once. Two PMIDs are one work when title and year are the same,\n"
-        "the journals differ and a leading author is shared. The row shows the version most of the papers cite, and\n"
-        "among equals the lowest PMID. Columns added:\n"
+        "the journals differ and a leading author is shared, or when --merge says so. pmid is the version most of the\n"
+        "papers cite, and among equals the lowest PMID. Columns added:\n"
         "  cited_in_set    how many of the papers cite the work, in any version\n"
         "  cited_by        which ones\n"
         "  co_published    PMIDs of the other versions\n"
-        "  versions        each version with its journal and the papers that cite it: PMID journal <- PMID,PMID\n"
-        "  merged_on       what the versions have in common: year and leading authors\n"
-        "  near_identical  references with nearly the same title that were not merged, and why. Titles that differ in\n"
-        "                  a number, as yearly editions do, are not listed",
+        "  versions        each version: PMID journal <- PMIDs of the papers that cite it\n"
+        "  merged_on       year and leading authors they share, or --merge\n"
+        "  near_identical  references with a similar title that were not merged, and why; not yearly editions",
     )
     shared.add_argument("ids", nargs="+", metavar="ID", help="two or more papers: identifiers, a file, or -")
     shared.add_argument("--min", type=_positive, default=2, metavar="K", help="cited by at least K of them (default 2)")
     shared.add_argument(
-        "--edges", action="store_true", help="instead: which of the papers cite each other, as citing/cited pairs"
+        "--edges",
+        action="store_true",
+        help="instead: which of the papers cite each other, as citing/cited pairs; with two files also across them",
     )
     shared.add_argument(
         "--by-pmid", action="store_true", help="count every PMID for itself, also versions of one work in two journals"
+    )
+    shared.add_argument(
+        "--merge",
+        action="append",
+        default=[],
+        metavar="PMID,PMID",
+        help="count these as one work; several groups in quotes",
     )
     _record_options(shared, "records written (default: all)", "shared")
 
@@ -40,7 +48,7 @@ def add_link_options(commands: argparse._SubParsersAction[argparse.ArgumentParse
         commands,
         "expand",
         "The records tied to several papers: those they cite, those that cite them, and those PubMed calls similar.\n"
-        "Citations are the union of PubMed's links and NIH iCite.",
+        "Citations are the union of PubMed and NIH iCite.",
         "Columns added:\n"
         "  score           the order: citation links and similarity ranked together\n"
         "  links           how many of the papers it cites or is cited by, each counted once; similar ones do not count\n"

@@ -38,6 +38,13 @@ if TYPE_CHECKING:
 from pubmed_search.application.fulltext.racing import FulltextDeadline, HedgedAttempt, run_hedged
 from pubmed_search.domain.entities.figure import ArticleFigure, ArticleFiguresResult
 from pubmed_search.domain.value_objects import normalize_pmcid
+from pubmed_search.infrastructure.http.safe_outbound import (
+    DisallowedOutboundHostError,
+    OutboundResponseTooLargeError,
+    SafeFetchPolicy,
+    SafeOutboundError,
+    fetch_public_url,
+)
 from pubmed_search.infrastructure.sources.base_client import _CONTINUE, BaseAPIClient
 from pubmed_search.infrastructure.sources.europe_pmc import EPMC_FULLTEXT_ACCEPT, is_fulltext_not_served
 from pubmed_search.infrastructure.sources.jats import figure_caption, graphic_references, inline_text
@@ -49,6 +56,7 @@ from pubmed_search.infrastructure.sources.pmc_oa_storage import (
     pmc_oa_listing_url,
 )
 from pubmed_search.shared.async_utils import CircuitBreaker, RequestExecutionPolicy
+from pubmed_search.shared.exceptions import PublicRequestError
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +92,10 @@ _HEDGE_SECONDS = 3.0
 _IMAGE_LOOKUP_SECONDS = 10.0
 #: The same when the captions stand in the text of an article that is ready to be returned.
 _CAPTION_IMAGE_SECONDS = 8.0
+#: The hosts an image file is read from; a page names nothing else that is read.
+_IMAGE_FILE_HOSTS = (PMC_OA_HOST, "cdn.ncbi.nlm.nih.gov")
+_MAX_IMAGE_BYTES = 20_000_000
+_IMAGE_SECONDS = 30.0
 _SOURCE_NAMES = {"article_xml": "the text", "europepmc": "Europe PMC", "pmc_efetch": "NCBI PMC", "bioc": "NCBI BioC"}
 
 # Common image extensions to try
@@ -272,6 +284,32 @@ class FigureClient(BaseAPIClient):
             answered = await asyncio.wait_for(look(), _CAPTION_IMAGE_SECONDS)
         return {figure.graphic_href: figure.image_url for figure in figures if figure.image_url or answered}
 
+    async def read_image(self, url: str, max_bytes: int) -> bytes:
+        """One image file from the two places where NCBI keeps them, and from nowhere else.
+
+        Raises:
+            PublicRequestError: The file was not given or is too long. The text says which.
+        """
+        limit = min(max_bytes, _MAX_IMAGE_BYTES)
+        policy = SafeFetchPolicy(
+            max_bytes=max(limit, 1), total_timeout=_IMAGE_SECONDS, max_redirects=0, allowed_hosts=_IMAGE_FILE_HOSTS
+        )
+        try:
+            fetched = await fetch_public_url(url, policy=policy)
+        except OutboundResponseTooLargeError:
+            raise PublicRequestError(f"larger than the {limit // 1_000_000} MB that are left for it") from None
+        except DisallowedOutboundHostError:
+            raise PublicRequestError("not among the files of NCBI") from None
+        except SafeOutboundError:
+            raise PublicRequestError("no answer") from None
+        response = fetched.response
+        kind = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+        if response.status_code != 200:
+            raise PublicRequestError(f"HTTP {response.status_code}")
+        if not kind.startswith("image/") and kind not in {"application/octet-stream", "binary/octet-stream"}:
+            raise PublicRequestError(f"the answer was {kind or 'of unknown type'}, no image")
+        return response.content
+
     # =========================================================================
     # Source fetchers
     # =========================================================================
@@ -362,6 +400,12 @@ class FigureClient(BaseAPIClient):
             fig = self._parse_fig_element(fig_elem, pmcid)
             if fig:
                 figures.append(fig)
+
+        # Images in the text without a <fig>, as many corrections print the corrected figure.
+        for row in parsed["figures"]:
+            for href in row["graphic_hrefs"] if row.get("loose") else ():
+                figures.append(self._image(pmcid, href, row["label"]))
+                figures[-1].caption_text = row["caption_text"]
 
         # Parse <fig-group> elements (subfigure groups)
         if include_subfigures:

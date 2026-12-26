@@ -43,8 +43,8 @@ class Neighbours:
         hits = [pmid for pmid in re.findall(r"(\d+)\[pmid\]", query) if low <= self.years.get(pmid, -1) <= high]
         return {"count": len(hits), "pmids": hits[:retmax]}
 
-    async def get_pubmed_links(self, pmids: Sequence[str], relation: str) -> dict[str, tuple[str, ...]]:
-        return dict.fromkeys(pmids, ())
+    async def get_pubmed_links(self, pmids: Sequence[str], relation: str) -> dict[str, dict[str, str]]:
+        return {pmid: {} for pmid in pmids}
 
     async def get_similar_article_scores(self, pmids: Sequence[str], *, per_article: int = 100) -> dict[str, Any]:
         if self.on_scores:
@@ -116,8 +116,9 @@ async def test_an_include_without_references_in_icite_is_followed_through_pubmed
         async def get_citation_metrics(self, pmids: list[str], fields: list[str] | None = None) -> dict[str, Any]:
             return {pmid: {"pmid": int(pmid), "references": [], "cited_by": [50]} for pmid in pmids}
 
-        async def get_pubmed_links(self, pmids: Sequence[str], relation: str) -> dict[str, tuple[str, ...]]:
-            return dict.fromkeys(pmids, ("10", "11") if relation == "references" else ("51",))
+        async def get_pubmed_links(self, pmids: Sequence[str], relation: str) -> dict[str, dict[str, str]]:
+            linked = ("10", "11") if relation == "references" else ("51",)
+            return {pmid: dict.fromkeys(linked, "pubmed") for pmid in pmids}
 
     _ledger(service, ["1"])
     await _screen(service, {"1": "include"})
@@ -297,16 +298,19 @@ async def test_pubmed_links_are_read_per_article_in_batches() -> None:
     dropped: set[str] = set()
 
     class Searcher(CitationMixin):
-        async def _rate_limited_call(self, func: Any, *args: Any, **kwargs: Any) -> Any:  # type: ignore[override]
+        async def _reference_lists(self, batch: list[str], operation: str) -> dict[str, tuple[str, ...]]:
+            return {pmid: (pmid[1:],) for pmid in batch}
+
+        async def _parallel_entrez_call(self, func: Any, **kwargs: Any) -> Any:  # type: ignore[override]
             text = _elink(*((pmid, [(f"9{pmid}", "0")]) for pmid in kwargs["id"] if pmid not in dropped)).getvalue()
             return io.BytesIO(text.replace(b"<LinkName>pubmed_pubmed<", f"<LinkName>{kwargs['linkname']}<".encode()))
 
     pmids = [str(number) for number in range(100, 145)]
-    assert await Searcher().get_pubmed_links(pmids, "references") == {pmid: (f"9{pmid}",) for pmid in pmids}
+    assert await Searcher().get_pubmed_links(pmids, "citing") == {pmid: {f"9{pmid}": "pubmed"} for pmid in pmids}
 
     dropped = {"144"}
     with pytest.raises(NCBIInfrastructureError):
-        await Searcher().get_pubmed_links(pmids, "references")
+        await Searcher().get_pubmed_links(pmids, "citing")
 
 
 async def test_a_merged_similarity_response_is_rejected() -> None:

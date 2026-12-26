@@ -282,13 +282,14 @@ def test_unknown_and_earlier_numbers_are_named(
     registry: Registry,
     shell: Any,
 ) -> None:
-    table = "pmid\tregistry\n1\tISRCTN1|NCT00001691\n2\t\n3\tNCT99999999\n"
+    table = "pmid\tregistry\n1\tISRCTN1|NCT00001691\n2\t\n3\tNCT99999999?\n"
     code, out, err = shell("trials", "-", "--format", "jsonl", stdin=table)
     assert code == 3
     assert [json.loads(line)["nct"] for line in out] == ["NCT00019435"]
     said = "\n".join(err)
     assert "no record of 1: NCT99999999" in said
     assert "NCT00001691 is now NCT00019435" in said
+    assert "1 numbers stand only in a title or abstract" in said and "reported: NCT99999999" in said
     assert "1 input rows without a registration number" in said
 
 
@@ -490,6 +491,9 @@ def test_a_registry_extraction_has_every_design_column(papers: Library, registry
     assert row["intervention_model"] == "PARALLEL"
     assert (row["start_date"], row["start_date_type"]) == ("2017-02-14", "ACTUAL")
     assert (row["primary_completion_date"], row["primary_completion_date_type"]) == ("2022-04-02", "ACTUAL")
+    assert row["submitted_date"] == "2016-09-12"
+    assert row["keywords"] == ["Short cervix", "Preterm delivery", "Singletons", "Pregnancy", "Pessary"]
+    assert {"Keyword", "StudyFirstSubmitDate"} <= set(registry.asked[0]["fields"].split(","))
     assert (row["registered_date"], row["results_date"]) == ("2016-09-15", "2023-06-22")
     assert row["countries"] == ["United States"]
     assert row["secondary_ids"] == ["NIH: UG1HD087230", "NIH: UG1HD027915"]
@@ -974,6 +978,29 @@ def test_registration_numbers_are_read_as_authors_write_them(given: str, value: 
 )
 def test_a_number_is_read_through_what_authors_put_around_it(text: str, value: str) -> None:
     assert value in {number.value for number in trial_numbers(text)}
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        # PMIDs 24068763, 40148710, 27881103, 41869742, 23816755 and 34888735.
+        ("NCT01 680 848", "NCT01680848"),
+        ("NCT0 2,092,090", "NCT02092090"),
+        ("NCT006 14445", "NCT00614445"),
+        ("NCT05 140330", "NCT05140330"),
+        ("NCT01\u200b238705", "NCT01238705"),
+        ("NCT030.49995", "NCT03049995"),
+    ],
+)
+def test_a_registration_number_in_pieces_is_one_number(text: str, value: str) -> None:
+    assert {number.value for number in trial_numbers(f"ClinicalTrials.gov: {text}. On 3 May 2020")} == {value}
+    parsed = parse_trial_number(text)
+    assert parsed is not None and parsed.value == value
+
+
+@pytest.mark.parametrize("text", ["NCT0264867, 3 May", "NCT0264 2019", "NCT009-3713.", "NCT01 680 8481"])
+def test_a_mistyped_number_takes_no_digits_from_its_neighbours(text: str) -> None:
+    assert trial_numbers(text) == set()
 
 
 def test_digits_of_the_dutch_register_are_not_given_letters_they_may_not_have() -> None:

@@ -12,7 +12,7 @@ import contextlib
 import logging
 import threading
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from functools import partial
 from http import HTTPStatus
@@ -151,6 +151,8 @@ class SearchStrategy(Enum):
 
 
 _entrez_runtime_lock = threading.Lock()
+# The transport kernel retries, also a request that is made without the lock and its settings.
+Entrez.max_tries = 1
 
 
 @dataclass(frozen=True)
@@ -212,7 +214,9 @@ def build_ncbi_execution_policy(
             retryable_messages=_NCBI_RETRYABLE_MESSAGES,
         ),
         rate_limit=RateLimitPolicy(name="ncbi-entrez", rate=1.0, per=1.0 / rate),
-        concurrency_limit=1,
+        # NCBI limits how many requests start per second, not how many are open; it sends one answer at about
+        # 3 MB/s, so a long list of records is read three times as fast this way.
+        concurrency_limit=3,
         concurrency_name="ncbi-entrez",
         circuit_breaker_policy=CircuitBreakerPolicy(
             name="ncbi-entrez",
@@ -221,6 +225,36 @@ def build_ncbi_execution_policy(
             half_open_max_calls=2,
         ),
     )
+
+
+def _attempt_entrez(callable_obj: Any, *args: Any, **kwargs: Any) -> Any:
+    """Run one Entrez request; a cancelled attempt is dropped, an HTTP failure keeps the server's cooldown."""
+    attempt = _entrez_attempt.get()
+    if attempt is not None and attempt.cancelled.is_set():
+        raise TimeoutError("Cancelled Entrez operation did not start")
+    try:
+        result = callable_obj(*args, **kwargs)
+        if attempt is not None and attempt.cancelled.is_set():
+            close = getattr(result, "close", None)
+            if callable(close):
+                with contextlib.suppress(Exception):
+                    close()
+            raise TimeoutError("Cancelled Entrez operation completed")
+        return result
+    except HTTPError as exc:
+        if exc.code not in RetryPolicy().retryable_status_codes:
+            raise
+        # urllib/Bio.Entrez exposes headers rather than retry_after. Keep
+        # server cooldowns visible to the shared transport before retrying.
+        retry_after = parse_retry_after(exc.headers.get("Retry-After")) if exc.headers else None
+        exc.close()
+        # A cancelled asyncio waiter cannot relay this response. Publish
+        # cooldown to the owning loop even if its thread finishes late.
+        cooldown = retry_after if retry_after is not None else 1.0 if exc.code == HTTPStatus.TOO_MANY_REQUESTS else None
+        if attempt is not None and attempt.limiter is not None and cooldown is not None:
+            with contextlib.suppress(RuntimeError):  # loop may have shut down
+                attempt.loop.call_soon_threadsafe(attempt.limiter.defer, cooldown)
+        raise RetryableOperationError(f"NCBI HTTP {exc.code}", status_code=exc.code, retry_after=retry_after) from None
 
 
 def run_entrez_callable(
@@ -234,10 +268,7 @@ def run_entrez_callable(
 ) -> Any:
     """Execute a Bio.Entrez callable with isolated runtime configuration."""
 
-    attempt = _entrez_attempt.get()
     with _entrez_runtime_lock:
-        if attempt is not None and attempt.cancelled.is_set():
-            raise TimeoutError("Cancelled Entrez operation did not start")
         snapshot = {
             "email": getattr(entrez_module, "email", _MISSING),
             "api_key": getattr(entrez_module, "api_key", _MISSING),
@@ -252,32 +283,7 @@ def run_entrez_callable(
         entrez_module.max_tries = 1
         entrez_module.sleep_between_tries = 0
         try:
-            result = callable_obj(*args, **kwargs)
-            if attempt is not None and attempt.cancelled.is_set():
-                close = getattr(result, "close", None)
-                if callable(close):
-                    with contextlib.suppress(Exception):
-                        close()
-                raise TimeoutError("Cancelled Entrez operation completed")
-            return result
-        except HTTPError as exc:
-            if exc.code not in RetryPolicy().retryable_status_codes:
-                raise
-            # urllib/Bio.Entrez exposes headers rather than retry_after. Keep
-            # server cooldowns visible to the shared transport before retrying.
-            retry_after = parse_retry_after(exc.headers.get("Retry-After")) if exc.headers else None
-            exc.close()
-            # A cancelled asyncio waiter cannot relay this response. Publish
-            # cooldown to the owning loop even if its thread finishes late.
-            cooldown = (
-                retry_after if retry_after is not None else 1.0 if exc.code == HTTPStatus.TOO_MANY_REQUESTS else None
-            )
-            if attempt is not None and attempt.limiter is not None and cooldown is not None:
-                with contextlib.suppress(RuntimeError):  # loop may have shut down
-                    attempt.loop.call_soon_threadsafe(attempt.limiter.defer, cooldown)
-            raise RetryableOperationError(
-                f"NCBI HTTP {exc.code}", status_code=exc.code, retry_after=retry_after
-            ) from None
+            return _attempt_entrez(callable_obj, *args, **kwargs)
         finally:
             for attr, value in snapshot.items():
                 if value is _MISSING:
@@ -391,6 +397,20 @@ class EntrezBase:
             )
 
         return await self._execute_entrez_call(call)
+
+    async def _parallel_entrez_call(self, func: Callable[..., Any], *, name: str, limit: int, **kwargs: Any) -> Any:
+        """An Entrez call that may run beside *limit* - 1 others of its *name*, started at the rate all calls share.
+
+        It names the caller in the request itself, so it needs neither the module's settings nor their lock.
+        For requests that NCBI works on for seconds.
+        """
+        policy = replace(self._build_entrez_policy(), concurrency_name=name, concurrency_limit=limit)
+        named = {"email": self._email, "api_key": self._api_key, "tool": self._tool, **kwargs}
+
+        async def call() -> Any:
+            return await asyncio.to_thread(_attempt_entrez, func, **named)
+
+        return await self._transport_kernel.execute(partial(_guard_entrez_attempt, call, policy), policy=policy)
 
     @property
     def email(self) -> str:

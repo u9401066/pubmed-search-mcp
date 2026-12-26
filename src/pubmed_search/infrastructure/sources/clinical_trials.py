@@ -68,8 +68,8 @@ _LISTED_PMIDS = 5
 REGISTERED_FIELDS = (
     f"{ROW_FIELDS},NCTIdAlias,StudyType,CollaboratorName,StartDateType,PrimaryCompletionDate,PrimaryCompletionDateType,"
     "CompletionDate,CompletionDateType,ResultsFirstPostDate,ReferenceCitation,PrimaryOutcomeMeasure,"
-    "PrimaryOutcomeTimeFrame,SecondaryOutcomeMeasure,SecondaryOutcomeTimeFrame,StudyFirstPostDate,SecondaryId,"
-    "SecondaryIdType,DesignInterventionModel,DesignMasking,DesignWhoMasked,ArmGroupLabel,ArmGroupType,"
+    "PrimaryOutcomeTimeFrame,SecondaryOutcomeMeasure,SecondaryOutcomeTimeFrame,StudyFirstPostDate,"
+    "StudyFirstSubmitDate,Keyword,SecondaryId,SecondaryIdType,DesignInterventionModel,DesignMasking,DesignWhoMasked,ArmGroupLabel,ArmGroupType,"
     "ArmGroupDescription,ArmGroupInterventionName,InterventionDescription,LocationCountry"
 )
 #: The most the API allows. A page is about 4 MB and takes a second or two.
@@ -176,6 +176,7 @@ def _registered_study(study: dict[str, Any]) -> dict[str, Any]:
         **{f"{name}_date_type": value.get("type") for name, value in dates.items()},
         "has_results": study.get("hasResults") if isinstance(study.get("hasResults"), bool) else None,
         "results_date": (status.get("resultsFirstPostDateStruct") or {}).get("date"),
+        "submitted_date": status.get("studyFirstSubmitDate"),
         "registered_date": (status.get("studyFirstPostDateStruct") or {}).get("date"),
         "secondary_ids": [
             _titled(item.get("type"), item["id"])
@@ -188,6 +189,7 @@ def _registered_study(study: dict[str, Any]) -> dict[str, Any]:
             )
         ),
         "conditions": module("conditions").get("conditions") or [],
+        "keywords": module("conditions").get("keywords") or [],
         "interventions": [_titled(item.get("type"), item.get("name")) for item in interventions],
         "intervention_descriptions": _descriptions(interventions, "name"),
         "arms": [

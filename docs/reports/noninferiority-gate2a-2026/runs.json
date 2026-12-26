@@ -1,0 +1,325 @@
+{
+ "date": "2026-12-25",
+ "version": "0.22.0 from PyPI",
+ "runs": [
+  {
+   "task": "g2-adverse-a",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.6926,
+   "wall_s": 213.4,
+   "input_tokens": 190142,
+   "output_tokens": 4835,
+   "tools": {
+    "Bash": 4,
+    "ToolSearch": 1,
+    "mcp__pubmed-search__get_fulltext": 3,
+    "mcp__pubmed-search__fetch_article_details": 1,
+    "WebSearch": 1,
+    "StructuredOutput": 1
+   },
+   "command_calls": 2
+  },
+  {
+   "task": "g2-cites-check-a",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.6427,
+   "wall_s": 81.0,
+   "input_tokens": 239788,
+   "output_tokens": 4884,
+   "tools": {
+    "Bash": 7,
+    "StructuredOutput": 1
+   },
+   "command_calls": 0
+  },
+  {
+   "task": "g2-ma-audit-a",
+   "arm": "P-shell",
+   "score_first_key": 0.9403,
+   "score_after_ruling": 1.0,
+   "ruling": "key corrected",
+   "cost_usd": 1.0761,
+   "wall_s": 105.0,
+   "input_tokens": 542426,
+   "output_tokens": 6703,
+   "tools": {
+    "Bash": 18,
+    "Read": 1,
+    "StructuredOutput": 1
+   },
+   "command_calls": 6
+  },
+  {
+   "task": "g2-metadata-a",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.049,
+   "wall_s": 118.1,
+   "input_tokens": 510228,
+   "output_tokens": 6280,
+   "tools": {
+    "Bash": 11,
+    "Read": 2,
+    "StructuredOutput": 1
+   },
+   "command_calls": 4
+  },
+  {
+   "task": "g2-methods-a",
+   "arm": "P-shell",
+   "score_first_key": 0.9444,
+   "score_after_ruling": 1.0,
+   "ruling": "two readings, both accepted",
+   "cost_usd": 1.7983,
+   "wall_s": 232.3,
+   "input_tokens": 888419,
+   "output_tokens": 11953,
+   "tools": {
+    "Bash": 24,
+    "Read": 19,
+    "StructuredOutput": 1
+   },
+   "command_calls": 1
+  },
+  {
+   "task": "g2-network-a",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.6422,
+   "wall_s": 268.9,
+   "input_tokens": 229527,
+   "output_tokens": 7600,
+   "tools": {
+    "Bash": 8,
+    "StructuredOutput": 1
+   },
+   "command_calls": 5
+  },
+  {
+   "task": "g2-outcome-switch-a",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.2432,
+   "wall_s": 264.2,
+   "input_tokens": 453588,
+   "output_tokens": 8681,
+   "tools": {
+    "Bash": 18,
+    "ToolSearch": 1,
+    "StructuredOutput": 1
+   },
+   "command_calls": 0
+  },
+  {
+   "task": "g2-priority-a",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.7828,
+   "wall_s": 59.3,
+   "input_tokens": 122174,
+   "output_tokens": 7477,
+   "tools": {
+    "Bash": 6,
+    "StructuredOutput": 1
+   },
+   "command_calls": 0
+  },
+  {
+   "task": "g2-quotes-a",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.2544,
+   "wall_s": 97.9,
+   "input_tokens": 330973,
+   "output_tokens": 5063,
+   "tools": {
+    "Bash": 16,
+    "Read": 2,
+    "StructuredOutput": 1
+   },
+   "command_calls": 2
+  },
+  {
+   "task": "g2-reflist-a",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.9174,
+   "wall_s": 217.2,
+   "input_tokens": 266256,
+   "output_tokens": 13281,
+   "tools": {
+    "Bash": 6,
+    "StructuredOutput": 1
+   },
+   "command_calls": 4
+  },
+  {
+   "task": "g2-reflist-b",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.7084,
+   "wall_s": 117.6,
+   "input_tokens": 266070,
+   "output_tokens": 7831,
+   "tools": {
+    "Bash": 10,
+    "StructuredOutput": 1
+   },
+   "command_calls": 3
+  },
+  {
+   "task": "g2-registry-a",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 1.1388,
+   "wall_s": 195.7,
+   "input_tokens": 447898,
+   "output_tokens": 13474,
+   "tools": {
+    "Bash": 13,
+    "StructuredOutput": 1
+   },
+   "command_calls": 1
+  },
+  {
+   "task": "g2-registry-b",
+   "arm": "P-shell",
+   "score_first_key": 0.986,
+   "score_after_ruling": 1.0,
+   "ruling": "key corrected",
+   "cost_usd": 1.3692,
+   "wall_s": 158.8,
+   "input_tokens": 451550,
+   "output_tokens": 12547,
+   "tools": {
+    "Bash": 14,
+    "ToolSearch": 1,
+    "WebSearch": 12,
+    "WebFetch": 2,
+    "StructuredOutput": 1
+   },
+   "command_calls": 8
+  },
+  {
+   "task": "g2-shared-a",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.8775,
+   "wall_s": 111.2,
+   "input_tokens": 286435,
+   "output_tokens": 8874,
+   "tools": {
+    "Bash": 13,
+    "StructuredOutput": 1
+   },
+   "command_calls": 3
+  },
+  {
+   "task": "g2-status-chain-a",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.7291,
+   "wall_s": 133.3,
+   "input_tokens": 223188,
+   "output_tokens": 11525,
+   "tools": {
+    "Bash": 5,
+    "StructuredOutput": 1
+   },
+   "command_calls": 4
+  },
+  {
+   "task": "g2-strategy-a",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.424,
+   "wall_s": 148.4,
+   "input_tokens": 125467,
+   "output_tokens": 6772,
+   "tools": {
+    "Bash": 4,
+    "StructuredOutput": 1
+   },
+   "command_calls": 3
+  },
+  {
+   "task": "g2-tables-a",
+   "arm": "P-shell",
+   "score_first_key": 0.9667,
+   "score_after_ruling": 1.0,
+   "ruling": "key corrected",
+   "cost_usd": 1.3565,
+   "wall_s": 139.2,
+   "input_tokens": 630383,
+   "output_tokens": 6791,
+   "tools": {
+    "Bash": 19,
+    "Read": 1,
+    "StructuredOutput": 1
+   },
+   "command_calls": 2
+  },
+  {
+   "task": "g2-text-hunt-a",
+   "arm": "P-shell",
+   "score_first_key": 0.9905,
+   "score_after_ruling": 1.0,
+   "ruling": "two readings, both accepted",
+   "cost_usd": 1.0483,
+   "wall_s": 170.6,
+   "input_tokens": 357804,
+   "output_tokens": 9343,
+   "tools": {
+    "Bash": 13,
+    "StructuredOutput": 1
+   },
+   "command_calls": 2
+  },
+  {
+   "task": "g2-textset-a",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.468,
+   "wall_s": 250.6,
+   "input_tokens": 159163,
+   "output_tokens": 7376,
+   "tools": {
+    "Bash": 6,
+    "StructuredOutput": 1
+   },
+   "command_calls": 2
+  },
+  {
+   "task": "g2-update-a",
+   "arm": "P-shell",
+   "score_first_key": 1.0,
+   "score_after_ruling": 1.0,
+   "cost_usd": 0.9295,
+   "wall_s": 120.4,
+   "input_tokens": 430738,
+   "output_tokens": 7131,
+   "tools": {
+    "Bash": 13,
+    "ToolSearch": 1,
+    "StructuredOutput": 1
+   },
+   "command_calls": 5
+  }
+ ]
+}

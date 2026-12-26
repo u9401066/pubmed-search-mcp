@@ -77,7 +77,7 @@ class TestDiscoveryMissingLines:
             patch("pubmed_search.infrastructure.ncbi.citation.Entrez.elink") as mock_elink,
             patch("pubmed_search.infrastructure.ncbi.citation.Entrez.read") as mock_read,
         ):
-            mock_read.return_value = [{"LinkSetDb": []}]
+            mock_read.return_value = [{"IdList": ["12345"], "LinkSetDb": []}]
             mock_elink.return_value = MagicMock()
 
             results = await searcher.get_related_articles("12345")
@@ -242,7 +242,7 @@ class TestCitationMissingLines:
             patch("pubmed_search.infrastructure.ncbi.citation.Entrez.read") as mock_read,
         ):
             # No LinkSetDb at all
-            mock_read.return_value = [{}]
+            mock_read.return_value = [{"IdList": ["12345"]}]
             mock_elink.return_value = MagicMock()
 
             results = await searcher.get_citing_articles("12345")

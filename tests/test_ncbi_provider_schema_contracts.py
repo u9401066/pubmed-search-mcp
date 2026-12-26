@@ -261,7 +261,7 @@ async def test_citation_lookup_does_not_convert_efetch_schema_failure_to_no_resu
 
     searcher = _CitationSearcher()
     handle = MagicMock()
-    searcher._rate_limited_call = AsyncMock(return_value=handle)
+    searcher._parallel_entrez_call = AsyncMock(return_value=handle)
     searcher.fetch_details = AsyncMock(side_effect=NCBIProviderSchemaError("fetch_details"))
     record = [{"LinkSetDb": [{"LinkName": "pubmed_pubmed", "Link": [{"Id": "456"}]}]}]
 

@@ -13,7 +13,7 @@ from pubmed_search.application.search.empty_result import why_nothing
 from pubmed_search.application.search.strategy_lines import name_notes, parse_strategy, resolve_strategy
 from pubmed_search.application.untagged import MAX_READ, Untagged, untagged_hits, wording
 from pubmed_search.domain.value_objects.publication_types import filter_not_run, publication_type_filter
-from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
+from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics, issues_of_many
 from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
 
 from .inputs import read_text
@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
     from pubmed_search.application.record_filter import Narrowed
     from pubmed_search.application.search.complete_set import SetOrder
+    from pubmed_search.domain.value_objects.query_diagnostics import QueryIssue
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
     from .output import Output
@@ -46,6 +47,7 @@ class _Found:
         hits: What PubMed counts for the query with its filters.
         total: How many could be written without ``-n``.
         facts: How PubMed ran the query, where it is not as typed.
+        issues: What PubMed did not search as written, for a query of a file.
         expanded: Whether PubMed expanded words without a field tag.
         stopwords: The words without a field tag that PubMed skipped.
         untagged: How many records only state the type asked for, with ``--untagged``.
@@ -63,6 +65,7 @@ class _Found:
     extra: dict[str, dict[str, Any]] = field(default_factory=dict)
     articles: Reading | None = None
     incomplete: bool = False
+    issues: list[QueryIssue] = field(default_factory=list)
     expanded: bool = False
     stopwords: tuple[str, ...] = ()
     untagged: int = 0
@@ -131,15 +134,18 @@ async def _run(args: argparse.Namespace, searcher: LiteratureSearcher, typed: st
     result = _Found(pmids, snapshot["count"], snapshot["count"])
     problems = result.problems
     diagnostics = PubMedQueryDiagnostics.from_snapshot(snapshot)
+    issues = diagnostics.issues(query, stopwords=alone)
     if alone:
         result.facts = interpretation(snapshot, typed)
+        problems += [issue.text for issue in issues]
     else:
+        result.issues = issues
         # The clauses that options add are the same for every line of a file, so only a changed query is named.
-        ran = [] if asked == typed.strip() else [f"ran: {shortened(asked)}"]
+        run = snapshot["physical_query"] if snapshot.get("reread") else asked
+        ran = [] if run == typed.strip() else [f"ran: {shortened(run)}"]
         result.facts = [*ran, *renamed_terms(diagnostics)]
         result.expanded = bool(diagnostics.untagged_expansions(query))
         result.stopwords = tuple(word for word in diagnostics.phrases_ignored if "[" not in word)
-    problems += diagnostics.issue_messages(query, stopwords=alone)
     if result.hits and _NCT_RE.fullmatch(query.strip()):
         problems.append(
             "a hit names this trial in its abstract or databank list: --fields +registry,abstract shows which"
@@ -249,6 +255,7 @@ async def _several(args: argparse.Namespace, searcher: LiteratureSearcher) -> Ou
         if found.metrics:
             counts.update(found.metrics.rows)
             uncounted.update(dict.fromkeys(found.metrics.failed))
+    problems += issues_of_many({name: found.issues for name, found in results.items() if found})
     ran = [found for found in results.values() if found]
     if empty := [name for name, found in results.items() if found and not found.hits]:
         problems.append(

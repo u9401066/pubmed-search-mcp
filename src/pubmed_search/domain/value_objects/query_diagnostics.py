@@ -16,7 +16,8 @@ line. Parsing of the Biopython payload lives in the NCBI infrastructure layer.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+import unicodedata
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.domain.services.mesh_correction import subheading_problems
@@ -31,6 +32,23 @@ _MAPPED_TERM = re.compile(
     r'("[^"]*"|[^"()\[\]]*)\[(?:All Fields|MeSH|Supplementary Concept|Author|Investigator|Journal)[^\]]*\]',
     re.IGNORECASE,
 )
+_AUTHOR_FIELDS = frozenset(
+    [
+        "au",
+        "author",
+        "fau",
+        "full author name",
+        "1au",
+        "author - first",
+        "lastau",
+        "author - last",
+        "ir",
+        "investigator",
+    ]
+)
+_NAME_PARTICLES = frozenset(
+    ["van", "von", "der", "den", "de", "del", "della", "di", "da", "dos", "du", "la", "le", "ter"]
+)
 #: Words PubMed skips; in a translation they belong to the name of something else, or join its clauses.
 _SKIPPED_WORDS = frozenset(
     ["a", "an", "and", "as", "at", "by", "for", "from", "in", "is", "not", "of", "on", "or", "the", "to", "with"]
@@ -38,6 +56,11 @@ _SKIPPED_WORDS = frozenset(
 #: A term without quotes and the field tag behind it; words before an operator belong to another term.
 _TAGGED_WORDS = re.compile(r"([^()\[\]\"]+)\[([^\]]+)\]")
 _NAMED_TERM = re.compile(r'(?:"([^"]+)"|([^"()\[\]]+))\[')
+#: Fields PubMed can search for words near each other, which needs no phrase of its index.
+NEAR_FIELDS = frozenset(["ti", "title", "tiab", "title/abstract", "ad", "affiliation"])
+_TEXT_FIELDS = NEAR_FIELDS | {"", "all", "all fields", "ot", "tw", "text word", "text words"}
+_TERM_AND_TAG = re.compile(r'("[^"]*"|[^\s()"\[\]]+)(?:\s*\[([^\]]*)\])?')
+_DECIMAL = re.compile(r"(?<![\w./])\d+[.\u00b7]\d+(?![./\u00b7]?\w)")
 _VOCABULARY_TARGET = re.compile(r'"([^"]+)"\[(?:MeSH Terms|Supplementary Concept)(?::noexp)?\]', re.IGNORECASE)
 
 
@@ -66,6 +89,11 @@ def _plain(text: str) -> str:
     return " ".join(re.findall(r"[\w*]+", text.casefold()))
 
 
+def _written_as(text: str) -> str:
+    """A pattern for *text* as PubMed writes it back, where one letter can become several: "\u0142\u00f8\u00e6" is "loae"."""
+    return re.sub(r"[^\x00-\x7f]", r"\\w+", re.escape(_plain(unicodedata.normalize("NFC", text))))
+
+
 def _name_key(text: str) -> tuple[str, ...]:
     """A name without its order, plural and capitals: "Failure, Renal" is "renal failures"."""
     words = re.findall(r"\w+", re.sub(r"['\u2019]s\b", "", text.casefold()))
@@ -80,6 +108,17 @@ def _unreadable(query: str) -> tuple[dict[str, str], str]:
     return problems, query
 
 
+def _decimals(query: str) -> list[tuple[str, str, str]]:
+    """The decimal numbers among the text terms of a query, each with its two parts."""
+    found = {
+        match[0]: (match[0], *re.split(r"[.\u00b7]", match[0]))
+        for term, tag in _TERM_AND_TAG.findall(query)
+        if tag.strip().casefold() in _TEXT_FIELDS
+        for match in _DECIMAL.finditer(term)
+    }
+    return [(number, left, right) for number, left, right in found.values()]
+
+
 @dataclass(frozen=True, slots=True)
 class ShortTag:
     """A field tag that PubMed applied only to the last of the words before it."""
@@ -88,11 +127,47 @@ class ShortTag:
     tagged: str
     untagged: str
 
+    @property
+    def advice(self) -> str:
+        """What to write for the reading that was meant."""
+        if self.field.casefold() in NEAR_FIELDS:
+            return f'Tag every term, or write a whole title or phrase as "WORDS"[{self.field}:~0]'
+        return "Tag every term, or quote a phrase"
+
     def __str__(self) -> str:
         return (
             f'[{self.field}] applies only to "{self.tagged}"; PubMed searched "{self.untagged}" without a field. '
-            "Tag every term, or quote a phrase"
+            f"{self.advice}"
         )
+
+
+@dataclass(frozen=True, slots=True)
+class QueryIssue:
+    """One thing PubMed did not search as written.
+
+    Attributes:
+        text: What it is, with every term concerned.
+        together: The same for several queries at once, whose numbers follow; empty when the terms have to be named.
+    """
+
+    text: str
+    together: str = ""
+
+
+def issues_of_many(issues: Mapping[str, Sequence[QueryIssue]]) -> list[str]:
+    """The issues of the queries named by the keys; one that several of them have is said once, with their names."""
+    names: dict[str, list[str]] = {}
+    for name, found in issues.items():
+        for together in dict.fromkeys(issue.together for issue in found if issue.together):
+            names.setdefault(together, []).append(name)
+    shared = {together: which for together, which in names.items() if len(which) > 1}
+    notes = [
+        f"line {name}: {issue.text}"
+        for name, found in issues.items()
+        for issue in found
+        if issue.together not in shared
+    ]
+    return notes + [f"{together}: line {', '.join(which)}" for together, which in shared.items()]
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,14 +232,16 @@ class PubMedQueryDiagnostics:
         quotes has its tag only as far back as PubMed knows the words as one phrase.
         """
         # Punctuation and the spaces around it, as in "failure, chronic/therapy", are one space, as in _plain.
-        translation = re.sub(r"[^\w*\"\[\]()]+", " ", (self.query_translation or "").casefold())
+        # An operator ends a term as a bracket does; an author's name has no quotes that would show it.
+        terms = re.sub(r"\b(?:AND|OR|NOT)\b", "(", self.query_translation or "")
+        translation = re.sub(r"[^\w*\"\[\]()]+", " ", terms.casefold())
         ignored = {word.casefold() for word in self.phrases_ignored}
         mapped = {_plain(entry.source.rpartition("[")[0]) for entry in self.translation_set if "[" in entry.source}
 
         def ran(words: Sequence[str]) -> bool:
-            text = _plain(" ".join(words))
-            pattern = rf'(?:" ?|(?<![\w*"] )(?<![\w*])){re.escape(text)} ?"?\[(?!all fields)'
-            return text in mapped or re.search(pattern, translation) is not None
+            text = _written_as(" ".join(words))
+            pattern = rf'(?:" ?|(?<![\w*"] )(?<![\w*])){text} ?"?\[(?!all fields)'
+            return any(re.fullmatch(text, name) for name in mapped) or re.search(pattern, translation) is not None
 
         found = []
         for text, tag in _TAGGED_WORDS.findall(query):
@@ -179,13 +256,59 @@ class PubMedQueryDiagnostics:
                 found.append(ShortTag(tag, tagged, untagged))
         return found
 
-    def tag_notes(self, query: str) -> list[str]:
+    def tag_issues(self, query: str) -> list[QueryIssue]:
         """Where PubMed did not read a tagged clause of *query* as it is written."""
         problems, rest = _unreadable(query)
         notes = list(problems.values())
         if not notes and "()" in (self.query_translation or ""):
             notes = ["PubMed dropped part of the query and searched an empty () for it, which finds nothing"]
-        return [*notes, *map(str, self.short_tags(rest))]
+        return [
+            *map(QueryIssue, notes),
+            *(
+                QueryIssue(
+                    str(short),
+                    f"[{short.field}] applies only to the last words before it, and PubMed searched the others "
+                    f"without a field. {short.advice}",
+                )
+                for short in self.short_tags(rest)
+            ),
+        ]
+
+    def tag_notes(self, query: str) -> list[str]:
+        """The same as text."""
+        return [issue.text for issue in self.tag_issues(query)]
+
+    def names_cut(self, query: str) -> list[tuple[str, str]]:
+        """Author names of which PubMed searched only the initials, each as ``(clause, clause with the whole name)``.
+
+        ``Katzenbacher U[au]`` runs as every author with the initial U when PubMed knows no Katzenbacher, which it
+        then says. A word it does know stays a term of its own: ``acupuncture LI[au]``.
+        """
+        unknown = {_plain(phrase) for phrase in self.phrases_not_found}
+        cut = []
+        for short in self.short_tags(query):
+            before, last = short.untagged.split(), short.tagged
+            initials = all(len(part) == 1 for part in _plain(last).split())
+            if short.field.casefold() not in _AUTHOR_FIELDS or (" " in last and not initials):
+                continue
+            surname = re.compile(_written_as(before[-1]))
+            if not any(map(surname.fullmatch, unknown)):
+                continue
+            # What stands before the name is a term of its own: "sepsis van der Berg J[au]".
+            start = len(before) - 1
+            while start and (before[start - 1][0].isupper() or before[start - 1] in _NAME_PARTICLES):
+                start -= 1
+            name = [*before[start:], last]
+            words = r"\s+".join(map(re.escape, name))
+            if match := re.search(rf"(?<![\w-]){words}\s*\[{re.escape(short.field)}\]", query):
+                cut.append((match[0], f'"{" ".join(name)}"[{short.field}]'))
+        return cut
+
+    def with_unfound(self, earlier: PubMedQueryDiagnostics) -> PubMedQueryDiagnostics:
+        """These diagnostics with the terms PubMed did not find in the *earlier* wording of the query."""
+        return replace(
+            self, phrases_not_found=tuple(dict.fromkeys((*earlier.phrases_not_found, *self.phrases_not_found)))
+        )
 
     @property
     def has_issues(self) -> bool:
@@ -221,8 +344,12 @@ class PubMedQueryDiagnostics:
         }
         return not ran.isdisjoint(set(words) - _SKIPPED_WORDS)
 
-    def issue_messages(self, query: str = "", *, stopwords: bool = True) -> list[str]:
-        """Short human-readable warnings, one per kind of issue, with every term concerned.
+    def issue_messages(self, query: str = "") -> list[str]:
+        """Short human-readable warnings, one per kind of issue."""
+        return [issue.text for issue in self.issues(query)]
+
+    def issues(self, query: str = "", *, stopwords: bool = True) -> list[QueryIssue]:
+        """What PubMed did not search as written, one per kind, with every term concerned.
 
         A missing heading that ``query`` also searches in All Fields is not
         reported: its concept was searched, and PubMed lists the All Fields
@@ -245,22 +372,57 @@ class PubMedQueryDiagnostics:
         # PubMed also lists an unknown code or name here, whether or not the query quoted it.
         single = [phrase for phrase in phrases if re.fullmatch(r'"?\w+"?', phrase.strip())]
         phrases = [phrase for phrase in phrases if phrase not in split and phrase not in single]
-        messages = [missing(kind, named) for kind, named in (("quoted phrase", phrases), ("term", single)) if named]
+        fields = dict.fromkeys(phrase.rpartition("[")[2].rstrip("] ") for phrase in phrases if phrase.endswith("]"))
+        near = next((name for name in fields if name.casefold() in NEAR_FIELDS), "" if fields else "tiab")
+        hint = f'. Its index lacks many phrases; "WORDS"[{near}:~0] finds them without it' if near else ""
+        found = []
+        if phrases:
+            text = missing("quoted phrase", phrases).removesuffix(".")
+            together = f"PubMed did not find a quoted phrase, whose clause matched nothing{hint}"
+            found.append(QueryIssue(f"{text}{hint}.", together))
+        if single:
+            found.append(QueryIssue(missing("term", single)))
         if split:
             this, it = ("this phrase", "it") if len(split) == 1 else ("these phrases", "them")
             hits = "" if "No items found." in self.output_messages else f", so a hit need not contain {it}"
-            messages.append(f"PubMed does not index {this} and searched the words separately{hits}: {', '.join(split)}")
-        if self.phrases_not_found:
-            messages.append(missing("term", [repr(phrase) for phrase in self.phrases_not_found]))
-        messages.extend(f"{note}." for note in self.tag_notes(query))
-        messages.extend(
-            f"[{field}] is not a PubMed field tag, so PubMed ignored it." for field in self.fields_not_found
-        )
+            found.append(
+                QueryIssue(
+                    f"PubMed does not index {this} and searched the words separately{hits}: {', '.join(split)}",
+                    "PubMed does not index a quoted phrase and searched the words separately, so a hit need not "
+                    'contain it; "WORDS"[tiab:~0] finds them side by side',
+                )
+            )
+        # Between words without an operator, and in an OR, PubMed leaves out a term it does not find.
+        translation = f" {_plain(self.query_translation or '')} "
+        searched: list[str] = []
+        left_out: list[str] = []
+        for phrase in self.phrases_not_found:
+            dropped = self.query_translation and f" {_plain(phrase)} " not in translation
+            (left_out if dropped else searched).append(repr(phrase))
+        if searched:
+            found.append(QueryIssue(missing("term", searched)))
+        if left_out:
+            named, them = ("a term", "it") if len(left_out) == 1 else (f"{len(left_out)} terms", "them")
+            found.append(
+                QueryIssue(f"PubMed did not find {named} and searched the rest without {them}: {', '.join(left_out)}")
+            )
+        found += [replace(issue, text=f"{issue.text}.") for issue in self.tag_issues(query)]
+        if numbers := _decimals(query):
+            found.append(
+                QueryIssue(
+                    f"PubMed searches {', '.join(f'{number} as {left} beside {right}' for number, left, right in numbers)}"
+                    ", so a hit need not contain the number",
+                    "PubMed searches a decimal number as two numbers beside each other, so a hit need not contain it",
+                )
+            )
+        found += [
+            QueryIssue(f"[{field}] is not a PubMed field tag, so PubMed ignored it.") for field in self.fields_not_found
+        ]
         if ignored := [phrase for phrase in self.phrases_ignored if stopwords or "[" in phrase]:
-            messages.append(f"PubMed ignored {', '.join(map(repr, ignored))} (stopword).")
+            found.append(QueryIssue(f"PubMed ignored {', '.join(map(repr, ignored))} (stopword)."))
         if self.provider_error:
-            messages.append(f"PubMed reported an error: {self.provider_error}")
-        return messages
+            found.append(QueryIssue(f"PubMed reported an error: {self.provider_error}"))
+        return found
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-safe form that mirrors NCBI's WarningList/ErrorList grouping."""
@@ -332,4 +494,12 @@ def _strings(values: Iterable[Any] | None) -> tuple[str, ...]:
     return tuple(str(value) for value in values if isinstance(value, str) and value.strip())
 
 
-__all__ = ["PubMedQueryDiagnostics", "QueryProbe", "ShortTag", "TranslationEntry"]
+__all__ = [
+    "NEAR_FIELDS",
+    "PubMedQueryDiagnostics",
+    "QueryIssue",
+    "QueryProbe",
+    "ShortTag",
+    "TranslationEntry",
+    "issues_of_many",
+]

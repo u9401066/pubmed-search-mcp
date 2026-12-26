@@ -9,9 +9,11 @@ from pubmed_search.application.records import failure_reason, resolve_pmids
 from pubmed_search.application.search.mesh_lookup import advice_terms, heading_advice
 from pubmed_search.application.search.pubmed_query import pubmed_query
 from pubmed_search.application.search.strategy_lines import (
+    WORD_WITH_SIGN,
     found_seeds,
     is_only_numbers,
     line_reference,
+    lost_seeds,
     name_notes,
     overlap_queries,
     parse_strategy,
@@ -19,7 +21,7 @@ from pubmed_search.application.search.strategy_lines import (
     smallest_cover,
 )
 from pubmed_search.domain.services.mesh_correction import subheading_problems, unresolved_mesh_terms
-from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
+from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics, issues_of_many
 from pubmed_search.infrastructure.mesh.dictionary import LOCAL_ONLY, get_mesh_dictionary
 from pubmed_search.infrastructure.mesh.vocabulary import LocalMeshUnavailableError
 from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
@@ -32,6 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from pubmed_search.domain.services.mesh_correction import TaggedMeshTerm
+    from pubmed_search.domain.value_objects.query_diagnostics import QueryIssue
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
 
@@ -41,7 +44,7 @@ def checked_query(query: str, name: str = "") -> str:
     if not query.strip():
         raise PublicRequestError(f"{where}the query is empty")
     if reference := line_reference(query):
-        raise PublicRequestError(f"{where}{reference} refers to a strategy line, which needs count --file")
+        raise PublicRequestError(f"{where}{reference} refers to a strategy line, which needs --file ({WORD_WITH_SIGN})")
     try:
         return pubmed_query(query)
     except PublicRequestError as exc:
@@ -51,9 +54,11 @@ def checked_query(query: str, name: str = "") -> str:
 def interpretation(snapshot: Mapping[str, Any], typed: str) -> list[str]:
     """What was run, where it is not the query as typed, and the terms PubMed searched as something else."""
     ran = str(snapshot.get("physical_query") or snapshot.get("logical_query"))
-    facts = [] if ran == typed.strip() else [f"ran: {shortened(ran)}"]
+    facts = [] if ran.strip() == typed.strip() else [f"ran: {shortened(ran)}"]
     diagnostics = PubMedQueryDiagnostics.from_snapshot(snapshot)
-    if words := diagnostics.untagged_expansions(ran):
+    # The words before a tag that covers only the last ones are named with that tag.
+    named = " ".join(short.untagged for short in diagnostics.short_tags(ran))
+    if words := [word for word in diagnostics.untagged_expansions(ran) if word not in named]:
         facts.append(f"PubMed expanded untagged words itself: {some(words)} (how: pubmed-search count)")
     return facts + renamed_terms(diagnostics)
 
@@ -102,6 +107,7 @@ async def count(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
     columns = chosen_columns(args.fields, _count_columns(bool(args.seeds)), _count_columns(True))
     queries = {name: checked_query(query, name) for name, query in {**given, **overlap}.items()}
     seeds: list[str] = []
+    in_years: list[str] = []
     failed: list[str] = []
     unknown_seeds: list[str] = []
     if numbers := [name for name, query in strategy.items() if is_only_numbers(query)]:
@@ -109,22 +115,30 @@ async def count(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
             f"line {', '.join(numbers)} has only numbers, which PubMed searches as text or PMIDs; "
             "a line of a strategy file is referred to as #name"
         )
+    years = {"min_year": args.since, "max_year": args.until} if args.since or args.until else {}
     if args.seeds:
         resolved = await resolve_pmids(searcher, read_identifiers(args.seeds).values)
         seeds, unknown_seeds = resolved.pmids, resolved.unknown
         if unknown_seeds:
             problems.append(f"no PubMed record found for {len(unknown_seeds)} seeds: {some(unknown_seeds)}")
+        dated = await found_seeds(searcher, "all[sb]", seeds, **years) if years else set(seeds)
+        if undated := [seed for seed in seeds if seed not in dated]:
+            problems.append(f"{len(undated)} seeds lie outside the years given, so no line finds them: {some(undated)}")
+        in_years = [seed for seed in seeds if seed in dated]
     rows: list[dict[str, Any]] = []
     no_heading: dict[str, list[TaggedMeshTerm]] = {}
     unused_terms: dict[str, list[str]] = {}
+    issues: dict[str, list[QueryIssue]] = {}
     found_by: dict[str, set[str]] = {}
     for name, query in queries.items():
         row: dict[str, Any] = {"line": name, "query": query}
         rows.append(row)
         try:
-            snapshot = await searcher.esearch_snapshot(query, retmax=0, use_history=False)
+            snapshot = await searcher.esearch_snapshot(query, retmax=0, use_history=False, **years)
             row["query"] = run = str(snapshot.get("physical_query") or query)
-            if name in given and run != given[name]:
+            # The years are the same for every line, and the column query has them.
+            rewritten = query != given.get(name) or snapshot.get("reread") or (run != query and not years)
+            if name in given and rewritten:
                 problems.append(f"line {name} was run as: {shortened(run)}")
             row["count"] = snapshot["count"]
             row["translation"] = snapshot["query_translation"]
@@ -141,7 +155,7 @@ async def count(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
                 missing = unresolved_mesh_terms(run, diagnostics)
                 no_heading[name] = [clause for clause in missing if clause.clause not in unreadable]
             if name in given:
-                problems += [f"line {name}: {note}" for note in diagnostics.tag_notes(run)]
+                issues[name] = diagnostics.tag_issues(run)
             if seeds:
                 hits = await found_seeds(searcher, run, seeds)
                 if name in given:
@@ -154,6 +168,7 @@ async def count(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
         except PublicRequestError as exc:
             failed.append(name)
             problems.append(f"line {name} was not counted: {exc}")
+    problems += issues_of_many(issues)
     if unused_terms:
         listed = "; ".join(f"line {name}: {some(terms)}" for name, terms in unused_terms.items())
         problems.append(f"PubMed did not find or use these terms: {listed}")
@@ -161,8 +176,12 @@ async def count(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outpu
     facts = [f"{len(rows) - len(failed)} of {len(rows)} queries counted"]
     if seeds:
         facts.append(f"{len(seeds)} seeds")
-        if len(found_by) > 1:
-            problems.append(_cover(found_by, seeds))
+        if len(found_by) > 1 and in_years:
+            problems.append(_cover(found_by, in_years))
+        problems += [
+            f"line {name} loses seeds to {'; '.join(f'{part}: {some(missed)}' for part, missed in by_line.items())}"
+            for name, by_line in lost_seeds(strategy, found_by, in_years).items()
+        ]
     return Output(
         table(columns, rows, args.format),
         " | ".join(facts),

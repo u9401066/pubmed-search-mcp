@@ -5,15 +5,15 @@ description: "Start from known papers: 誰引用這篇, 相關研究, who cites 
 
 # 論文深度探索
 
-有 shell，而且要列出、過濾或比對整份引用關係時，不必自己寫 iCite／ELink 腳本（已安裝套件時省略 `uvx -q --from pubmed-search-mcp@0.22.0`）：
+有 shell，而且要列出、過濾或比對整份引用關係時，不必自己寫 iCite／ELink 腳本（已安裝套件時省略 `uvx -q --from pubmed-search-mcp@0.23.0`）：
 
 ```bash
-# 引用者：PubMed 連結與 NIH iCite 的聯集；cites 欄標明引用哪一篇輸入論文
-uvx -q --from pubmed-search-mcp@0.22.0 pubmed-search citing 22190555 --type rct,meta -o citing.tsv
+# 引用者：PubMed 與 NIH iCite 的聯集（不含引用它的書籍與章節）；cites 欄標明引用哪一篇輸入論文
+uvx -q --from pubmed-search-mcp@0.23.0 pubmed-search citing 22190555 --type rct,meta -o citing.tsv
 # refs 列參考文獻，similar 列相似文章；多篇共同引用的文獻用 shared，加 --edges 列出彼此的引用
-uvx -q --from pubmed-search-mcp@0.22.0 pubmed-search shared citing.tsv --min 5
+uvx -q --from pubmed-search-mcp@0.23.0 pubmed-search shared citing.tsv --min 5
 # 與幾篇種子論文中至少兩篇有引用關係的紀錄，不分方向；linked_to 列出是哪幾篇與方向
-uvx -q --from pubmed-search-mcp@0.22.0 pubmed-search expand --included 37490086 26981934 22475493 --min-links 2 --no-similar
+uvx -q --from pubmed-search-mcp@0.23.0 pubmed-search expand --included 37490086 26981934 22475493 --min-links 2 --no-similar
 ```
 
 只看一篇論文的前幾筆，或要引用網路圖、研究脈絡時，用下面的工具。

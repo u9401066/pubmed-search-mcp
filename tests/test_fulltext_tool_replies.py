@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -40,6 +41,21 @@ _COLLECTION = f"""<article article-type="meeting-report"><front/>{
 }</article>"""
 
 
+_RECORDS: dict[str, dict[str, Any]] = {
+    "1": {"title": "A trial", "pmc_id": "PMC1", "comments_corrections": []},
+    "8": {
+        "title": "Closed",
+        "abstract": "Delirium fell.",
+        "comments_corrections": [{"ref_type": "ErratumIn", "pmid": "9", "ref_source": "J Test. 2021;4:7."}],
+    },
+    "9": {
+        "title": "Department of Error.",
+        "abstract": "The dose was wrongly given as 5 mg in Table 2.",
+        "comments_corrections": [],
+    },
+}
+
+
 class _EuropePMC(EuropePMCClient):
     async def get_fulltext_xml(self, pmcid: str) -> str | None:
         texts = {"PMC1": _JATS, "PMC2": _JATS, "PMC5921067": EUROPE_PMC_PDF_ONLY, "PMC13070663": _COLLECTION}
@@ -47,6 +63,9 @@ class _EuropePMC(EuropePMCClient):
 
     async def search(self, *_: Any, **__: Any) -> dict[str, Any]:
         return {"results": []}
+
+    async def get_article(self, _source: str, article_id: str, **_: Any) -> dict[str, Any]:
+        return {"pmid": article_id, "doi": f"10.1000/{article_id}"}
 
 
 @pytest.fixture
@@ -57,7 +76,11 @@ def get_fulltext(monkeypatch: pytest.MonkeyPatch) -> Any:
     oa = {
         "is_oa": True,
         "oa_status": "green",
-        "best_oa_location": {"url_for_pdf": "https://repo.example/a.pdf", "host_type": "repository"},
+        "best_oa_location": {
+            "url_for_pdf": "https://repo.example/a.pdf",
+            "host_type": "repository",
+            "version": "submittedVersion",
+        },
     }
 
     def build(*_: Any, abstract_reader: Any = None, **__: Any) -> FulltextService:
@@ -71,14 +94,22 @@ def get_fulltext(monkeypatch: pytest.MonkeyPatch) -> Any:
         )
 
     async def fetch_details(ids: list[str], **_: Any) -> list[dict[str, Any]]:
-        return [{"pmid": pmid, "title": "Closed", "abstract": "Delirium fell. Costs rose."} for pmid in ids]
+        return [
+            _RECORDS.get(pmid, {"title": "Closed", "abstract": "Delirium fell. Costs rose."}) | {"pmid": pmid}
+            for pmid in ids
+        ]
+
+    async def esearch_snapshot(query: str, **_: Any) -> dict[str, Any]:
+        return {"pmids": ["1"] if '"PMC1"' in query else []}
 
     monkeypatch.setattr(europe_pmc, "build_fulltext_service", build)
     monkeypatch.setattr(europe_pmc, "untrusted_proxy_in_use", lambda: False)
     tools: dict[str, Any] = {}
     mcp = MagicMock()
     mcp.tool.return_value = lambda tool: tools.setdefault(tool.__name__, tool)
-    europe_pmc.register_europe_pmc_tools(mcp, SimpleNamespace(fetch_details=fetch_details))
+    europe_pmc.register_europe_pmc_tools(
+        mcp, SimpleNamespace(fetch_details=fetch_details, esearch_snapshot=esearch_snapshot)
+    )
     return tools["get_fulltext"]
 
 
@@ -103,7 +134,10 @@ async def test_only_the_matching_passages_are_returned(get_fulltext: Any) -> Non
     rows = json.loads(await get_fulltext(source=OPEN, find="death", sections="table 1", output_format="json"))[
         "passages"
     ]
-    assert rows["rows"] == [{"where": "Results > Table 1, row 2", "text": "Death | 1%"}]
+    assert rows["rows"] == [{"where": "Results > Table 1, row 2", "text": "Death | 1%", "columns": "Outcome | Drug"}]
+    text = await get_fulltext(source=OPEN, find="death", sections="table 1")
+    headings, row = text.splitlines()[-2:]
+    assert headings.endswith("Outcome | Drug") and row == "- **Results > Table 1, row 2**: Death | 1%"
 
 
 async def test_passages_in_figure_captions_are_found_when_the_figures_are_asked_for(
@@ -278,5 +312,38 @@ async def test_the_articles_of_a_list_share_the_time_of_one_request(
 
 async def test_an_entry_of_a_list_says_why_there_is_no_text(get_fulltext: Any) -> None:
     (entry, _) = json.loads(await get_fulltext(source=[CLOSED, OPEN], output_format="json"))["articles"]
-    assert entry["why_no_text"] and entry["links"] == ["https://repo.example/a.pdf"]
+    # Its own page comes first, and another version is called one (as an SSRN preprint of PMID 37423228).
+    assert entry["why_no_text"] and entry["links"] == ["https://doi.org/10.1000/7", "https://repo.example/a.pdf"]
+    assert entry["link_versions"] == {"https://repo.example/a.pdf": "submitted version or preprint"}
+    text = (await get_fulltext(source=CLOSED)).replace("\\", "")
+    assert "Page of the article: https://doi.org/10.1000/7\nLinks that other sources give, not checked: [" in text
+    assert "(https://repo.example/a.pdf)" in text and "submitted version or preprint)" in text
     assert "fulltext_plan" not in entry and "section_provenance" not in entry
+
+
+async def test_a_corrected_article_says_so_with_the_words_of_the_notice(get_fulltext: Any) -> None:
+    corrected = PMIDSource(kind="pmid", value="8")
+    says = "corrected: 9 J Test. 2021;4:7. | notice 9 says: "
+    text = (await get_fulltext(source=corrected)).replace("\\", "")
+    assert f'{says}"The dose was wrongly given as 5 mg in Table 2."' in text
+    reply = json.loads(await get_fulltext(source=corrected, output_format="json"))
+    (notice,) = [row for row in reply["source_notices"] if row["code"] == "publication_status"]
+    assert notice["message"].startswith(says)
+    entry = json.loads(await get_fulltext(source=[corrected, OPEN], output_format="json"))["articles"]
+    assert entry[0]["warnings"][0].startswith(says) and "warnings" not in entry[1]
+
+
+async def test_a_reply_says_what_is_not_in_the_text(get_fulltext: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "_JATS",
+        """<article xmlns:xlink="http://www.w3.org/1999/xlink"><body><sec><title>Methods</title><p>We used R.</p>
+<table-wrap id="T1"><label>Table 1</label><table><tr><td>Deaths</td><td>8.5%</td></tr></table></table-wrap></sec>
+<sec><title>Results</title><p>Deaths fell (<xref ref-type="table" rid="T1">Table 1</xref>).</p></sec>
+<sec><title>Files</title><supplementary-material xlink:href="s1.pdf"/></sec></body></article>""",
+    )
+    text = (await get_fulltext(source=OPEN, sections="results")).replace("\\", "")
+    assert 'cites Table 1, which the source has under Methods; ask for "Table 1" too' in text
+    assert "1 supplementary file not read: s1.pdf" in text and "no figures in the source" in text
+    reply = json.loads(await get_fulltext(source=[OPEN, CLOSED], output_format="json"))["articles"]
+    assert [len(article.get("not_in_text", [])) for article in reply] == [2, 0]

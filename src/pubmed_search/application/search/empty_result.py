@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from pubmed_search.application.pipeline.boolean_query import (
     QueryDecompositionError,
@@ -20,7 +20,8 @@ from pubmed_search.application.pipeline.boolean_query import (
     required_parts,
 )
 from pubmed_search.application.records import failure_reason
-from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
+from pubmed_search.application.reference_verification.queries import PUBMED_STOPWORDS
+from pubmed_search.domain.value_objects.query_diagnostics import NEAR_FIELDS, PubMedQueryDiagnostics
 from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
 
 if TYPE_CHECKING:
@@ -39,6 +40,8 @@ EMPTY_RESULT_BUDGET_SECONDS = 10.0
 _SHOWN = 90
 #: Words that must stand near each other in one field: ``"hip pain"[tiab:~2]``.
 _PROXIMITY = re.compile(r'"([^"]+)"\s*\[([^\[\]:]+):\s*~\s*(\d+)\s*\]')
+#: A quoted phrase in a field that can also be searched for words near each other.
+_PHRASE = re.compile(r'"([^"]+)"\s*\[([^\[\]:]+)\]')
 
 
 def _named(part: str) -> str:
@@ -96,11 +99,12 @@ async def _account(
 
 async def _too_far_apart(source: HitSource, part: str, near: re.Match[str]) -> list[str]:
     """How many records have the words of a proximity search anywhere in the field, or which word has none."""
-    words = [f"{word}[{near[2].strip()}]" for word in near[1].split()]
+    words = [f"{word}[{near[2].strip()}]" for word in near[1].split() if word.casefold() not in PUBMED_STOPWORDS]
     if len(words) < 2:
         return []
     if anywhere := (await _snapshot(source, " AND ".join(words)))["count"]:
-        distance = f"no record has the words of {_named(part)} with at most {near[3]} other words between them"
+        apart = "side by side" if near[3] == "0" else f"with at most {near[3]} other words between them"
+        distance = f"no record has the words of {_named(part)} {apart}"
         return [f"{distance}; {' AND '.join(words)} finds {anywhere:,}"]
     return (await _account(source, f"hits of each word of {_named(part)}", words, words))[0]
 
@@ -109,6 +113,12 @@ async def _read_as(source: HitSource, part: str, snapshot: Mapping[str, Any]) ->
     """The hits of what PubMed made out of *part*, when that is several things that must all match."""
     if near := _PROXIMITY.fullmatch(part.strip()):
         return await _too_far_apart(source, part, near)
+    if (phrase := _PHRASE.fullmatch(part.strip())) and phrase[2].strip().casefold() in NEAR_FIELDS and " " in phrase[1]:
+        # PubMed finds a phrase only when its index has it; this search does without the index.
+        beside = f'"{phrase[1]}"[{phrase[2].strip()}:~0]'
+        if found := (await _snapshot(source, beside))["count"]:
+            return [f"PubMed has no such phrase in its index; as {beside} it finds {found:,}"]
+        return await _too_far_apart(source, beside, cast("re.Match[str]", _PROXIMITY.fullmatch(beside)))
     pieces, _excluded = _parts(str(snapshot.get("query_translation") or ""))
     if len(pieces) < 2:
         return []

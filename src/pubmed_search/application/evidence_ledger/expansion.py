@@ -27,7 +27,8 @@ Why these numbers:
     was the published inclusion list, so an agent's result will be lower. The
     replay used iCite's links, and PubMed's only for includes iCite has no
     references for (``recall-expand/1``). Since version 2 PubMed's links are
-    always added, because a link only PubMed has was silently missing.
+    always added, because a link only PubMed has was silently missing; version 3
+    reads references from the PubMed record too, which alone names most books.
 
 Maintenance:
     :func:`find_candidates` is stateless: seeds and known records in, ranked
@@ -42,21 +43,24 @@ from __future__ import annotations
 import asyncio
 import math
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
-from pubmed_search.application.records import HitSource, found_among
+from pubmed_search.application.records import HitSource, RecordedCitations, found_among, unrecorded_citations
 from pubmed_search.domain.value_objects.article_identifiers import try_normalize_pmid
+from pubmed_search.domain.value_objects.linked_pmids import LINK_SOURCES
+from pubmed_search.shared.progress import report_progress, rows_known
 
 from .service import MAX_BATCH, EvidenceLedgerError, EvidenceLedgerService, agent_of, ledger_id_of, title_line
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
 
+    from pubmed_search.application.records import Reading
     from pubmed_search.domain.value_objects.linked_pmids import LinkRelation
 
 #: Version of the ranking and round policy, recorded with every round.
-EXPANSION_VERSION = "recall-expand/2"
+EXPANSION_VERSION = "recall-expand/3"
 DEFAULT_EXPANSION = 50
 MAX_EXPANSION = MAX_BATCH
 #: Includes used as seeds in one round; the similarity lookup reads 20 per request.
@@ -64,9 +68,13 @@ MAX_EXPANSION_SEEDS = 500
 #: Similar articles read per include (PubMed returns them best first).
 SIMILAR_PER_SEED = 100
 _RRF_K = 60
+#: A citation that only NCBI's link service has.
+_ELINK = frozenset({"elink"})
+#: Seeds whose PubMed links are read before the progress is told again.
+_SEEDS_AT_ONCE = 200
 
 
-class NeighbourSource(HitSource, Protocol):
+class NeighbourSource(HitSource, RecordedCitations, Protocol):
     """What the searcher must offer: citation links of iCite and PubMed, and PubMed similarity scores."""
 
     async def get_citation_metrics(
@@ -77,7 +85,7 @@ class NeighbourSource(HitSource, Protocol):
         self, pmids: Sequence[str], *, per_article: int = 100
     ) -> dict[str, dict[str, int]]: ...
 
-    async def get_pubmed_links(self, pmids: Sequence[str], relation: LinkRelation) -> dict[str, tuple[str, ...]]: ...
+    async def get_pubmed_links(self, pmids: Sequence[str], relation: LinkRelation) -> dict[str, dict[str, str]]: ...
 
 
 @dataclass(frozen=True)
@@ -87,6 +95,10 @@ class SeedNeighbours:
     references: frozenset[str]
     cited_by: frozenset[str]
     similar: Mapping[str, int]
+    #: Who lists each of ``references`` and of ``cited_by``, some of :data:`LINK_SOURCES`. Two papers can be
+    #: linked both ways, and a source of the one citation says nothing about the other.
+    reference_sources: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    citing_sources: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
     @property
     def linked(self) -> frozenset[str]:
@@ -125,6 +137,11 @@ class Expansion:
             :class:`Candidate`.
         fewer_links: How many tied records had fewer links than asked for.
         known_linked: Records already known that have as many links as asked for.
+        listed_by: For each chosen candidate who lists its citation links.
+        among_seeds: How many citations there are between two seeds; no seed is a candidate.
+        elink_only: The citations by or of the chosen that only ELink lists, often wrong matches: citing
+            article to the articles cited. Those by a chosen record are told only when asked for.
+        unchecked: The reading of the records that tell those, with the citing articles that could not be read.
         without_links: Seeds that no source links to any other record.
         without_icite_references: Seeds iCite lists no references for (new papers); the links PubMed
             has stand in, which can be fewer.
@@ -138,6 +155,10 @@ class Expansion:
     linked_to: Mapping[str, list[tuple[str, str]]] = field(default_factory=dict)
     fewer_links: int = 0
     known_linked: tuple[str, ...] = ()
+    listed_by: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    among_seeds: int = 0
+    elink_only: Mapping[str, list[str]] = field(default_factory=dict)
+    unchecked: Reading | None = None
 
 
 def _ranks(scores: Mapping[str, float]) -> dict[str, int]:
@@ -190,6 +211,47 @@ def _linked_to(neighbours: Mapping[str, SeedNeighbours], pmid: str) -> list[tupl
     return ties
 
 
+def _listed_by(neighbours: Mapping[str, SeedNeighbours], pmid: str) -> tuple[str, ...]:
+    names = {
+        name
+        for item in neighbours.values()
+        for sources in (item.reference_sources, item.citing_sources)
+        for name in sources.get(pmid, ())
+    }
+    return tuple(name for name in LINK_SOURCES if name in names)
+
+
+def _elink_only(neighbours: Mapping[str, SeedNeighbours], pmids: Sequence[str]) -> dict[str, list[str]]:
+    """The citations between a seed and one of *pmids* that only ELink lists: citing article to those cited."""
+    found: dict[str, list[str]] = {}
+    for seed, item in neighbours.items():
+        for pmid in pmids:
+            if item.reference_sources.get(pmid) == _ELINK:
+                found.setdefault(seed, []).append(pmid)
+            if item.citing_sources.get(pmid) == _ELINK:
+                found.setdefault(pmid, []).append(seed)
+    return found
+
+
+async def _checked(
+    source: NeighbourSource, neighbours: Mapping[str, SeedNeighbours], pmids: Sequence[str]
+) -> tuple[dict[str, SeedNeighbours], Reading]:
+    """The neighbours with the citations by *pmids* as ELink's alone that the citing record does not have."""
+    citations = {
+        pmid: [seed for seed, item in neighbours.items() if item.citing_sources.get(pmid) == frozenset({"pubmed"})]
+        for pmid in pmids
+    }
+    missing, reading = await unrecorded_citations(source, {pmid: seeds for pmid, seeds in citations.items() if seeds})
+    wrong: dict[str, dict[str, frozenset[str]]] = {}
+    for pmid, seeds in missing.items():
+        for seed in seeds:
+            wrong.setdefault(seed, {})[pmid] = _ELINK
+    return {
+        seed: replace(item, citing_sources={**item.citing_sources, **wrong[seed]}) if seed in wrong else item
+        for seed, item in neighbours.items()
+    }, reading
+
+
 async def _neighbours(
     source: NeighbourSource, seeds: Sequence[str], *, similar: bool
 ) -> tuple[dict[str, SeedNeighbours], tuple[str, ...]]:
@@ -207,13 +269,26 @@ async def _neighbours(
     )
     # iCite has no row yet for the newest papers, or a row without their references.
     unlisted = tuple(seed for seed in seeds if not references[seed])
-    for seed, found in (await source.get_pubmed_links(seeds, "references")).items():
-        references[seed].update(found)
-    for seed, found in (await source.get_pubmed_links(seeds, "citing")).items():
-        citing[seed].update(found)
+    listed: dict[LinkRelation, dict[str, dict[str, frozenset[str]]]] = {}
+    both: tuple[tuple[LinkRelation, dict[str, set[str]]], ...] = (("references", references), ("citing", citing))
+    for relation, links in both:
+        sources = listed[relation] = {seed: dict.fromkeys(links[seed], frozenset({"icite"})) for seed in seeds}
+        for start in range(0, len(seeds), _SEEDS_AT_ONCE):
+            report_progress(f"{relation} of the included records", start, len(seeds))
+            batch = seeds[start : start + _SEEDS_AT_ONCE]
+            for seed, found in (await source.get_pubmed_links(batch, relation)).items():
+                links[seed].update(found)
+                sources[seed].update(
+                    {pmid: sources[seed].get(pmid, frozenset()) | {name} for pmid, name in found.items()}
+                )
+        report_progress(f"{relation} of the included records", len(seeds), len(seeds))
     neighbours = {
         seed: SeedNeighbours(
-            frozenset(references[seed] - {seed}), frozenset(citing[seed] - {seed}), scores.get(seed) or {}
+            frozenset(references[seed] - {seed}),
+            frozenset(citing[seed] - {seed}),
+            scores.get(seed) or {},
+            listed["references"][seed],
+            listed["citing"][seed],
         )
         for seed in seeds
     }
@@ -229,12 +304,14 @@ async def find_candidates(
     years: tuple[int | None, int | None] = (None, None),
     min_links: int = 0,
     similar: bool = True,
+    check_citing: bool = False,
 ) -> Expansion:
     """Rank the records tied to *seeds* that are not in *known*; ``limit=None`` returns all of them.
 
     PubMed itself decides about *years*, by print or electronic date as in every other list. With
     *min_links* only records that cite or are cited by so many seeds are kept; ``similar=False`` leaves
-    PubMed's similar articles out of the candidates and of the ranking.
+    PubMed's similar articles out of the candidates and of the ranking. *check_citing* reads the records of
+    the chosen that iCite does not list as citing a seed, to tell the wrong matches of PubMed's link service.
     """
     neighbours, unlisted = await _neighbours(source, seeds, similar=similar)
     ranked = await asyncio.to_thread(rank_candidates, neighbours, known)
@@ -246,8 +323,14 @@ async def find_candidates(
     if any(year is not None for year in years):
         dated = await found_among(source, [item.pmid for item in ranked], min_year=years[0], max_year=years[1])
         ranked = [item for item in ranked if item.pmid in dated]
+    among = {(seed, pmid) for seed, item in neighbours.items() for pmid in item.references & neighbours.keys()}
+    among |= {(pmid, seed) for seed, item in neighbours.items() for pmid in item.cited_by & neighbours.keys()}
     unlinked = tuple(seed for seed, item in neighbours.items() if not item.linked and not item.similar)
     chosen = ranked[:limit]
+    unchecked = None
+    if check_citing:
+        rows_known()
+        neighbours, unchecked = await _checked(source, neighbours, [item.pmid for item in chosen])
     return Expansion(
         chosen,
         len(ranked),
@@ -257,6 +340,10 @@ async def find_candidates(
         linked_to={item.pmid: _linked_to(neighbours, item.pmid) for item in chosen},
         fewer_links=every - tied,
         known_linked=tuple(known_linked),
+        listed_by={item.pmid: _listed_by(neighbours, item.pmid) for item in chosen},
+        among_seeds=len(among),
+        elink_only=_elink_only(neighbours, [item.pmid for item in chosen]),
+        unchecked=unchecked,
     )
 
 

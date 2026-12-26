@@ -26,12 +26,19 @@ from .coverage import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
+    from .coverage import FulltextSourceNoticeCode
+    from .sections import FulltextSection
     from .service import FulltextServiceResult
 
 #: Stands in a table column that the heading to its left also covers.
 COVERED_COLUMN = "\u2190"
+
+#: How the text marks an image that stands in it.
+_IMAGE_MARK = "[image"
+
+_OTHER_VERSIONS = {"submitted": "submitted version or preprint", "accepted": "accepted manuscript"}
 
 #: A PDF that was there, and why it gave no text.
 _PDF_REASONS = {
@@ -48,9 +55,7 @@ _PAGE_REASONS: dict[str, str] = {
     "publisher_page_undecided": "could not tell whether the publisher's page holds the whole article; open it to see",
 }
 
-_BEHIND_PROXY = (
-    "publishers' pages and PDFs are read through the proxy set here only with PUBMED_TRUST_OUTBOUND_PROXY=true"
-)
+_BEHIND_PROXY = "publishers' sites are read through this proxy only with PUBMED_TRUST_OUTBOUND_PROXY=true"
 _PMC_UNKNOWN = "not known whether PMC has it, because NCBI did not answer (retry)"
 _REFUSALS = frozenset({401, 402, 403, 451})
 _ABSENT = frozenset({404, 410})
@@ -176,6 +181,21 @@ def best_links(result: FulltextServiceResult) -> list[dict[str, Any]]:
     return sorted(result.pdf_links, key=rank)
 
 
+def article_page(result: FulltextServiceResult) -> str:
+    """The address of a page that is certainly of this article; a link from elsewhere can be of another text."""
+    # For some preprints PMC shows only that their licence does not allow a copy there.
+    if result.pmcid and not (result.pmc_embargo_until or notices_of(result, "licence_notice")):
+        return f"https://pmc.ncbi.nlm.nih.gov/articles/{result.pmcid}/"
+    if result.doi:
+        return doi_resolver_url(result.doi)
+    return f"https://pubmed.ncbi.nlm.nih.gov/{result.pmid}/" if result.pmid else ""
+
+
+def other_version(link: Mapping[str, Any]) -> str:
+    """What a source calls the text behind *link* when that is not the published version."""
+    return _OTHER_VERSIONS.get(str(link.get("version") or "").removesuffix("Version"), "")
+
+
 def _citation(record: Mapping[str, Any]) -> str:
     volume, issue, pages = (str(record.get(key) or "") for key in ("volume", "issue", "pages"))
     place = volume + (f"({issue})" if issue else "") + (f":{pages}" if pages else "")
@@ -219,22 +239,39 @@ def table_gap_note(parsed: Mapping[str, Any]) -> str:
 
 def table_gap_notes(result: FulltextServiceResult) -> list[str]:
     """What :func:`table_gap_note` said about the text that was used."""
-    return [notice.message for notice in result.source_notices if notice.code == "table_incomplete"]
+    return notices_of(result, "table_incomplete")
 
 
 def text_notes(result: FulltextServiceResult) -> list[str]:
     """What kind of text was read, when it is not the article as the journal structured it."""
-    return [
-        notice.message
-        for notice in result.source_notices
-        if notice.code in {"conference_abstract", "texts_left_out", "text_from_pdf"}
-    ]
+    return notices_of(result, "conference_abstract", "texts_left_out", "text_from_pdf")
+
+
+def notices_of(result: FulltextServiceResult, *codes: FulltextSourceNoticeCode) -> list[str]:
+    """What the notices with one of these *codes* say."""
+    return [notice.message for notice in result.source_notices if notice.code in codes]
 
 
 def text_warnings(result: FulltextServiceResult) -> list[str]:
-    """What is wrong with the retrieved text itself, as opposed to how it was found."""
-    wrong = [notice.message for notice in result.source_notices if notice.code in {"other_version", "table_incomplete"}]
-    return [*wrong, *text_notes(result)]
+    """What is wrong with the article or with the text of it, as opposed to how it was found."""
+    return [*notices_of(result, "publication_status", "other_version", "table_incomplete"), *text_notes(result)]
+
+
+def no_figures(outline: Sequence[FulltextSection]) -> str:
+    """That the source has no figure, so that none was lost on the way; empty when *outline* has one."""
+    if any(section.path[0] == "Figures" for section in outline):
+        return ""
+    marked = any(_IMAGE_MARK in section.content for section in outline if not section.is_table)
+    return "no figures in the source" + (f", only images in the text, marked {_IMAGE_MARK} ...]" if marked else "")
+
+
+def missing_parts(result: FulltextServiceResult) -> list[str]:
+    """What belongs to the article and is not in the text that was asked for, and that it has no figures if so."""
+    missing = notices_of(result, "supplements_not_read", "tables_elsewhere")
+    selection = result.section_selection
+    if selection and selection.outline and selection.structured:
+        missing += filter(None, [no_figures(selection.outline)])
+    return missing
 
 
 def table_legend(text: str) -> str:
@@ -244,7 +281,12 @@ def table_legend(text: str) -> str:
 
 __all__ = [
     "COVERED_COLUMN",
+    "article_page",
     "best_links",
+    "missing_parts",
+    "no_figures",
+    "notices_of",
+    "other_version",
     "table_gap_note",
     "table_gap_notes",
     "table_legend",

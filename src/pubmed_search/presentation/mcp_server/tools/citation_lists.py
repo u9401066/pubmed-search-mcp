@@ -11,8 +11,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from pubmed_search.application.citation_network.listing import EDGE_REFERENCES, PUBMED_LINKS_LIMIT
-from pubmed_search.application.records import record_values
+from pubmed_search.application.records import record_values, unread_citations
 from pubmed_search.domain.services.publication_integrity import assess_integrity
+from pubmed_search.domain.value_objects.linked_pmids import BOOK_CITATIONS, ELINK_ONLY
 from pubmed_search.shared.markdown import escape_markdown_text
 from pubmed_search.shared.settings import load_settings
 
@@ -181,6 +182,12 @@ def format_linked_list(
             notes.append(
                 f"{reads}. First {_LISTED_UNTAGGED}: {', '.join(untagged[:_LISTED_UNTAGGED])}. All: title_only_matches in `{every}`"
             )
+    if only := result.linked.elink_only:
+        notes.append(f"{ELINK_ONLY[0].upper()}{ELINK_ONLY[1:]} ({len(only)}): {', '.join(only)}.")
+    if note := unread_citations(result.unchecked):
+        notes.append(f"{note[0].upper()}{note[1:]}: {', '.join(result.unchecked.failed)}.")
+    if result.of_book:
+        notes.append(f"PMID {pmid} is {BOOK_CITATIONS}.")
     if result.metrics_unavailable:
         notes.append("NIH iCite could not be read: citation counts are unknown.")
     if fmt == "pmids":
@@ -221,6 +228,12 @@ def _linked_json(
         payload["warning"] = "NIH iCite could not be read: the list or its citation counts may be incomplete"
     if result.title_only:
         payload["title_only_matches"] = result.title_only
+    if result.linked.elink_only:
+        payload["elink_only"] = {"note": ELINK_ONLY, "pmids": list(result.linked.elink_only)}
+    if note := unread_citations(result.unchecked):
+        payload["unchecked"] = {"note": note, "pmids": result.unchecked.failed}
+    if result.of_book:
+        payload["coverage"] = f"PMID {pmid} is {BOOK_CITATIONS}"
     return _paged_json(payload, call, more=selection.offset + len(result.records) < matched)
 
 
@@ -246,6 +259,14 @@ def _edge_lines(edges: Mapping[str, Sequence[str]]) -> list[str]:
     return [f"{citing} -> {', '.join(cited)}" for citing, cited in edges.items()]
 
 
+def _doubted(result: SharedReferences) -> dict[str, list[str]]:
+    """The references shown, and the citations among the papers, that only ELink lists for a paper."""
+    shown = {pmid for record in result.records for pmid in (record.pmid, *record.versions)}
+    shown.update(*result.set_edges.values())
+    found = {paper: [item for item in cited if item in shown] for paper, cited in result.elink_only.items()}
+    return {paper: cited for paper, cited in found.items() if cited}
+
+
 def _list_sources(result: SharedReferences) -> str:
     if not result.icite_only:
         return "PubMed links and NIH iCite"
@@ -259,6 +280,7 @@ def _list_sources(result: SharedReferences) -> str:
 def format_shared_references(result: SharedReferences, set_note: str, call: PageCall, fmt: ListFormat) -> str:
     """The references a set of papers shares, with n/N, and who cites whom among the first of them."""
     small = result.papers <= _SMALL_SET
+    doubted = _doubted(result)
     if fmt == "json":
         records = []
         for record in result.records:
@@ -274,6 +296,7 @@ def format_shared_references(result: SharedReferences, set_note: str, call: Page
             "distinct_references": result.distinct,
             "distinct_works": result.works,
             "reference_lists": _list_sources(result),
+            **({"elink_only": {"note": ELINK_ONLY, "references": doubted}} if doubted else {}),
             "offset": call.offset,
             "next": None,
             "citation_edges": result.edges,
@@ -293,6 +316,10 @@ def format_shared_references(result: SharedReferences, set_note: str, call: Page
     if missing:
         head += f" {len(missing):,} have no reference list in NIH iCite or PubMed"
         head += f": {', '.join(missing)}." if len(missing) <= _MAX_CALL_PMIDS else " and cannot count."
+    if only := doubted:
+        named = "; ".join(f"{paper} -> {', '.join(cited)}" for paper, cited in list(only.items())[:_LISTED_UNTAGGED])
+        more = f"; and those of {len(only) - _LISTED_UNTAGGED} more papers" if len(only) > _LISTED_UNTAGGED else ""
+        head += f" {ELINK_ONLY[0].upper()}{ELINK_ONLY[1:]} ({sum(map(len, only.values()))}): {named}{more}."
     legend = (
         f"n/{result.papers}: papers of the set citing it (reference lists: {_list_sources(result)}); "
         "co-published versions are counted as one, shown by the version most of them cite, the lowest PMID among equals. "

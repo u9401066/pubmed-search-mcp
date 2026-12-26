@@ -2,28 +2,35 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
 
 #: How the linked articles relate to the article they were asked for.
 LinkRelation = Literal["related", "citing", "references"]
+#: Who can list a link, in the order they are named. ``elink`` is a citation that NCBI's link service
+#: has while the reference list in the PubMed record of the citing article does not name the paper by PMID or DOI.
+LINK_SOURCES = ("pubmed", "elink", "icite")
+#: What to know about a citation only ``elink`` lists.
+ELINK_ONLY = "listed only by NCBI's ELink, not found by PMID or DOI in the PubMed record of the citing paper, and often a wrong match"
+#: What to know about the articles that cite a book or chapter.
+BOOK_CITATIONS = "a book or chapter, whose citations are recorded only in part"
 
 
 @dataclass(frozen=True, slots=True)
 class LinkedPmids:
     """The union of the sources' lists for one article.
 
-    PubMed's citation links exist only for reference lists deposited in PMC;
-    NIH iCite knows many more. Neither contains the other, so both are read.
+    PubMed has the reference lists that publishers deposit, books and chapters included;
+    NIH iCite knows many more, but no books. Neither contains the other, so both are read.
 
     Attributes:
         pmids: Distinct linked PMIDs in display order.
-        pubmed: How many PubMed links.
+        pubmed: How many PubMed links, those of ``elink`` included.
         icite: How many NIH iCite lists; ``None`` when it was not asked or could not be read.
-        sources: Who lists each PMID: ``("pubmed", "icite")`` or one of them.
+        sources: Who lists each PMID, some of :data:`LINK_SOURCES`.
         icite_unavailable: iCite was asked and could not be read, so the list may be short.
     """
 
@@ -33,5 +40,14 @@ class LinkedPmids:
     icite_unavailable: bool = False
     sources: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
+    @property
+    def elink_only(self) -> tuple[str, ...]:
+        """The PMIDs that only ELink lists."""
+        return tuple(pmid for pmid in self.pmids if self.sources.get(pmid) == ("elink",))
 
-__all__ = ["LinkRelation", "LinkedPmids"]
+    def without_record(self, pmids: Collection[str]) -> LinkedPmids:
+        """The same list with *pmids*, whose records were not found to have the citation, as ELink's alone."""
+        return replace(self, sources={**self.sources, **dict.fromkeys(pmids, ("elink",))}) if pmids else self
+
+
+__all__ = ["BOOK_CITATIONS", "ELINK_ONLY", "LINK_SOURCES", "LinkRelation", "LinkedPmids"]

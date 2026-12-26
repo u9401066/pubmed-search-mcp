@@ -5,16 +5,24 @@ from __future__ import annotations
 import asyncio
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.fulltext import FulltextRequest
+from pubmed_search.application.fulltext.cited_items import tables_elsewhere
 from pubmed_search.application.fulltext.explain import (
+    article_page,
     best_links,
+    missing_parts,
+    no_figures,
+    notices_of,
+    other_version,
     table_gap_notes,
     text_notes,
-    version_note,
     why_no_text,
 )
+from pubmed_search.application.fulltext.images import read_images
+from pubmed_search.application.fulltext.notices import retrieve_with_status
 from pubmed_search.application.fulltext.sections import (
     FulltextSection,
     find_sections,
@@ -24,17 +32,22 @@ from pubmed_search.application.fulltext.sections import (
     search_sections,
 )
 from pubmed_search.application.fulltext.service import DEFAULT_STRUCTURED_HEDGE_SECONDS
-from pubmed_search.application.integrity_report import integrity_text, pubmed_integrity
 from pubmed_search.application.record_filter import text_pattern
-from pubmed_search.application.records import failure_reason, read_abstract, read_articles, resolve_pmids
+from pubmed_search.application.records import failure_reason, read_abstract
+from pubmed_search.domain.value_objects.article_identifiers import parse_article_identifier
 from pubmed_search.infrastructure.http.safe_outbound import untrusted_proxy_in_use
-from pubmed_search.infrastructure.sources import get_core_client, get_europe_pmc_client, get_unpaywall_client
+from pubmed_search.infrastructure.sources import (
+    get_core_client,
+    get_europe_pmc_client,
+    get_unpaywall_client,
+)
+from pubmed_search.infrastructure.sources.figure_client import get_figure_client
 from pubmed_search.infrastructure.sources.fulltext_builder import build_fulltext_service
 from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
 from pubmed_search.shared.settings import load_settings
 
 from .inputs import read_identifiers
-from .output import EXIT_INCOMPLETE, HeaderLine, Output, table, tsv_line
+from .output import EXIT_INCOMPLETE, HeaderLine, Output, make_directory, some, table, tsv_line, write_image
 
 if TYPE_CHECKING:
     import argparse
@@ -72,6 +85,7 @@ async def fulltext(args: argparse.Namespace, searcher: LiteratureSearcher) -> Ou
     if args.table and not any(name.strip() for request in args.table for name in request.split(",")):
         raise PublicRequestError("--table needs table numbers or labels, such as 1,3 or S1, or all")
     batch = len(given.values) > 1
+    _prepare_directory(args, batch=batch)
     service = build_fulltext_service(
         load_settings(),
         europe_pmc_client=get_europe_pmc_client(),
@@ -85,6 +99,25 @@ async def fulltext(args: argparse.Namespace, searcher: LiteratureSearcher) -> Ou
         output.problems.append(f"{given.without} input rows without a PMID were skipped")
     output.lines = _printed(args, searcher, service, given.values, pattern, output)
     return output
+
+
+def _prepare_directory(args: argparse.Namespace, *, batch: bool) -> None:
+    """Make the directory that ``--out`` names by its slash, or for want of an extension; refuse a wrong use of it."""
+    whole = args.format == "text" and not (args.toc or args.grep or args.table)
+    if args.images:
+        is_file_name = args.out is not None and args.out.suffix and not (args.out_is_directory or args.out.is_dir())
+        if args.out is None or is_file_name or args.out.is_file():
+            raise PublicRequestError("--images needs -o DIR, the directory for the text and the images")
+        if not whole or (args.section and not _names_figures(args.section)):
+            raise PublicRequestError("--images saves the figures of the text; use it alone or with --section figures")
+    if args.out is not None and not args.out.exists():
+        several = batch and args.format == "text" and not (args.toc or args.grep) and not args.out.suffix
+        if args.out_is_directory or args.images or several:
+            make_directory(args.out)
+
+
+def _names_figures(sections: Sequence[str] | None) -> bool:
+    return any(name.lower().startswith("fig") for name in sections or ())
 
 
 async def _printed(
@@ -103,9 +136,7 @@ async def _printed(
     slots = asyncio.Semaphore(_CONCURRENCY)
 
     form = "grep" if pattern else "toc" if args.toc else "table" if args.table and not args.section else "sections"
-    figure_images = form == "sections" and (
-        not (args.section or args.table) or any(name.lower().startswith("fig") for name in args.section or ())
-    )
+    figure_images = form == "sections" and (not (args.section or args.table) or _names_figures(args.section))
 
     async def read(identifier: str) -> _Article:
         async with slots:
@@ -117,12 +148,17 @@ async def _printed(
                 include_pdf_links=False,
                 figure_images=figure_images,
             )
-            return await _read(searcher, service, request)
+            result, status = await retrieve_with_status(
+                service.retrieve(request), searcher, service, parse_article_identifier(identifier)
+            )
+            return _Article(result, status.notice, status.checked, status.version)
 
+    headed = form in {"sections", "table"} and args.format == "text" and (batch or not (args.section or args.table))
     several_files = args.out is not None and args.out.is_dir()
     suffix = _SUFFIXES["tsv" if args.format == "text" and form in {"grep", "toc"} else args.format]
     header = HeaderLine(tsv_line(_COLUMNS[form])) if form in {"grep", "toc"} and args.format != "jsonl" else None
     done = matches = abstracts = printed = 0
+    with_supplements: list[str] = []
     output.done = _progress(0, 0, len(identifiers))
     if header and not several_files:
         yield header
@@ -145,9 +181,14 @@ async def _printed(
             references = reference_section(article.result.references)
             missing: list[str] = []
             incomplete = table_gap_notes(article.result)
-            kind = text_notes(article.result)
+            notes = [
+                f"{identifier}: {note}"
+                for note in (article.version, *text_notes(article.result), article.notice)
+                if note
+            ]
             if selection is None or not selection.body_available:
-                output.problems.append(f"{identifier}: {_why_not(article.result)}")
+                output.problems.append(f"{identifier}: {_why_not(article.result, batch=batch)}")
+                output.problems += notes
                 output.code = EXIT_INCOMPLETE
                 output.done = _progress(done, abstracts, len(identifiers))
                 sections = _without_text(args, article.result, references)
@@ -156,12 +197,21 @@ async def _printed(
                 abstracts += sections[0] is not references
                 names = {section: section.title for section in sections}
             else:
+                output.problems += notes
                 done += 1
                 names = dict(zip(selection.outline, selection.available, strict=True))
                 if references:
                     names[references] = references.title
                 sections, missing = _asked_for(args, selection, list(names))
-            output.problems += [f"{identifier}: {note}" for note in (article.version, *kind, article.notice) if note]
+                numbers, elsewhere = tables_elsewhere(sections, selection.outline) if args.section else ([], "")
+                if numbers:
+                    output.problems.append(f"{identifier}: {elsewhere}; add --table {','.join(numbers)}")
+                if not headed and not args.section and not args.table:
+                    unread = notices_of(article.result, "supplements_not_read")
+                    if batch:
+                        with_supplements += [identifier] if unread else []
+                    else:
+                        output.problems += [f"{identifier}: {part}" for part in unread]
             problems += [*missing, *incomplete]
             if form == "table" and not sections and not missing:
                 output.problems.append(f"{identifier}: the article has no tables")
@@ -169,8 +219,8 @@ async def _printed(
             if pattern:
                 cited = [section for section in sections if section is references and not args.section]
                 rows = [
-                    {"where": where, "text": text}
-                    for where, text in search_sections(pattern, [item for item in sections if item not in cited])
+                    passage.to_dict()
+                    for passage in search_sections(pattern, [item for item in sections if item not in cited])
                 ]
                 matches += len(rows)
                 if left := len(search_sections(pattern, cited)):
@@ -215,17 +265,31 @@ async def _printed(
             else:
                 size = f"{sum(len(section.content) for section in sections)} characters"
                 kinds = "" if article.result.has_retrieved_text else f"{_lone_part(sections, references)} only, "
-                output.summary.append(tsv_line((identifier, kinds + size)))
+                source = article.result.fulltext_source_name
+                output.summary.append(tsv_line((identifier, kinds + size, *([source] if source else []))))
+            if args.images:
+                saved = await read_images(sections, Path(output.part).stem, get_figure_client().read_image)
+                sections = saved.sections
+                for name, data in saved.files.items():
+                    write_image(args.out / name, data)
+                output.summary.append(tsv_line(("images", identifier, len(saved.files))))
+                output.problems += [f"{identifier}: {problem}" for problem in saved.problems]
+                if saved.problems:
+                    output.code = EXIT_INCOMPLETE
+                if selection and selection.structured and sections and (none := no_figures(sections)):
+                    output.problems.append(f"{identifier}: {none}")
             if header and several_files:
                 yield header
             if args.format == "text" and form in {"sections", "table"} and sections:
                 if printed and not several_files:
                     yield ""
                 printed += 1
-                if batch or not (args.section or args.table):
+                if headed:
                     yield f"{_heading(identifier, article, _lone_part(sections, references))}\n"
             for line in _rendered(args, form, identifier, rows, sections):
                 yield line
+        if with_supplements:
+            output.problems.append(f"supplementary files not read: {some(with_supplements)}")
     finally:
         for task in tasks:
             task.cancel()
@@ -233,7 +297,7 @@ async def _printed(
 
 _SUFFIXES = {"text": ".md", "tsv": ".tsv", "jsonl": ".jsonl"}
 _COLUMNS = {
-    "grep": ("id", "where", "text"),
+    "grep": ("id", "where", "text", "columns"),
     "toc": ("id", "section", "chars", "table_rows"),
     "table": ("id", "table", "cells"),
     "sections": ("id", "section", "text", "rows"),
@@ -317,30 +381,10 @@ def _asked_for(
         chosen.update(found)
         if not found:
             headings = "; ".join(dict.fromkeys(section.path[0] for section in outline))
-            missing.append(f"no section {name!r}; it has: {headings}")
+            names_figures = selection.structured and name.lower() in {"figure", "figures"}
+            lacks = (names_figures and no_figures(outline)) or f"no section {name!r}"
+            missing.append(f"{lacks}; it has: {headings}")
     return [section for section in outline if section in chosen], missing
-
-
-async def _read(searcher: LiteratureSearcher, service: FulltextService, request: FulltextRequest) -> _Article:
-    result = await service.retrieve(request)
-    if not (result.has_retrieved_text or result.abstract):
-        return _Article(result)
-    try:
-        if result.pmid is None:
-            # A PMCID or DOI was read without its PMID, under which PubMed lists retractions.
-            result.pmid = next(iter((await resolve_pmids(searcher, [str(request.identifier)])).pmids), None)
-        if result.pmid is None:
-            return _Article(result, "retraction status unknown: no PubMed record found")
-        reading = await read_articles(searcher, [result.pmid])
-        reason = reading.reason if reading.failed else ""
-    except PubMedSearchError as exc:
-        reason = failure_reason(exc)
-    if reason:
-        return _Article(result, f"retraction status not checked: PubMed did not answer ({reason})", checked=False)
-    if result.pmid not in reading.rows:
-        return _Article(result, f"retraction status unknown: PubMed has no record of PMID {result.pmid}")
-    record = reading.rows[result.pmid]
-    return _Article(result, integrity_text(pubmed_integrity(record)), version=version_note(result.title, record))
 
 
 def _provenance(result: FulltextServiceResult) -> list[str]:
@@ -364,16 +408,29 @@ def _heading(identifier: str, article: _Article, part: str) -> str:
         *_provenance(result),
         article.version,
         article.notice or "no retraction or correction notice in PubMed",
+        *missing_parts(result),
     ]
     return f"# {result.title or identifier}\n\n" + " | ".join(filter(None, facts))
 
 
-def _why_not(result: FulltextServiceResult) -> str:
-    """What stands between the reader and this article."""
-    parts = ["no readable full text", *why_no_text(result, behind_proxy=untrusted_proxy_in_use())]
-    if result.pdf_links:
-        parts.append("links: " + " ".join(str(link.get("url")) for link in best_links(result)[:3]))
-    return "; ".join(parts)
+def _why_not(result: FulltextServiceResult, *, batch: bool) -> str:
+    """What the reader can do next about this article, and then what stood in the way."""
+    page = article_page(result)
+    # Its page in PMC is read for one article only.
+    alone = "try it alone, or " if batch and "/pmc.ncbi" in page else ""
+    links = [
+        str(link.get("url")) + (f" ({version})" if (version := other_version(link)) else "")
+        for link in best_links(result)
+        if link.get("url") != page
+    ]
+    return "; ".join(
+        [
+            "no readable full text",
+            *([f"{alone}open {page} in a browser"] if page else []),
+            *why_no_text(result, behind_proxy=untrusted_proxy_in_use()),
+            *([f"links that other sources give, not checked: {', '.join(links[:3])}"] if links else []),
+        ]
+    )
 
 
 __all__ = ["fulltext"]

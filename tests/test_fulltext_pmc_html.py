@@ -221,6 +221,29 @@ def test_paragraphs_outside_any_section_become_a_body_section() -> None:
     ]
 
 
+def test_a_raised_letter_without_a_note_of_its_table_is_read_as_it_is_typed() -> None:
+    # PMC9634146 names mouse alleles; the table has the shape of PMC11377052.
+    foot = '<div class="tw-foot p"><div class="fn"><sup>a</sup><p class="display-inline">Mean.</p></div></div>'
+    body = f"""<section id="s1"><h3 class="pmc_sec_title">Results</h3><p>conjugated with anti-H-2K<sup>b</sup> mAbs</p>
+<section class="tw xbox font-sm" id="T1"><h4 class="obj_head">Table 1.</h4><div class="tbl-box p"><table class="content">
+<tbody><tr><td>H-2K<sup>b</sup></td><td>74.3 <sup>a</sup></td></tr></tbody></table></div>{foot}</section></section>"""
+    (section,) = parse_pmc_article_html(pmc_article_page(body=body), pmcid=FIXTURE_PMCID)["sections"]
+    assert "anti-H-2Kb mAbs" in section["content"]
+    assert section["tables"][0]["rows"] == [["H-2Kb", "74.3 [a]"]]
+
+
+def test_an_image_in_the_text_of_a_page_is_marked_and_listed() -> None:
+    """PMC5829663: the page has the corrected figure without a figure around it."""
+    source = "https://cdn.ncbi.nlm.nih.gov/pmc/blobs/c45b/5829663/922073e8d4c4/bmjopen-2017-016526corr1f01.jpg"
+    body = f"""<p>The corrected figure 2 is shown below:</p>
+<p class="img-box line-height-none margin-x-neg-2 tablet:margin-x-0 text-center"><a class="tileshop" target="_blank" href="https://www.ncbi.nlm.nih.gov/"><img class="graphic zoom-in" src="{source}" loading="lazy" height="799" width="575" alt="graphic file with name bmjopen-2017-016526corr1f01.jpg"></a></p>
+<p>A corrected version of the supplementary table is available.</p>"""
+    parsed = parse_pmc_article_html(pmc_article_page(body=body), pmcid=FIXTURE_PMCID)
+    assert "shown below:\n\n[image bmjopen-2017-016526corr1f01.jpg]\n\nA corrected" in parsed["sections"][0]["content"]
+    (figure,) = parsed["figures"]
+    assert figure["label"] == "Image bmjopen-2017-016526corr1f01.jpg" and figure["graphic_hrefs"] == [source]
+
+
 def test_table_and_panel_text_from_a_live_page_shape() -> None:
     # PMC11377052, trimmed.
     body = """<section id="sec16"><h3 class="pmc_sec_title">Study selection</h3> <p>Table 1 summarises the studies.</p>
@@ -235,21 +258,23 @@ def test_table_and_panel_text_from_a_live_page_shape() -> None:
             "content": "Table 1 summarises the studies.\n\n"
             "Table 1.\nBaseline characteristics\n"
             "Ref. | Age (years) Remi vs. Pro | Flumazenil | ASA status\n"
-            "Zhang et al.[24] | 74.3 ± 10.6 vs. 75.0 ± 9.9 a | | II - III\n"
-            "a Mean ± standard deviation.\n\n"
+            "Zhang et al.[24] | 74.3 ± 10.6 vs. 75.0 ± 9.9 [a] | | II - III\n"
+            "[a] Mean ± standard deviation.\n\n"
             "The risk of bias is shown in SDC 2.",
             "tables": [
                 {
                     "text": "Table 1.\nBaseline characteristics\n"
                     "Ref. | Age (years) Remi vs. Pro | Flumazenil | ASA status\n"
-                    "Zhang et al.[24] | 74.3 ± 10.6 vs. 75.0 ± 9.9 a | | II - III\n"
-                    "a Mean ± standard deviation.",
+                    "Zhang et al.[24] | 74.3 ± 10.6 vs. 75.0 ± 9.9 [a] | | II - III\n"
+                    "[a] Mean ± standard deviation.",
                     "header": "Table 1.\nBaseline characteristics\n"
                     "Ref. | Age (years) Remi vs. Pro | Flumazenil | ASA status",
                     "rows": [
                         ["Ref.", "Age (years) Remi vs. Pro", "Flumazenil", "ASA status"],
-                        ["Zhang et al.[24]", "74.3 ± 10.6 vs. 75.0 ± 9.9 a", "", "II - III"],
+                        ["Zhang et al.[24]", "74.3 ± 10.6 vs. 75.0 ± 9.9 [a]", "", "II - III"],
                     ],
+                    "row_levels": [-1, 0],
+                    "id": "T1",
                 }
             ],
         }
@@ -464,7 +489,11 @@ async def test_front_matter_only_record_is_read_from_the_public_pmc_page() -> No
     page_fetcher.assert_awaited_once_with(FIXTURE_PMCID)
     assert result.sources_tried[:3] == ["europe_pmc", "ncbi_pmc", "pmc_html"]
     assert {"ncbi_pmc", "pmc_html"} <= set(result.sources_completed)
-    assert [(notice.source, notice.code) for notice in result.source_notices] == [("ncbi_pmc", "front_matter_only")]
+    assert [(notice.source, notice.code) for notice in result.source_notices] == [
+        ("ncbi_pmc", "front_matter_only"),
+        ("pmc_html", "supplements_not_read"),
+    ]
+    assert result.source_notices[1].message.startswith("1 supplementary file not read: s001.pdf; at https://pmc.")
     assert [section["title"] for section in result.content_sections] == ["Results > Primary Outcome"]
     assert "11 of 100 patients" in (result.fulltext_content or "")
     assert result.fulltext_source_name == "PMC article page (HTML)"

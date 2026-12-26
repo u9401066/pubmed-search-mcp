@@ -42,6 +42,11 @@ class Literature(ICiteMixin):
         self.icite_lacks: set[str] = set()
         #: Reference lists that are shorter in iCite than in PubMed.
         self.icite_lists: dict[str, list[str]] = {}
+        self.elink_only: dict[str, tuple[str, ...]] = {}
+        #: Citations the citing record does not have, and the citing articles whose record was asked for them.
+        self.wrong: set[tuple[str, str]] = set()
+        self.looked_up: list[str] = []
+        self.pubmed_alone: set[str] = set()
         #: Papers whose PubMed links are asked for, and those PubMed does not answer for.
         self.links_asked: list[str] = []
         self.links_down: set[str] = set()
@@ -66,14 +71,28 @@ class Literature(ICiteMixin):
     async def get_linked_pmids(self, pmid: str, relation: str) -> LinkedPmids:
         found = self.references[pmid] if relation == "references" else self.cited_by(pmid)
         found = found if relation == "references" else sorted(found, key=int, reverse=True)
-        return LinkedPmids(tuple(found), pubmed=1, icite=None if self.icite_down else len(found))
+        sources = {item: ("elink",) for item in self.elink_only.get(pmid, ()) if relation == "references"}
+        sources |= {item: ("pubmed",) for item in self.pubmed_alone if relation == "citing"}
+        return LinkedPmids(tuple(found), pubmed=1, icite=None if self.icite_down else len(found), sources=sources)
 
-    async def get_pubmed_links(self, pmids: Sequence[str], relation: str) -> dict[str, tuple[str, ...]]:
+    async def get_pubmed_links(self, pmids: Sequence[str], relation: str) -> dict[str, dict[str, str]]:
         assert relation == "references"
         self.links_asked += pmids
         if self.links_down & set(pmids):
             raise ServiceUnavailableError("request failed", service="NCBI")
-        return {pmid: tuple(self.references[pmid]) for pmid in pmids}
+        return {
+            pmid: {cited: "elink" if cited in self.elink_only.get(pmid, ()) else "pubmed" for cited in cites}
+            for pmid, cites in self.references.items()
+            if pmid in pmids
+        }
+
+    async def get_recorded_citations(self, citations: dict[str, list[str]]) -> dict[str, tuple[str, ...]]:
+        self.looked_up += citations
+        if self.links_down & citations.keys():
+            raise ServiceUnavailableError("request failed", service="NCBI")
+        return {
+            pmid: tuple(item for item in cited if (pmid, item) not in self.wrong) for pmid, cited in citations.items()
+        }
 
     async def fetch_details(self, pmids: list[str]) -> list[dict[str, Any]]:
         return [self.records[pmid] for pmid in pmids if pmid in self.records]
@@ -335,6 +354,65 @@ async def test_pubmed_links_are_read_for_every_paper_only_in_small_sets(
     # Without either source the list of a paper is unknown.
     literature.links_down = {"20"}
     assert "Error" in await tools["get_article_references"](pmids=papers)
+
+
+async def test_references_only_elink_has_are_named(literature: Literature, tools: dict) -> None:
+    literature.add("1", "The guideline")
+    literature.add("2", "Unrelated")
+    literature.add("20", "Paper", cites=("1", "2"))
+    literature.add("21", "Paper", cites=("1", "2"))
+    literature.elink_only = {"20": ("2",)}
+    literature.icite_lists = {"20": ["1"]}
+
+    for asked in ("20", ["20", "21"]):
+        text = await tools["get_article_references"](pmids=asked)
+        assert "Listed only by NCBI's ELink, not found by PMID or DOI in the PubMed record of the citing paper" in text
+        payload = json.loads(await tools["get_article_references"](pmids=asked, output_format="json"))
+        assert "often a wrong match" in payload["elink_only"]["note"]
+    assert "(1): 20 -> 2." in text and payload["elink_only"]["references"] == {"20": ["2"]}
+    assert "elink_only" not in await tools["get_article_references"](pmids="21", output_format="json")
+    # What is not on the page is not named.
+    assert "ELink" not in await tools["get_article_references"](pmids=["20", "21"], limit=1)
+
+
+async def test_only_the_citing_articles_of_the_page_are_looked_up(literature: Literature, tools: dict) -> None:
+    literature.add("1", "The guideline")
+    for pmid in ("20", "21", "22"):
+        literature.add(pmid, "Paper", cites=("1",))
+    literature.pubmed_alone = {"20", "21"}
+    literature.wrong = {("20", "1"), ("21", "1")}
+
+    text = await tools["find_citing_articles"](pmid="1", limit=2)
+    assert "often a wrong match (1): 21." in text and literature.looked_up == ["21"]
+    payload = json.loads(await tools["find_citing_articles"](pmid="1", limit=2, offset=2, output_format="json"))
+    assert payload["elink_only"]["pmids"] == ["20"]
+    # Without a limit every PMID is on the page.
+    assert "(2): 21, 20." in await tools["find_citing_articles"](pmid="1", output_format="pmids")
+
+
+async def test_the_list_is_given_when_the_records_of_citing_articles_cannot_be_read(
+    literature: Literature, tools: dict
+) -> None:
+    literature.add("1", "The guideline")
+    literature.add("20", "Paper", cites=("1",))
+    literature.pubmed_alone = literature.links_down = {"20"}
+
+    text = await tools["find_citing_articles"](pmid="1")
+    assert "20 | 2020 |" in text and "is unknown: 20." in text and "Listed only by" not in text
+    payload = json.loads(await tools["find_citing_articles"](pmid="1", output_format="json"))
+    assert payload["unchecked"]["pmids"] == ["20"] and [row["pmid"] for row in payload["records"]] == ["20"]
+
+
+async def test_citations_of_a_chapter_are_said_to_be_partial(literature: Literature, tools: dict) -> None:
+    literature.add("1", "A chapter")
+    literature.records["1"] |= {"book_accession": "NBK1", "journal": "StatPearls"}
+    literature.add("20", "Paper", cites=("1",))
+    literature.add("21", "Paper", cites=("20",))
+
+    assert "PMID 1 is a book or chapter, whose citations are" in await tools["find_citing_articles"](pmid="1")
+    payload = json.loads(await tools["find_citing_articles"](pmid="1", output_format="json"))
+    assert "recorded only in part" in payload["coverage"]
+    assert "book or chapter" not in await tools["find_citing_articles"](pmid="20")
 
 
 async def test_a_query_defines_the_set(literature: Literature, tools: dict) -> None:

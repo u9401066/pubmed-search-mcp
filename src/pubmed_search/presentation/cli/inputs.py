@@ -72,16 +72,32 @@ TRIALS = Kind(
 
 @dataclass
 class Identifiers:
-    """Distinct identifiers in the order given, how many input rows named none, and which stood in one cell."""
+    """Distinct identifiers in the order given, and what has to be said about them.
+
+    Attributes:
+        without: How many input rows named none.
+        together: Those that stood in one cell.
+        listed: Those of a list that marks some with ``?``, as the title or abstract alone has them, without the mark.
+        marked: Those with the mark.
+    """
 
     kind: Kind = ARTICLES
     values: list[str] = field(default_factory=list)
     without: int = 0
     together: list[list[str]] = field(default_factory=list)
+    listed: set[str] = field(default_factory=set)
+    marked: set[str] = field(default_factory=set)
+
+    @property
+    def only_marked(self) -> list[str]:
+        """The identifiers that no input names without the mark."""
+        return [value for value in self.values if value in self.marked - self.listed]
 
     def add(self, text: str, where: str) -> None:
-        self.together.append([self._parsed(text, where)])
-        self.values += self.together[-1]
+        value = self._parsed(text, where)
+        self.together.append([value])
+        self.listed.add(value)
+        self.values.append(value)
 
     def _parsed(self, text: str, where: str) -> str:
         try:
@@ -93,12 +109,16 @@ class Identifiers:
         """One cell of a table; an empty one is counted."""
         text = value.strip().strip('"')
         if column in self.kind.listing:
-            text = "|".join(part for part in text.split("|") if self.kind.matches(part))
+            text = "|".join(part for part in text.split("|") if self.kind.matches(part.removesuffix("?")))
         if not text:
             self.without += 1
             return
         parts = text.split("|") if column in self.kind.listing else [text]
-        self.together.append([self._parsed(part, where) for part in parts if part])
+        self.together.append([])
+        for part in filter(None, parts):
+            value = self._parsed(part.removesuffix("?") if column in self.kind.listing else part, where)
+            (self.marked if part.endswith("?") else self.listed).add(value)
+            self.together[-1].append(value)
         self.values += self.together[-1]
 
 
@@ -111,6 +131,15 @@ def read_text(source: str) -> str:
     except (OSError, UnicodeDecodeError) as exc:
         reason = exc.strerror if isinstance(exc, OSError) else "not UTF-8 text"
         raise PublicRequestError(f"{'stdin' if source == '-' else source}: {reason}") from None
+
+
+def _names_a_file(argument: str) -> bool:
+    """Whether *argument* is a file or pipe; a list longer than a file name can be is none."""
+    try:
+        path = Path(argument)
+        return path.exists() and not path.is_dir()
+    except (OSError, ValueError):
+        return False
 
 
 def read_identifiers(arguments: Sequence[str], *, may_be_empty: bool = False, kind: Kind = ARTICLES) -> Identifiers:
@@ -127,7 +156,7 @@ def read_identifiers(arguments: Sequence[str], *, may_be_empty: bool = False, ki
     for argument in arguments:
         if argument != "-" and kind.matches(argument):
             found.add(argument, "argument")
-        elif argument == "-" or (Path(argument).exists() and not Path(argument).is_dir()):
+        elif argument == "-" or _names_a_file(argument):
             text = read_text(argument)
             source = "stdin" if argument == "-" else argument
             if not text.strip() and not may_be_empty:

@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from pubmed_search.application.reference_verification import ReferenceVerificationService
+from pubmed_search.application.reference_verification.findings import reference_findings, repeated_works
 from pubmed_search.application.reference_verification.locators import last_page_token
 from pubmed_search.application.reference_verification.matching import issue_key
 from pubmed_search.application.reference_verification.parsing import parse_reference_text
@@ -167,9 +168,22 @@ async def test_retracted_marker_is_not_a_title_error() -> None:
     assert row["integrity"]["status"] == "retracted"
 
 
+async def test_the_numbers_of_the_list_and_repeated_works_are_shown(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = await _tool(monkeypatch, [POLACK], f"1. {POLACK_TEXT}\n14. {POLACK_TEXT}")
+    assert "Same work in several entries: entries 1, 2 PMID 33301246" in text
+    assert "\n1. verified PMID 33301246" in text and "\n14 (entry 2). verified PMID 33301246" in text
+    assert "Same work" not in await _tool(monkeypatch, [POLACK], POLACK_TEXT)
+
+
 async def test_title_without_its_subtitle_names_only_the_missing_words(monkeypatch: pytest.MonkeyPatch) -> None:
-    record = {**POLACK, "title": f"{POLACK['title'].rstrip('.')}: Results of a Phase 3 Trial."}
-    assert '1. partial_match PMID 33301246 (Polack 2020) | title omits "Results of a Phase 3 Trial."' in await _tool(
+    title = POLACK["title"].rstrip(".")
+    record = {**POLACK, "title": f"{title}: Results of a Phase 3 Trial."}
+    assert '1. verified PMID 33301246 (Polack 2020) | subtitle left out: "Results of a Phase 3 Trial."' in await _tool(
+        monkeypatch, [record], POLACK_TEXT
+    )
+    # Where no mark says that a subtitle starts, the title is cut short.
+    record = {**POLACK, "title": f"{title} in a Phase 3 Trial."}
+    assert '1. partial_match PMID 33301246 (Polack 2020) | title omits "in a Phase 3 Trial."' in await _tool(
         monkeypatch, [record], POLACK_TEXT
     )
 
@@ -320,6 +334,21 @@ async def test_crossref_supplies_the_work_and_its_notices_when_pubmed_has_none()
     assert row["crossref"]["differences"] == [{"field": "year", "cited": "2002", "crossref": "2001"}]
     assert row["integrity"]["status"] == "retracted"
     assert (await _row([], text, FakeCrossref([namesake])))["crossref"] == {"status": "no_match"}
+
+
+async def test_crossref_evidence_quotes_the_subtitle_that_is_left_out() -> None:
+    work = {
+        "DOI": "10.1/part2",
+        "title": ["Random Forests: Part 2, Applications"],
+        "author": [{"family": "Breiman", "given": "Leo"}],
+        "container-title": ["Machine Learning"],
+        "volume": "45",
+        "published": {"date-parts": [[2001, 10]]},
+    }
+    row = await _row([], "Breiman L. Random Forests. Machine Learning. 2001;45.", FakeCrossref([work]))
+    assert 'subtitle left out: "Part 2, Applications"' in " | ".join(reference_findings(row))
+    # Another reference to this title may mean another part.
+    assert repeated_works([row, row]) == {}
 
 
 async def test_failed_follow_up_is_disclosed_not_read_as_absence() -> None:

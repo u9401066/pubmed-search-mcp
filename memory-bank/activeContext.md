@@ -1,5 +1,16 @@
 # Active Context
 
+## Release record — v0.23.0 gate-2 first batch (2026-12-25)
+
+Twenty harder tasks on 0.22.0 were all right after two blind judges settled five
+cells: three answer keys were wrong, so a miss is first a question about the
+key. Rules that came out of the repairs: do not infer structure from spacing or
+wording (parents of table rows, versions of tables, author names); quote what
+the source shows and say no more; a search must still match what people type
+after text is annotated (`BRAFV600E`); a weak agreement (online year, missing
+subtitle) counts only when no other record fits. Evidence:
+`docs/reports/noninferiority_gate2a_2026-12-25.md`.
+
 ## Release record — v0.22.0 gate-1 deductions (2026-12-25)
 
 R8 gate 1 (20 new tasks on 0.21.0) was perfect; its survey gave the fixes. Rules

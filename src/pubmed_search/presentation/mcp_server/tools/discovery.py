@@ -25,7 +25,7 @@ from pydantic import Field
 from pubmed_search.application.chronicle.citation_source import SearcherCitationSource
 from pubmed_search.application.citation_network.listing import LinkSelection, list_linked, shared_references
 from pubmed_search.application.records import Reading, fetch_with, notice_dates
-from pubmed_search.domain.services.publication_integrity import STATUS_NONE_FOUND, assess_integrity
+from pubmed_search.domain.services.publication_integrity import STATUS_NONE_FOUND, assess_integrity, refers_to
 from pubmed_search.domain.value_objects import MAX_PMIDS_PER_REQUEST, IdentifierValidationError
 from pubmed_search.domain.value_objects.publication_types import book_label, publication_type_terms
 from pubmed_search.shared.exceptions import ErrorContext, PublicRequestError, ServiceUnavailableError
@@ -172,11 +172,14 @@ ARTICLE_FIELDS = (
     "publication_types",
     "mesh_terms",
     "keywords",
+    "epub_date",
+    "issue_date",
     "crdt",
     "edat",
     "integrity",
     "marks",
     "notice_dates",
+    "refers_to",
     "design",
 )
 
@@ -213,6 +216,8 @@ def _project_article(article: dict[str, Any], fields: tuple[str, ...]) -> dict[s
             row["integrity"] = assess_integrity([("pubmed", article)]).label
         elif field == "marks":
             row["marks"] = list(assess_integrity([("pubmed", article)]).marks)
+        elif field == "refers_to":
+            row["refers_to"] = list(refers_to(article))
         elif field == "journal":
             row["journal"] = _journal(article)
         elif field == "design":
@@ -691,7 +696,7 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                 "limit": limit,
                 "output_format": _unless(output_format, "lines"),
             },
-            empty="Neither PubMed nor NIH iCite lists an article citing this one",
+            empty="Neither PubMed nor NIH iCite lists an article citing this one; citations of a book or chapter are recorded only in part",
             failure="PubMed citing-article lookup failed",
         )
 
@@ -746,7 +751,7 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                 selection=LinkSelection(offset=offset, limit=page, records=output_format != "pmids"),
                 output_format=output_format,
                 arguments=arguments,
-                empty="Neither PubMed (references deposited in PMC) nor NIH iCite lists references for this article",
+                empty="Neither the PubMed record nor NIH iCite lists references for this article",
                 failure=failure,
             )
         if not papers:
@@ -776,8 +781,8 @@ def register_discovery_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                 description=(
                     "Comma-separated fields to return instead of full records, e.g. "
                     '"publication_types,integrity" or "title,year,abstract". crdt: day the record entered PubMed '
-                    "(of a book or chapter: last revised or published); notice_dates: that of each notice about it. One of: "
-                    + ", ".join(ARTICLE_FIELDS)
+                    "(book: last revised or published); notice_dates: that of each notice about it; refers_to: "
+                    "what a comment or notice is about. One of: " + ", ".join(ARTICLE_FIELDS)
                 ),
             ),
         ] = None,

@@ -4,8 +4,8 @@ Live ESearch (2026-12-24) drops an operator that opens or closes a bracket and
 searches the rest: ``ketamine[tiab] AND (NOT review[pt])`` returns the reviews.
 :func:`pubmed_query` writes such a NOT as ``all[sb] NOT`` and refuses what has
 no single reading. :func:`unread_operators` finds, in PubMed's reply, the
-operators it still did not run, and :func:`without_misread_names` the plain
-words it searched as an author.
+operators it still did not run, and :func:`reread_query` what to run
+instead where it took plain words for an author, or only the initials of one.
 """
 
 from __future__ import annotations
@@ -117,6 +117,20 @@ def without_misread_names(query: str, translation: str | None) -> str | None:
     return None
 
 
+def reread_query(query: str, count: int, diagnostics: PubMedQueryDiagnostics) -> str | None:
+    """A query to run instead of one in which PubMed read an author's name otherwise than it is written.
+
+    An unknown surname is dropped and the initials are searched alone, so the name is
+    quoted. A known name stays as it is: in quotes PubMed no longer adds its other initials.
+    """
+    whole = query
+    for clause, named in diagnostics.names_cut(query):
+        whole = whole.replace(clause, named)
+    if whole != query:
+        return whole
+    return None if count else without_misread_names(query, diagnostics.query_translation)
+
+
 def _follows_a_term(term: str, query: str) -> bool:
     """Whether the words of ``term`` stand in ``query`` after another term, where only an operator can."""
     words = r"\s+".join(map(re.escape, term.split()))
@@ -172,6 +186,7 @@ __all__ = [
     "operator_note",
     "pubmed_query",
     "require_operators_read",
+    "reread_query",
     "unread_operators",
     "without_misread_names",
 ]

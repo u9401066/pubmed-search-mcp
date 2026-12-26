@@ -92,6 +92,7 @@ _TITLE_SIMILARITY_WEIGHT = 40.0
 _EXACT_TITLE_WEIGHT = 10.0
 _AUTHOR_ORDER_WEIGHT = 15.0
 _ISSUE_WEIGHT = 5.0
+_SINGLING_FIELDS = ("doi", "pmid", "volume", "first_page")
 _LOCATOR_FIELDS = ("first_author", "journal", "volume", "first_page")
 _EVIDENCE_FIELDS = ("title", "first_author", "journal", "year", "volume", "first_page", "doi", "pmid")
 # Fields each resolution strategy matched by construction: they cannot corroborate its own hit.
@@ -107,7 +108,7 @@ _LOOKUP_KEY_FIELDS: dict[str, frozenset[str]] = {
     "locator_search": frozenset({"first_author"}),
     "text_search": frozenset({"title"}),
 }
-CorrectionBlocker = Literal["title_conflict", "few_locators", "weak_corroboration"]
+CorrectionBlocker = Literal["title_conflict", "few_locators", "weak_corroboration", "other_place"]
 _IZE_RE = re.compile(r"(?<=[a-z])is(ation|ations|e|ed|es|ing)$")
 # The letters that ``colour``, ``signalling`` and ``analogue`` have more than ``color``, ``signaling`` and ``analog``.
 _LONGER_SPELLING_RE = re.compile(r"(?<=[a-z]{2}o)u(?=r)|(?<=l)l(?=(?:ed|ing|ers?)$)|(?<=og)ue(?=s?$)")
@@ -154,6 +155,9 @@ _BARE_DECIMAL_RE = re.compile(r"(?<![\w.,·])[.·](?=\d)")
 # A letter, so that it stays inside a word: the Khoisan click "ǀ", which stands in no title.
 _NUMBER_BREAK = "\u01c0"
 _SECTION_HEADING_RE = re.compile(r"[A-Z][A-Z\s&,/'-]{3,60}\.\s+(?=\S)")
+# What stands between a title and its subtitle: ``Title: a review``, ``Title. A review``, ``Title? A review``, ``Title - a review``.
+_SUBTITLE_MARK_RE = re.compile(r"(?:[.:?!]|\s[-–—])[\s\"'“”„«»‘’(\[]*$|—$")
+_TRANSLATION_BRACKETS_RE = re.compile(r"^\[(.*)\](\W*)$")
 _LEAD_TO_GROUP_RE = re.compile(r"^(?:for |by |on behalf of |from )?(?:the )?", re.IGNORECASE)
 _MIN_BOOK_WORDS = 2
 # ``Proceedings of the IEEE conference on ...`` and ``2018 IEEE/CVF Conference on ... (CVPR)`` share so much.
@@ -311,6 +315,34 @@ def _is_cited_title(cited: str, article: dict[str, Any]) -> bool:
     )
 
 
+def omitted_subtitle(parsed: ParsedReference, article: dict[str, Any]) -> str:
+    """The subtitle that a cited title leaves out, or ``""`` when the title is whole or stops anywhere else.
+
+    So few words as ``Acute pancreatitis`` open the titles of many works. They are one of these only when the authors
+    or the place say so.
+    """
+    cited = parsed.title
+    if not cited or _is_cited_title(cited, article):
+        return ""
+    for title in record_titles(article):
+        opening, omitted = _divided_title(cited, title)
+        if omitted and _SUBTITLE_MARK_RE.search(opening):
+            return omitted if not is_common_title(cited) or _is_vouched_for(parsed, article) else ""
+    return ""
+
+
+def _is_vouched_for(parsed: ParsedReference, article: dict[str, Any]) -> bool:
+    if is_singled_out({field: _agrees(parsed, article, field) for field in _SINGLING_FIELDS}):
+        return True
+    authors = check_co_authors(parsed.authors_text, article)
+    return bool(_agrees(parsed, article, "first_author") and authors.agree is not False and not authors.other_initials)
+
+
+def is_singled_out(comparison: dict[str, bool | None]) -> bool:
+    """Whether a DOI, a PMID, or volume and first page together say which of several alike records is cited."""
+    return bool(comparison["doi"] or comparison["pmid"] or (comparison["volume"] and comparison["first_page"]))
+
+
 def nearest_title(cited: str, article: dict[str, Any]) -> str:
     """The one of a record's titles that a cited title is nearest to, as PubMed has it."""
     titles = [record_value(article, "title"), str(article.get("original_title") or "")]
@@ -321,9 +353,13 @@ def article_title_similarity(cited: str, article: dict[str, Any]) -> float:
     return max(title_similarity(cited, title) for title in record_titles(article))
 
 
-def fits_title(cited: str, article: dict[str, Any]) -> bool:
-    """Whether a cited title is at least nearly one of the record's (:func:`is_strong_title_match`)."""
-    return any(is_strong_title_match(cited, title) for title in record_titles(article))
+def fits_title(parsed: ParsedReference, article: dict[str, Any]) -> bool:
+    """Whether a cited title is at least nearly one of the record's (:func:`is_strong_title_match`), or lacks the subtitle or the year."""
+    return (
+        any(is_strong_title_match(parsed.title, title) for title in record_titles(article))
+        or bool(omitted_subtitle(parsed, article))
+        or lacks_only_the_year(parsed, article)
+    )
 
 
 def is_translated(article: dict[str, Any]) -> bool:
@@ -451,8 +487,8 @@ def build_comparison(parsed: ParsedReference, article: dict[str, Any] | None) ->
             and parsed.last_page in {part[2] for part in page_parts(article.get("pages"))}
         ):
             comparisons[field] = True
-        elif getattr(parsed, field) and record_value(article, field):
-            comparisons[field] = _field_matches(parsed, article, field)
+        else:
+            comparisons[field] = _agrees(parsed, article, field)
     if parsed.book:
         comparisons["journal"] = _is_in_book(parsed.book, article)
     return comparisons
@@ -516,10 +552,29 @@ def _book_words(title: str) -> list[str]:
     return [word for word in title_tokens(title) if word != "and"]
 
 
+def online_year(article: dict[str, Any]) -> str:
+    """The year an article came out ahead of its issue, when that has another year; else ``""``.
+
+    Many references have it: styles ask for the version that was read, and Crossref, from which citation managers
+    import, dates an article by whatever came first. A year long behind the issue is that of an archive.
+    """
+    online, issue = str(article.get("epub_date") or "")[:4], str(article.get("year") or "")
+    if online == issue or not (online.isdigit() and issue.isdigit()):
+        return ""
+    return online if int(online) <= int(issue) + NEAR_YEAR_TOLERANCE else ""
+
+
 def _is_earlier_edition(parsed: ParsedReference, article: dict[str, Any]) -> bool:
     """Whether a chapter is cited with a year before its last revision, the only date that PubMed has for it."""
     gap = year_gap(parsed.year, article.get("year", ""))
     return bool(article.get("year_of_revision") and gap and parsed.year < str(article["year"]))
+
+
+def _agrees(parsed: ParsedReference, article: dict[str, Any], field: str) -> bool | None:
+    """Whether a cited field equals the record's value; ``None`` when one side has none."""
+    if not (getattr(parsed, field) and record_value(article, field)):
+        return None
+    return _field_matches(parsed, article, field)
 
 
 def _field_matches(parsed: ParsedReference, article: dict[str, Any], field: str) -> bool:
@@ -529,7 +584,7 @@ def _field_matches(parsed: ParsedReference, article: dict[str, Any], field: str)
         return cited == str(article.get("pmid", ""))
     if field == "doi":
         return cited == normalize_article_doi(article.get("doi", ""))
-    if field == "year" and cited == article.get("electronic_year"):
+    if field == "year" and cited in {article.get("electronic_year"), online_year(article)}:
         return True
     if field == "journal":
         # PubMed also knows names that share no wording with its own: ``CVPR``.
@@ -546,8 +601,8 @@ def _field_matches(parsed: ParsedReference, article: dict[str, Any], field: str)
         return issue_key(cited) == issue_key(record_value(article, "issue"))
     if field == "title":
         # Same words in the same order; punctuation, hyphenation, diacritics and
-        # British/American spelling are not citation errors.
-        return _is_cited_title(cited, article)
+        # British/American spelling are not citation errors, nor is a subtitle left out.
+        return _is_cited_title(cited, article) or bool(omitted_subtitle(parsed, article))
     return normalize_field(cited) == normalize_field(record_value(article, field))
 
 
@@ -604,14 +659,67 @@ def score_candidate(parsed: ParsedReference, article: dict[str, Any], comparison
     return score
 
 
+def has_exact_title(parsed: ParsedReference, article: dict[str, Any], comparison: dict[str, bool | None]) -> bool:
+    """Whether a record has the cited title, and no subtitle that the text leaves out."""
+    return comparison["title"] is True and not omitted_subtitle(parsed, article)
+
+
 def has_cited_title(parsed: ParsedReference, article: dict[str, Any], comparison: dict[str, bool | None]) -> bool:
     """Whether a record has exactly the cited title and nothing about its authors, journal and year speaks against it."""
     gap = year_gap(parsed.year, article.get("year", ""))
     return (
-        comparison["title"] is True
+        has_exact_title(parsed, article, comparison)
         and comparison["first_author"] is not False
         and comparison["journal"] is not False
-        and (gap is None or gap <= NEAR_YEAR_TOLERANCE)
+        and (gap is None or gap <= NEAR_YEAR_TOLERANCE or comparison["year"] is True)
+    )
+
+
+def rests_on_weak_evidence(
+    parsed: ParsedReference, article: dict[str, Any], comparison: dict[str, bool | None]
+) -> bool:
+    """Whether a record agrees only in a way in which other records may agree as well.
+
+    The parts of a series share the main title, and a paper that comes out every year has the title and the online
+    year of one issue in common with the year of another. For a paper cited ahead of print it is the year or the date
+    of the online publication that counts, and the year of an issue is the weak evidence.
+    """
+    if comparison["title"] is True and omitted_subtitle(parsed, article):
+        return True
+    if comparison["year"] is not True:
+        return False
+    if parsed.online:
+        return not str(article.get("epub_date") or "").startswith(parsed.online)
+    return parsed.year not in {str(article.get("year") or ""), article.get("electronic_year")}
+
+
+def opens_with_cited_title(parsed: ParsedReference, article: dict[str, Any]) -> bool:
+    """Whether a record has the cited title, or one that goes on behind it in whatever way: ``Title (Part 2)``."""
+    return (
+        not parsed.title
+        or _is_cited_title(parsed.title, article)
+        or bool(words_behind_cited_title(parsed, article))
+        or lacks_only_the_year(parsed, article)
+    )
+
+
+def words_behind_cited_title(parsed: ParsedReference, article: dict[str, Any]) -> str:
+    """What the title of a record has behind the cited one, or ``""``."""
+    if not parsed.title or _is_cited_title(parsed.title, article):
+        return ""
+    return next(filter(None, (_divided_title(parsed.title, title)[1] for title in record_titles(article))), "")
+
+
+def lacks_only_the_year(parsed: ParsedReference, article: dict[str, Any]) -> bool:
+    """Whether the title has the year of the cited issue in front of the cited title or behind it.
+
+    ``Cancer statistics, 2018.`` of 2018 cited as ``Cancer statistics``: the year says which of the yearly papers it is.
+    """
+    year = parsed.year
+    if not (parsed.title and year) or year != str(article.get("year") or "") or _is_cited_title(parsed.title, article):
+        return False
+    return bool(re.match(rf"(?:in )?{year}\b", words_behind_cited_title(parsed, article))) or any(
+        same_words(f"{year} {parsed.title}", title) for title in record_titles(article)
     )
 
 
@@ -622,7 +730,7 @@ def search_candidate_rejection(
 ) -> str | None:
     """Return why a year-tolerant search hit is not the cited work, or ``None`` to accept it."""
     if parsed.title:
-        if not fits_title(parsed.title, article):
+        if not fits_title(parsed, article):
             return "its title does not match the cited title"
         if parsed.book and comparison.get("journal") is not True:
             return _not_the_chapter(parsed, article, comparison)
@@ -764,7 +872,7 @@ def correction_blocker(
     evidence: IdentityEvidence,
 ) -> CorrectionBlocker | None:
     """Return why the record is not anchored strongly enough to correct the citation, or ``None``."""
-    if parsed.title and not fits_title(parsed.title, article):
+    if parsed.title and not fits_title(parsed, article):
         return "title_conflict"
     anchored_by_identifier = comparison.get("doi") is True or comparison.get("pmid") is True
     if (
@@ -775,7 +883,26 @@ def correction_blocker(
         return "few_locators"
     if not evidence.corroborated:
         return "weak_corroboration"
-    return None
+    return "other_place" if _is_elsewhere(parsed, article, comparison) else None
+
+
+def _is_elsewhere(parsed: ParsedReference, article: dict[str, Any], comparison: dict[str, bool | None]) -> bool:
+    """Whether the title of a record agrees in part only and its place does not.
+
+    Its author may have written another paper of that name: the copy of a guideline in the cited journal, or the same
+    chapter of another year.
+    """
+    if comparison["doi"] or comparison["pmid"] or comparison["first_page"] or not parsed.title:
+        return False
+    if comparison["journal"] is False and is_common_title(parsed.title) and words_behind_cited_title(parsed, article):
+        return True
+    if comparison["title"] or comparison["year"] is not False:
+        return False
+    if comparison["volume"] is not None:
+        return not comparison["volume"]
+    # ``2016 Alzheimer's disease facts and figures`` is not the paper of 2019.
+    own_year = str(article.get("year"))
+    return own_year in title_tokens(article.get("title")) and own_year not in title_tokens(parsed.title)
 
 
 def build_corrections(
@@ -801,7 +928,7 @@ def build_corrections(
             cited = str(getattr(parsed, field))
             value = nearest_title(cited, article) if field == "title" else record_value(article, field)
             correction = {"field": field, "cited": cited, source: value}
-            if field == "title" and (omitted := _omitted_title_words(cited, value)):
+            if field == "title" and (omitted := _divided_title(cited, value)[1]):
                 correction["omitted"] = omitted
             corrections.append(correction)
     return corrections
@@ -816,14 +943,15 @@ def _co_author_correction(parsed: ParsedReference, article: dict[str, Any], sour
     return correction if similar else correction | {"listed": "all"}
 
 
-def _omitted_title_words(cited: str, record: str) -> str:
-    """The rest of a record title whose opening words are exactly the cited title."""
-    title = _bare_title(record)
+def _divided_title(cited: str, record: str) -> tuple[str, str]:
+    """A record title whose opening words are exactly the cited title, divided behind them; else two empty strings."""
+    # The brackets around a translated title belong to no word of it.
+    title = _TRANSLATION_BRACKETS_RE.sub(r"\1\2", _bare_title(record))
     cited_tokens, words = title_tokens(cited), list(_TITLE_WORD_RE.finditer(title))
     count = len(cited_tokens)
     if not count or len(words) <= count or title_tokens(title[: words[count].start()]) != cited_tokens:
-        return ""
-    return title[words[count].start() :]
+        return "", ""
+    return title[: words[count].start()], title[words[count].start() :]
 
 
 def _field_agreement(
@@ -834,11 +962,11 @@ def _field_agreement(
 ) -> bool | None:
     """Whether one cited field agrees with the record; ``None`` when it was not cited."""
     if field == "title":
-        return fits_title(parsed.title, article) if parsed.title else None
+        return fits_title(parsed, article) if parsed.title else None
     if field == "year":
         gap = year_gap(parsed.year, article.get("year", ""))
         if gap is not None:
-            return gap <= NEAR_YEAR_TOLERANCE
+            return gap <= NEAR_YEAR_TOLERANCE or comparison["year"] is True
     return comparison.get(field)
 
 

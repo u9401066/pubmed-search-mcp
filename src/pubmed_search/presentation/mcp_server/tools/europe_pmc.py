@@ -38,7 +38,16 @@ from mcp.server.mcpserver import Context  # noqa: TC002 - MCPServer needs runtim
 from pydantic import Field
 
 from pubmed_search.application.fulltext import FulltextRequest
-from pubmed_search.application.fulltext.explain import best_links, table_legend, text_warnings, why_no_text
+from pubmed_search.application.fulltext.explain import (
+    article_page,
+    best_links,
+    missing_parts,
+    other_version,
+    table_legend,
+    text_warnings,
+    why_no_text,
+)
+from pubmed_search.application.fulltext.notices import retrieve_with_status
 from pubmed_search.application.fulltext.racing import FulltextDeadline
 from pubmed_search.application.fulltext.sections import (
     FulltextSection,
@@ -49,8 +58,9 @@ from pubmed_search.application.fulltext.sections import (
     search_sections,
 )
 from pubmed_search.application.fulltext.service import DEFAULT_STRUCTURED_HEDGE_SECONDS
+from pubmed_search.application.fulltext.table_context import column_headings
 from pubmed_search.application.records import read_abstract
-from pubmed_search.domain.value_objects.article_identifiers import IdentifierValidationError
+from pubmed_search.domain.value_objects.article_identifiers import IdentifierValidationError, parse_article_identifier
 from pubmed_search.infrastructure.http.safe_outbound import untrusted_proxy_in_use
 from pubmed_search.infrastructure.sources import get_core_client, get_europe_pmc_client, get_unpaywall_client
 from pubmed_search.infrastructure.sources.fulltext_builder import build_fulltext_service
@@ -95,11 +105,11 @@ from .fulltext_runtime import (
 from .tool_runtime import safe_log, safe_report_progress
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from mcp.server.mcpserver import MCPServer
 
-    from pubmed_search.application.fulltext.sections import SectionSelection
+    from pubmed_search.application.fulltext.sections import Passage, SectionSelection
     from pubmed_search.application.fulltext.service import FulltextDownloadNotice, FulltextServiceResult
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
@@ -405,6 +415,8 @@ def _batch_facts(
     selection = retrieval.section_selection
     unmatched = selection.unmatched if selection and selection.body_available else ()
     no_body = not retrieval.has_retrieved_text
+    page = article_page(retrieval)
+    others = [link for link in best_links(retrieval) if link in links and link["url"] != page][:1]
     facts: dict[str, Any] = {
         # Also when the part asked for is not in the text.
         "fulltext_available": retrieval.has_retrieved_text,
@@ -413,6 +425,7 @@ def _batch_facts(
         or license_info.get("type")
         or textwrap.shorten(license_info.get("text", ""), 160, placeholder="..."),
         "warnings": text_warnings(retrieval),
+        "not_in_text": missing_parts(retrieval),
         "sections_not_found": list(unmatched),
         "sections_available": _listed(_headings(selection)) if selection and unmatched else [],
         "why_no_text": why_no_text(retrieval, behind_proxy=untrusted_proxy_in_use())[:3] if no_body else [],
@@ -420,7 +433,8 @@ def _batch_facts(
         "sources_skipped": [
             {"source": skipped.source, "reason": skipped.reason} for skipped in retrieval.sources_skipped
         ],
-        "links": [link["url"] for link in best_links(retrieval) if link in links][:2],
+        "links": list(dict.fromkeys([*([page] if links and page else []), *(link["url"] for link in others)]))[:2],
+        "link_versions": {link["url"]: version for link in others if (version := other_version(link))},
         "figures": figures,
     }
     return {name: value for name, value in facts.items() if value or value is False}
@@ -547,6 +561,7 @@ def _format_body_header_markdown(
         )
     lines = [" | ".join(identifiers), " | ".join(facts)]
     lines += map(escape_markdown_text, text_warnings(retrieval))
+    lines.append(escape_markdown_text(" | ".join(missing_parts(retrieval))))
     lines.append(table_legend(retrieval.fulltext_content or ""))
     if source_problems:
         problems = ", ".join(
@@ -555,6 +570,11 @@ def _format_body_header_markdown(
         )
         lines.append(f"Not checked or failed: {problems}")
     return "\n".join(line for line in lines if line) + "\n\n"
+
+
+def _link_facts(link: Mapping[str, Any]) -> list[str]:
+    access = str(link.get("access") or "unknown")
+    return [fact for fact in (access if access != "unknown" else "", other_version(link)) if fact]
 
 
 def _format_no_body_markdown(
@@ -571,6 +591,7 @@ def _format_no_body_markdown(
     reasons = why_no_text(retrieval, behind_proxy=untrusted_proxy_in_use())
     lines = [
         " | ".join(identifiers),
+        *map(escape_markdown_text, text_warnings(retrieval)),
         f"**No full text was read:** {escape_markdown_text('; '.join(reasons[:2]) or 'no source has a copy')}.",
     ]
     unknown = [row.source for row in retrieval.source_errors] + [row.source for row in retrieval.sources_skipped]
@@ -578,13 +599,14 @@ def _format_no_body_markdown(
         lines.append(
             f"This does not show that none exists; no answer from: {escape_markdown_text(', '.join(unknown))}."
         )
-    if links:
-        best = [link for link in best_links(retrieval) if link in links][:2]
+    if page := article_page(retrieval):
+        lines.append(f"Page of the article: {page}")
+    if best := [link for link in best_links(retrieval) if link in links and link.get("url") != page][:2]:
         lines.append(
-            "Links: "
+            "Links that other sources give, not checked: "
             + ", ".join(
                 markdown_link(link.get("source", "link"), link.get("url"))
-                + (f" ({escape_markdown_inline(link['access'])})" if link.get("access", "unknown") != "unknown" else "")
+                + (f" ({escape_markdown_inline(', '.join(facts))})" if (facts := _link_facts(link)) else "")
                 for link in best
             )
         )
@@ -605,22 +627,27 @@ def _format_no_body_markdown(
     return text
 
 
-def _format_passages_markdown(find: str, shown: Sequence[tuple[str, str]], count: int, *, where: str) -> str:
-    """The passages that contain what was looked for, each with its place."""
+def _format_passages_markdown(find: str, shown: Sequence[Passage], count: int, *, where: str) -> str:
+    """The passages that contain what was looked for, each with its place, and table rows below their headings."""
     lines = [f"**Passages in {where} that contain** `{escape_markdown_code(find)}`: {count}"]
     if not count:
         lines.append('_Looked for as plain text, not as a pattern; separate alternatives with "|"._')
     if len(shown) < count:
         lines.append(f"_The first {len(shown)} follow (size limit); name `sections` to search only a part._")
-    return "\n".join(
-        [*lines, "", *(f"- **{_title_markdown(place)}**: {escape_markdown_text(text)}" for place, text in shown)]
-    )
+    lines.append("")
+    columns = ""
+    for passage in shown:
+        above, columns = columns, column_headings(passage.columns)
+        if columns and columns != above:
+            lines.append(f"- _Columns of the rows below:_ {escape_markdown_text(columns)}")
+        lines.append(f"- **{_title_markdown(passage.where)}**: {escape_markdown_text(passage.text)}")
+    return "\n".join(lines)
 
 
 def _fit_passages(
-    passages: Sequence[tuple[str, str]],
+    passages: Sequence[Passage],
     budget: int,
-    render: Callable[[Sequence[tuple[str, str]]], str],
+    render: Callable[[Sequence[Passage]], str],
     length: Callable[[str], int] = len,
 ) -> str:
     """Render the passages, leaving out the last ones when the *length* of the reply exceeds the budget."""
@@ -926,7 +953,18 @@ async def _read_article(
         abstract_reader=partial(read_abstract, searcher) if searcher else None,
     )
     try:
-        retrieval = await service.retrieve(request, progress=_progress, log=_log)
+        reading = service.retrieve(request, progress=_progress, log=_log)
+        if searcher is None:
+            retrieval = await reading
+        else:
+            retrieval, status = await retrieve_with_status(
+                reading, searcher, service, parse_article_identifier(requested_source["value"])
+            )
+            if status.notice:
+                retrieval.record_source_attempted("pubmed")
+                if status.checked:
+                    retrieval.record_source_completed("pubmed")
+                retrieval.record_source_notice("pubmed", "publication_status", status.notice)
     except IdentifierValidationError as exc:
         return ResponseFormatter.error(
             error=exc,
@@ -1196,9 +1234,9 @@ async def _read_article(
             both = "the abstract and the reference list, the only parts read"
             searched_text = both if retrieval.references else "the abstract, the only text read"
 
-        def _passages_reply(shown: Sequence[tuple[str, str]]) -> str:
+        def _passages_reply(shown: Sequence[Passage]) -> str:
             if is_structured_output_format(normalized_output_format):
-                rows = [{"where": where, "text": text} for where, text in shown]
+                rows = [{name: value for name, value in passage.to_dict().items() if value} for passage in shown]
                 return _format_get_fulltext_json(
                     **payload_kwargs,
                     content_sections=[],

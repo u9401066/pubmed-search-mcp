@@ -253,6 +253,21 @@ async def test_article_fields_have_entry_dates_and_the_dates_of_notices() -> Non
     assert "23977712:unknown" in await fetch(pmids="22980306", fields="crdt,notice_dates")
 
 
+async def test_article_fields_have_both_dates_and_the_article_a_comment_is_about() -> None:
+    comment = {
+        "pmid": "21813310",
+        "title": "An editorial",
+        "epub_date": "2011-08-02",
+        "issue_date": "2011 Sep-Oct",
+        "comments_corrections": [{"ref_type": "CommentOn", "pmid": "21807543", "ref_source": "Farm Hosp. 2011"}],
+    }
+    searcher = AsyncMock()
+    searcher.fetch_details = AsyncMock(return_value=[comment])
+    fetch = _discovery_tools(searcher)["fetch_article_details"]
+    text = await fetch(pmids="21813310", fields="epub_date,issue_date,refers_to,integrity")
+    assert "| 21813310 | 2011-08-02 | 2011 Sep-Oct | comment_on:21807543 | no notices |" in text
+
+
 @pytest.mark.parametrize("output_format", ["json", "markdown"])
 async def test_citation_metrics_of_1000_pmids_stay_within_the_budget(output_format: str) -> None:
     pmids = _thousand_pmids()
@@ -302,7 +317,7 @@ async def test_citation_lists_cut_by_the_budget_continue_at_the_first_record_lef
     searcher = AsyncMock()
     searcher.get_linked_pmids.return_value = LinkedPmids(tuple(rows), pubmed=50, icite=40)
     searcher.get_citation_metrics.return_value = {}
-    searcher.fetch_details.side_effect = lambda pmids: [rows[pmid] for pmid in pmids]
+    searcher.fetch_details.side_effect = lambda pmids: [rows[pmid] for pmid in pmids if pmid in rows]
     call = _discovery_tools(searcher)[tool]
     argument = {"pmids" if tool == "get_article_references" else "pmid": "12345678"}
 

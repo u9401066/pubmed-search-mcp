@@ -8,7 +8,7 @@ description: "Start from known papers: 誰引用這篇, 相關研究, who cites 
 有 shell，而且要列出、過濾或比對整份引用關係時，不必自己寫 iCite／ELink 腳本（已安裝套件時省略 `uvx -q --from pubmed-search-mcp`）：
 
 ```bash
-# 引用者：PubMed 連結與 NIH iCite 的聯集；cites 欄標明引用哪一篇輸入論文
+# 引用者：PubMed 與 NIH iCite 的聯集（不含引用它的書籍與章節）；cites 欄標明引用哪一篇輸入論文
 uvx -q --from pubmed-search-mcp pubmed-search citing 22190555 --type rct,meta -o citing.tsv
 # refs 列參考文獻，similar 列相似文章；多篇共同引用的文獻用 shared，加 --edges 列出彼此的引用
 uvx -q --from pubmed-search-mcp pubmed-search shared citing.tsv --min 5

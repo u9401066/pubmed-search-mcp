@@ -75,8 +75,8 @@ def test_table_directly_under_a_section_is_kept_in_document_order() -> None:
         "Table 1",
         "Baseline characteristics of included randomised controlled trials",
         "Ref. | Patients, n Remi vs. Pro | Age (years) Remi vs. Pro | ASA status",
-        "Zhang et al.[24] | 30 vs. 29 | 74.3 ± 10.6 vs. 75.0 ± 9.9 a | II - III",
-        "a Mean ± standard deviation.",
+        "Zhang et al.[24] | 30 vs. 29 | 74.3 ± 10.6 vs. 75.0 ± 9.9 [a] | II - III",
+        "[a] Mean ± standard deviation.",
     ]
     assert blocks[2] == "The risk of bias assessment is shown in SDC 2."
 
@@ -529,9 +529,9 @@ def test_what_exists_only_as_an_image_leaves_a_mark() -> None:
         "",
         "An energy conversion of 7700 kcal per kg is assumed to convert energy deficit to weight loss as described by "
         "Equation 1:",
-        "[image]",
+        "[image S2048679024000855_eqnu1.jpg]",
         "",
-        "Vaccinated | [image]",
+        "Vaccinated | [image tick.jpg]",
     ]
 
 
@@ -690,7 +690,7 @@ def test_the_abstracts_of_a_meeting_are_read_below_their_titles() -> None:
     first = selection.outline[1].content
     assert first.splitlines()[0] == "Development of a Metric Score for a Digital Marker of Head Injury"
     assert first.splitlines()[2].startswith("Groppell Samantha, Soto-Ruiz Karina; BrainCheck Inc., Houston, Texas, USA")
-    assert [where for where, _ in search_sections(search_pattern("mTBI"), selection.outline)] == [
+    assert [passage.where for passage in search_sections(search_pattern("mTBI"), selection.outline)] == [
         "Development of a Metric Score for a Digital Marker of Head Injury"
     ]
     assert [section.title for section in select_sections(parsed, "methods").sections] == [f"{silicone} > Methods"]
@@ -786,7 +786,7 @@ def test_text_that_pmc_took_from_the_pdf_is_read_and_its_abstract_is_found_once(
 
     def places(wanted: str, *asked: str) -> list[str]:
         sections = select_sections(_parse(source), ",".join(asked) or None).sections
-        return [where for where, _ in search_sections(search_pattern(wanted), sections)]
+        return [passage.where for passage in search_sections(search_pattern(wanted), sections)]
 
     assert [section.title for section in selection.outline] == ["Abstract", "Body"]
     assert places("tumorigenesis") == places("86 primary") == ["Abstract"]
@@ -831,7 +831,9 @@ def test_words_are_found_however_they_are_typeset() -> None:
     selection = select_sections(_results(f"<p>{text}</p>"), None)
 
     def found(wanted: str, *, literal: bool) -> list[str]:
-        return [hit for _, hit in search_sections(search_pattern(wanted, literal=literal), selection.sections)]
+        return [
+            passage.text for passage in search_sections(search_pattern(wanted, literal=literal), selection.sections)
+        ]
 
     for literal in (True, False):
         assert found("recurrence-free", literal=literal) == ["The recurrence\u2010free survival was 84%."]

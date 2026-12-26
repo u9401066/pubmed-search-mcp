@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
 from collections import Counter
 from typing import TYPE_CHECKING, Any
@@ -10,7 +11,11 @@ from typing import TYPE_CHECKING, Any
 from pubmed_search.application.evidence_check import MAX_CHECK_ITEMS, EvidenceCheckService, EvidenceItem
 from pubmed_search.application.integrity_report import integrity_text
 from pubmed_search.application.reference_verification import ReferenceVerificationService
-from pubmed_search.application.reference_verification.findings import reference_findings, reference_verdict
+from pubmed_search.application.reference_verification.findings import (
+    reference_findings,
+    reference_verdict,
+    repeated_works,
+)
 from pubmed_search.infrastructure.sources.crossref import CrossrefTitles
 from pubmed_search.shared.exceptions import PublicRequestError
 
@@ -46,10 +51,14 @@ async def check_refs(args: argparse.Namespace, searcher: LiteratureSearcher) -> 
     if not entries:
         raise PublicRequestError(f"{args.file}: no references found")
     rows: list[dict[str, Any]] = []
+    checks: list[dict[str, Any]] = []
     failed_sources: set[str] = set()
     for start in range(0, len(entries), _BATCH):
+        if start and not args.quiet:
+            sys.stderr.write(f"pubmed-search: {start} of {len(entries)} references checked | {_elapsed(started)}\n")
         report = await service.verify_references(entries[start : start + _BATCH])
         failed_sources.update(report["degraded_sources"])
+        checks += report["results"]
         rows += [
             {
                 "n": start + row["index"],
@@ -58,6 +67,7 @@ async def check_refs(args: argparse.Namespace, searcher: LiteratureSearcher) -> 
                 "pmid": (row["matched_article"] or {}).get("pmid") or None,
                 "detail": " | ".join(reference_findings(row)) or None,
                 "reference": row["input_reference"],
+                "number": row.get("number"),
                 "corrections": row["corrections"],
                 # Of a match PubMed cannot confirm: another paper's values are no corrections.
                 "differences": row.get("differences") or [],
@@ -69,6 +79,9 @@ async def check_refs(args: argparse.Namespace, searcher: LiteratureSearcher) -> 
         ]
     verdicts = Counter(row["verdict"] for row in rows)
     problems = []
+    if repeated := repeated_works(checks):
+        named = [f"n {', '.join(map(str, places))} {work}" for work, places in repeated.items()]
+        problems.append(f"{len(repeated)} works match more than one reference: {'; '.join(named)}")
     if failed_sources:
         problems.append(f"not every source answered: {', '.join(sorted(failed_sources))}")
     if verdicts["NOT_CHECKED"] or failed_sources:
@@ -76,6 +89,7 @@ async def check_refs(args: argparse.Namespace, searcher: LiteratureSearcher) -> 
     else:
         code = EXIT_OK if verdicts.keys() <= {"OK", "CORRECTED"} else EXIT_FOUND
     checked = len(rows) - verdicts["NOT_CHECKED"]
+    online = sum(1 for row in checks if row.get("cites_online_year") and "corrections_withheld_reason" not in row)
     also_wrong = sum(1 for row in rows if row["wrong_fields"] and row["verdict"] != "FIX")
     if args.format == "jsonl":
         # The parts of ``detail`` a program would otherwise have to read out of the text.
@@ -86,6 +100,7 @@ async def check_refs(args: argparse.Namespace, searcher: LiteratureSearcher) -> 
         table(columns, rows, args.format),
         f"{checked} of {len(rows)} references checked | "
         + ", ".join(f"{count} {verdict}" for verdict, count in verdicts.most_common())
+        + (f" | {online} cite the year of the online publication, not of the issue" if online else "")
         + (f" | {also_wrong} with a notice also have a wrong field" if also_wrong else "")
         + f" | {_elapsed(started)}",
         summary=[tsv_line(("verdict", verdict, count)) for verdict, count in verdicts.most_common()],

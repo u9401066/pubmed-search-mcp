@@ -29,6 +29,7 @@ from .matching import (
     fits_title,
     is_journal_name,
     normalize_field,
+    omitted_subtitle,
     score_candidate,
     search_candidate_rejection,
     title_similarity,
@@ -246,6 +247,7 @@ def _crossref_match(parsed: ParsedReference, work: dict[str, Any]) -> tuple[bool
     if book and not comparison["journal"]:
         is_same = is_same and comparison["journal"] is None and comparison["first_page"] is True
     integrity = assess_integrity([("crossref", work)]).to_dict() if is_same else None
+    subtitle = omitted_subtitle(reading, record) if comparison["title"] else ""
     return (
         is_same,
         score_candidate(reading, record, comparison),
@@ -259,6 +261,7 @@ def _crossref_match(parsed: ParsedReference, work: dict[str, Any]) -> tuple[bool
             "differences": build_corrections(reading, record, comparison, source="crossref"),
             **({"not_in_record": ["first_author"]} if parsed.first_author and not record["authors_full"] else {}),
             **({"integrity": integrity} if integrity else {}),
+            **({"subtitle_not_cited": subtitle} if subtitle else {}),
         },
     )
 
@@ -363,7 +366,7 @@ def closest_records(
                     "year": str(article.get("year") or ""),
                     "first_author": article_first_author(article),
                     "title": str(article.get("title") or ""),
-                    "agrees_on": ["title", *same] if fits_title(parsed.title, article) else same,
+                    "agrees_on": ["title", *same] if fits_title(parsed, article) else same,
                     "title_words": f"{shared} of {len(wanted)}",
                 },
             )

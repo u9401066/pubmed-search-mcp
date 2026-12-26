@@ -35,6 +35,9 @@ if TYPE_CHECKING:
 PUBMED_BOOLEAN_OPERATORS: Mapping[str, str] = MappingProxyType(
     {"AND": "AND", "OR": "OR", "or": "OR", "NOT": "NOT", "not": "NOT"}
 )
+#: Regular expression in front of a ``#`` that refers to a line: behind an operator (``AND#2``) it does, within any
+#: other word (``VSL#3``) it does not. Live ESearch (2026-12-25) searches the first as the word "2", the second as "vsl 3".
+LINE_SIGN = r"(?i:(?<!\w)|(?<=\bAND)|(?<=\bOR)|(?<=\bNOT))"
 _OPERATOR_WORDS = frozenset({"and", "or", "not"})
 
 
@@ -53,4 +56,4 @@ def misspelled_operator(word: str) -> bool:
     return resembles_operator(word) and boolean_operator(word) is None and word != "and"
 
 
-__all__ = ["PUBMED_BOOLEAN_OPERATORS", "boolean_operator", "misspelled_operator", "resembles_operator"]
+__all__ = ["LINE_SIGN", "PUBMED_BOOLEAN_OPERATORS", "boolean_operator", "misspelled_operator", "resembles_operator"]

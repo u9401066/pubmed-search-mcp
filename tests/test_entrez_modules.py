@@ -4,11 +4,86 @@ Tests for Entrez modules - citation, icite, batch, pdf.
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from pubmed_search.infrastructure.ncbi.base import EntrezBase, NCBIInfrastructureError
+
+_EFETCH = "pubmed_search.infrastructure.ncbi.citation.Entrez.efetch"
+
+
+@contextlib.contextmanager
+def _efetch(
+    records: str,
+    linked: dict[str, tuple[str, ...]] | None = None,
+    known: tuple[str, ...] = (),
+    dois: dict[str, tuple[str, ...]] | None = None,
+):
+    """PubMed records, what ELink lists beside them, papers of which only the PMID matters, and DOI, title and
+    authors of others."""
+    dois = dict.fromkeys(known, ("", "")) | (dois or {})
+    body = f'<?xml version="1.0" ?><PubmedArticleSet>{records}</PubmedArticleSet>'.encode()
+
+    def elink(*, id, linkname, **_):  # noqa: A002
+        sets = "".join(
+            f"<LinkSet><DbFrom>pubmed</DbFrom><IdList><Id>{pmid}</Id></IdList><LinkSetDb><DbTo>pubmed</DbTo>"
+            f"<LinkName>{linkname}</LinkName>"
+            + "".join(f"<Link><Id>{item}</Id></Link>" for item in (linked or {}).get(pmid, ()))
+            + "</LinkSetDb></LinkSet>"
+            for pmid in id
+        )
+        return io.BytesIO(
+            b'<?xml version="1.0"?><!DOCTYPE eLinkResult PUBLIC "-//NLM//DTD elink 20101123//EN" '
+            b'"https://eutils.ncbi.nlm.nih.gov/eutils/dtd/20101123/elink.dtd">'
+            + f"<eLinkResult>{sets}</eLinkResult>".encode()
+        )
+
+    def esearch(*, term, **_):
+        asked = term.casefold().split(" or ")
+        hits = [pmid for pmid, (doi, *_rest) in dois.items() if f'"{doi.casefold()}"[aid]' in asked]
+        found = "".join(f"<Id>{pmid}</Id>" for pmid in hits)
+        return io.BytesIO(
+            b'<?xml version="1.0"?><!DOCTYPE eSearchResult PUBLIC "-//NLM//DTD esearch 20060628//EN" '
+            b'"https://eutils.ncbi.nlm.nih.gov/eutils/dtd/20060628/esearch.dtd">'
+            + f"<eSearchResult><Count>0</Count><IdList>{found}</IdList></eSearchResult>".encode()
+        )
+
+    def esummary(*, id, **_):  # noqa: A002
+        rows: dict[str, dict] = {pmid: {"uid": pmid, "error": "cannot get document summary"} for pmid in id.split(",")}
+        for pmid in rows.keys() & dois.keys():
+            doi, title, *authors = dois[pmid]
+            rows[pmid] = {
+                "uid": pmid,
+                "title": title,
+                "authors": [{"name": name, "authtype": "Author", "clusterid": ""} for name in authors],
+                "articleids": [{"idtype": "doi", "idtypen": 3, "value": doi}] if doi else [],
+            }
+        return io.BytesIO(json.dumps({"result": {"uids": list(rows), **rows}}).encode())
+
+    entrez = "pubmed_search.infrastructure.ncbi.citation.Entrez"
+    with (
+        patch(_EFETCH, side_effect=lambda **_: io.BytesIO(body)),
+        patch(f"{entrez}.elink", side_effect=elink),
+        patch(f"{entrez}.esearch", side_effect=esearch),
+        patch(f"{entrez}.esummary", side_effect=esummary),
+    ):
+        yield
+
+
+def _record(pmid: str, *cited: str) -> str:
+    references = "".join(
+        f'<Reference><Citation>Paper</Citation><ArticleIdList><ArticleId IdType="pubmed">{item}</ArticleId>'
+        "</ArticleIdList></Reference>"
+        for item in cited
+    )
+    return (
+        f'<PubmedArticle><MedlineCitation><PMID Version="1">{pmid}</PMID></MedlineCitation>'
+        f"<PubmedData><ReferenceList>{references}</ReferenceList></PubmedData></PubmedArticle>"
+    )
 
 
 class TestCitationMixin:
@@ -19,12 +94,13 @@ class TestCitationMixin:
         """Mock Entrez.read response."""
         return [
             {
+                "IdList": ["999"],
                 "LinkSetDb": [
                     {
                         "LinkName": "pubmed_pubmed",
                         "Link": [{"Id": "12345"}, {"Id": "67890"}],
                     }
-                ]
+                ],
             }
         ]
 
@@ -64,7 +140,7 @@ class TestCitationMixin:
             patch("pubmed_search.infrastructure.ncbi.citation.Entrez.elink") as mock_elink,
             patch("pubmed_search.infrastructure.ncbi.citation.Entrez.read") as mock_read,
         ):
-            mock_read.return_value = [{}]  # No LinkSetDb
+            mock_read.return_value = [{"IdList": ["999"]}]  # No LinkSetDb
             mock_elink.return_value = MagicMock()
 
             results = await searcher.get_related_articles("999", limit=5)
@@ -108,12 +184,13 @@ class TestCitationMixin:
         ):
             mock_read.return_value = [
                 {
+                    "IdList": ["999"],
                     "LinkSetDb": [
                         {
                             "LinkName": "pubmed_pubmed_citedin",
                             "Link": [{"Id": "111"}, {"Id": "222"}],
                         }
-                    ]
+                    ],
                 }
             ]
             mock_elink.return_value = MagicMock()
@@ -132,29 +209,14 @@ class TestCitationMixin:
 
         searcher = TestSearcher()
 
-        with (
-            patch("pubmed_search.infrastructure.ncbi.citation.Entrez.elink") as mock_elink,
-            patch("pubmed_search.infrastructure.ncbi.citation.Entrez.read") as mock_read,
-        ):
-            mock_read.return_value = [
-                {
-                    "LinkSetDb": [
-                        {
-                            "LinkName": "pubmed_pubmed_refs",
-                            "Link": [{"Id": "111"}, {"Id": "222"}],
-                        }
-                    ]
-                }
-            ]
-            mock_elink.return_value = MagicMock()
-
+        with _efetch(_record("999", "111", "222")):
             results = await searcher.get_article_references("999", limit=20)
 
             assert len(results) == 2
 
 
 class TestLinkedPmids:
-    """PubMed links cover PMC deposits only, iCite misses some of them: the list is their union."""
+    """PubMed records have the lists publishers deposit, iCite misses some of them: the list is their union."""
 
     @staticmethod
     def _searcher(*, icite_rows=None, icite_error=None, with_icite=True):
@@ -177,20 +239,11 @@ class TestLinkedPmids:
 
         return (_WithICite() if with_icite else _Base()), fetched, icite_calls
 
-    @staticmethod
-    def _elink(links):
-        rows = [{"LinkSetDb": [{"LinkName": "pubmed_pubmed_refs", "Link": [{"Id": pmid} for pmid in links]}]}]
-        return (
-            patch("pubmed_search.infrastructure.ncbi.citation.Entrez.elink", return_value=MagicMock()),
-            patch("pubmed_search.infrastructure.ncbi.citation.Entrez.read", return_value=rows if links else [{}]),
-        )
-
     async def test_references_are_the_union_of_both_sources(self):
         searcher, fetched, icite_calls = self._searcher(
             icite_rows={"999": {"pmid": 999, "references": [222, "444", 222, 999, "not-a-pmid", True, 555]}}
         )
-        elink, read = self._elink(["111", "222"])
-        with elink, read:
+        with _efetch(_record("999", "111", "222")):
             found = await searcher.get_linked_pmids("999", "references")
             listed = await searcher.get_article_references("999", limit=3)
 
@@ -201,21 +254,159 @@ class TestLinkedPmids:
 
     async def test_citing_articles_are_merged_newest_first(self):
         searcher, _, _ = self._searcher(icite_rows={"999": {"pmid": 999, "cited_by": [1500, 3000]}})
-        rows = [{"LinkSetDb": [{"LinkName": "pubmed_pubmed_citedin", "Link": [{"Id": "2000"}, {"Id": "1500"}]}]}]
+        rows = [
+            {
+                "IdList": ["999"],
+                "LinkSetDb": [{"LinkName": "pubmed_pubmed_citedin", "Link": [{"Id": "2000"}, {"Id": "1500"}]}],
+            }
+        ]
         with (
-            patch("pubmed_search.infrastructure.ncbi.citation.Entrez.elink", return_value=MagicMock()),
+            _efetch(_record("2000", "999")),
             patch("pubmed_search.infrastructure.ncbi.citation.Entrez.read", return_value=rows),
         ):
             found = await searcher.get_linked_pmids("999", "citing")
 
         assert found.pmids == ("3000", "2000", "1500")
 
+    async def test_a_citing_article_only_elink_has_is_looked_up_in_its_record(self):
+        """PMID 39873291 cites Anand 2006, for which ELink has PMID 4724965, a paper of 1973 on another subject."""
+        searcher, _, _ = self._searcher(icite_rows={"4724965": {"pmid": 4724965, "cited_by": [12345]}})
+        linked = {"4724965": ("39873291", "12345"), "16777824": ("39873291",)}
+        with _efetch(_record("39873291", "16777824"), linked):
+            found = await searcher.get_linked_lists(["4724965", "16777824"], "citing")
+            recorded = await searcher.get_recorded_citations({"39873291": ["4724965", "16777824"]})
+
+        assert found["4724965"].sources == {"39873291": ("pubmed",), "12345": ("pubmed", "icite")}
+        assert recorded == {"39873291": ("16777824",)}
+        marked = found["4724965"].without_record(["39873291"])
+        assert marked.elink_only == ("39873291",) and marked.pmids == found["4724965"].pmids
+
+    async def test_a_reference_given_by_its_doi_is_in_the_record(self):
+        """Cut from PMID 43173481, 43108009 and a guideline whose references have their DOI in the text only."""
+        searcher, _, _ = self._searcher(icite_rows={})
+        records = """<PubmedArticle><MedlineCitation><PMID Version="1">43173481</PMID></MedlineCitation><PubmedData>
+            <ReferenceList><Reference><Citation>Jhaveri KL. N Engl J Med. 2025;392(12):1189-202. 10.1056/NEJMoa2410858.
+            </Citation><ArticleIdList><ArticleId IdType="doi">10.1056/NEJMoa2410858</ArticleId></ArticleIdList>
+            </Reference></ReferenceList></PubmedData></PubmedArticle>
+            <PubmedArticle><MedlineCitation><PMID Version="1">43108009</PMID></MedlineCitation><PubmedData>
+            <ReferenceList><Reference><Citation>American College of Sports Medicine. Guidelines. 12th ed.</Citation>
+            </Reference><Reference><Citation>Rowe PC. Front Pediatr. 2017;5:121.</Citation><ArticleIdList>
+            <ArticleId IdType="doi">10.3389/fped.2017.00121</ArticleId></ArticleIdList></Reference><Reference><Citation>
+            Intensive blood-pressure control. N Engl J Med. 2015. https://doi.org/10.1056/NEJMoa1511939 .</Citation>
+            </Reference><Reference><Citation>No record</Citation><ArticleIdList><ArticleId IdType="doi">10.1000/none
+            </ArticleId></ArticleIdList></Reference></ReferenceList></PubmedData></PubmedArticle>"""
+        dois = {
+            "39660834": ("10.1056/NEJMoa2410858", "Imlunestrant with or without Abemaciclib.", "Jhaveri KL"),
+            "28674681": ("10.3389/fped.2017.00121", "Myalgic Encephalomyelitis: A Primer.", "Rowe PC", "Underhill RA"),
+            "26551272": ("10.1056/NEJMoa1511939", "Intensive Blood-Pressure Control.", "Wright JT Jr"),
+        }
+        linked = {"43108009": ("28674681", "23851406"), "43173481": ()}
+        with _efetch(records, linked, known=("23851406",), dois=dois):
+            recorded = await searcher.get_recorded_citations({"43173481": ["39660834", "28674681"]})
+            found = await searcher.get_linked_lists(["43173481", "43108009"], "references")
+
+        assert recorded == {"43173481": ("39660834",)}
+        assert found["43173481"].sources == {"39660834": ("pubmed",)}
+        assert found["43108009"].sources == {
+            "28674681": ("pubmed",),
+            "26551272": ("pubmed",),
+            "23851406": ("elink",),
+        }
+
+    async def test_a_wrong_doi_does_not_make_another_paper_a_reference(self):
+        """Cut from PMID 43062468: the DOI deposited for a review by Dietz is that of a paper on HIV infection."""
+        searcher, _, _ = self._searcher(icite_rows={})
+        record = """<PubmedArticle><MedlineCitation><PMID Version="1">43062468</PMID></MedlineCitation><PubmedData>
+            <ReferenceList><Reference><Citation>Dietz HP. Pelvic floor ultrasound: a review. Am J Obstet Gynecol.
+            2004;190:581-92. https://doi.org/10.1016/j.ajog.2003.07.018</Citation></Reference></ReferenceList>
+            </PubmedData></PubmedArticle>"""
+        title = "Maternal toxicity and pregnancy complications in human immunodeficiency virus-infected women."
+        dois = {"14981398": ("10.1016/j.ajog.2003.07.018", title, "Tuomala RE")}
+        with _efetch(record, {"43062468": ("14981398",)}, known=("14981398",), dois=dois):
+            found = await searcher.get_linked_lists(["43062468"], "references")
+            recorded = await searcher.get_recorded_citations({"43062468": ["14981398"]})
+        assert found["43062468"].sources == {"14981398": ("elink",)} and recorded == {"43062468": ()}
+
+    async def test_a_reference_without_an_identifier_is_in_the_record_by_author_and_title(self):
+        """Cut from PMID 42566493 and 41627690: ELink links both, and the second names another version by PMID."""
+        searcher, _, _ = self._searcher(icite_rows={})
+        records = """<PubmedArticle><MedlineCitation><PMID Version="1">42566493</PMID></MedlineCitation><PubmedData>
+            <ReferenceList><Reference><Citation>Mach F, Koskinas KC, van Lennep JER, et al. 2025 focused update of the
+            2019 ESC/EAS guidelines for the management of dyslipidaemias: developed by the task force. Eur Heart J.
+            2025;46:4359-78.</Citation></Reference></ReferenceList></PubmedData></PubmedArticle>
+            <PubmedArticle><MedlineCitation><PMID Version="1">41627690</PMID></MedlineCitation><PubmedData>
+            <ReferenceList><Reference><Citation>Praz F, Borger MA, Lanz J, et al. 2025 ESC/EACTS Guidelines for the
+            management of valvular heart disease. Eur Heart J. 2025;2025:ehaf194.</Citation><ArticleIdList>
+            <ArticleId IdType="pubmed">41217787</ArticleId></ArticleIdList></Reference><Reference>
+            <Citation>Mach F. Another update.</Citation></Reference></ReferenceList></PubmedData></PubmedArticle>"""
+        update = "2025 Focused Update of the 2019 ESC/EAS Guidelines for the management of dyslipidaemias."
+        valves = "2025 ESC/EACTS Guidelines for the management of valvular heart disease."
+        dois = {
+            "40878289": ("10.1093/eurheartj/ehaf190", update, "Mach F", "Koskinas KC"),
+            "40878295": ("10.1093/eurheartj/ehaf194", valves, "Praz F", "Borger MA"),
+        }
+        linked = {"42566493": ("40878289",), "41627690": ("40878295", "40878289")}
+        with _efetch(records, linked, dois=dois):
+            recorded = await searcher.get_recorded_citations(linked)
+            found = await searcher.get_linked_lists(list(linked), "references")
+
+        assert recorded == {"42566493": ("40878289",), "41627690": ()}
+        assert found["42566493"].sources == {"40878289": ("pubmed",)}
+        assert found["41627690"].sources["41217787"] == ("pubmed",)
+        assert found["41627690"].elink_only == ("40878295", "40878289")
+
+    async def test_a_book_cited_by_its_doi_is_a_reference(self):
+        """Cut from PMID 43224163: the summary of a book has its title as ``booktitle``, and all boards as author."""
+        from pubmed_search.infrastructure.ncbi.reference_lists import Reference, parse_works
+
+        book = {
+            "title": "",
+            "booktitle": "Social Isolation and Loneliness in Older Adults: Opportunities for the Health Care System",
+            "authors": [
+                {
+                    "name": "National Academies of Sciences, Engineering, and Medicine; Health and Medicine Division; "
+                    "Board on Health Sciences Policy",
+                    "authtype": "CollectiveName",
+                }
+            ],
+            "articleids": [{"idtype": "doi", "value": "10.17226/25663"}],
+        }
+        (work,) = parse_works({"result": {"uids": ["32510896"], "32510896": book}}, "test")
+        for citation in (
+            "Social Isolation and Loneliness in Older Adults: Opportunities for the Health Care System. 2020.",
+            "National Academies of Sciences, Engineering, and Medicine. 2020. Social Isolation in Older Adults.",
+        ):
+            assert work.is_cited_as(Reference(None, "10.17226/25663", citation))
+        assert not work.is_cited_as(Reference(None, "10.17226/25663", "Division of Medicine. Loneliness."))
+
+    @pytest.mark.parametrize(
+        ("citation", "author", "title", "same"),
+        [
+            ("Wlaźlak E, Surkont G. Solid masses.", "Wlazlak E", "Can we diagnose paraurethral masses?", True),
+            ("SPRINT Research Group. A trial.", "SPRINT Research Group", "Intensive control.", True),
+            ("Effects of the drug on sleep. Lancet 2020.", "Li X", "Effects of <i>the drug</i> on sleep.", True),
+            ("Khan KA. Schizophrenia in Lima. 2019.", "Marder SR", "Schizophrenia.", False),
+            ("Lima B. A trial. 2019.", "Li X", "Another trial of it.", False),
+        ],
+    )
+    def test_a_citation_names_the_paper_of_its_doi_by_author_or_title(self, citation, author, title, same):
+        from pubmed_search.infrastructure.ncbi.reference_lists import Reference, parse_works
+
+        kind = "CollectiveName" if "Group" in author else "Author"
+        row = {
+            "title": title,
+            "authors": [{"name": author, "authtype": kind}],
+            "articleids": [{"idtype": "doi", "value": "10.1000/ABC"}],
+        }
+        (work,) = parse_works({"result": {"uids": ["1"], "1": row}}, "test")
+        assert work.is_cited_as(Reference(None, "10.1000/abc", citation)) is same
+        assert not work.is_cited_as(Reference(None, "10.1000/abd", citation))
+
     async def test_icite_outage_is_reported_not_hidden(self):
         from pubmed_search.shared.exceptions import ServiceUnavailableError
 
         searcher, _, _ = self._searcher(icite_error=ServiceUnavailableError("request failed", service="NIH iCite"))
-        elink, read = self._elink(["111"])
-        with elink, read:
+        with _efetch(_record("999", "111")):
             found = await searcher.get_linked_pmids("999", "references")
 
         assert (found.pmids, found.icite, found.icite_unavailable) == (("111",), None, True)
@@ -225,12 +416,71 @@ class TestLinkedPmids:
         searcher, fetched, _ = self._searcher(
             icite_rows={"999": {"pmid": 999, "references": []}}, with_icite=with_icite
         )
-        elink, read = self._elink([])
-        with elink, read:
+        with _efetch(_record("999")):
             found = await searcher.get_linked_pmids("999", "references")
             listed = await searcher.get_article_references("999", limit=20)
 
         assert (found.pmids, found.icite_unavailable, listed, fetched) == ((), False, [], [])
+
+    async def test_books_are_part_of_a_reference_list_and_have_one(self):
+        """Cut from PMID 34739136 and StatPearls 32150360: neither ELink nor iCite has these links."""
+        searcher, _, _ = self._searcher(icite_rows={"34739136": {"pmid": 34739136, "references": [25242971]}})
+        with _efetch(
+            """<PubmedArticle><MedlineCitation><PMID Version="3">34739136</PMID><CommentsCorrectionsList>
+            <CommentsCorrections RefType="UpdateOf"><PMID Version="1">28321854</PMID></CommentsCorrections>
+            </CommentsCorrectionsList></MedlineCitation><PubmedData><ArticleIdList>
+            <ArticleId IdType="pubmed">34739136</ArticleId></ArticleIdList><ReferenceList>
+            <Title>References to studies included in this review</Title><ReferenceList>
+            <Title>Akbari 2012 {published data only}</Title><Reference><Citation>Akbari S.</Citation><ArticleIdList>
+            <ArticleId IdType="pmc">PMC4163260</ArticleId><ArticleId IdType="pubmed">25242971</ArticleId>
+            </ArticleIdList></Reference></ReferenceList></ReferenceList><ReferenceList><ReferenceList>
+            <Title>NHS 2021</Title><Reference><Citation>National Health Service. Infertility.</Citation></Reference>
+            </ReferenceList><ReferenceList><Title>NICE Guidelines 2013</Title><Reference><Citation>Fertility.</Citation>
+            <ArticleIdList><ArticleId IdType="pubmed">25340218</ArticleId></ArticleIdList></Reference></ReferenceList>
+            </ReferenceList></PubmedData></PubmedArticle>
+            <PubmedBookArticle><BookDocument><PMID Version="1">32150360</PMID><ArticleIdList>
+            <ArticleId IdType="bookaccession">NBK554776</ArticleId></ArticleIdList><ReferenceList><Reference>
+            <Citation>Flisiak R.</Citation><ArticleIdList><ArticleId IdType="pmc">PMC11989246</ArticleId>
+            <ArticleId IdType="pubmed">40217755</ArticleId></ArticleIdList></Reference><Reference>
+            <Citation>Sharma A.</Citation><ArticleIdList><ArticleId IdType="pubmed">33572857</ArticleId>
+            </ArticleIdList></Reference></ReferenceList></BookDocument></PubmedBookArticle>"""
+        ):
+            found = await searcher.get_linked_lists(["34739136", "32150360", "99999999"], "references")
+
+        assert found["34739136"].pmids == ("25242971", "25340218")
+        assert found["34739136"].sources == {"25242971": ("pubmed", "icite"), "25340218": ("pubmed",)}
+        assert found["32150360"].pmids == ("40217755", "33572857")
+        assert found["99999999"].pmids == ()
+
+    async def test_references_only_elink_has_are_kept_apart(self):
+        """Cut from PMID 36458811, whose record names four versions of a review by the PMID of the first.
+
+        ELink has the other versions, and for PMID 40135712 also numbers that are no PMIDs.
+        """
+        searcher, _, _ = self._searcher(icite_rows={"40135712": {"pmid": 40135712, "references": [25086371]}})
+        linked = {
+            "36458811": ("27673392", "25086371", "22786487", "12917983"),
+            "40135712": ("2013227008", "70775304", "25086371"),
+        }
+        with _efetch(
+            _record("36458811", "12917983", "33782057") + _record("40135712", "33782057"),
+            linked,
+            known=("22786487", "25086371", "27673392"),
+        ):
+            found = await searcher.get_linked_lists(["36458811", "40135712"], "references")
+
+        first, second = found["36458811"], found["40135712"]
+        assert first.pmids == ("12917983", "33782057", "27673392", "25086371", "22786487")
+        assert first.sources["12917983"] == ("pubmed",) and first.sources["22786487"] == ("elink",)
+        assert first.elink_only == ("27673392", "25086371", "22786487")
+        assert second.sources == {"33782057": ("pubmed",), "25086371": ("elink", "icite")}
+        assert second.elink_only == ()
+
+    async def test_a_reply_that_is_no_record_set_is_not_an_empty_reference_list(self):
+        searcher, _, _ = self._searcher()
+        reply = io.BytesIO(b"<eFetchResult><ERROR>Unable to obtain query</ERROR></eFetchResult>")
+        with patch(_EFETCH, return_value=reply), pytest.raises(NCBIInfrastructureError):
+            await searcher.get_linked_pmids("999", "references")
 
 
 class TestICiteMixin:
@@ -399,7 +649,7 @@ class TestICiteMixin:
         searcher = TestSearcher()
         handle = MagicMock()
 
-        with patch.object(searcher, "_rate_limited_call", AsyncMock(return_value=handle)):
+        with patch.object(searcher, "_parallel_entrez_call", AsyncMock(return_value=handle)):
             with patch("pubmed_search.infrastructure.ncbi.citation.Entrez.read", side_effect=ValueError("bad xml")):
                 with pytest.raises(NCBIInfrastructureError, match="NCBI related_articles failed"):
                     await searcher.get_related_articles("999")

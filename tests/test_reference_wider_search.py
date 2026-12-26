@@ -807,6 +807,9 @@ async def test_a_record_that_two_searches_bring_is_no_rival_of_itself() -> None:
     service = ReferenceVerificationService(Late([PATHWAYS]), crossref=Crossref(IN_KIDNEY))
     row = await service.verify_reference(text, index=1)
     assert (reference_verdict(row), _fields(row)) == ("FIX", ["first_page", "last_page"]), reference_findings(row)
+    # The row is written anew then, and keeps the number that the list gives.
+    report = await service.verify_reference_list(f"38. {text}")
+    assert [(row["status"], row.get("number")) for row in report["results"]] == [(row["status"], "38")]
 
 
 async def test_a_title_that_differs_in_a_number_is_not_called_the_same() -> None:

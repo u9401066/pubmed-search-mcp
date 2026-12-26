@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import re
 from itertools import combinations
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .authors import fold_letters
+from .matching import build_comparison
 from .parsing import fold_ascii
 
 if TYPE_CHECKING:
@@ -176,6 +177,48 @@ def metadata_query(parsed: ParsedReference) -> str | None:
         return None
     locator_clause = locators[0] if len(locators) == 1 else f"({' OR '.join(locators)})"
     return f'{author} AND "{journal}"[ta] AND {locator_clause}'
+
+
+def cited_journal_query(parsed: ParsedReference) -> str | None:
+    """The words of the cited title in the cited journal and year: what the reference says, but for its authors and page."""
+    journals, terms = journal_queries(parsed.journal), title_search_terms(parsed.title)
+    if not journals or not terms or not parsed.year or parsed.book:
+        return None
+    return f"{_title_words(terms)} AND ({' OR '.join(journals)}) AND {parsed.year}[dp]"
+
+
+def cited_place_query(title: str, parsed: ParsedReference) -> str | None:
+    """The words of a title at the cited volume and first page, or what is cited of these, whatever the year is."""
+    terms = title_search_terms(title)
+    cited = ((safe_phrase(parsed.volume), "vi"), (safe_phrase(parsed.first_page), "pg"))
+    place = [f'"{value}"[{tag}]' for value, tag in cited if value]
+    return " AND ".join((_title_words(terms), *place)) if place and terms else None
+
+
+def alike_queries(parsed: ParsedReference, article: dict[str, Any]) -> list[str]:
+    """What else has the words of the cited title: in the cited journal if the record is in another one, then beside it.
+
+    In a journal, the first search is for the cited first author and year, or for either when the record has not both.
+    The last one does without what the record does not have: it may be cited wrongly. PubMed's date search knows the
+    year of the issue and that of the online publication.
+    """
+    comparison = build_comparison(parsed, article)
+    terms = title_search_terms(parsed.title)
+    words = [_title_words(terms)] if terms else []
+    author, year = _author_term(parsed), f"{parsed.year}[dp]" if parsed.year else ""
+    either = [f"({' OR '.join(filter(None, (author, year)))})"] if author or year else []
+    record_journal = f'"{safe_phrase(str(article.get("journal_abbrev") or article.get("journal") or ""))}"[ta]'
+    searches = []
+    if comparison["journal"] is False and not parsed.book and (names := journal_queries(parsed.journal)):
+        searches.append([*words, f"({' OR '.join(names)})", *either])
+    beside = [*words, record_journal]
+    if comparison["year"] and comparison["first_author"]:
+        searches.append([author, *beside, year])
+    elif either:
+        searches.append([*beside, *either])
+    if comparison["year"]:
+        beside.append(year)
+    return [" AND ".join(filter(None, clauses)) for clauses in (*searches, beside)]
 
 
 def author_title_query(parsed: ParsedReference) -> str | None:

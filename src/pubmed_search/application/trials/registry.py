@@ -84,6 +84,7 @@ _VALUES = (
     "primary_completion_date_type",
     "completion_date",
     "completion_date_type",
+    "submitted_date",
     "registered_date",
     "results_date",
 )
@@ -96,6 +97,7 @@ _LISTS = (
     "primary_outcomes",
     "secondary_outcomes",
     "countries",
+    "keywords",
     "secondary_ids",
 )
 
