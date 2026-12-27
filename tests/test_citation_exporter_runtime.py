@@ -94,11 +94,6 @@ async def test_related_links_do_not_spend_limit_on_seed_or_duplicates() -> None:
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
     searcher = LiteratureSearcher()
-    handle = AsyncMock()
-    # The handle close contract is synchronous.
-    from unittest.mock import MagicMock
-
-    handle.close = MagicMock()
     record = [
         {
             "IdList": ["1"],
@@ -110,8 +105,7 @@ async def test_related_links_do_not_spend_limit_on_seed_or_duplicates() -> None:
         return [{"pmid": pmid} for pmid in pmids]
 
     with (
-        patch.object(searcher, "_parallel_entrez_call", AsyncMock(return_value=handle)),
+        patch.object(searcher, "_parallel_entrez_call", AsyncMock(return_value=record)),
         patch.object(searcher, "fetch_details", details),
-        patch("pubmed_search.infrastructure.ncbi.citation.Entrez.read", return_value=record),
     ):
         assert await searcher.get_related_articles("1", limit=2) == [{"pmid": "2"}, {"pmid": "3"}]

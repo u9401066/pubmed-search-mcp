@@ -343,20 +343,14 @@ class TestFormatFiguresOutput:
         assert "pdf" in output.lower() or "PDF" in output
         assert "Results" in output
 
-    def test_guessed_image_url_is_marked_unverified(self):
-        from pubmed_search.presentation.mcp_server.tools.figure_tools import _format_figures_output
-
-        def render(*, unverified: bool) -> str:
-            figure = ArticleFigure(
-                figure_id="f1",
-                label="Figure 1",
-                image_url="https://europepmc.org/articles/PMC123/bin/f1.jpg",
-                image_url_unverified=unverified,
-            )
-            return _format_figures_output(ArticleFiguresResult(pmcid="PMC123", total_figures=1, figures=[figure]))
-
-        assert "**Image URL** (unverified" in render(unverified=True)
-        assert "**Image URL**: https" in render(unverified=False)
+    def test_a_figure_without_an_address_keeps_its_file_name(self):
+        figure = ArticleFigure(figure_id="f1", label="Figure 1", graphic_href="nihms-1-f0001")
+        text = figure_tools._format_figures_output(
+            ArticleFiguresResult(pmcid="PMC123", total_figures=1, figures=[figure], notes=["open the page"])
+        )
+        assert "`nihms-1-f0001`" in text and "Note: open the page" in text and "Image URL**" not in text
+        # Without an address there is none to open.
+        assert "opened directly" not in text
 
     def test_a_source_that_was_not_waited_for_is_named(self):
         result = ArticleFiguresResult(pmcid="PMC1", source="pmc_efetch", notes=["not waited for: Europe PMC"])

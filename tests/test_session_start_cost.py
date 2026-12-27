@@ -38,9 +38,9 @@ INSTRUCTIONS = {"full": server_instructions("full"), "core": server_instructions
 [_SUBCOMMANDS] = [
     action.choices for action in build_parser(__version__)._actions if isinstance(action, argparse._SubParsersAction)
 ]
-_ARGUMENTS = r"'?QUERY\b|ID\b|TERM\b|FILE\b|--"
-#: "fields" takes no argument.
-_NAMED_SUBCOMMAND = re.compile(rf"(?<![-\w])([a-z][a-z-]*)(?: (?={_ARGUMENTS})|(?<=\bfields)(?=:))")
+_ARGUMENTS = r"'?QUERY\b|ID\b|NCT\b|TERM\b|FILE\b|--"
+#: "fields" needs no argument.
+_NAMED_SUBCOMMAND = re.compile(rf"(?<![-\w])(?!or )([a-z][a-z-]*)(?: (?={_ARGUMENTS})|(?<=\bfields)(?=:))")
 
 
 def _shell_lines(text: str) -> list[str]:

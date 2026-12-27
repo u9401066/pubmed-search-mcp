@@ -260,18 +260,14 @@ async def test_citation_lookup_does_not_convert_efetch_schema_failure_to_no_resu
         pass
 
     searcher = _CitationSearcher()
-    handle = MagicMock()
-    searcher._parallel_entrez_call = AsyncMock(return_value=handle)
+    record = [{"IdList": ["123"], "LinkSetDb": [{"LinkName": "pubmed_pubmed", "Link": [{"Id": "456"}]}]}]
+    searcher._parallel_entrez_call = AsyncMock(return_value=record)
     searcher.fetch_details = AsyncMock(side_effect=NCBIProviderSchemaError("fetch_details"))
-    record = [{"LinkSetDb": [{"LinkName": "pubmed_pubmed", "Link": [{"Id": "456"}]}]}]
 
-    with patch(
-        "pubmed_search.infrastructure.ncbi.citation._read_entrez_handle",
-        new=AsyncMock(return_value=record),
-    ):
-        with pytest.raises(NCBIInfrastructureError) as exc_info:
-            await searcher.get_related_articles("123")
+    with pytest.raises(NCBIInfrastructureError) as exc_info:
+        await searcher.get_related_articles("123")
 
+    searcher.fetch_details.assert_awaited_once()
     assert exc_info.value.operation == "related_articles"
     assert exc_info.value.upstream_type == "ProviderSchemaError"
 

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from pubmed_search.application.fulltext import FulltextService
+from pubmed_search.domain.entities.figure import ArticleFigure, ArticleFiguresResult
 from pubmed_search.infrastructure.sources.europe_pmc import EuropePMCClient
 from pubmed_search.presentation.mcp_server.tools import europe_pmc
 from pubmed_search.presentation.mcp_server.tools.article_source import PMCIDSource, PMIDSource
@@ -163,6 +164,27 @@ async def test_passages_in_figure_captions_are_found_when_the_figures_are_asked_
     assert rows == [{"where": "Figures > Fig 1", "text": "Survival."}]
     # Of the whole text the figure list has the caption already.
     assert "Figures" not in json.dumps(json.loads(await get_fulltext(**asked))["content_sections"])
+
+
+async def test_figures_without_an_address_come_with_the_reason(
+    get_fulltext: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page of an author manuscript gave a browser check, and the figure list said nothing about it."""
+    why = "some image addresses are missing: PMC answered with a browser check; ask again in a few minutes"
+    figure = ArticleFigure(figure_id="f1", label="Fig 1", graphic_href="nihms-1-f0001")
+    found = ArticleFiguresResult(pmcid="PMC1", total_figures=1, figures=[figure], notes=[why])
+    build = europe_pmc.build_fulltext_service
+
+    def with_figures(*args: Any, **options: Any) -> FulltextService:
+        service = build(*args, **options)
+        service._figure_client_factory = lambda: SimpleNamespace(get_article_figures=AsyncMock(return_value=found))
+        return service
+
+    monkeypatch.setattr(europe_pmc, "build_fulltext_service", with_figures)
+    for source in (OPEN, [OPEN, CLOSED]):
+        assert "ask again in a few minutes" in await get_fulltext(source=source, include_figures=True)
+    figure.image_url = "https://i/1"
+    assert "ask again in a few minutes" not in await get_fulltext(source=OPEN, include_figures=True)
 
 
 async def test_passages_beyond_the_size_limit_are_counted(get_fulltext: Any, monkeypatch: pytest.MonkeyPatch) -> None:

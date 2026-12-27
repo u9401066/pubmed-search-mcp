@@ -7,11 +7,19 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+from email.message import Message
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.error import HTTPError
 
 import pytest
+from Bio import Entrez
 
+from pubmed_search.application.citation_network.listing import read_links
+from pubmed_search.application.records import read_articles
+from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 from pubmed_search.infrastructure.ncbi.base import EntrezBase, NCBIInfrastructureError
+from pubmed_search.shared.async_utils import TransportExecutionKernel
+from pubmed_search.shared.exceptions import ServiceUnavailableError
 
 _EFETCH = "pubmed_search.infrastructure.ncbi.citation.Entrez.efetch"
 
@@ -72,6 +80,29 @@ def _efetch(
         patch(f"{entrez}.esummary", side_effect=esummary),
     ):
         yield
+
+
+@contextlib.contextmanager
+def _elink_errors(times: int):
+    """The first replies of ELink are ERROR documents; without a wait between the attempts."""
+    asked: list[object] = []
+    elink = Entrez.elink
+
+    def reply(**options):
+        asked.append(options["id"])
+        if len(asked) > times:
+            return elink(**options)
+        return io.BytesIO(
+            b'<?xml version="1.0"?><!DOCTYPE eLinkResult PUBLIC "-//NLM//DTD elink 20101123//EN" '
+            b'"https://eutils.ncbi.nlm.nih.gov/eutils/dtd/20101123/elink.dtd">'
+            b"<eLinkResult><ERROR>cannot get the links</ERROR></eLinkResult>"
+        )
+
+    with (
+        patch("pubmed_search.infrastructure.ncbi.citation.Entrez.elink", side_effect=reply),
+        patch.object(TransportExecutionKernel, "_compute_retry_delay", return_value=0.0),
+    ):
+        yield asked
 
 
 def _record(pmid: str, *cited: str) -> str:
@@ -248,7 +279,8 @@ class TestLinkedPmids:
             listed = await searcher.get_article_references("999", limit=3)
 
         assert icite_calls[0] == (["999"], ["pmid", "references"])
-        assert found.pmids == ("111", "222", "444", "555")
+        # iCite lists the paper itself too, which is no reference, but in iCite's count.
+        assert found.pmids == ("111", "222", "444", "555") and found.cites_itself
         assert (found.pubmed, found.icite, found.icite_unavailable) == (2, 3, False)
         assert [row["pmid"] for row in listed] == fetched[0] == ["111", "222", "444"]
 
@@ -567,6 +599,57 @@ class TestLinkedPmids:
         assert second.sources == {"33782057": ("pubmed",), "25086371": ("elink", "icite")}
         assert second.elink_only == ()
 
+    async def test_an_error_reply_of_elink_is_asked_again(self):
+        searcher, _, _ = self._searcher()
+        with _efetch(_record("1", "10"), {"1": ("10", "11")}, known=("11",)):
+            with _elink_errors(1) as asked:
+                found = (await searcher.get_linked_lists(["1"], "references"))["1"]
+        assert (found.pmids, found.partial, len(asked)) == (("10", "11"), False, 2)
+
+    async def test_a_refused_request_for_reference_lists_is_asked_again(self):
+        searcher, _, _ = self._searcher()
+        with _efetch(_record("1", "10")):
+            answer, refused = Entrez.efetch, HTTPError("https://example.invalid", 400, "Bad", Message(), None)
+            with (
+                patch(_EFETCH, side_effect=[refused, answer()]) as efetch,
+                patch.object(TransportExecutionKernel, "_compute_retry_delay", return_value=0.0),
+            ):
+                found = (await searcher.get_linked_lists(["1"], "references"))["1"]
+        assert (found.pmids, found.partial, efetch.call_count) == (("10",), False, 2)
+
+    async def test_an_elink_that_is_down_is_not_asked_for_every_batch(self):
+        pmids = [str(number) for number in range(1, 201)]
+        searcher, _, _ = self._searcher()
+        with _efetch(_record("1", "10")), _elink_errors(1_000) as asked:
+            found = await searcher.get_linked_lists(pmids, "references")
+        assert all(item.elink_unavailable for item in found.values()) and len(asked) < 15
+
+    async def test_without_elink_the_other_lists_stay_and_are_marked_as_short(self):
+        pmids = [str(number) for number in range(1, 46)]
+        searcher, _, _ = self._searcher(icite_rows={"1": {"pmid": 1, "references": [20], "cited_by": [30]}})
+        with _efetch("".join(_record(pmid, "10") for pmid in pmids)), _elink_errors(1_000):
+            references = await read_links(searcher, pmids, "references")
+            citing = await read_links(searcher, ["1"], "citing")
+            similar = await read_links(searcher, ["1"], "related")
+        assert (references.failed, len(references.rows)) == ([], 45)
+        assert references.rows["1"].pmids == ("10", "20") and references.rows["45"].pmids == ("10",)
+        assert all(found.elink_unavailable for found in references.rows.values())
+        assert citing.rows["1"].pmids == ("30",) and citing.rows["1"].partial
+        # Nobody else has similar articles, nor who cites a paper while iCite is out too.
+        assert (similar.failed, similar.reason) == (["1"], "NCBI answered with an error")
+        searcher, _, _ = self._searcher(icite_error=ServiceUnavailableError("down", service="NIH iCite"))
+        with _elink_errors(1_000):
+            assert (await read_links(searcher, ["1"], "citing")).failed == ["1"]
+
+    @pytest.mark.parametrize("relation", ["citing", "references"])
+    async def test_a_bare_list_is_not_given_short_when_elink_is_down(self, relation):
+        """The citation tree and the pipeline read these lists, and would call a short one complete."""
+        searcher, _, _ = self._searcher(icite_rows={"1": {"pmid": 1, "references": [20], "cited_by": [30]}})
+        read = searcher.get_citing_articles if relation == "citing" else searcher.get_article_references
+        with _efetch(_record("1", "10")), _elink_errors(1_000), pytest.raises(NCBIInfrastructureError) as failure:
+            await read("1", 5)
+        assert failure.value.retryable
+
     async def test_a_reply_that_is_no_record_set_is_not_an_empty_reference_list(self):
         searcher, _, _ = self._searcher()
         reply = io.BytesIO(b"<eFetchResult><ERROR>Unable to obtain query</ERROR></eFetchResult>")
@@ -740,12 +823,38 @@ class TestICiteMixin:
         searcher = TestSearcher()
         handle = MagicMock()
 
-        with patch.object(searcher, "_parallel_entrez_call", AsyncMock(return_value=handle)):
+        with patch("pubmed_search.infrastructure.ncbi.citation.Entrez.elink", return_value=handle):
             with patch("pubmed_search.infrastructure.ncbi.citation.Entrez.read", side_effect=ValueError("bad xml")):
                 with pytest.raises(NCBIInfrastructureError, match="NCBI related_articles failed"):
                     await searcher.get_related_articles("999")
 
         handle.close.assert_called_once()
+
+
+@pytest.mark.parametrize(("refusals", "calls"), [(1, 2), (9, 2)])
+async def test_a_refusal_of_valid_pmids_is_asked_again_once(refusals: int, calls: int) -> None:
+    """NCBI answered HTTP 400 for a PMID it had a record of a moment later."""
+    asked: list[object] = []
+
+    def efetch(**options):
+        asked.append(options["id"])
+        if len(asked) <= refusals:
+            raise HTTPError("https://example.invalid/?api_key=private", 400, "Bad Request", Message(), None)
+        return io.BytesIO(
+            b'<?xml version="1.0"?><!DOCTYPE PubmedArticleSet PUBLIC "-//NLM//DTD PubMedArticle, 1st January 2025//EN" '
+            b'"https://dtd.nlm.nih.gov/ncbi/pubmed/out/pubmed_250101.dtd"><PubmedArticleSet></PubmedArticleSet>'
+        )
+
+    searcher = LiteratureSearcher(email="test@example.invalid")
+    with (
+        patch.object(Entrez, "efetch", side_effect=efetch),
+        patch.object(TransportExecutionKernel, "_compute_retry_delay", return_value=0.0),
+    ):
+        reading = await read_articles(searcher, ["1"])
+
+    assert len(asked) == calls
+    # PubMed answers that it has no such record, or the reason names the code.
+    assert (reading.absent, reading.reason) == ((["1"], "") if refusals == 1 else ([], "HTTP 400"))
 
 
 class TestBatchMixin:

@@ -21,6 +21,7 @@ import copy
 import io
 import json
 import re
+import shlex
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -31,6 +32,7 @@ import pytest
 
 from pubmed_search.application.records import record_values
 from pubmed_search.application.trials.registry import result_pmids
+from pubmed_search.domain.services.mesh_phrase_matching import MeshRecord
 from pubmed_search.domain.services.study_design import classify_study_design
 from pubmed_search.domain.services.trial_report import stated_role
 from pubmed_search.domain.value_objects.trial_numbers import (
@@ -42,9 +44,12 @@ from pubmed_search.domain.value_objects.trial_numbers import (
 )
 from pubmed_search.infrastructure.mesh.installation import InstalledVersion, MeshInstallation
 from pubmed_search.infrastructure.mesh.runtime import reset_mesh_runtimes
-from pubmed_search.infrastructure.mesh.store import MeshStoreReader, build_store
+from pubmed_search.infrastructure.mesh.store import MeshStoreReader, build_store, lacking_values
+from pubmed_search.infrastructure.ncbi.mesh_database import NCBIMeshDatabase
 from pubmed_search.infrastructure.ncbi.strategy import SearchStrategyGenerator
 from pubmed_search.infrastructure.sources.clinical_trials import ClinicalTrialsClient
+from pubmed_search.presentation.cli.options import build_parser
+from pubmed_search.presentation.cli.trial_options import TRIAL_FIELDS
 from pubmed_search.shared import async_utils
 from tests.test_shell_command import library, shell  # noqa: F401 - fixtures
 
@@ -286,6 +291,161 @@ def test_registered_outcomes_come_with_their_time_frame(library: Library, regist
     assert shell("trials", _nct(study), "--fields", "all")[1][0].split("\t")[-2:] == [*described]
 
 
+def _posting(study: dict[str, Any], results: dict[str, Any] | None) -> dict[str, Any]:
+    """*study* with the results its sponsor posted, or without any."""
+    study = {**copy.deepcopy(study), "hasResults": results is not None}
+    return study if results is None else study | {"resultsSection": results}
+
+
+@pytest.fixture
+def adverse(registry: Registry) -> Registry:
+    """Four trials: with adverse events, with some values left out, with results but no such events, without results."""
+    arms = [
+        {
+            "id": "EG000",
+            "title": "Drug",
+            "description": "5 mg\ndaily, age \\<65",
+            "seriousNumAffected": 3,
+            "seriousNumAtRisk": 40,
+        }
+        | {"otherNumAffected": 0, "otherNumAtRisk": 0, "deathsNumAffected": 1, "deathsNumAtRisk": 41},
+        {"id": "EG001", "title": "Placebo", "seriousNumAffected": 0, "seriousNumAtRisk": 39},
+    ]
+    serious = {
+        "term": "Acute KIDNEY injury",
+        "organSystem": "Renal and urinary disorders",
+        "sourceVocabulary": "MedDRA 23.0",
+        "stats": [
+            {"groupId": "EG000", "numEvents": 4, "numAffected": 3, "numAtRisk": 40},
+            {"groupId": "EG001", "numAffected": 0, "numAtRisk": 39},
+        ],
+    }
+    # As NCT00076752 has it: one term twice, and only the sponsor's note says which event it is.
+    infections = [
+        {"term": "Infection", "notes": note, "stats": [{"groupId": "EG000", "numAffected": count, "numAtRisk": 40}]}
+        for note, count in (("with neutropenia:: Bladder", 2), ("with neutropenia:: Lung", 5))
+    ]
+    # As NCT02702115 has it: a group nobody was in has no count; and one group is not there at all.
+    other = {"term": "Kidney pain", "stats": [{"groupId": "EG000", "numAtRisk": 0}]}
+    posted = {
+        "frequencyThreshold": "5",
+        "timeFrame": "28 days",
+        "eventGroups": arms,
+        "seriousEvents": [serious, {"term": "Stroke", "stats": []}],
+        "otherEvents": [other, *infections],
+    }
+    few = {"eventGroups": [{"id": "EG000", "title": "All", "seriousNumAffected": 6}], "frequencyThreshold": "0"}
+    registry.studies = [
+        _posting(STUDIES[0], {"adverseEventsModule": posted}),
+        _posting(STUDIES[1], {"adverseEventsModule": few}),
+        _posting(STUDIES[2], {}),
+        _posting(STUDIES[3], None),
+    ]
+    return registry
+
+
+def test_posted_adverse_events_have_a_row_per_trial_and_group(
+    library: Library, adverse: Registry, shell: Any, tmp_path: Path
+) -> None:
+    full, few, without_events, without_results = map(_nct, adverse.studies)
+    given = tmp_path / "nct.tsv"
+    given.write_text(f"nct\n{few}\n{full}\n{without_events}", encoding="utf-8")
+    code, out, err = shell("trials", str(given), without_results, "--adverse")
+    assert code == 0
+    assert out == [
+        "nct\tgroup\tgroup_title\tgroup_description\tserious_affected\tserious_at_risk\tother_affected"
+        "\tother_at_risk\tdeaths_affected\tdeaths_at_risk\ttime_frame",
+        # What the registry leaves out is empty; a zero it states is a zero.
+        f"{few}\tEG000\tAll\t\t6\t\t\t\t\t\t",
+        f"{full}\tEG000\tDrug\t5 mg daily, age <65\t3\t40\t0\t0\t1\t41\t28 days",
+        f"{full}\tEG001\tPlacebo\t\t0\t39\t\t\t\t\t28 days",
+    ]
+    assert any("1 have no posted results" in line and without_results in line for line in err)
+    assert any("without adverse events" in line and without_events in line for line in err)
+    assert "4 of 4 trials" in err[-1]
+    # The registry is asked for the terms, hundreds of a trial, only when they are wanted.
+    assert all("AdverseEventsModule" not in asked["fields"] for asked in adverse.asked)
+    assert without_results not in adverse.asked[-1]["filter.ids"]
+
+
+def test_posted_terms_that_match_have_a_row_per_group(library: Library, adverse: Registry, shell: Any) -> None:
+    full, few, *_ = map(_nct, adverse.studies)
+    code, out, err = shell("trials", full, few, "--event", "Kidney")
+    assert code == 0
+    assert out == [
+        "nct\tgroup\tgroup_title\tkind\torgan_system\tterm\taffected\tat_risk\tevents\tnotes",
+        f"{full}\tEG000\tDrug\tserious\tRenal and urinary disorders\tAcute KIDNEY injury\t3\t40\t4\t",
+        f"{full}\tEG001\tPlacebo\tserious\tRenal and urinary disorders\tAcute KIDNEY injury\t0\t39\t\t",
+        f"{full}\tEG000\tDrug\tother\t\tKidney pain\t\t0\t\t",
+        f"{full}\tEG001\tPlacebo\tother\t\tKidney pain\t\t\t\t",
+    ]
+    assert any("no term that matches" in line and line.endswith(few) for line in err)
+
+    asked = ("trials", full, "--adverse", "--event", "stroke|nausea", "--format", "jsonl")
+    _, out, _ = shell(*asked, "--fields", "+time_frame,other_threshold")
+    first = json.loads(out[0])
+    assert (first["term"], first["affected"], first["at_risk"]) == ("Stroke", None, None)
+    assert (first["time_frame"], first["other_threshold"]) == ("28 days", "5")
+    code, out, err = shell("trials", full, "--event", "nausea", "--format", "jsonl")
+    assert (code, out) == (0, [])
+    assert any(
+        "N%: events that are not serious are listed only above it" in line and f"{full} (5%)" in line for line in err
+    )
+
+
+def test_what_only_the_notes_of_a_term_say_is_not_lost(library: Library, adverse: Registry, shell: Any) -> None:
+    full, few, *_ = map(_nct, adverse.studies)
+    rows = [row for row in _rows(shell("trials", full, "--event", "infection")[1]) if row["group"] == "EG000"]
+    assert [(row["affected"], row["notes"]) for row in rows] == [
+        ("2", "with neutropenia:: Bladder"),
+        ("5", "with neutropenia:: Lung"),
+    ]
+    code, out, err = shell("trials", full, few, "--event", "kidney|bladder|lung")
+    assert code == 0 and not any("Infection" in line for line in out)
+    assert any("1 terms match only in the sponsor's notes" in line and f"{full} (Infection)" in line for line in err)
+    assert not any("only in the sponsor's notes" in line for line in shell("trials", full, "--event", "kidney")[2])
+
+
+def test_adverse_events_are_incomplete_when_a_trial_is_not_read(
+    library: Library, adverse: Registry, shell: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    full = _nct(adverse.studies[0])
+    code, out, err = shell("trials", full, "NCT99999999", "jRCTs042180102", "--adverse")
+    assert code == 3 and len(out) == 3
+    assert any("no record of 1: NCT99999999" in line for line in err)
+    # Nothing is known of a trial that another registry holds, also not that it posted no results.
+    assert not any("no posted results" in line for line in err)
+    [elsewhere] = [line for line in err if "jRCTs042180102" in line]
+    assert "what they posted is not known" in elsewhere and "jrct" in elsewhere.partition("https://")[2]
+    # Advice for the other tables: this one has no column url, and no paper.
+    assert "--fields" not in elsewhere and "paper" not in elsewhere
+
+    async def forgetful(self: Any, *_: Any, **__: Any) -> Any:
+        return SimpleNamespace(items=[])
+
+    records = ClinicalTrialsClient.registered_studies
+    whole = ClinicalTrialsClient._studies_page
+
+    async def registered(self: Any, numbers: Any) -> Any:
+        monkeypatch.setattr(ClinicalTrialsClient, "_studies_page", whole)
+        read = await records(self, numbers)
+        monkeypatch.setattr(ClinicalTrialsClient, "_studies_page", forgetful)
+        return read
+
+    monkeypatch.setattr(ClinicalTrialsClient, "registered_studies", registered)
+    code, out, err = shell("trials", full, "--adverse")
+    assert (code, out) == (3, []) and "ClinicalTrials.gov failed" in err[-1]
+
+
+def test_the_help_of_trials_begins_with_what_it_can_give(shell: Any) -> None:
+    first = "\n".join(shell("trials", "-h")[1]).partition("positional arguments")[0]
+    examples = re.findall(r"^  pubmed-search .+", first, re.MULTILINE)
+    parsed = [build_parser("0").parse_args(shlex.split(line, comments=True)[1:]) for line in examples]
+    assert "primary_outcomes" in parsed[0].fields and set(parsed[0].fields.split(",")) <= {*TRIAL_FIELDS}
+    assert any(args.adverse for args in parsed) and any(args.papers for args in parsed)
+    assert any(args.condition for args in parsed)
+
+
 def test_unknown_and_earlier_numbers_are_named(
     library: Library,
     registry: Registry,
@@ -365,6 +525,9 @@ def test_a_result_is_supported_only_when_its_citation_is_not_older(
         (("trials", "12345"), "not a trial registration number, and no file has that name"),
         (("trials", "NL53205.042.15"), "file number of the Dutch ethics committees"),
         (("trials", "NCT04959253", "--background"), "--background goes with --papers"),
+        (("trials", "NCT04959253", "--papers", "--adverse"), "--papers and --adverse are two tables"),
+        (("trials", "--condition", "x", "--adverse"), "--results yes --all --fields nct -o nct.tsv"),
+        (("trials", "NCT04959253", "--event", "("), "--event '(' is not a regular expression"),
         (("trials", "--term", "x", "--phase", "5"), "--phase: '5' is not one of"),
     ],
 )
@@ -1127,6 +1290,19 @@ def test_other_numbers_are_no_registration() -> None:
         (["Randomized Controlled Trial"], "Drug for delirium", "Post hoc analyses were exploratory.", "trial_report"),
         (["Randomized Controlled Trial"], "Drug and sleep: a post hoc analysis", "", "secondary_analysis?"),
         ([], "Drug and sleep", "This secondary analysis of a randomized trial.", "secondary_analysis?"),
+        # As 33787831 and 32219386 have it; a report also names the pooled analysis among its methods.
+        (
+            ["Randomized Controlled Trial"],
+            "Drug and sleep",
+            "DESIGN, SETTING, AND PARTICIPANTS: Prespecified subgroup analysis of a phase 3 randomized clinical trial.",
+            "secondary_analysis?",
+        ),
+        (
+            ["Randomized Controlled Trial"],
+            "Drug and sleep",
+            "DESIGN: Randomised trial. METHODS: Pooled analysis of two trials gave the sample size.",
+            "trial_report",
+        ),
         (["Clinical Trial Protocol"], "Drug for delirium", "", "protocol"),
         (["Meta-Analysis"], "Drugs for delirium", "", "review"),
         ([], "Drug library", "", None),
@@ -1309,6 +1485,38 @@ def test_other_numbers_are_no_registration() -> None:
                 "Carotid intima-media thickness in low-risk individuals: baseline data from the METEOR study.",
             )
         ),
+        # PMIDs 36109083, 32888121, 37138385, 35197420 and 36560861: only the abstract says it.
+        *(
+            (["Randomized Controlled Trial"], "Outcomes with a drug: the ADVOR trial.", abstract, "secondary_analysis?")
+            for abstract in (
+                "METHODS: This was a subanalysis of the PRIZE Study, a randomised trial to evaluate the effect of a drug.",
+                "METHOD: In this sub-analysis of the CASTLE-AF study, we included patients treated pharmacologically.",
+                "METHODS AND RESULTS: This is a sub-analysis of the randomized, double-blind ADVOR trial.",
+                "METHODS: This was a predefined sub-analysis of the THAWS trial. Patients who had an infarct were eligible.",
+                "This study is a predefined sub-analysis of a single-centre, double-blinded, randomised feasibility study.",
+                # PMIDs 43165496, 26542697, 26600017 and 32915027.
+                "This is a secondary analysis based on data from the INTEGRATION randomized cluster trial.",
+                "This is a secondary analysis derived from the Randomized Trial of Revascularization cohort.",
+                "Therefore, we evaluated Mg in a post-hoc analysis using pooled data from the CONTRAST Study.",
+                "Here we tested this hypothesis with secondary analyses of data from a Stage 2 RCT.",
+            )
+        ),
+        # Main reports that mention such an analysis: PMIDs 32448972, 34237107, 36474100, 30316888, 30105946, 36442064
+        # and 33812487, and one with its results and one that announces another paper.
+        *(
+            (["Randomized Controlled Trial"], "Outcomes with a drug: a trial.", abstract, "trial_report")
+            for abstract in (
+                "On sub-analysis of the patients with single tracts in both groups the results were comparable.",
+                "Sub-analysis showed some improvements in care processes not directly related to oxygen.",
+                "A sub-analysis explored the time to symptomatic infection.",
+                "Investigator evaluation of haze was a prespecified, planned secondary analysis.",
+                "Although, in a sub-analysis, we found significantly better results for the instructor group.",
+                "An unplanned subgroup analysis by country found that infection occurred in 8 of 131.",
+                "The margin was -10% (superiority was tested in a pre-planned secondary analysis).",
+                "The drug did not lower mortality despite a subanalysis of the results by sex.",
+                "A secondary analysis of the biomarkers of this trial is planned.",
+            )
+        ),
     ],
 )
 def test_a_role_is_what_the_paper_states(types: list[str], title: str, abstract: str, role: str | None) -> None:
@@ -1329,6 +1537,100 @@ def test_the_type_of_a_trial_says_beside_it_what_the_text_states() -> None:
     assert record_values(record | {"publication_types": ["Clinical Trial Protocol"]})["type"] == "trial_protocol"
     stated = {"title": "Sedation: a randomized controlled trial", "publication_types": ["Journal Article"]}
     assert record_values(record | stated)["type"] == "rct?"
+
+
+@pytest.mark.parametrize(
+    ("title", "abstract", "registry", "kind"),
+    [
+        # PMIDs 30256671, 43148871, 33822396: records that PubMed has not tagged as a trial.
+        ("Pressure and risk: A secondary analysis of the SPRINT trial.", "", [], "secondary_analysis?"),
+        ("Gaze guidance: A post hoc analysis of the EYE-SIGHT randomized trial.", "", [], "secondary_analysis?"),
+        (
+            "Pressure and choice: a post-hoc analysis of SPRINT.",
+            "We used the data of SPRINT, a trial of blood pressure targets.",
+            ["NCT01206062"],
+            "secondary_analysis?",
+        ),
+        ("Drug in lupus: Pooled analysis of the A-I and A-II trials.", "", ["NCT03616912"], "secondary_analysis?"),
+        (
+            "Drug and sleep.",
+            "This secondary analysis of a randomized trial had 90 patients.",
+            [],
+            "secondary_analysis?",
+        ),
+        # Surveys and cohorts are analysed again too: PMIDs 41020152, 38933099, 38643289 and 38678096.
+        ("Chiropractic identity: A secondary analysis of a survey of chiropractors.", "", [], None),
+        ("Readmission of children: a secondary analysis of CHAIN cohort.", "", ["NCT03208725"], None),
+        (
+            "Markers and fetal growth: a secondary analysis of the PRINCESA cohort.",
+            "Unlike a clinical trial.",
+            [],
+            None,
+        ),
+        ("Bleeding: prespecified All Nippon Registry subanalysis.", "", ["UMIN000024006"], None),
+        # About the method, and the trials of others: PMIDs 38855534 and 38767783.
+        ("Challenges in Subgroup Analysis-Based Guidelines in Oncology Trials.", "", [], None),
+        ("Power Analysis for Subgroup Analysis for a Randomized Controlled Clinical Trial.", "", [], None),
+        ("Drugs for sleep: a pooled analysis of randomized trials.", "", [], None),
+        ("Sleep in hospital.", "", ["NCT01206062"], None),
+        # Registered, but no trials: PMIDs 40475723, 40963583, 38363541, 40686682 and 40671863.
+        (
+            "Sleep apnea and events: A Post-Hoc Analysis of the OSA-ACS Study.",
+            "The project was a prospective cohort study. THE CLINICAL TRIAL REGISTRATION: NCT03362385.",
+            ["NCT03362385"],
+            None,
+        ),
+        (
+            "Experiences in mental healthcare: a qualitative substudy of the PSYKIM project.",
+            "TRIAL REGISTRATION: registered in the German Clinical Trial Registry with trial ID DRKS00032426.",
+            [],
+            None,
+        ),
+        (
+            "Characteristics and outcomes with a drug: Post Hoc Analysis of SPARTA Japan.",
+            "The retrospective, observational study had 432 people, unlike earlier trials.",
+            ["UMIN000044126"],
+            None,
+        ),
+        ("Lithotripsy in advanced age: a post-hoc analysis of the BENELUX-IVL study.", "", ["NCT06577038"], None),
+        (
+            "Drug use: A Pooled Analysis of Seven Real-World Studies.",
+            "Unlike in trials, all chose.",
+            ["NCT04559815"],
+            None,
+        ),
+        # What was analysed is not what the title names: PMIDs 41573419 and 40312940.
+        (
+            "Treatment before and after Randomized Clinical Trials: A Secondary Analysis of the STOP-CAD Study.",
+            "This is a secondary analysis of a retrospective multinational observational cohort study.",
+            [],
+            None,
+        ),
+        (
+            "Bone and implants: a secondary analysis.",
+            "This is a secondary analysis of a preclinical study. The teeth of 6 dogs were randomly assigned to 4 groups.",
+            [],
+            None,
+        ),
+        (
+            "Drug and sleep in the cohort of a trial: a secondary analysis.",
+            "This was a secondary analysis of a prospective cohort nested in a randomized trial.",
+            [],
+            "secondary_analysis?",
+        ),
+    ],
+)
+def test_a_record_without_a_type_is_told_to_be_a_secondary_analysis_of_a_trial(
+    title: str, abstract: str, registry: list[str], kind: str | None
+) -> None:
+    record = {
+        "title": title,
+        "abstract": abstract,
+        "publication_types": ["Journal Article"],
+        "accession_numbers": registry,
+        "databank_entries": [f"ClinicalTrials.gov {number}" for number in registry],
+    }
+    assert record_values(record)["type"] == kind
 
 
 # --- mesh --------------------------------------------------------------------------------------
@@ -1360,7 +1662,7 @@ def ncbi(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     reset_mesh_runtimes()
 
     async def exact(_self: Any, phrases: Iterable[str]) -> dict[str, tuple[Any, ...]]:
-        from pubmed_search.domain.services.mesh_phrase_matching import MeshRecord, term_key
+        from pubmed_search.domain.services.mesh_phrase_matching import term_key
 
         names = MESH["esummary"]["68003015"]["ds_meshterms"]
         record = MeshRecord(
@@ -1428,18 +1730,81 @@ def test_everything_below_a_heading_and_its_previous_indexing_are_columns_to_ask
     assert shell("mesh", "Infections", "--fields", "year")[0] == 2
 
 
+def test_a_supplementary_concept_names_the_headings_its_records_get(
+    library: Library, vocabulary: None, shell: Any
+) -> None:
+    _, out, err = shell("mesh", "bevonium", "Tetanus")
+    assert "mapped_to" not in out[0]
+    assert [line for line in err if "supplementary" in line] == [
+        "pubmed-search: bevonium: a supplementary concept, indexed under Benzilates"
+    ]
+    assert not any("supplementary" in line for line in shell("mesh", "bevonium", "-q")[2])
+    _, out, err = shell("mesh", "bevonium", "--fields", "mapped_to,pharmacological_actions")
+    assert _rows(out)[0]["mapped_to"] == "Benzilates" and not any("supplementary" in line for line in err)
+
+
+async def test_ncbi_has_the_headings_of_a_substance_too(ncbi: list[dict[str, Any]], monkeypatch: Any) -> None:
+    """As ESummary answered on 2026-12-27."""
+
+    def heading(name: str, kind: str = "descriptor") -> dict[str, Any]:
+        return {"ds_meshterms": [name], "ds_recordtype": kind}
+
+    known = {
+        "67575681": {
+            **heading("sotagliflozin", "supplemental-record"),
+            "ds_headingmappedtolist": ["68006027", "68011714"],
+            "ds_papx": ["2028264"],
+        },
+        "68006027": heading("Glycosides"),
+        "68011714": heading("Pyrans"),
+        "2028264": heading("Sodium-Glucose Transporter 2 Inhibitors", "pharmacological-action"),
+    }
+    monkeypatch.setitem(MESH, "esummary", known)
+    generator = SearchStrategyGenerator(email="test@example.invalid")
+    substance = MeshRecord(uid="67575681", preferred="sotagliflozin", record_type="supplementary_concept")
+    around = (await NCBIMeshDatabase(generator, email="test@example.invalid").neighbours([substance]))["67575681"]
+    assert around.mapped_to == ("Glycosides", "Pyrans")
+    assert around.pharmacological_actions == ("Sodium-Glucose Transporter 2 Inhibitors",)
+    assert len(ncbi) == 2
+
+
+def test_an_entry_term_that_only_reorders_words_is_left_out_unless_asked_for(
+    library: Library, vocabulary: None, shell: Any
+) -> None:
+    def terms(*options: str) -> list[str]:
+        return _rows(shell("mesh", "Clostridium Infections", *options)[1])[0]["entry_terms"].split("|")
+
+    short, full = terms(), terms("--fields", "+entry_terms")
+    assert set(short) < set(full) and full == terms("--fields", "entry_terms")
+    # Another column whose name holds "all" is no wish for every term.
+    assert terms("--fields", "+all_narrower") == short and terms("--fields", "all") == full
+    assert terms("--fields", "Entry_Term") == full
+    # The form without the comma stays, as papers write it.
+    assert "Clostridium difficile Infection" in short and "Clostridioides Infection" in short
+    assert {"Infection, Clostridioides", "Infection, Clostridium difficile"} <= {*full} - {*short}
+    # No set of words is lost.
+    words = [{frozenset(term.lower().replace(",", "").split()) for term in some} for some in (full, short)]
+    assert words[0] == words[1]
+
+
 def test_a_vocabulary_of_the_earlier_schema_says_what_it_lacks(
     library: Library, vocabulary: None, shell: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reader = MeshInstallation.reader(None)  # type: ignore[arg-type]
     assert reader is not None
-    monkeypatch.setattr(reader, "has_history", False)
-    version = InstalledVersion(reader.path, 2026, "2026-12-01T00:00:00Z", {**reader.meta, "schema_version": "1"})
+    earlier = {**reader.meta, "schema_version": "1"}
+    monkeypatch.setattr(reader, "lacks", lacking_values(earlier))
+    version = InstalledVersion(reader.path, 2026, "2026-12-01T00:00:00Z", earlier)
     monkeypatch.setattr(MeshInstallation, "current", lambda _self: version)
     said = "which has no year_introduced until pubmed-search-mcp-mesh update is run"
     _, out, err = shell("mesh", "Clostridium Infections")
     assert _rows(out)[0]["year_introduced"] == "" and err[-1].endswith(said)
     assert "which has no" not in shell("mesh", "Clostridium Infections", "--fields", "heading,all_narrower")[2][-1]
+    # The next version had the year, but not yet the headings of a substance.
+    version.meta["schema_version"] = "2"
+    assert "which has no" not in shell("mesh", "Clostridium Infections")[2][-1]
+    said = "which has no mapped_to until pubmed-search-mcp-mesh update is run"
+    assert shell("mesh", "bevonium", "--fields", "heading,mapped_to")[2][-1].endswith(said)
 
 
 def test_candidates_beyond_those_listed_are_counted(library: Library, vocabulary: None, shell: Any) -> None:

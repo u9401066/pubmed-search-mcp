@@ -146,6 +146,28 @@ def test_a_failure_of_the_moment_comes_first_unless_pmc_has_decided() -> None:
     assert temporary_failures(refused) == {}
 
 
+@pytest.mark.parametrize(("code", "how"), [("rate_limited", "browser check"), ("timeout", "did not answer in time")])
+def test_a_page_of_pmc_that_was_not_shown_is_no_refusal_of_the_publisher(code: Any, how: str) -> None:
+    """PMC6530900: the XML is withheld, the page gave a browser check, and half a minute later the whole article."""
+
+    def result(*codes: str) -> FulltextServiceResult:
+        return FulltextServiceResult(
+            pmcid="PMC1",
+            sources_tried=["europe_pmc", "ncbi_pmc", "pmc_html"],
+            source_notices=[make_notice("ncbi_pmc", notice) for notice in codes],  # type: ignore[arg-type]
+            source_errors=[FulltextSourceError("pmc_html", code), FulltextSourceError("europe_pmc", "timeout")],
+            failed_links=[("https://a.example/x.pdf", LINK_NOT_OPENED)],
+        )
+
+    withheld = result("front_matter_only")
+    assert list(temporary_failures(withheld)) == ["pmc_html"]
+    first, *others = why_no_text(withheld, behind_proxy=True)
+    assert first.startswith("temporary failure, ask again: pmc_html") and how in first
+    assert not any("the publisher does not allow" in reason or "PROXY" in reason for reason in others)
+    # What PMC has only as a PDF is not on its page either.
+    assert temporary_failures(result("front_matter_only", "pdf_only")) == {}
+
+
 async def test_a_second_attempt_waits_as_long_as_asked_and_not_for_ever(monkeypatch: pytest.MonkeyPatch) -> None:
     pauses: list[float] = []
 

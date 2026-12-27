@@ -16,7 +16,7 @@ import pytest
 from pubmed_search.domain.services.mesh_phrase_matching import term_key
 from pubmed_search.infrastructure.mesh.installation import KEEP_VERSIONS, MeshInstallation
 from pubmed_search.infrastructure.mesh.updater import NLM_MESH_XML_URL, MeshUpdater
-from tests.test_mesh_local_store import as_schema_1
+from tests.test_mesh_local_store import as_schema
 
 FIXTURES = Path(__file__).parent / "fixtures" / "mesh"
 DESC = (FIXTURES / "desc2026_sample.xml").read_bytes()
@@ -108,7 +108,7 @@ def test_a_store_of_the_earlier_schema_serves_until_it_is_rebuilt_in_full(tmp_pa
     updater.update()
     version = updater.installation.current()
     assert version is not None
-    as_schema_1(version.path)
+    as_schema("1", version.path)
     installation = MeshInstallation(tmp_path / "mesh")
     assert _lookup(installation, "postoperative delirium") == ["Emergence Delirium"]
 
@@ -118,7 +118,7 @@ def test_a_store_of_the_earlier_schema_serves_until_it_is_rebuilt_in_full(tmp_pa
     assert result.status == "updated" and sorted(nlm.downloads()) == ["desc2026.gz", "supp2026.gz"]
     assert result.report is not None and result.report.incremental is False
     reader = installation.reader()
-    assert reader is not None and reader.has_history
+    assert reader is not None and not reader.lacks
     record = reader.record("D000071257")
     assert record is not None and record.year_introduced == "2017"
     assert updater.update().status == "up_to_date"

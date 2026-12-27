@@ -116,7 +116,7 @@ def test_all_columns_keep_the_places_they_had_before_the_authors_came(trial: Lib
         header = shell(*command, "--fields", "all", stdin="topic\n")[1][0].split("\t")
         # As in 0.23.0, where registry was column 30.
         added = ["first_author", "last_author", "author_details", "orcids", "received", "accepted"]
-        added += ["grants", "notice_titles", "mesh_full"]
+        added += ["grants", "notice_titles", "mesh_full", "substances"]
         assert header[29:] == ["registry", *tied, *added], command
 
 
