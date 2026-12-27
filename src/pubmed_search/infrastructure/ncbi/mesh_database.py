@@ -56,7 +56,13 @@ class NCBIMeshDatabase:
         own = await self._summaries([record.uid for record in records])
         above = {uid: _parents(summary) for uid, summary in own.items()}
         below = {uid: _children(summary) for uid, summary in own.items()}
-        related = await self._summaries([uid for group in (*above.values(), *below.values()) for uid in group])
+        mapped, actions = (
+            {uid: [str(item) for item in summary.get(key) or ()] for uid, summary in own.items()}
+            for key in ("ds_headingmappedtolist", "ds_papx")
+        )
+        related = await self._summaries(
+            [uid for groups in (above, below, mapped, actions) for group in groups.values() for uid in group]
+        )
 
         def names(uids: Iterable[str]) -> list[str]:
             return list(dict.fromkeys(name for uid in uids if (name := _preferred(related.get(uid)))))
@@ -68,6 +74,8 @@ class NCBIMeshDatabase:
                 broader=tuple(names(above[uid])),
                 narrower=tuple(sorted(names(below[uid]))),
                 previous_indexing=tuple(map(str, summary.get("ds_previousindexing") or ())),
+                mapped_to=tuple(names(mapped[uid])),
+                pharmacological_actions=tuple(names(actions[uid])),
             )
             for uid, summary in own.items()
         }

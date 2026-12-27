@@ -25,6 +25,8 @@ CITED_IS_NEWER = (
     "the cited record is over a year newer than the citing paper, which cites an earlier or unpublished version of it, "
     "or the link is wrong"
 )
+#: What to know about a link of an article to itself, after its PMID.
+CITES_ITSELF = "listed by NIH iCite as citing itself: left out here, but in its count of citations"
 #: What to know about the articles that cite a book or chapter.
 BOOK_CITATIONS = "a book or chapter, whose citations are recorded only in part"
 
@@ -45,6 +47,8 @@ class LinkedPmids:
         misnamed: The records, by PMID, whose DOI a reference has, which it gives, while neither first author nor
             title matched, and that no source lists. The DOI is wrong, or the citation writes the name otherwise,
             has a title too short to compare, or one that is cut or in another language.
+        elink_unavailable: ELink did not answer, so what only it lists is missing.
+        cites_itself: iCite lists the article as citing itself, which is left out here and counted in iCite's count.
     """
 
     pmids: tuple[str, ...] = ()
@@ -53,6 +57,13 @@ class LinkedPmids:
     icite_unavailable: bool = False
     sources: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     misnamed: Mapping[str, str] = field(default_factory=dict)
+    elink_unavailable: bool = False
+    cites_itself: bool = False
+
+    @property
+    def partial(self) -> bool:
+        """Whether a source was not read, so that the list may be short."""
+        return self.icite_unavailable or self.elink_unavailable
 
     @property
     def elink_only(self) -> tuple[str, ...]:
@@ -66,6 +77,7 @@ class LinkedPmids:
 
 __all__ = [
     "BOOK_CITATIONS",
+    "CITES_ITSELF",
     "CITED_IS_NEWER",
     "DOI_MISNAMED",
     "ELINK_ONLY",

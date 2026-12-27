@@ -61,6 +61,8 @@ class VocabularyRecord:
     last_updated: str | None = None
     year_introduced: str | None = None
     previous_indexing: tuple[str, ...] = ()
+    mapped_to: tuple[str, ...] = ()
+    pharmacological_actions: tuple[str, ...] = ()
 
     @property
     def terms(self) -> tuple[str, ...]:
@@ -79,6 +81,8 @@ class VocabularyRecord:
                 self.last_updated,
                 self.year_introduced,
                 list(self.previous_indexing),
+                list(self.mapped_to),
+                list(self.pharmacological_actions),
             ],
             ensure_ascii=False,
             separators=(",", ":"),
@@ -116,6 +120,16 @@ def _qualifier_name(name: str) -> str:
     return " ".join(name.replace("&", " and ").split())
 
 
+def _referred_headings(record: Element, path: str) -> tuple[str, ...]:
+    """The headings that the entries at *path* name, with a subheading where one belongs to it."""
+    names = []
+    for entry in record.iterfind(path):
+        name = _text(entry.find(".//DescriptorName/String"))
+        qualifier = _qualifier_name(_text(entry.find(".//QualifierName/String")))
+        names.append(f"{name}/{qualifier}" if qualifier else name)
+    return tuple(dict.fromkeys(filter(None, names)))
+
+
 def _reduce(record: Element, kind: SourceKind) -> VocabularyRecord:
     _record_tag, ui_path, name_path = _RECORD_TAGS[kind]
     ui = _text(record.find(ui_path))
@@ -127,6 +141,7 @@ def _reduce(record: Element, kind: SourceKind) -> VocabularyRecord:
     previous = tuple(
         _qualifier_name(_text(node)) for node in record.iterfind("PreviousIndexingList/PreviousIndexing") if _text(node)
     )
+    actions = _referred_headings(record, "PharmacologicalActionList/PharmacologicalAction")
     if kind == "supplementary":
         return VocabularyRecord(
             ui=ui,
@@ -135,6 +150,8 @@ def _reduce(record: Element, kind: SourceKind) -> VocabularyRecord:
             entry_terms=entry_terms,
             last_updated=_date(record),
             previous_indexing=previous,
+            mapped_to=_referred_headings(record, "HeadingMappedToList/HeadingMappedTo"),
+            pharmacological_actions=actions,
         )
     trees = tuple(_text(node) for node in record.iterfind("TreeNumberList/TreeNumber") if _text(node))
     qualifiers = tuple(
@@ -161,6 +178,7 @@ def _reduce(record: Element, kind: SourceKind) -> VocabularyRecord:
         # MeSH database takes the year from the history note too.
         year_introduced=introduced_year(_text(record.find("HistoryNote"))),
         previous_indexing=previous,
+        pharmacological_actions=actions,
     )
 
 

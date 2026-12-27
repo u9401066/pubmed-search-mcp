@@ -73,6 +73,10 @@ REGISTERED_FIELDS = (
     "ArmGroupDescription,ArmGroupInterventionName,InterventionDescription,LocationCountry,PrimaryOutcomeDescription,"
     "SecondaryOutcomeDescription"
 )
+#: Markdown escapes in the descriptions and notes of the API, not in its titles, terms and time frames.
+_ESCAPED = re.compile(r"\\([!-/:-@\[-`{-~])")
+#: The groups of the posted adverse events with their totals. The terms, half a megabyte for some, are ``AdverseEventsModule``.
+_ADVERSE_GROUP_FIELDS = "NCTId,EventGroup,EventsTimeFrame,EventsDescription,EventsFrequencyThreshold"
 #: The most the API allows. A page is about 6 MB and takes a second or two.
 MAX_REGISTERED_PAGE = 1_000
 #: The registry answers HTTP 429 without a Retry-After from about the 11th request within ten seconds, for every
@@ -132,8 +136,68 @@ def _with(text: Any, details: Any, separator: str = ", ") -> str | None:
     return f"{text} [{separator.join(details)}]" if text and details else text or None
 
 
+def _shown(text: str | None) -> str | None:
+    """A description or note as the registry's site shows it: the API escapes these as Markdown (``HbA1c \\<6.5%``)."""
+    return _ESCAPED.sub(r"\1", text) if text else text
+
+
 def _descriptions(items: list[dict[str, Any]], title: str) -> list[str]:
-    return [_titled(item.get(title), item["description"]) for item in items if item.get("description")]
+    return [_titled(item.get(title), _shown(item["description"])) for item in items if item.get("description")]
+
+
+def _identified(study: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The number of a study and its protocol section."""
+    protocol = study.get("protocolSection")
+    identification = protocol.get("identificationModule") if isinstance(protocol, dict) else None
+    nct = identification.get("nctId") if isinstance(identification, dict) else None
+    if not isinstance(protocol, dict) or not isinstance(nct, str) or not re.fullmatch(r"NCT[0-9]{8}", nct):
+        raise_provider_schema_error("ClinicalTrials.gov")
+    return nct, protocol
+
+
+def _posted_adverse_events(study: dict[str, Any]) -> dict[str, Any]:
+    """The adverse events of one trial's posted results; a value the registry leaves out is ``None``, never 0."""
+    nct, _protocol = _identified(study)
+    posted = (study.get("resultsSection") or {}).get("adverseEventsModule") or {}
+    return {
+        "nct": nct,
+        "time_frame": posted.get("timeFrame"),
+        "reporting_description": _shown(posted.get("description")),
+        "other_threshold": posted.get("frequencyThreshold"),
+        "groups": [
+            {
+                "group": group["id"],
+                "group_title": group.get("title"),
+                "group_description": _shown(group.get("description")),
+                **{
+                    f"{kind}_{name}": group.get(f"{kind}{key}")
+                    for kind in ("serious", "other", "deaths")
+                    for name, key in (("affected", "NumAffected"), ("at_risk", "NumAtRisk"))
+                },
+            }
+            for group in posted.get("eventGroups") or []
+        ],
+        "terms": [
+            {
+                "kind": kind,
+                "organ_system": event.get("organSystem"),
+                "term": event["term"],
+                "notes": _shown(event.get("notes")),
+                "vocabulary": event.get("sourceVocabulary"),
+                "assessment": event.get("assessmentType"),
+                "counts": {
+                    item["groupId"]: {
+                        "affected": item.get("numAffected"),
+                        "at_risk": item.get("numAtRisk"),
+                        "events": item.get("numEvents"),
+                    }
+                    for item in event.get("stats") or []
+                },
+            }
+            for kind in ("serious", "other")
+            for event in posted.get(f"{kind}Events") or []
+        ],
+    }
 
 
 def _registered_study(study: dict[str, Any]) -> dict[str, Any]:
@@ -141,11 +205,7 @@ def _registered_study(study: dict[str, Any]) -> dict[str, Any]:
 
     ``NA`` (not applicable) is a statement of the registry and stays apart from a missing value.
     """
-    protocol = study.get("protocolSection")
-    identification = protocol.get("identificationModule") if isinstance(protocol, dict) else None
-    nct = identification.get("nctId") if isinstance(identification, dict) else None
-    if not isinstance(protocol, dict) or not isinstance(nct, str) or not re.fullmatch(r"NCT[0-9]{8}", nct):
-        raise_provider_schema_error("ClinicalTrials.gov")
+    nct, protocol = _identified(study)
 
     def module(name: str) -> dict[str, Any]:
         return protocol.get(f"{name}Module") or {}
@@ -406,6 +466,24 @@ class ClinicalTrialsClient:
         """The studies with these numbers, current or earlier ones, in the registry's order."""
         params = {"filter.ids": ",".join(nct_ids), "pageSize": len(nct_ids), "fields": REGISTERED_FIELDS}
         return (await self._studies_page(params, _registered_study, whole_set=True)).items
+
+    async def adverse_events(self, nct_ids: Sequence[str], *, terms: bool) -> dict[str, dict[str, Any]]:
+        """The posted adverse events of the trials with these current numbers, each with its groups.
+
+        Args:
+            nct_ids: Numbers the registry has.
+            terms: Also read every term, which can be a thousand for one trial.
+        """
+        params = {
+            "filter.ids": ",".join(nct_ids),
+            "pageSize": len(nct_ids),
+            "fields": "NCTId,AdverseEventsModule" if terms else _ADVERSE_GROUP_FIELDS,
+        }
+        page = await self._studies_page(params, _posted_adverse_events, whole_set=True)
+        found = {posted["nct"]: posted for posted in page.items}
+        if not found.keys() >= {*nct_ids}:
+            raise_provider_schema_error("ClinicalTrials.gov")
+        return found
 
     def _normalize_study(self, study: dict) -> dict[str, Any]:
         """Normalize API response to simplified format."""
