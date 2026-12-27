@@ -16,6 +16,10 @@ The hosts in ``_FIXED_HOSTS`` go through the proxy without that setting. The pac
 calls them by constant URL, as it does the E-utilities, so no foreign text chooses the
 name the proxy resolves. A redirect from them to any other host is treated as every
 other URL is.
+
+Whether an untrusted proxy opens a connection to a checked address shows only when it is asked. One that did
+not for two hosts is not asked again for a minute, so that every other link of an article does not wait for the
+same refusal. One host alone may be down, and says nothing of the proxy.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ import asyncio
 import ipaddress
 import logging
 import socket
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -62,6 +67,9 @@ _FIXED_HOSTS = frozenset(
     }
 )
 _MAX_URL_CHARS = 8_192
+#: How long a proxy that has not opened any checked address yet gets for one, and then is not asked again.
+_FIRST_CONNECT_SECONDS = 3.0
+_REFUSED_SECONDS = 60.0
 _SENSITIVE_FORWARD_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
 _IPV6_TRANSITION_NETWORKS = (
     ipaddress.ip_network("64:ff9b::/96"),
@@ -294,6 +302,27 @@ def untrusted_proxy_in_use() -> bool:
     )
 
 
+class _CheckedAddresses:
+    """Whether the proxy that is not trusted opens connections to checked addresses, as far as it was asked."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._failed: dict[str, float] = {}
+        self.opened = False
+
+    def refused(self, host: str) -> bool:
+        """Whether *host* need not be asked for: it failed within the last minute, or two others did."""
+        since = self._clock() - _REFUSED_SECONDS
+        self._failed = {name: at for name, at in self._failed.items() if at > since}
+        return not self.opened and (host in self._failed or len(self._failed) > 1)
+
+    def failed(self, host: str) -> None:
+        self._failed[host] = self._clock()
+
+
+_checked_addresses = _CheckedAddresses()
+
+
 def _cookie_header(cookies: Mapping[str, str] | None) -> str:
     if not cookies:
         return ""
@@ -403,7 +432,13 @@ async def _fetch_public_url(
             request_headers["Cookie"] = ""
 
         logger.info("Fetching validated outbound resource (redirect hop %s)", hop)
-        by_proxy = _proxied(client, target.url) and (load_settings().trust_outbound_proxy or _fixed(target.url))
+        proxied = _proxied(client, target.url)
+        by_proxy = proxied and (load_settings().trust_outbound_proxy or _fixed(target.url))
+        asks_for_address = proxied and not by_proxy
+        if asks_for_address and _checked_addresses.refused(target.url.host):
+            raise SafeOutboundError("The proxy does not connect to checked addresses", redirect_chain=chain)
+        seconds = min(policy.total_timeout, policy.silence_timeout or policy.total_timeout)
+        first = asks_for_address and not _checked_addresses.opened
         pinned_url, sni_hostname = _pinned_request_url(target)
         if by_proxy:
             pinned_url = target.url
@@ -413,9 +448,11 @@ async def _fetch_public_url(
                 pinned_url,
                 headers=request_headers,
                 follow_redirects=False,
-                timeout=min(policy.total_timeout, policy.silence_timeout or policy.total_timeout),
+                timeout=httpx.Timeout(seconds, connect=min(seconds, _FIRST_CONNECT_SECONDS) if first else seconds),
                 extensions={"sni_hostname": sni_hostname},
             ) as streamed:
+                # An answer over plain HTTP can be the refusal of the proxy itself.
+                _checked_addresses.opened |= asks_for_address and target.url.scheme == "https"
                 try:
                     if not by_proxy:
                         _validate_peer_if_available(streamed)
@@ -450,7 +487,9 @@ async def _fetch_public_url(
                     _discard_response_cookies(client, streamed)
         except SafeOutboundError:
             raise
-        except (ValueError, httpx.HTTPError, httpx.InvalidURL):
+        except (ValueError, httpx.HTTPError, httpx.InvalidURL) as exc:
+            if asks_for_address and isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.ProxyError)):
+                _checked_addresses.failed(target.url.host)
             raise SafeOutboundError("Outbound request failed", redirect_chain=chain) from None
 
         if hop >= policy.max_redirects:

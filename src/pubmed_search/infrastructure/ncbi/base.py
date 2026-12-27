@@ -112,14 +112,14 @@ def raise_ncbi_infrastructure_error(
         inherited_metadata = error.execution_metadata
         failure_kind = error.failure_kind
     else:
-        upstream_type = type(error).__name__
+        upstream_type = getattr(error, "upstream_type", None) or type(error).__name__
         # URLError, connection resets, socket timeouts and HTTP 429/5xx are
         # transient: the identical request may succeed when repeated.
         transient = classify_transient_error(error)
         retryable = transient is not None or is_retryable_error(error)
         raw_retry_after = getattr(error, "retry_after", None)
         retry_after = float(raw_retry_after) if isinstance(raw_retry_after, (int, float)) else None
-        raw_status_code = getattr(error, "status_code", None)
+        raw_status_code = error.code if isinstance(error, HTTPError) else getattr(error, "status_code", None)
         status_code = raw_status_code if isinstance(raw_status_code, int) else None
         if status_code is None and transient is not None:
             status_code = transient.status_code
@@ -255,6 +255,27 @@ def _attempt_entrez(callable_obj: Any, *args: Any, **kwargs: Any) -> Any:
             with contextlib.suppress(RuntimeError):  # loop may have shut down
                 attempt.loop.call_soon_threadsafe(attempt.limiter.defer, cooldown)
         raise RetryableOperationError(f"NCBI HTTP {exc.code}", status_code=exc.code, retry_after=retry_after) from None
+
+
+def asked_again_when_refused(func: Callable[..., T]) -> Callable[..., T]:
+    """*func*, whose first HTTP 400 is worth another attempt: NCBI now and then refuses a list of valid PMIDs.
+
+    For one request of identifiers known to be well formed; a second refusal stands.
+    """
+    refused = False
+
+    def ask(*args: Any, **kwargs: Any) -> T:
+        nonlocal refused
+        try:
+            return func(*args, **kwargs)
+        except HTTPError as exc:
+            if refused or exc.code != HTTPStatus.BAD_REQUEST:
+                raise
+            refused = True
+            exc.close()
+            raise RetryableOperationError(f"NCBI HTTP {exc.code}", status_code=exc.code) from None
+
+    return ask
 
 
 def run_entrez_callable(
@@ -398,13 +419,17 @@ class EntrezBase:
 
         return await self._execute_entrez_call(call)
 
-    async def _parallel_entrez_call(self, func: Callable[..., Any], *, name: str, limit: int, **kwargs: Any) -> Any:
+    async def _parallel_entrez_call(
+        self, func: Callable[..., Any], *, name: str, limit: int, breaker: bool = True, **kwargs: Any
+    ) -> Any:
         """An Entrez call that may run beside *limit* - 1 others of its *name*, started at the rate all calls share.
 
         It names the caller in the request itself, so it needs neither the module's settings nor their lock.
-        For requests that NCBI works on for seconds.
+        For requests that NCBI works on for seconds. Without *breaker* its failures do not hold up the other calls.
         """
         policy = replace(self._build_entrez_policy(), concurrency_name=name, concurrency_limit=limit)
+        if not breaker:
+            policy = replace(policy, circuit_breaker_policy=None)
         named = {"email": self._email, "api_key": self._api_key, "tool": self._tool, **kwargs}
 
         async def call() -> Any:

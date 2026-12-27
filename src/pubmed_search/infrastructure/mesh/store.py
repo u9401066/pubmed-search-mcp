@@ -37,9 +37,13 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
-SCHEMA_VERSION = 2
-#: Version 1 has neither ``year_introduced`` nor ``previous_indexing``.
-_READABLE = frozenset({"1", str(SCHEMA_VERSION)})
+SCHEMA_VERSION = 3
+#: The values that came with each version after the first, and what stands in for the column of an earlier store.
+_ADDED = {
+    2: {"year_introduced": "NULL", "previous_indexing": "'[]'"},
+    3: {"mapped_to": "'[]'", "pharmacological_actions": "'[]'"},
+}
+_READABLE = frozenset(map(str, range(1, SCHEMA_VERSION + 1)))
 _BATCH = 2_000
 _MAX_KEYS_PER_QUERY = 500
 
@@ -54,7 +58,9 @@ CREATE TABLE record(
     last_updated TEXT,
     content_hash TEXT NOT NULL,
     year_introduced TEXT,
-    previous_indexing TEXT NOT NULL
+    previous_indexing TEXT NOT NULL,
+    mapped_to TEXT NOT NULL,
+    pharmacological_actions TEXT NOT NULL
 );
 CREATE TABLE term(
     ui TEXT NOT NULL,
@@ -110,6 +116,8 @@ def _record_row(record: VocabularyRecord, digest: str) -> tuple[str | None, ...]
         digest,
         record.year_introduced,
         json.dumps(list(record.previous_indexing), ensure_ascii=False),
+        json.dumps(list(record.mapped_to), ensure_ascii=False),
+        json.dumps(list(record.pharmacological_actions), ensure_ascii=False),
     )
 
 
@@ -205,7 +213,7 @@ def _apply_source(db: sqlite3.Connection, kind: SourceKind, path: Path, report: 
         uis = [(record.ui,) for record in upserts]
         db.executemany("DELETE FROM term WHERE ui = ?", uis)
         db.executemany(
-            "INSERT OR REPLACE INTO record VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO record VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [_record_row(record, digest) for record, digest in zip(upserts, digests, strict=True)],
         )
         db.executemany("INSERT INTO term VALUES(?, ?, ?, ?)", [row for record in upserts for row in _term_rows(record)])
@@ -243,6 +251,12 @@ def has_current_schema(meta: Mapping[str, str]) -> bool:
     return meta.get("schema_version") == str(SCHEMA_VERSION)
 
 
+def lacking_values(meta: Mapping[str, str]) -> tuple[str, ...]:
+    """What a store of an earlier schema has for no record, by the names of :class:`VocabularyRecord`."""
+    own = int(meta.get("schema_version") or SCHEMA_VERSION)
+    return tuple(name for version, names in _ADDED.items() if version > own for name in names)
+
+
 def read_meta(path: Path) -> dict[str, str]:
     """Metadata of a store file; raises :class:`MeshStoreError` when unusable."""
     try:
@@ -267,7 +281,7 @@ class MeshStoreReader:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.meta = read_meta(path)
-        self.has_history = has_current_schema(self.meta)
+        self.lacks = lacking_values(self.meta)
         self._db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
         self._lock = threading.Lock()
         self._tree: tuple[dict[str, str], dict[str, list[str]]] | None = None
@@ -334,7 +348,9 @@ class MeshStoreReader:
 
     def _load(self, uis: set[str]) -> dict[str, VocabularyRecord]:
         found: dict[str, VocabularyRecord] = {}
-        history = "year_introduced, previous_indexing" if self.has_history else "NULL, '[]'"
+        added = ", ".join(
+            stand_in if name in self.lacks else name for names in _ADDED.values() for name, stand_in in names.items()
+        )
         ordered = sorted(uis)
         for offset in range(0, len(ordered), _MAX_KEYS_PER_QUERY):
             batch = ordered[offset : offset + _MAX_KEYS_PER_QUERY]
@@ -345,11 +361,12 @@ class MeshStoreReader:
                 batch,
             ):
                 terms.setdefault(ui, []).append(text)
-            for ui, record_type, preferred, trees, qualifiers, last_updated, introduced, previous in self._db.execute(
+            for ui, record_type, preferred, trees, qualifiers, last_updated, introduced, *lists in self._db.execute(
                 "SELECT ui, record_type, preferred, tree_numbers, qualifiers, last_updated, "  # noqa: S608  # nosec B608 - constant columns, bound placeholders
-                f"{history} FROM record WHERE ui IN ({placeholders})",
+                f"{added} FROM record WHERE ui IN ({placeholders})",
                 batch,
             ):
+                previous, mapped_to, actions = (tuple(json.loads(value)) for value in lists)
                 entry_terms = tuple(text for text in terms.get(ui, []) if text != preferred)
                 found[ui] = VocabularyRecord(
                     ui=ui,
@@ -360,7 +377,9 @@ class MeshStoreReader:
                     allowed_qualifiers=tuple(json.loads(qualifiers)),
                     last_updated=last_updated,
                     year_introduced=introduced,
-                    previous_indexing=tuple(json.loads(previous)),
+                    previous_indexing=previous,
+                    mapped_to=mapped_to,
+                    pharmacological_actions=actions,
                 )
         return found
 
@@ -382,5 +401,6 @@ __all__ = [
     "MeshStoreReader",
     "build_store",
     "has_current_schema",
+    "lacking_values",
     "read_meta",
 ]

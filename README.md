@@ -14,7 +14,7 @@ The PubMed search code can be traced to November 25, 2025 in `med-paper-assistan
 
 | Choose a version | Start here |
 | --- | --- |
-| Published v0.25.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.25.0` as its argument. Set `NCBI_EMAIL` to your research contact. The stdio command publishes 14 core research tools; set `PUBMED_TOOL_PROFILE=full` for all **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
+| Published v0.26.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.26.0` as its argument. Set `NCBI_EMAIL` to your research contact. The stdio command publishes 14 core research tools; set `PUBMED_TOOL_PROFILE=full` for all **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
 | Development checkout | Build the plugin from this checkout with the command below to test local changes. |
 
 ```sh
@@ -25,14 +25,15 @@ Select the generated directory in your agent's plugin installer. Keep the checko
 
 Four blinded review cases tested whether MeSH previews improve search decisions. [Methods, screening costs and results](docs/reports/mesh-preflight-2017/README.md)
 
-## What's new in v0.25.0
+## What's new in v0.26.0
 
-An agent with a shell did the last 20 of 60 benchmark tasks, this time with v0.24.0, without being told about the plugin. All 60 are right after blind rulings on disputed cells. In the last 20 it took data from the command in 14 and rated it 84 of 100, about the same as its own API calls (83); our goal of 99 is not reached. There is no control arm, so this does not show an advantage over own scripts. [Report (繁中)](docs/reports/noninferiority_gate2c_2026-12-26.md)
+Two agents with a shell did 39 new benchmark tasks, one with v0.25.0 of the plugin and one without. The plugin arm was not worse (1.000 against 0.998 of 1 after blind rulings), and not shown to be better: the tasks no longer tell the arms apart. Its answers cost 8.5% less, but tasks in which it did not use our tools were just as much cheaper, so the saving cannot be credited to them. It took data from the command unasked in 29 of 39 tasks and rated it 85 of 100; our goal of 99 is not reached. [Report (繁中)](docs/reports/noninferiority_duel_2026-12-27.md)
 
-- **Full text**: a paper without a DOI in PubMed no longer gets another article's title, links or text; a single article that PMC shows only as a web page is read without `NCBI_EMAIL`; `--skip NAME` leaves sections out, `--table WORDS` finds tables by caption, and a batch asks again after a temporary failure.
-- **Reference checking** names a cited journal that is another journal, finds the newest Cochrane version by review number, and says when the cited place is that of an erratum.
-- **Columns on request**: grants, titles of notices, MeSH subheadings, and the registered description of trial outcomes.
-- **Query warnings** say when PubMed ignored a `*` behind a short stem; `count --compare` takes several pairs.
+- **Posted adverse events** by arm: `trials NCT... --adverse`, or `--event REGEX` for given terms.
+- **Screened records stay out:** `--screened` on `search`, `citing`, `refs` and `similar`; `expand` can be filtered by `--match` and `--type`.
+- **Substances and concepts:** a `substances` column, and the headings that a supplementary concept is mapped to.
+- **Failures said as they are:** a browser check of PMC is a temporary failure, not a refusal by the publisher, and one failed link request no longer ends a long run.
+- **Secondary analyses** of trials are marked more often, also when PubMed has not tagged them yet.
 
 v0.20.0 introduced the shell command and made 14 core tools the default over stdio (`PUBMED_TOOL_PROFILE=full` publishes all 46). Every release is in the [changelog](CHANGELOG.md).
 

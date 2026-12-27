@@ -60,6 +60,7 @@ FulltextSourceNoticeCode = Literal[
     "conference_abstract",
     "texts_left_out",
     "supplements_not_read",
+    "image_addresses_missing",
     "tables_elsewhere",
     "text_from_pdf",
     "publication_status",

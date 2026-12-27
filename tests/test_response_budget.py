@@ -281,7 +281,7 @@ async def test_authors_with_their_orcid_and_manuscript_dates_come_only_on_reques
 async def test_grants_subheadings_and_notice_titles_come_only_on_request() -> None:
     grant = {"id": "R01 HL066391", "acronym": "HL", "agency": "NHLBI NIH HHS", "country": "United States"}
     old = {"pmid": "1", "title": "A", "comments_corrections": [{"ref_type": "ErratumIn", "pmid": "2"}], "crdt": "2020"}
-    new = {**old, "grants": [grant], "mesh_full": ["*Asthma/etiology"]}
+    new = {**old, "grants": [grant], "mesh_full": ["*Asthma/etiology"], "substances": ["Insulin [D007328]"]}
     notice = {"pmid": "2", "title": "Editor's Note: A", "crdt": "2023-04-04"}
     searcher = AsyncMock()
     searcher.fetch_details = AsyncMock(
@@ -296,7 +296,7 @@ async def test_grants_subheadings_and_notice_titles_come_only_on_request() -> No
 
     searcher.fetch_details = AsyncMock(return_value=[new])
     (full,) = json.loads(await fetch(pmids="1", output_format="json"))["articles"]
-    assert not {"grants", "mesh_full"} & set(full)
+    assert not {"grants", "mesh_full", "substances"} & set(full)
 
 
 async def test_article_fields_have_both_dates_and_the_article_a_comment_is_about() -> None:

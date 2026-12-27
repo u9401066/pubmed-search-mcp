@@ -80,3 +80,27 @@ async def test_unknown_fields_are_refused_with_the_vocabulary() -> None:
     assert parse_article_fields(" ") is None
     text = await _fetch_tool()(pmids="1", fields="impact_factor", output_format="json")
     assert "impact_factor" in text and "publication_types" in text
+
+
+async def test_design_tells_a_registered_secondary_analysis_that_pubmed_has_not_tagged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    record = {
+        "pmid": "1",
+        "title": "Pressure and choice: a post-hoc analysis of SPRINT.",
+        "abstract": "We used the data of SPRINT, a trial of two targets.",
+        "publication_types": ["Journal Article"],
+    }
+
+    async def fetch(_self: Any, _pmids: list[str], **_: Any) -> list[dict[str, Any]]:
+        return [record]
+
+    monkeypatch.setattr(Searcher, "fetch_details", fetch)
+    tool = _fetch_tool()
+
+    async def design() -> str:
+        return json.loads(await tool(pmids="1", output_format="json", fields="design"))["articles"][0]["design"]
+
+    without = await design()
+    record["databank_entries"] = ["ClinicalTrials.gov NCT01206062"]
+    assert await design() == "secondary_analysis?" != without

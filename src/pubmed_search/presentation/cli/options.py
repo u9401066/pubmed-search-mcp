@@ -47,6 +47,7 @@ FIELDS = (
     "grants",
     "notice_titles",
     "mesh_full",
+    "substances",
 )
 #: Columns that came after 0.23.0: ``--fields all`` writes them behind all others.
 NEW_FIELDS = (
@@ -59,6 +60,7 @@ NEW_FIELDS = (
     "grants",
     "notice_titles",
     "mesh_full",
+    "substances",
 )
 #: What ``--format text`` shows of every record.
 TEXT_FIELDS = ("pmid", "year", "journal", "type", "first_author", "integrity", "title", "abstract")
@@ -96,7 +98,7 @@ MESH_DEFAULT_FIELDS = (
     "entry_terms",
     "candidates",
 )
-MESH_FIELDS = (*MESH_DEFAULT_FIELDS, "all_narrower", "previous_indexing")
+MESH_FIELDS = (*MESH_DEFAULT_FIELDS, "all_narrower", "previous_indexing", "mapped_to", "pharmacological_actions")
 
 _DESCRIPTION = """\
 PubMed from the shell: data on stdout, one record per line; one line on stderr
@@ -109,7 +111,7 @@ says how complete it is and what was run.
   shared ID...        references several papers have in common; --edges: who cites whom, also between two files
   expand              records tied to several papers, in either direction
   fulltext ID...      open-access full text; --toc, --section, --table, --grep
-  trials              ClinicalTrials.gov: outcomes with time frames, dates, keywords; --papers
+  trials NCT...       ClinicalTrials.gov, also by --condition: outcomes, dates; --papers; --adverse events by arm
   mesh TERM...        the MeSH heading of a term, its entry terms and neighbours
   check-refs FILE     check a reference list against PubMed
   check-quotes FILE   check quotes against the titles and abstracts they cite
@@ -129,7 +131,7 @@ exit: 0 complete  1 a check found problems  2 wrong arguments  3 incomplete
 
 _TRIALS_POINTER = "Registration and start dates and outcomes of a trial: pubmed-search trials NCT..."
 _FIELDS_HELP = (
-    "columns: a,b,c; +a,b adds to the default ones; all. `pubmed-search fields` explains each. Known: "
+    "columns: a,b,c; +a,b adds to the default ones; all. `pubmed-search fields NAME` explains one. Known: "
     + " ".join(FIELDS)
 )
 
@@ -239,7 +241,7 @@ def _record_options(parser: argparse.ArgumentParser, limit: str, command: str) -
     _output_options(parser, _RECORD_FORMATS)
 
 
-def _filter_options(parser: argparse.ArgumentParser, sort: tuple[str, ...]) -> None:
+def _type_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--type",
         action="append",
@@ -254,9 +256,37 @@ def _filter_options(parser: argparse.ArgumentParser, sort: tuple[str, ...]) -> N
         help="with --type rct, trial, meta or systematic review: also those that only state it in title or abstract, "
         "their type with ?",
     )
+
+
+def _match_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--match",
+        action=_OnceAction,
+        metavar="QUERY",
+        help="only those a PubMed query also finds: 'delirium[mesh]', '1[uid] OR 2[uid]' for given records, "
+        "'all[sb] NOT review[pt]' for all but reviews, '\"2015/03/02\"[crdt] : \"3000\"[crdt]' for those in PubMed "
+        "from a day on, 'review[ptyp:noexp]' for a type without its narrower ones",
+    )
+
+
+def _screened_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--screened",
+        action="extend",
+        nargs="+",
+        default=[],
+        metavar="ID",
+        help="records to leave out, such as every one read so far: identifiers, a file, or -",
+    )
+
+
+def _filter_options(parser: argparse.ArgumentParser, sort: tuple[str, ...], order: str = "") -> None:
+    """The filters of a list of records and its ``--sort``; *order* tells what the default one is."""
+    _type_options(parser)
     _year_options(parser, "the QUERY" if "relevance" in sort else "--match")
     date = "" if "relevance" in sort else "; date is newest PMID first"
-    parser.add_argument("--sort", choices=sort, default=sort[0], help=f"default {sort[0]}{date}")
+    parser.add_argument("--sort", choices=sort, default=sort[0], help=f"default {sort[0]}{date}{order}")
+    _screened_option(parser)
 
 
 def _grep_option(parser: argparse.ArgumentParser) -> None:
@@ -272,11 +302,10 @@ def _grep_option(parser: argparse.ArgumentParser) -> None:
 
 
 def _year_options(parser: argparse.ArgumentParser, day_in: str = "the QUERY") -> None:
-    """``--since`` and ``--until``; *day_in* is where a day goes, empty for a command that takes none."""
+    """``--since`` and ``--until``; *day_in* is where a day goes."""
 
     def year(days: str) -> Callable[[str], int]:
-        advice = f"a day goes in {day_in}: {days}, or [crdt] for when a record entered PubMed"
-        return _year_not_day(advice if day_in else "--fields +epub_date,crdt shows the days of each record")
+        return _year_not_day(f"a day goes in {day_in}: {days}, or [crdt] for when a record entered PubMed")
 
     parser.add_argument(
         "--since",
@@ -305,6 +334,10 @@ def _mesh_options(commands: argparse._SubParsersAction[argparse.ArgumentParser])
         "year, as for most headings of the 1960s. +previous_indexing has the headings NLM used before that, with\n"
         "their years: add them to a [Mesh] search that goes further back.\n"
         "kind supplementary_concept (mostly substances) and publication_type have fields of their own in PubMed.\n"
+        "Records with a supplementary concept also get the headings in +mapped_to. +pharmacological_actions has the\n"
+        "headings of what a substance does.\n"
+        "entry_terms leaves out a term that only has the words of another in another order (Neoplasm, Malignant);\n"
+        "--fields entry_terms gives all.\n"
         "The installed NLM vocabulary answers when there is one, NCBI's MeSH database otherwise, which does not give\n"
         "all_narrower; stderr says which, and what it has not.\n\n"
         "  pubmed-search mesh 'Clostridioides difficile Infections' 'heart attack'\n"
@@ -445,15 +478,14 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         )
         link = _command(commands, name, text, several + ("" if name == "similar" else both))
         link.add_argument("ids", nargs="+", metavar="ID", help="an identifier, a file, or - for stdin")
-        _filter_options(link, ("listed", "date", "citations"))
-        link.add_argument(
-            "--match",
-            action=_OnceAction,
-            metavar="QUERY",
-            help="only those a PubMed query also finds: 'delirium[mesh]', '1[uid] OR 2[uid]' for given records, "
-            "'all[sb] NOT review[pt]' for all but reviews, '\"2015/03/02\"[crdt] : \"3000\"[crdt]' for those in PubMed "
-            "from a day on, 'review[ptyp:noexp]' for a type without its narrower ones",
+        # A row of refs is easily taken for the number of the reference, which it is not.
+        order = (
+            "; listed has the references in the order PubMed has them for the article, then those only iCite lists, in "
+            "no order; one without a PMID is not listed, so a row is not the reference number: that is in fulltext ID "
+            "--section references"
         )
+        _filter_options(link, ("listed", "date", "citations"), order if name == "refs" else "")
+        _match_option(link)
         link.add_argument("--all", action="store_true", help="every record, which is the default")
         _record_options(link, "records written (default: all)", name)
 
@@ -462,7 +494,11 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     fulltext = _command(
         commands,
         "fulltext",
-        "Full text of open-access articles as plain Markdown, never shortened.",
+        "Full text of open-access articles as plain Markdown, never shortened.\n\n"
+        "  pubmed-search fulltext PMC8860036 PMC9553471 -o texts/ --images   # a file each, and the figures\n"
+        "  pubmed-search fulltext PMC8860036 --table all   # or 1,3 or baseline\n"
+        "  pubmed-search fulltext PMC8860036 --grep 'sepsis|enterocolitis' --fields +cites   # sentences and rows, "
+        "with the PMIDs they cite",
         "Abstract, body, tables, figure and supplement legends, back matter and the reference list. Figures are\n"
         "given as the image address; supplementary files are named with their address, not read. Without readable\n"
         "text: the abstract, marked ABSTRACT ONLY. A table row is | cell | cell |, and |---| stands below the heading\n"
@@ -472,9 +508,7 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         "and links; one listed as open may take up to 60 s. In heading rows \u2190 marks a column covered by the heading\n"
         "to its left; data that spans is repeated.\n"
         f"{_TRIALS_POINTER}\n\n"
-        "Many articles in one run, a file each:\n"
-        "  pubmed-search fulltext PMC8860036 PMC9553471 PMC11144431 -o texts/ --images\n"
-        "The same without the parts named; everything else stays, also a heading that only has the word, such as\n"
+        "Without the parts named; everything else stays, also a heading that only has the word, such as\n"
         "Discussion topics, and a section of two parts such as Results and discussion when only one is named:\n"
         "  pubmed-search fulltext PMC8860036 PMC9553471 PMC11144431 -o texts/ --skip introduction \\\n"
         "    --skip discussion --skip 'back matter' --skip references",
@@ -514,8 +548,8 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         "--skip",
         action="append",
         metavar="NAME",
-        help="leave this section out, with the tables under it: names as for --section, also references and "
-        "'back matter'; repeatable, or several with commas; an article without it is no error; with --table: takes tables away from those asked for",
+        help="leave this section out, with the tables under it: names as for --section, also tables, "
+        "references and 'back matter'; repeatable, or several with commas; an article without it is no error; with --table: takes tables away from those asked for",
     )
     _output_options(
         fulltext,
@@ -584,6 +618,7 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     _output_options(quotes)
 
     fields = _command(commands, "fields", "What each column of --fields means, and which are written by default.")
+    fields.add_argument("names", nargs="*", metavar="NAME", help="only these columns")
     _output_options(fields)
     return parser
 

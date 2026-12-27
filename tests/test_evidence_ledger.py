@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -395,6 +396,17 @@ async def test_gap_grid_counts_cells_and_related_records_their_relation(tmp_path
     with SQLiteEvidenceLedgerStore(tmp_path).unit("grid", write=False) as unit:
         found_by = {row["pmid"]: row["found_by"] for row in unit.records()}
     assert [entry["source"] for entry in found_by["502"]] == ["related:similar:123", "related:citing:123"]
+
+
+async def test_related_records_without_elink_are_not_logged_as_complete(tmp_path: Path) -> None:
+    from pubmed_search.application.evidence_ledger import run_purpose
+
+    pubmed = PubMed({})
+    pubmed.get_linked_pmids = AsyncMock(return_value=LinkedPmids(("501",), elink_unavailable=True))  # type: ignore[method-assign]
+    service = EvidenceLedgerService(SQLiteEvidenceLedgerStore(tmp_path), pubmed)
+    service.create("seed", "What is related?")
+    related = await run_purpose(service, pubmed, "seed", agent="lead", purpose="related", seed_pmids=["123"])
+    assert {row["complete"] for row in related["searches"]} == {False}
 
 
 async def test_gap_grid_splits_each_cell_into_primary_and_secondary_counts(tmp_path: Path) -> None:

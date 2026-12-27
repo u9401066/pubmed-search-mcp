@@ -14,6 +14,7 @@ from pubmed_search.infrastructure.http import safe_outbound
 from pubmed_search.infrastructure.http.safe_outbound import (
     OutboundResponseTooLargeError,
     SafeFetchPolicy,
+    SafeOutboundError,
     UnsafeOutboundURLError,
     fetch_public_url,
     redact_url_for_log,
@@ -407,3 +408,56 @@ async def test_a_trusted_proxy_is_not_asked_for_internal_or_exempt_hosts(
                 await fetch_public_url(url, policy=policy, resolver=private_resolver, client=client)
     # A host exempt from the proxy is reached directly, so its checked address is used.
     assert asked == ["93.184.216.34"]
+
+
+@pytest.mark.parametrize("opens", [False, True])
+async def test_a_proxy_that_opens_no_checked_address_is_not_waited_for_again(
+    opens: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The links of an article nobody hands out took nine of its fifteen seconds, each waiting for the same refusal."""
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:3128")
+    now = 100.0
+    monkeypatch.setattr(safe_outbound, "_checked_addresses", safe_outbound._CheckedAddresses(lambda: now))
+    asked: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.extensions["timeout"]["connect"])
+        if request.url.scheme == "http":
+            return httpx.Response(403, content=b"the proxy does not allow this", request=request)
+        if request.headers["host"] == "down.example" or not (opens or request.url.host == "pmc.ncbi.nlm.nih.gov"):
+            raise httpx.ConnectTimeout("no answer", request=request)
+        return httpx.Response(200, content=b"text", request=request)
+
+    async with _client_of_the_environment(monkeypatch, handler) as client:
+
+        async def opened(host: str, scheme: str = "https") -> bool:
+            try:
+                await fetch_public_url(
+                    f"{scheme}://{host}/a",
+                    policy=SafeFetchPolicy(max_bytes=64),
+                    resolver=_public_resolver,
+                    client=client,
+                )
+            except SafeOutboundError:
+                return False
+            return True
+
+        # What a proxy answers over plain HTTP can be its own refusal, so it proves nothing.
+        assert await opened("plain.example", "http")
+        # One publisher that is down does not speak for the proxy: the next one is still asked for.
+        assert not await opened("down.example")
+        assert await opened("papers.example") is opens
+        assert not await opened("down.example")
+        assert await opened("other.example") is opens
+        # The hosts the proxy is asked for by name are read all the same.
+        assert await opened("pmc.ncbi.nlm.nih.gov")
+        if opens:
+            assert asked == [3.0, 3.0, 3.0, 20.0, 20.0, 20.0]
+        else:
+            assert asked == [3.0, 3.0, 3.0, 20.0]
+            now += 61
+            assert not await opened("papers.example")
+            assert len(asked) == 5

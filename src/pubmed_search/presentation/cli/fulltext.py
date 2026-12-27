@@ -30,7 +30,7 @@ from pubmed_search.application.fulltext.explain import (
     text_notes,
     why_no_text,
 )
-from pubmed_search.application.fulltext.images import read_images
+from pubmed_search.application.fulltext.images import PAGE_REFUSED, page_refused, read_images
 from pubmed_search.application.fulltext.notices import abstract_with_status, retrieve_with_status
 from pubmed_search.application.fulltext.retry import SecondAttempts
 from pubmed_search.application.fulltext.sections import (
@@ -228,6 +228,7 @@ async def _printed(
     unread = _Unread()
     imageless: list[str] = []
     skipped: set[str] = set()
+    advice = _Advice(args)
     progress = _Progress(len(identifiers), abstracts_only)
     output.done = str(progress)
     if header and not several_files:
@@ -367,13 +368,21 @@ async def _printed(
             output.problems += [f"{identifier}: {problem}" for problem in problems]
             if problems or not article.checked:
                 output.code = EXIT_INCOMPLETE
+            about: list[str] = []
             if patterns:
                 output.summary = [f"matches\t{matches}"]
             else:
                 size = f"{sum(len(section.content) for section in sections)} characters"
                 kinds = "" if article.result.has_retrieved_text else f"{_lone_part(sections, references)} only, "
                 source = article.result.fulltext_source_name if article.asked_for_text else "PubMed"
-                output.summary.append(tsv_line((identifier, kinds + size, *([source] if source else []))))
+                about = [kinds + size, *([source] if source else [])]
+            refused = page_refused(sections)
+            if refused:
+                output.problems.append(
+                    f"{identifier}: {PAGE_REFUSED}, so image addresses are missing; run again in a few minutes"
+                )
+            if article.result.has_retrieved_text:
+                advice.add(sections, names)
             if args.images:
                 saved = await read_images(
                     sections, Path(output.part).stem, get_figure_client().read_image, page_asked=not batch
@@ -381,14 +390,18 @@ async def _printed(
                 sections = saved.sections
                 for name, data in saved.files.items():
                     write_image(args.out / name, data)
-                output.summary.append(tsv_line(("images", identifier, len(saved.files))))
+                about.append(f"{len(saved.files)} image{'' if len(saved.files) == 1 else 's'}")
                 output.problems += [f"{identifier}: {problem}" for problem in saved.problems]
                 imageless += [identifier] if saved.on_page else []
-                if saved.problems or saved.on_page:
+                if saved.problems or saved.on_page or refused:
                     output.code = EXIT_INCOMPLETE
                     progress.without_images += 1
                 if selection and selection.body_available and selection.structured and (none := no_figures(sections)):
                     output.problems.append(f"{identifier}: {none}")
+            if batch and not several_files:
+                output.summary += [tsv_line((identifier, *about))] if about else []
+            else:
+                output.about[output.part] = about
             output.done = " | ".join(
                 [
                     str(progress),
@@ -405,11 +418,12 @@ async def _printed(
                     yield ""
                 printed += 1
                 if headed:
-                    yield f"{_heading(identifier, article, _lone_part(sections, references))}\n"
+                    yield f"{_heading(identifier, article, _lone_part(sections, references), batch=batch)}\n"
             # Tables differ in their columns, so rows of several say which one they belong to.
             labelled = _names_several_tables(args.table) or any(len(found) > 1 for found in by_words.values())
             for line in _rendered(args, form, columns, identifier, rows, sections, labelled=labelled):
                 yield line
+        output.hint = str(advice)
         output.problems += [f"cites is empty, {why}: {some(articles)}" for why, articles in unlinked.items()]
         if with_supplements:
             output.problems.append(f"supplementary files not read: {some(with_supplements)}")
@@ -458,6 +472,38 @@ class _Progress:
         }
         return " | ".join(
             [f"{self.read} of {self.asked} articles read", *(f"{what} {n}" for what, n in others.items() if n)]
+        )
+
+
+class _Advice:
+    """The options of use for the articles that were written, said once in a run: only those that apply."""
+
+    _PARTS = ("introduction", "discussion", "references")
+
+    def __init__(self, args: argparse.Namespace) -> None:
+        of_text = not (args.toc or args.table or args.grep)
+        self._for_images = of_text and args.format == "text" and not args.images
+        self._for_parts = of_text and not (args.section or args.skip)
+        self._images = "--images" if args.out is not None and args.out.is_dir() else "-o DIR/ --images"
+        self._read = self._pictured = 0
+        self._found: set[str] = set()
+
+    def add(self, sections: Sequence[FulltextSection], names: Mapping[FulltextSection, str]) -> None:
+        self._read += 1
+        self._pictured += any(url.startswith("http") for section in sections for url in section.images or ())
+        for part in self._PARTS:
+            self._found |= {part} if without_sections([part], list(names))[1] else set()
+
+    def __str__(self) -> str:
+        """One line, empty when nothing applies."""
+        parts = ",".join(part for part in self._PARTS if part in self._found)
+        whose = f" of {self._pictured} texts" if self._pictured > 1 else ""
+        less = f"to read less: {f'--skip {parts} or ' if parts else ''}--grep REGEX"
+        return "; ".join(
+            [
+                *([f"{self._images} also saves the figures{whose}"] if self._for_images and self._pictured else []),
+                *([less] if self._for_parts and self._read else []),
+            ]
         )
 
 
@@ -625,9 +671,11 @@ def _provenance(result: FulltextServiceResult) -> list[str]:
     return [fact for fact in facts if fact]
 
 
-def _heading(identifier: str, article: _Article, part: str) -> str:
+def _heading(identifier: str, article: _Article, part: str, *, batch: bool) -> str:
     result = article.result
     lacking = "no readable full text"
+    if batch and has_pmc_page(result):
+        lacking = f"its page in PMC was not tried; run fulltext {identifier} alone"
     if temporary_failures(result):
         lacking = "the full text was not read: temporary failure, run again"
     if not article.asked_for_text:

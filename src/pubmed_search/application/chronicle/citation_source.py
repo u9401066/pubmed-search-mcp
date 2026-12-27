@@ -71,7 +71,7 @@ def _check_type_diagnostics(name: str, snapshot: dict[str, Any], terms: Collecti
 
 
 #: iCite fields of a citation neighbourhood (seed expansion, co-citation checks).
-ICITE_LINK_FIELDS = ["pmid", "year", "title", "references", "citation_count"]
+ICITE_LINK_FIELDS = ["pmid", "year", "title", "doi", "references", "citation_count"]
 
 
 @dataclass(frozen=True)
@@ -85,6 +85,8 @@ class CitationLinks:
         cited_by: PMIDs citing it; empty unless requested.
         citation_count: iCite's count of citing PMIDs (known without the list).
         title: Article title as iCite has it.
+        doi: Its DOI, likewise.
+        cites_itself: iCite lists the paper among its own references, which ``references`` leaves out.
     """
 
     pmid: str
@@ -93,6 +95,8 @@ class CitationLinks:
     cited_by: tuple[str, ...]
     citation_count: int
     title: str = ""
+    doi: str = ""
+    cites_itself: bool = False
 
 
 @dataclass(frozen=True)
@@ -260,6 +264,8 @@ class SearcherCitationSource:
                 cited_by=_pmid_list(row.get("cited_by"), exclude=record.pmid) if with_cited_by else (),
                 citation_count=count if isinstance(count, int) and not isinstance(count, bool) and count >= 0 else 0,
                 title=record.title,
+                doi=str(row.get("doi") or ""),
+                cites_itself=record.pmid in map(_pmid, row.get("references") or ()),
             )
         return links
 

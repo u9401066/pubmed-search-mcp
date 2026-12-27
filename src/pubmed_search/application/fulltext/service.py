@@ -58,6 +58,7 @@ from .coverage import (
 )
 from .doi_check import REGISTRY, DoiCheck
 from .explain import table_gap_note, version_note
+from .images import PAGE_REFUSED
 from .plan import FulltextAccessContext, build_fulltext_plan
 from .racing import MIN_USEFUL_BUDGET_SECONDS, FulltextDeadline, HedgedAttempt, HedgedOutcome, run_hedged
 from .registry import FulltextRegistry, get_fulltext_registry
@@ -724,16 +725,19 @@ class FulltextService:
         def with_images(section: FulltextSection) -> FulltextSection:
             names = section.images or ()
             found = {name: name if name.startswith("https://") else addresses.get(name) for name in names}
-            lines = [f"Image: {url}" for url in found.values() if url]
+            known = [url for url in found.values() if url and url != PAGE_REFUSED]
+            lines = [f"Image: {url}" for url in known]
             page = f"https://pmc.ncbi.nlm.nih.gov/articles/{result.pmcid}/"
             if not names:
                 lines.append(f"Image: none in the source; see {page}")
+            elif PAGE_REFUSED in found.values():
+                lines.append(f"Image: address not known, {PAGE_REFUSED}; ask again in a few minutes, or open {page}")
             elif any(url is None and name not in addresses for name, url in found.items()):
                 lines.append(f"Image: address not known, the lookup did not finish; retry, or see {page}")
             elif None in found.values():
                 alone = "not in the PMC Open Access files; read this article alone to look on its page,"
                 lines.append(f"Image: {'no address found; see' if on_page else alone} {page}")
-            images = tuple(url or name for name, url in found.items())
+            images = tuple(url if url in known else name for name, url in found.items())
             return replace(section, content="\n".join([section.content, *lines]), images=images)
 
         changed = {section: with_images(section) for section in figures}
@@ -1847,6 +1851,8 @@ class FulltextService:
             )
             if figure_result.figures:
                 result.figures = [figure.to_dict() for figure in figure_result.figures]
+                if not all(figure.get("image_url") for figure in result.figures) and figure_result.notes:
+                    result.record_source_notice(source, "image_addresses_missing", "; ".join(figure_result.notes))
             if figure_result.error:
                 result.record_source_error(source)
             else:

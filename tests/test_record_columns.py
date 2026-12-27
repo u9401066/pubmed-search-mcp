@@ -112,6 +112,31 @@ def test_a_trial_number_of_the_abstract_is_told_from_one_pubmed_lists() -> None:
     assert row["registry"] == ["NCT03759938", "ISRCTN17896007?"]
 
 
+def test_a_listed_number_of_digits_alone_names_its_databank() -> None:
+    """As PMIDs 36303476 and 40890417 have them."""
+    entry = "<DataBank><DataBankName>{}</DataBankName><AccessionNumberList>{}</AccessionNumberList></DataBank>"
+    banks = [("ISRCTN", "49474281"), ("EudraCT", "2017-003674-17"), ("JPRN", "UMIN000051525")]
+    listed = "".join(entry.format(name, f"<AccessionNumber>{number}</AccessionNumber>") for name, number in banks)
+    row = _values("1", _OF_2024, inside=f'<Language>eng</Language><DataBankList CompleteYN="Y">{listed}</DataBankList>')
+    assert row["registry"] == ["ISRCTN 49474281", "2017-003674-17", "UMIN000051525"]
+
+
+def test_the_substances_of_a_record_have_their_numbers() -> None:
+    """As PMID 31593484 has them."""
+    chemical = '<Chemical><RegistryNumber>{}</RegistryNumber><NameOfSubstance UI="{}">{}</NameOfSubstance></Chemical>'
+    after = (
+        f"<ChemicalList>{chemical.format('0', 'D009944', 'Organoplatinum Compounds')}"
+        f"{chemical.format('04ZR38536J', 'D000077150', 'Oxaliplatin')}</ChemicalList>"
+        '<SupplMeshList><SupplMeshName Type="Protocol" UI="C410216">Folfox protocol</SupplMeshName></SupplMeshList>'
+    )
+    assert _values("31593484", _OF_2024, after=after)["substances"] == [
+        "Organoplatinum Compounds [D009944]",
+        "Oxaliplatin [04ZR38536J; D000077150]",
+        "Folfox protocol [C410216]",
+    ]
+    assert _values("1", _OF_2024)["substances"] is None
+
+
 @pytest.mark.parametrize(
     ("inside", "after", "kinds"),
     [

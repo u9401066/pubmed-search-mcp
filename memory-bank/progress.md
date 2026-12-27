@@ -1,12 +1,19 @@
-# Progress (Updated: 2026-12-25)
+# Progress (Updated: 2026-12-27)
+
+## 2026-12-27 — v0.26.0 comparison of two arms and its deductions
+
+- Done: 39 of 40 tasks in both arms on 0.25.0 ($108, about $2 over the approved
+  amount), 23 cells ruled by two blind judges, 32 deductions reproduced, most
+  repaired in four packages and reviewed.
+- Open: a benchmark at which an agent alone clearly fails (R5 screening against
+  a shell baseline); the remaining 390 tasks are not recommended.
 
 ## 2026-12-26 — v0.25.0 last batch of gate 2 and its deductions
 
 - Done: the last 20 tasks on 0.24.0 with a survey (all right after a blind
   ruling on one cell, data from the command in 14, command rated 84), gate 2
   summarized, deductions reproduced and repaired in six packages.
-- Open: the next step of the benchmark (40 tasks, both arms, about $106) waits
-  for the user's approval; satisfaction goal of 99 not reached.
+- Open: satisfaction goal of 99 not reached.
 
 ## 2026-12-26 — v0.24.0 second batch of gate 2 and its obstacles
 

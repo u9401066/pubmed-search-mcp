@@ -13,7 +13,7 @@ from pubmed_search.application.evidence_ledger import EvidenceLedgerError, Evide
 from pubmed_search.application.evidence_ledger.expansion import SeedNeighbours, rank_candidates
 from pubmed_search.infrastructure.evidence_ledger import SQLiteEvidenceLedgerStore
 from pubmed_search.infrastructure.ncbi.base import NCBIInfrastructureError
-from pubmed_search.infrastructure.ncbi.citation import CitationMixin
+from pubmed_search.infrastructure.ncbi.citation import CitationMixin, _read_entrez_handle
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -284,7 +284,9 @@ async def test_similarity_scores_are_read_per_article_in_batches() -> None:
     class Searcher(CitationMixin):
         async def _rate_limited_call(self, func: Any, *args: Any, **kwargs: Any) -> Any:  # type: ignore[override]
             requests.append(kwargs)
-            return _elink(*((pmid, [(pmid, "99"), ("7", "5"), ("8", "50")]) for pmid in kwargs["id"]))
+            return _read_entrez_handle(
+                _elink(*((pmid, [(pmid, "99"), ("7", "5"), ("8", "50")]) for pmid in kwargs["id"]))
+            )
 
     scores = await Searcher().get_similar_article_scores([str(n) for n in range(100, 125)], per_article=1)
 
@@ -303,7 +305,8 @@ async def test_pubmed_links_are_read_per_article_in_batches() -> None:
 
         async def _parallel_entrez_call(self, func: Any, **kwargs: Any) -> Any:  # type: ignore[override]
             text = _elink(*((pmid, [(f"9{pmid}", "0")]) for pmid in kwargs["id"] if pmid not in dropped)).getvalue()
-            return io.BytesIO(text.replace(b"<LinkName>pubmed_pubmed<", f"<LinkName>{kwargs['linkname']}<".encode()))
+            named = f"<LinkName>{kwargs['linkname']}<".encode()
+            return _read_entrez_handle(io.BytesIO(text.replace(b"<LinkName>pubmed_pubmed<", named)))
 
     pmids = [str(number) for number in range(100, 145)]
     assert await Searcher().get_pubmed_links(pmids, "citing") == {pmid: {f"9{pmid}": "pubmed"} for pmid in pmids}
@@ -319,7 +322,7 @@ async def test_a_merged_similarity_response_is_rejected() -> None:
     class Searcher(CitationMixin):
         async def _rate_limited_call(self, func: Any, *args: Any, **kwargs: Any) -> Any:  # type: ignore[override]
             text = _elink(("1", [("7", "5")])).getvalue().replace(b"<Id>1</Id>", b"<Id>1</Id><Id>2</Id>", 1)
-            return io.BytesIO(text)
+            return _read_entrez_handle(io.BytesIO(text))
 
     with pytest.raises(NCBIInfrastructureError):
         await Searcher().get_similar_article_scores(["1", "2"])

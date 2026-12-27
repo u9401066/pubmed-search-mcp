@@ -34,6 +34,7 @@ from .base import (
     NCBIProviderSchemaError,
     SearchStrategy,
     article_title,
+    asked_again_when_refused,
     execute_entrez_operation,
     original_title,
     raise_ncbi_infrastructure_error,
@@ -487,6 +488,7 @@ class SearchMixin:
         api_key = getattr(self, "_api_key", None)
         email = getattr(self, "_email", None)
         tool = getattr(self, "_tool", DEFAULT_ENTREZ_TOOL)
+        efetch = asked_again_when_refused(Entrez.efetch)
 
         async def do_fetch() -> Any:
             kwargs: dict[str, Any] = {
@@ -506,7 +508,7 @@ class SearchMixin:
             handle = await asyncio.to_thread(
                 run_entrez_callable,
                 Entrez,
-                Entrez.efetch,
+                efetch,
                 **kwargs,
             )
             try:
@@ -685,6 +687,7 @@ class SearchMixin:
             "keywords": keywords,
             "mesh_terms": mesh_terms,
             "mesh_full": self._extract_full_headings(medline_citation),
+            "substances": self._extract_substances(medline_citation),
             "doi": doi,
             "pmc_id": pmc_id,
             "language": language,
@@ -762,6 +765,7 @@ class SearchMixin:
             "keywords": self._extract_keywords(document),
             "mesh_terms": [],
             "mesh_full": [],
+            "substances": [],
             "doi": doi,
             "pmc_id": pmc_id,
             "language": self._extract_language(document),
@@ -1120,6 +1124,25 @@ class SearchMixin:
             for mesh in medline_citation.get("MeshHeadingList") or ()
             if "DescriptorName" in mesh
         ]
+
+    @staticmethod
+    def _extract_substances(medline_citation: dict) -> list[str]:
+        """Each substance with its registry number and MeSH ID, then the supplementary concepts that are none.
+
+        ``Oxaliplatin [04ZR38536J; D000077150]``, ``Antihypertensive Agents [D000959]``, ``Folfox protocol [C410216]``;
+        PubMed gives ``0`` where there is no registry number.
+        """
+        named = [
+            (chemical["NameOfSubstance"], str(chemical.get("RegistryNumber") or "0"))
+            for chemical in medline_citation.get("ChemicalList") or ()
+            if "NameOfSubstance" in chemical
+        ] + [(name, "0") for name in medline_citation.get("SupplMeshList") or ()]
+        found = []
+        for name, number in named:
+            numbers = [number if number != "0" else "", getattr(name, "attributes", {}).get("UI", "")]
+            brackets = "; ".join(filter(None, numbers))
+            found.append(f"{name} [{brackets}]" if brackets else str(name))
+        return list(dict.fromkeys(found))
 
     def filter_results(self, results: list[dict[str, Any]], min_sample_size: int | None = None) -> list[dict[str, Any]]:
         """

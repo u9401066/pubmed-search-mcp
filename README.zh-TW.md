@@ -12,7 +12,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.25.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.25.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.26.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.26.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -23,14 +23,15 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 
 四個回顧主題的盲測記錄了 agent 看過 MeSH 預查後的選擇、找回的已知納入篇目與新增待篩筆數。[方法與逐題結果](docs/reports/mesh-preflight-2017/README.md)
 
-## v0.25.0 更新
+## v0.26.0 更新
 
-有 shell 的 agent 做完 60 題測試的最後 20 題，這次用 v0.24.0，提示詞同樣不提外掛。有爭議的格子經裁決後，60 題都對。最後 20 題中，它在 14 題用指令取得資料，給指令 84 分，和自己呼叫 API（83 分）差不多，沒有達到 99 分的目標。這一關沒有對照組，不能說比自己寫程式好。[報告](docs/reports/noninferiority_gate2c_2026-12-26.md)
+兩組有 shell 的 agent 做了 39 題新題目，一組裝 v0.25.0 的外掛，一組沒裝。裁決後，有外掛的那組不輸（滿分 1，1.000 對 0.998），但沒有證明更好，因為題目已經分不出高下。它的作答費用低 8.5%，可是沒用到我們工具的題目也一樣便宜，所以不能算是工具的功勞。沒有提示時，它在 39 題中的 29 題用指令取得資料，給指令 85 分，沒有達到 99 分的目標。[報告](docs/reports/noninferiority_duel_2026-12-27.md)
 
-- **全文**：PubMed 沒有 DOI 的論文，不再放上另一篇文章的標題、連結或內文；PMC 只提供網頁的文章，單篇讀取時不必設定 `NCBI_EMAIL`；`--skip NAME` 略過章節，`--table 詞語` 依標題找表格，批次讀取遇到暫時失敗會再試一次。
-- **書目查核**：指出引用的期刊其實是另一本，依回顧編號找出 Cochrane 最新版本，並說明引用的卷頁其實屬於勘誤。
-- **要求時提供的欄位**：經費、公告標題、MeSH 副標題，以及試驗註冊的結果指標說明。
-- **查詢警告**：說明 PubMed 忽略了過短字根後的 `*`；`count --compare` 可一次比較多組。
+- **已公布的不良事件：** `trials NCT... --adverse` 列出各組數據，`--event REGEX` 只列指定的事件。
+- **排除已讀的紀錄：** `search`、`citing`、`refs`、`similar` 都有 `--screened`；`expand` 可用 `--match` 與 `--type` 篩選。
+- **物質與概念：** 新增 `substances` 欄，以及補充概念對應到的 MeSH 標題。
+- **如實說明失敗：** PMC 要求瀏覽器驗證是暫時失敗，不再寫成出版社拒絕；一次連線失敗不再讓整批引用查詢中斷。
+- **試驗的次級分析** 辨識得更多，包括 PubMed 還沒標類型的。
 
 v0.20.0 新增 shell 指令，並把 stdio 預設改為 14 個核心工具（設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 46 個）。各版本的完整變更見 [CHANGELOG](CHANGELOG.md)。
 

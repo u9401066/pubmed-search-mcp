@@ -187,6 +187,22 @@ def test_the_page_behind_a_doi_is_no_part_of_it() -> None:
     assert parse_reference_text(text, index=1).doi == "10.1159/000236039"
 
 
+@pytest.mark.parametrize(
+    ("text", "pmid"),
+    [("33739211", "33739211"), ("[4] 675060.", "675060"), ("2021", ""), ("0033739211", ""), ("12579 patients", "")],
+)
+def test_an_entry_that_is_only_a_number_is_a_pmid(text: str, pmid: str) -> None:
+    assert parse_reference_text(text, index=1).pmid == pmid
+
+
+async def test_a_bare_pmid_is_checked_like_one_that_says_what_it_is() -> None:
+    assert await _check("19738394", "19738394") == await _check("PMID: 19738394", "19738394")
+    assert (await _check("19738394", "19738394"))[0] == "OK"
+    verdict, findings = await _check("19738395", "19738394")
+    assert verdict == "UNSURE" and "PubMed has no record with PMID 19738395" in findings
+    assert "says little" not in findings
+
+
 MARINA = "Marina, N., Kasymov, V., Ackland, G. L., Kasparov, S., and Gourine, A. V. (2016). “Astrocytes and brain hypoxia,” in "
 
 

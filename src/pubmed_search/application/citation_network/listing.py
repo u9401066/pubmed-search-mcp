@@ -17,7 +17,8 @@ Design:
     equals. References with nearly the same title that stay separate, and those
     by the same authors in another journal whose title mostly holds the other,
     are reported with the reason. What of them is one work the reader knows,
-    and can say (``same_work``).
+    and can say (``same_work``). Versions of a Cochrane review have its number
+    in their DOI, so they are named whatever their titles and years are.
 
 Maintenance:
     Provider access goes through :class:`LinkSearcher` and the chronicle's
@@ -44,6 +45,8 @@ from pubmed_search.application.records import (
     unrecorded_citations,
 )
 from pubmed_search.application.untagged import MAX_READ, Untagged, stating, wording
+from pubmed_search.domain.services.publication_integrity import cochrane_review
+from pubmed_search.domain.value_objects.linked_pmids import LINK_SOURCES
 from pubmed_search.domain.value_objects.publication_types import book_label, publication_type_terms
 from pubmed_search.shared.article_identity import normalize_article_title
 from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchError
@@ -67,6 +70,8 @@ EDGE_REFERENCES = 25
 _MERGE_WINDOW = 2_000
 #: How the reason ends that keeps two references apart that are likely one work.
 SAME_AUTHORS = ", same leading authors"
+#: How it begins for two versions of one Cochrane review.
+SAME_REVIEW = "version of Cochrane review "
 #: Shorter titles ("Postoperative delirium") name different papers of one year.
 _MIN_MERGE_WORDS = 5
 #: Authors compared between versions; one journal may list a committee before the first author.
@@ -236,6 +241,8 @@ class SharedReferences:
         links_failed: Those records were asked for, and PubMed did not answer.
         listed: How many references PubMed and iCite list for each paper whose PubMed record was read.
         elink_only: The references of each paper that only ELink lists, see :data:`LINK_SOURCES`.
+        set_edge_sources: Who lists each citation of ``set_edges``, some of :data:`LINK_SOURCES`, by citing and cited.
+        citing_themselves: The papers that iCite lists as citing themselves, which is left out.
         misnamed: What is not counted for each paper although it has the DOI, see :attr:`LinkedPmids.misnamed`.
         newer: The citations of a listed reference, or between papers of the set, whose cited record is newer than
             the citing paper: citing to cited.
@@ -254,19 +261,21 @@ class SharedReferences:
     links_failed: bool = False
     listed: dict[str, tuple[int, int]] = field(default_factory=dict)
     elink_only: dict[str, list[str]] = field(default_factory=dict)
+    set_edge_sources: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
+    citing_themselves: list[str] = field(default_factory=list)
     misnamed: dict[str, dict[str, str]] = field(default_factory=dict)
     newer: dict[str, list[str]] = field(default_factory=dict)
     undated: Reading = field(default_factory=Reading)
 
     def likely_versions(self) -> list[tuple[str, str]]:
-        """Pairs that count apart although their titles are nearly the same and their leading authors too."""
+        """Pairs that count apart although title and leading authors are nearly the same, or the Cochrane review is."""
         lead = {pmid: record.pmid for record in self.records for pmid in (record.pmid, *record.versions)}
         return sorted(
             {
                 (min(record.pmid, lead[other], key=int), max(record.pmid, lead[other], key=int))
                 for record in self.records
                 for other, reason in record.near_identical.items()
-                if other in lead and reason.endswith(SAME_AUTHORS)
+                if other in lead and (reason.endswith(SAME_AUTHORS) or reason.startswith(SAME_REVIEW))
             },
             key=lambda pair: (int(pair[0]), int(pair[1])),
         )
@@ -532,7 +541,12 @@ async def _merge_versions(
         return years[0] is not None and years[1] is not None and abs(years[0] - years[1]) <= 1
 
     similar = _near_titles(titles)
-    pairs = [pair for pair, near in similar.items() if near or together(*pair)]
+    versions_of: dict[str, list[str]] = defaultdict(list)
+    for pmid in sorted(cited_by, key=int):
+        if review := cochrane_review({"doi": links[pmid].doi if pmid in links else ""}):
+            versions_of[review[0]].append(pmid)
+    reviews = {pair: number for number, group in versions_of.items() for pair in combinations(group, 2)}
+    pairs = [pair for pair, near in similar.items() if (near or together(*pair)) and pair not in reviews]
     bylines = await searcher.get_citation_metrics(
         sorted({pmid for group in (*pairs, *same_work) for pmid in group}, key=int), fields=["authors", "journal"]
     )
@@ -554,7 +568,8 @@ async def _merge_versions(
         same = difference is None and together(one, other) and len(names[0].keys() & names[1].keys()) >= enough
         return f"{reason}{SAME_AUTHORS if same else ''}"
 
-    apart = {
+    apart: dict[tuple[str, str], str | None] = {pair: f"{SAME_REVIEW}{number}" for pair, number in reviews.items()}
+    apart |= {
         pair: reason
         for pair in sorted(pairs, key=lambda pair: (int(pair[1]), int(pair[0])))
         for reason in [why_apart(*pair)]
@@ -730,6 +745,13 @@ async def shared_references(
         )
     top = [group for group, _ in page[:EDGE_REFERENCES]]
     set_edges = _edges_among([[pmid] for pmid in papers], references)
+
+    def listed_by(citing: str, cited: str) -> tuple[str, ...]:
+        names = {linked.get(citing, {}).get(cited)}
+        if citing in listed and cited in listed[citing].references:
+            names.add("icite")
+        return tuple(name for name in LINK_SOURCES if name in names)
+
     newer: dict[str, list[str]] = {}
     undated = Reading()
     if records:
@@ -749,6 +771,10 @@ async def shared_references(
         icite_only=icite_only,
         links_failed=links_failed,
         listed=contributed,
+        set_edge_sources={
+            citing: {cited: listed_by(citing, cited) for cited in found} for citing, found in set_edges.items()
+        },
+        citing_themselves=[pmid for pmid in papers if pmid in listed and listed[pmid].cites_itself],
         elink_only={pmid: found for pmid, found in elink_only.items() if found},
         misnamed={pmid: found for pmid, found in misnamed.items() if found},
         newer=newer,

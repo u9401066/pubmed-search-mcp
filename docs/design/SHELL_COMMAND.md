@@ -32,7 +32,7 @@ MCP 工具的回應一定會進入 context，所以有長度上限，也就一�
 | `shared PMID…` | 一組論文共同引用的文獻，以及彼此的引用關係 | `get_article_references` |
 | `expand --included ID…` | 找出查詢式漏掉的研究；`--min-links K` 列出與 K 篇以上有引用關係的紀錄，不分方向 | `evidence_ledger` 的 `expand` |
 | `fulltext ID` | 全文；`--toc`、`--section`、`--table`、`--grep`；`-o DIR/` 每篇一個檔案，`--images` 加存圖檔 | `get_fulltext` |
-| `trials` / `trials NCT…` | 搜尋 ClinicalTrials.gov 或讀取指定的註冊紀錄；`--papers` 列出每個試驗的論文與連結來源 | `unified_search` 的相關試驗（同一個 client） |
+| `trials` / `trials NCT…` | 搜尋 ClinicalTrials.gov 或讀取指定的註冊紀錄；`--papers` 列出每個試驗的論文與連結來源；`--adverse` 與 `--event REGEX` 列出指定編號已公布的不良事件，註冊庫沒寫的值留空，不寫成 0 | `unified_search` 的相關試驗（同一個 client） |
 | `mesh TERM…` | 詞的 MeSH 標題、同義詞、上下位標題，或部分相符的候選 | `generate_search_queries` 的 MeSH 查詢（同一份詞彙庫） |
 | `check-refs FILE` | 書目查核，每筆一行；全部是 `OK` 或 `CORRECTED` 才算通過；讀不出標題、期刊或年份，或一筆裡看似有兩篇的引用是 `UNSURE`，不是 `NOT_FOUND` | `verify_reference_list` |
 | `check-quotes FILE` | 引文逐字比對 PubMed 標題與摘要，每段一行；全部是 `OK` 才算通過 | `evidence_check` |
@@ -68,7 +68,7 @@ MCP 工具的回應一定會進入 context，所以有長度上限，也就一�
 - **`integrity` 只放最嚴重的一項，`marks` 放全部。** 程式會用相等比較 `integrity`，所以它的意思不變。只有 PubMed 對紀錄本身標了 Retracted Publication、連到撤稿通知（`RetractionIn`），或連到取代它的重新刊登文章，才是 `retracted`；通知上的重新刊登連結說的是它所通知的那篇文章。JAMA 等期刊的通知常被 PubMed 標成一般文章，所以有重新刊登連結的紀錄另看標題。但期刊撤下文章時，PubMed 也可能把文章自己的紀錄改名為「Withdrawal: 原標題」；重新刊登連結或撤稿說明寫的是紀錄自己的 DOI，或「Withdrawal:」之下仍有摘要，就是被撤的文章，不是通知。連到前一版（`RepublishedFrom`）而只另標為勘誤的紀錄，是更正後重新刊登的研究，也不是通知。取代的文章不列入 `notice_pmid`。
 - **書寫在 `journal`，不寫在 `type`。** PubMed 把書中章節都標為 Review 或 Study Guide，`type` 是研究設計，改掉會影響篩選；會誤導人的是期刊欄放了書名，因此寫成 `book: 書名`。匯出引用格式時仍用原本的書名。
 - **沒有結果時只說明，不改寫查詢。** 依 PubMed 的解讀拆成必須同時符合的部分（最多 12 個），逐一計數，再指出加入哪個部分後變成 0。OR 不拆開。只在 0 筆時多花這些請求。
-- **`type` 保留 PubMed 的標記，在旁邊寫出疑問。** PubMed 把計畫書與次級分析標為隨機試驗。改掉標記會讓篩選結果與 `[pt]` 不同，因此寫成 `rct|protocol?`、`rct|secondary_analysis?`。以有隨機或臨床試驗標記的真實紀錄人工判讀（2026-12-25）：依標題判為計畫書 320 篇，對 317；依摘要（尚未分派受試者，也沒有結果）330 篇，對 327；次級分析只採論文對自己的說明（標題，或「this secondary analysis」「METHODS: Post hoc analysis of … trial」），背景句提到的先前分析與試驗自己的合併分析不算；改規則後另抽未看過的紀錄，依標題與摘要中的那一句判讀：34 種主要期刊標記 716 篇，對 709，其他期刊 458 篇，對 455。沒有寫明的不標，因此沒有 `?` 不代表它是主要報告。
+- **`type` 保留 PubMed 的標記，在旁邊寫出疑問。** PubMed 把計畫書與次級分析標為隨機試驗。改掉標記會讓篩選結果與 `[pt]` 不同，因此寫成 `rct|protocol?`、`rct|secondary_analysis?`。以有隨機或臨床試驗標記的真實紀錄人工判讀（2026-12-25）：依標題判為計畫書 320 篇，對 317；依摘要（尚未分派受試者，也沒有結果）330 篇，對 327；次級分析只採論文對自己的說明（標題，或「this secondary analysis」「METHODS: Post hoc analysis of … trial」），背景句提到的先前分析與試驗自己的合併分析不算；改規則後另抽未看過的紀錄，依標題與摘要中的那一句判讀：34 種主要期刊標記 716 篇，對 709，其他期刊 458 篇，對 455。2026-12-27 擴大摘要樣式：未看過的 400 篇標記試驗新增 58 篇、未失去任何一篇；各組新增的 123 篇逐句判讀，沒有發現錯誤。PubMed 尚未標記的試驗次級分析寫成 `secondary_analysis?`；世代、調查、登錄研究、方法學文章與評論不標，註冊編號或「Clinical Trial Registration」字樣不算試驗的證據。沒有寫明的不標，因此沒有 `?` 不代表它是主要報告。
 - **`--compare` 沿用逐行計數，不呼叫既有的策略比較服務。** 後者（MCP 的 `analyze_search_query`）的區塊名稱與長度限制較嚴，也沒有每行的診斷與已知文獻。最少行數的組合在 100,000 種以內逐一試過；超過時改用近似解，並說明不保證最少。
 - **`count` 找不到 MeSH 標題時，順便說明正確的標題。** 這個查詢失敗時只多一行說明，不影響筆數與結束碼。
 - **多個 `--grep`：紀錄要全部相符，全文符合任何一個就印出。** 一筆紀錄是留或不留，兩個條件自然是「都要」；全文列出的是段落，兩個樣式很少在同一句，要求都相符會漏掉資料，因此與 `get_fulltext(find="a|b")` 一樣取聯集，並在 stderr 寫出每個樣式各有幾處。先前 argparse 只留最後一個，前面的無聲消失；`--file`、`--match`、`--condition` 等只能有一個值的選項，現在給第二個會被拒絕。

@@ -1,5 +1,15 @@
 # Active Context
 
+## Release record — v0.26.0 two arms (2026-12-27)
+
+With and without the plugin, 39 tasks come out the same (0.9995 and 0.9978). A
+saving needs a check against the tasks that did not use the tool: they were as
+much cheaper, so the 8.5% is not ours. The writer and the verifier of a key can
+share an error (a wrong date field), so disputed cells go to blind judges. The
+rating stays at 84-85. Next needs tasks at which an agent alone clearly fails, and
+the user's approval of the cost. Evidence:
+`docs/reports/noninferiority_duel_2026-12-27.md`.
+
 ## Release record — v0.25.0 gate-2 last batch (2026-12-26)
 
 The command stays at 84-85 although every release fixed what was found: each new

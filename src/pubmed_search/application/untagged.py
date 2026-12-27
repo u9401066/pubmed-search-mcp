@@ -14,13 +14,14 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from pubmed_search.domain.services.study_design import text_states_design
+from pubmed_search.domain.services.trial_report import beside_type
 from pubmed_search.domain.value_objects.publication_types import publication_type_filter
 from pubmed_search.shared.exceptions import PubMedSearchError
 
 from .records import failure_reason, read_articles
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Iterable, Sequence
 
     from .records import RecordSource
 
@@ -56,26 +57,22 @@ class Untagged:
     """What reading the untagged records gave.
 
     Attributes:
-        designs: Study-design key by PMID of each record whose title or abstract states the design.
-        candidates: Every record that uses a word of it, of which ``designs`` names a part.
+        types: The ``type`` value by PMID of each record whose title or abstract states the design: what
+            the text states, whatever other tag it carries, and beside a trial what else the paper says it is.
+        candidates: Every record that uses a word of it, of which ``types`` names a part.
         unread: Of these, how many could not be read or were too many; ``None`` when PubMed
             could not be asked for them. Whether they state the design is unknown.
         reason: Why they were not read.
     """
 
-    designs: Mapping[str, str] = field(default_factory=dict)
+    types: dict[str, str] = field(default_factory=dict)
     candidates: tuple[str, ...] = ()
     unread: int | None = 0
     reason: str = ""
 
     @property
     def pmids(self) -> tuple[str, ...]:
-        return tuple(self.designs)
-
-    @property
-    def types(self) -> dict[str, str]:
-        """The ``type`` value of each record: what its text states, whatever other tag it carries."""
-        return {pmid: f"{key}?" for pmid, key in self.designs.items()}
+        return tuple(self.types)
 
     @property
     def failed(self) -> bool:
@@ -90,15 +87,12 @@ async def stating(source: RecordSource, pmids: Sequence[str], terms: Iterable[st
     found = {}
     for pmid in pmids:
         row = reading.rows.get(pmid) or {}
+        title, abstract = str(row.get("title") or ""), str(row.get("abstract") or "")
         design = text_states_design(
-            keys,
-            row.get("publication_types"),
-            row.get("mesh_terms"),
-            title=row.get("title"),
-            abstract=row.get("abstract") or "",
+            keys, row.get("publication_types"), row.get("mesh_terms"), title=title, abstract=abstract
         )
         if design is not None:
-            found[pmid] = design.key
+            found[pmid] = beside_type(f"{design.key}?", design, title=title, abstract=abstract) or ""
     return Untagged(found, tuple(pmids), len(reading.failed), reading.reason)
 
 

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
+from pubmed_search.application.fulltext.images import PAGE_REFUSED
 from pubmed_search.domain.entities.figure import ArticleFigure, ArticleFiguresResult
 from pubmed_search.infrastructure.sources import figure_client
 from pubmed_search.infrastructure.sources.figure_client import (
@@ -213,7 +214,7 @@ class TestFigureClient:
     # ----- JATS XML Parsing -----
 
     def test_parse_jats_figures_basic(self, client):
-        figures, title = client._parse_jats_figures(SAMPLE_JATS_XML, "PMC123")
+        figures, title = client._parse_jats_figures(SAMPLE_JATS_XML)
         assert title == "Test Article With Figures"
         assert figures is not None
         assert len(figures) == 2
@@ -223,15 +224,8 @@ class TestFigureClient:
         assert figures[0].graphic_href == "article-fig1"
         assert figures[1].label == "Figure 2"
 
-    def test_parse_jats_figures_resolves_urls(self, client):
-        figures, _ = client._parse_jats_figures(SAMPLE_JATS_XML, "PMC123")
-        assert figures is not None
-        assert figures[0].image_url is not None
-        assert "PMC123" in figures[0].image_url
-        assert "article-fig1" in figures[0].image_url
-
     def test_parse_jats_figures_section_references(self, client):
-        figures, _ = client._parse_jats_figures(SAMPLE_JATS_XML, "PMC123")
+        figures, _ = client._parse_jats_figures(SAMPLE_JATS_XML)
         assert figures is not None
         # Figure 1 is mentioned in Introduction and Results
         assert "Introduction" in figures[0].mentioned_in_sections
@@ -242,7 +236,6 @@ class TestFigureClient:
     def test_parse_jats_with_subfigures(self, client):
         figures, title = client._parse_jats_figures(
             SAMPLE_JATS_XML_WITH_FIG_GROUP,
-            "PMC123",
             include_subfigures=True,
         )
         assert title == "Article with Fig Group"
@@ -255,7 +248,6 @@ class TestFigureClient:
     def test_parse_jats_with_tables(self, client):
         figures, _ = client._parse_jats_figures(
             SAMPLE_JATS_XML_WITH_TABLE,
-            "PMC123",
             include_tables=True,
         )
         assert figures is not None
@@ -263,14 +255,14 @@ class TestFigureClient:
         assert figures[0].label == "Table 1"
 
     def test_parse_jats_invalid_xml(self, client):
-        result = client._parse_jats_figures("not valid xml <><>", "PMC123")
+        result = client._parse_jats_figures("not valid xml <><>")
         assert result == (None, None)
 
     def test_parse_failure_log_exposes_only_exception_type(self, client, caplog):
         malicious = "<article><secret>token=super-secret&query=private"
 
         with caplog.at_level(logging.WARNING):
-            result = client._parse_jats_figures(malicious, "PMC123")
+            result = client._parse_jats_figures(malicious)
 
         assert result == (None, None)
         assert "token=super-secret" not in caplog.text
@@ -279,18 +271,18 @@ class TestFigureClient:
 
     def test_parse_jats_empty_article(self, client):
         xml = "<article><body><p>A short letter.</p></body></article>"
-        assert client._parse_jats_figures(xml, "PMC123") == ([], None)
+        assert client._parse_jats_figures(xml) == ([], None)
 
     @pytest.mark.parametrize(
         "xml", ["<article><body></body></article>", EUROPE_PMC_PDF_ONLY, EFETCH_WITHHELD_CONFERENCE_ABSTRACT]
     )
     def test_an_article_without_text_says_nothing_about_its_figures(self, client, xml):
-        assert client._parse_jats_figures(xml, "PMC5921067") == (None, None)
+        assert client._parse_jats_figures(xml) == (None, None)
 
     # ----- BioC JSON Parsing -----
 
     def test_parse_bioc_figures(self, client):
-        figures = client._parse_bioc_figures(SAMPLE_BIOC_JSON, "PMC123")
+        figures = client._parse_bioc_figures(SAMPLE_BIOC_JSON)
         assert len(figures) == 2
         assert figures[0].label == "Figure 1"
         assert "results of the study" in figures[0].caption_title  # a fig_title_caption passage is the title
@@ -299,7 +291,7 @@ class TestFigureClient:
         assert figures[1].caption_text == "Additional analysis panel"
 
     def test_parse_bioc_groups_the_passages_of_one_figure(self, client):
-        figures = client._parse_bioc_figures(BIOC_FIGURES[0], "PMC7092803")
+        figures = client._parse_bioc_figures(BIOC_FIGURES[0])
 
         assert [(f.figure_id, f.label, f.caption_title, f.caption_text, f.graphic_href) for f in figures] == [
             (
@@ -321,20 +313,10 @@ class TestFigureClient:
         ]
 
     def test_parse_bioc_empty(self, client):
-        assert client._parse_bioc_figures({}, "PMC123") == []
-        assert client._parse_bioc_figures({"documents": []}, "PMC123") == []
+        assert client._parse_bioc_figures({}) == []
+        assert client._parse_bioc_figures({"documents": []}) == []
 
     # ----- URL Resolution -----
-
-    def test_resolve_image_url_basic(self, client):
-        url = client._resolve_image_url("PMC123", "article-fig1")
-        assert url is not None
-        assert "europepmc.org" in url
-        assert "PMC123" in url
-        assert "article-fig1" in url
-
-    def test_resolve_image_url_empty_href(self, client):
-        assert client._resolve_image_url("PMC123", "") is None
 
     # ----- Full extraction flow -----
 
@@ -356,8 +338,6 @@ class TestFigureClient:
         def enrich(figures: list[ArticleFigure]) -> list[ArticleFigure]:
             figures[0].image_url = "https://cdn.ncbi.nlm.nih.gov/pmc/blobs/abc/article-fig1.jpg"
             figures[1].image_url = "https://cdn.ncbi.nlm.nih.gov/pmc/blobs/xyz/article-fig2.gif"
-            for figure in figures:
-                figure.image_url_unverified = False
             return figures
 
         with (
@@ -454,8 +434,12 @@ class TestFigureClient:
             result = await client.get_article_figures("PMC123")
 
         assert [figure.label for figure in result.figures] == ["Figure 1", "Figure 2"]
-        assert all(figure.image_url_unverified for figure in result.figures)
-        assert "PMC did not answer in time" in result.notes[0]
+        # An address made from the file name was answered with 403, so none is given.
+        assert [(figure.image_url, figure.graphic_href) for figure in result.figures] == [
+            (None, "article-fig1"),
+            (None, "article-fig2"),
+        ]
+        assert "the lookup did not finish; retry" in result.notes[0]
 
     async def test_a_failed_image_lookup_is_said(self, client):
         async def answer(url, **kwargs):
@@ -466,7 +450,8 @@ class TestFigureClient:
         with patch.object(client, "_make_request", side_effect=answer):
             result = await client.get_article_figures("PMC123")
         assert result.notes == [
-            "PMC did not answer in time, so image addresses marked unverified were not checked",
+            "some image addresses are missing: the lookup did not finish; retry, "
+            "or see https://pmc.ncbi.nlm.nih.gov/articles/PMC123/",
         ]
 
     async def test_a_host_that_does_not_answer_holds_back_no_other(self, monkeypatch):
@@ -645,7 +630,7 @@ class TestFigureClient:
         assert list(await client.image_urls("PMC1", ["a", "b"], on_page=True)) == ["a"]
 
     async def test_the_figures_of_a_conference_abstract_are_listed(self, client):
-        figures, title = client._parse_jats_figures(EFETCH_CONFERENCE_ABSTRACT, "PMC10678386")
+        figures, title = client._parse_jats_figures(EFETCH_CONFERENCE_ABSTRACT)
         assert [figure.graphic_href for figure in figures] == ["ofad500_2179_f1.jpg"]
         assert title.startswith("2179.")
 
@@ -674,7 +659,7 @@ class TestFigureClient:
             "https://cdn.ncbi.nlm.nih.gov/pmc/blobs/596b/11377052/6718411b0916/ejanet-41-738-g001.jpg",
             "https://cdn.ncbi.nlm.nih.gov/pmc/blobs/596b/11377052/f5e036221092/ejanet-41-738-g002.jpg",
         ]
-        assert not any(f.image_url_unverified for f in result.figures)
+        assert result.notes == []
         assert result.figures[1].caption_text.endswith(
             "(a) Remimazolam significantly decreased the risk of postinduction hypotension."
         )
@@ -692,11 +677,22 @@ class TestFigureClient:
         with patch.object(client, "_make_request", side_effect=answer):
             result = await client.get_article_figures("PMC123")
 
-        exact, guessed = result.figures
+        exact, unknown = result.figures
         assert exact.image_url == "https://pmc-oa-opendata.s3.amazonaws.com/PMC123.2/article-fig1.jpg"
-        assert "image_url_unverified" not in exact.to_dict()
-        assert guessed.image_url == "https://europepmc.org/articles/PMC123/bin/article-fig2.jpg"
-        assert guessed.to_dict()["image_url_unverified"] is True
+        assert (unknown.image_url, unknown.graphic_href) == (None, "article-fig2")
+        (note,) = result.notes
+        assert "browser check; ask again in a few minutes, or open https://pmc" in note and "retry" not in note
+
+    async def test_a_browser_check_is_told_from_a_missing_file_and_from_a_failed_lookup(self, client):
+        """Six requests for the page of an author manuscript within a minute: four checks, then the page."""
+        listing = pmc_oa_listing("PMC123.", "PMC123.1/a.jpg")
+
+        async def answer(url, **kwargs):
+            return listing if "s3.amazonaws.com" in url else PMC_CHALLENGE_PAGE
+
+        with patch.object(client, "_make_request", side_effect=answer):
+            found = await client.image_urls("PMC123", ["a", "b"], on_page=True)
+        assert found == {"a": "https://pmc-oa-opendata.s3.amazonaws.com/PMC123.1/a.jpg", "b": PAGE_REFUSED}
 
     async def test_bioc_fallback_resolves_its_file_names(self, client):
         listing = pmc_oa_listing("PMC7092803.", "PMC7092803.1/NEJMoa2001017_f1.jpg")
@@ -716,12 +712,7 @@ class TestFigureClient:
         assert result.figures[0].image_url == (
             "https://pmc-oa-opendata.s3.amazonaws.com/PMC7092803.1/NEJMoa2001017_f1.jpg"
         )
-        assert [f.image_url_unverified for f in result.figures] == [False, True, True]
-
-    def test_declared_webp_file_name_is_not_given_a_second_extension(self, client):
-        url = client._resolve_image_url("PMC13875121", "jamanetwopen-e2649055-g001.webp")
-
-        assert url == "https://europepmc.org/articles/PMC13875121/bin/jamanetwopen-e2649055-g001.webp"
+        assert [f.image_url for f in result.figures[1:]] == [None, None]
 
     # ----- Singleton -----
 
@@ -751,11 +742,11 @@ async def test_namespaced_figures_preserve_inline_text_anonymous_rows_and_real_e
     xml = """<article xmlns="urn:jats" xmlns:xlink="http://www.w3.org/1999/xlink"><front><article-title>A <italic>new</italic> result</article-title></front><body>
     <fig><caption><p>A <bold>complete</bold> caption</p></caption><graphic xlink:href="one.png"/></fig>
     <fig><caption><p>Second caption</p></caption><graphic xlink:href="two"/></fig></body></article>"""
-    figures, title = client._parse_jats_figures(xml, "PMC123")
+    figures, title = client._parse_jats_figures(xml)
     assert title == "A new result"
     assert figures is not None and len(figures) == 2
     assert figures[0].caption_text == "A complete caption"
-    assert figures[0].image_url == "https://europepmc.org/articles/PMC123/bin/one.png"
+    assert (figures[0].graphic_href, figures[0].image_url) == ("one.png", None)
 
 
 async def test_bioc_fallback_accepts_official_collection_array():
@@ -838,6 +829,6 @@ def test_an_image_without_a_figure_is_among_the_figures() -> None:
         '<article article-type="correction" xmlns:xlink="http://www.w3.org/1999/xlink"><body>'
         '<p>The corrected figure 2 is shown below:</p><graphic xlink:href="corr1f01.jpg"/></body></article>'
     )
-    figures, _ = FigureClient()._parse_jats_figures(xml, "PMC5829663")
+    figures, _ = FigureClient()._parse_jats_figures(xml)
     assert figures is not None
     assert [(figure.label, figure.graphic_href) for figure in figures] == [("Image corr1f01.jpg", "corr1f01.jpg")]

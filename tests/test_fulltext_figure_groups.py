@@ -139,7 +139,7 @@ def test_a_notice_names_the_version_of_a_group_and_not_its_caption_as_the_words_
 def test_the_figure_tool_gives_the_same_figures() -> None:
     client = FigureClient()
 
-    figures, _ = client._parse_jats_figures(_article(UNLABELLED, CAPTIONED_PARTS), "PMC9796926")
+    figures, _ = client._parse_jats_figures(_article(UNLABELLED, CAPTIONED_PARTS))
 
     assert figures is not None
     assert [(row.label, row.caption_text, row.graphic_href) for row in figures] == [
@@ -151,6 +151,6 @@ def test_the_figure_tool_gives_the_same_figures() -> None:
     assert [part.graphic_href for part in figures[0].subfigures or []] == ["d96e756.jpg"]
     assert figures[0].mentioned_in_sections == ["Results"]
 
-    figures, _ = client._parse_jats_figures(_article(CAPTIONED_PARTS), "PMC13275071", include_subfigures=True)
+    figures, _ = client._parse_jats_figures(_article(CAPTIONED_PARTS), include_subfigures=True)
     assert figures is not None
     assert [part.label for part in figures[0].subfigures or []] == ["Fig. 1-A", "Fig. 1-B"]

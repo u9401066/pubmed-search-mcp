@@ -429,7 +429,8 @@ def build_fulltext_plan(
         steps.append(transient)
     page = _pmc_page_step(result, context, skeletons)
     if page is not None:
-        steps.append(page)
+        # The host may open now the page that was not shown to this server; asking again here has to wait.
+        steps.insert(0 if transient and "pmc_html" in transient["sources"] else len(steps), page)
     steps.extend(_link_steps(result, skeletons))
     not_asked = [label for source_key, label in _DISCOVERY_SOURCES.items() if source_key not in result.sources_tried]
     if not_asked and not result.extended_sources_attempted and (result.doi or result.pmid):

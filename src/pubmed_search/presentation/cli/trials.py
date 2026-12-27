@@ -6,6 +6,7 @@ from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.records import METRIC_FIELDS, citation_count, failure_reason, read_metrics, record_values
+from pubmed_search.application.trials.adverse_events import read_adverse_events, term_pattern
 from pubmed_search.application.trials.papers import ReportedResults, reported_results, trial_papers
 from pubmed_search.application.trials.registry import (
     ALLOCATIONS,
@@ -31,11 +32,20 @@ from .inputs import TRIALS, read_identifiers
 from .options import DEFAULT_FIELDS, DEFAULT_PAGE, FIELDS
 from .output import EXIT_INCOMPLETE, EXIT_OK, Output, SourceFailedError, chosen_columns, some, table, tsv_line
 from .records import unlinked_preprints
-from .trial_options import PAIR_FIELDS, TRIAL_DEFAULT_FIELDS, TRIAL_FIELDS
+from .trial_options import (
+    ADVERSE_DEFAULT_FIELDS,
+    ADVERSE_FIELDS,
+    EVENT_DEFAULT_FIELDS,
+    EVENT_FIELDS,
+    PAIR_FIELDS,
+    TRIAL_DEFAULT_FIELDS,
+    TRIAL_FIELDS,
+)
 
 if TYPE_CHECKING:
     import argparse
 
+    from pubmed_search.application.trials.adverse_events import PostedAdverseEvents
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
 
@@ -53,6 +63,10 @@ def _query(args: argparse.Namespace) -> TrialQuery:
         since=args.since,
         until=args.until,
     )
+
+
+def _wants_adverse_events(args: argparse.Namespace) -> bool:
+    return args.adverse or args.event is not None
 
 
 async def _trials(args: argparse.Namespace) -> tuple[TrialSet, list[str], list[str], bool]:
@@ -93,10 +107,12 @@ async def _trials(args: argparse.Namespace) -> tuple[TrialSet, list[str], list[s
             )
         if found.elsewhere:
             named = [f"{number} ({name}) {trial_address(number)}" for number, name in found.elsewhere.items()]
+            unread = f"{len(named)} belong to registries this command does not read"
             problems.append(
-                f"{len(named)} belong to registries this command does not read; only their number and papers are "
-                f"known here, so no paper can be called older than its trial. Their records: "
-                f"{some(named)} (--fields nct,url lists every one)"
+                f"{unread}, so what they posted is not known here. Their records: {some(named)}"
+                if _wants_adverse_events(args)
+                else f"{unread}; only their number and papers are known here, so no paper can be called older than its "
+                f"trial. Their records: {some(named)} (--fields nct,url lists every one)"
             )
         read = len(found.trials) - len(found.elsewhere)
         # The papers of a trial do not depend on its record; every other column does.
@@ -128,18 +144,57 @@ def _digits_only(pairs: list[tuple[str, str]]) -> list[str]:
     ]
 
 
+def _without_events(posted: PostedAdverseEvents) -> list[str]:
+    """One line for each reason why a trial has no row."""
+    said = []
+    if posted.no_results:
+        said.append(f"{len(posted.no_results)} have no posted results, so no row: {some(posted.no_results)}")
+    if posted.no_events:
+        said.append(
+            f"{len(posted.no_events)} have posted results without adverse events, so no row: {some(posted.no_events)}"
+        )
+    if posted.unmatched:
+        shares = {nct: share for nct, share in posted.unmatched.items() if share not in {None, "0"}}
+        named = [nct + (f" ({shares[nct]}%)" if nct in shares else "") for nct in posted.unmatched]
+        meaning = " (N%: events that are not serious are listed only above it)" if shares else ""
+        said.append(f"{len(named)} posted no term that matches, so no row{meaning}: {some(named)}")
+    if posted.only_in_notes:
+        named = [f"{nct} ({term})" for nct, term in posted.only_in_notes]
+        said.append(
+            f"{len(named)} terms match only in the sponsor's notes on them, so no row (give the term to see it): "
+            f"{some(named)}"
+        )
+    return said
+
+
 async def trials(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
-    """One line per registration; with ``--papers`` one per trial and paper."""
+    """One line per registration; with ``--papers`` one per trial and paper, with ``--adverse`` per trial and group."""
+    adverse = _wants_adverse_events(args)
+    if adverse and args.papers:
+        raise PublicRequestError("--papers and --adverse are two tables: ask for one at a time")
+    if adverse and not args.ids:
+        raise PublicRequestError(
+            "--adverse takes registration numbers: search with --results yes --all --fields nct -o nct.tsv, and give that file"
+        )
     if args.background and not args.papers:
         raise PublicRequestError("--background goes with --papers; the column background_pmids has them per trial")
     if args.papers:
         columns = chosen_columns(args.fields, DEFAULT_FIELDS[1:], (*PAIR_FIELDS, *FIELDS[1:]))
         # What ties a paper to its trial comes first in every row, also when --fields names it.
         columns = list(dict.fromkeys((*PAIR_FIELDS, *columns)))
+    elif args.event is not None:
+        columns = chosen_columns(args.fields, EVENT_DEFAULT_FIELDS, EVENT_FIELDS)
+    elif adverse:
+        columns = chosen_columns(args.fields, ADVERSE_DEFAULT_FIELDS, ADVERSE_FIELDS)
     else:
         columns = chosen_columns(args.fields, TRIAL_DEFAULT_FIELDS, TRIAL_FIELDS)
+    pattern = None if args.event is None else term_pattern(args.event)
+    posted = None
     try:
         found, facts, problems, incomplete = await _trials(args)
+        if adverse:
+            here = [trial for trial in found.trials if trial["nct"] not in found.elsewhere]
+            posted = await read_adverse_events(get_clinical_trials_client(), here, pattern)
     except (APIRequestError, RetryableOperationError) as exc:
         advice = "try again later"
         if getattr(exc, "status_code", None) == 429:
@@ -148,6 +203,14 @@ async def trials(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
                 "or narrow the search, such as with --since and --until"
             )
         raise SourceFailedError(f"ClinicalTrials.gov failed ({failure_reason(exc)}): {advice}") from exc
+    if posted is not None:
+        return Output(
+            table(columns, posted.rows, args.format),
+            " | ".join(facts),
+            summary=[tsv_line(("trials", len(found.trials))), tsv_line(("rows", len(posted.rows)))],
+            problems=[*problems, *_without_events(posted)],
+            code=EXIT_INCOMPLETE if incomplete else EXIT_OK,
+        )
     if args.papers:
         return await _papers(args, searcher, found, columns, facts, problems, incomplete)
     if estimated := sum(1 for trial in found.trials if trial["completion_date_type"] == "ESTIMATED"):

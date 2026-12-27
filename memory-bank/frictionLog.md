@@ -261,3 +261,14 @@ transcript count is.
   `bin/` directory in the plugin would put the command on the PATH, but claude.ai
   and Cowork do not install a plugin that has one.
 - **Re-measure:** the next benchmark step, when its cost is approved.
+
+### F20 - deductions in the comparison of two arms (fixed, not yet measured again)
+
+- **Evidence:** 39 transcripts and 11 ratings on 0.25.0
+  (`docs/reports/noninferiority-duel-2026/satisfaction.json`). Command 85, own API
+  calls 80 with the plugin and 83 without. 32 deductions, all reproduced, some twice.
+- **Fix:** 0.26.0, list in `docs/reports/noninferiority_duel_2026-12-27.md`.
+- **Open:** phrase search in open full texts, batch lookup of genes and variants,
+  records outside PubMed, context width for `fulltext --grep`; an agent reads
+  three to six help pages before it starts and fetches the same data twice to
+  check ours.

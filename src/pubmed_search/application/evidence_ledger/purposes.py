@@ -210,8 +210,7 @@ async def _related(
                     "total": total,
                     "retrieved": len(pmids),
                     "added": result["added"],
-                    # Without NIH iCite the list itself may be short.
-                    "complete": len(pmids) >= total and not linked.icite_unavailable,
+                    "complete": len(pmids) >= total and not linked.partial,
                 }
             )
     return {"ledger": ledger_id, "purpose": "related", "searches": log}

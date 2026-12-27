@@ -15,9 +15,16 @@ if TYPE_CHECKING:
 
     from .sections import FulltextSection
 
+#: Stands for the address of an image when the page of the article was not shown; it says why.
+PAGE_REFUSED = "PMC answered with a browser check"
 #: One article gives no more than this; the address of every image stays in the text.
 MAX_ARTICLE_IMAGE_BYTES = 60_000_000
 _UNSAFE_RE = re.compile(r"[^\w.-]+")
+
+
+def page_refused(sections: Sequence[FulltextSection]) -> bool:
+    """Whether the addresses of images among *sections* are unknown because PMC did not show the page."""
+    return any(section.images is not None and PAGE_REFUSED in section.content for section in sections)
 
 
 @dataclass
@@ -45,6 +52,8 @@ async def read_images(
         prefix: Begins every file name, so that the files of one article stay together.
         read: Gives the file at an address, or fails when it is longer than the bytes that are left.
         page_asked: Whether the page of the article was searched for the addresses.
+
+    Figures for which :func:`page_refused` holds are left to the caller, who says so for the whole article.
     """
     saved = SavedImages(list(sections))
     left = MAX_ARTICLE_IMAGE_BYTES
@@ -68,10 +77,12 @@ async def read_images(
     for section in sections:
         if section.images is None or (section.images and all(url.startswith("http") for url in section.images)):
             continue
+        if page_refused([section]):
+            continue
         (saved.on_page if section.images and not page_asked else without).append(section.path[-1])
     if without:
         saved.problems.append(f"no image address for {', '.join(without)}; its text says where to look")
     return saved
 
 
-__all__ = ["MAX_ARTICLE_IMAGE_BYTES", "SavedImages", "read_images"]
+__all__ = ["MAX_ARTICLE_IMAGE_BYTES", "PAGE_REFUSED", "SavedImages", "page_refused", "read_images"]

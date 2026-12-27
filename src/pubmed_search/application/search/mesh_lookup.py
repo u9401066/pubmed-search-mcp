@@ -64,6 +64,8 @@ class MeshNeighbours:
         all_narrower: Headings on every step down, by name.
         year_introduced: As :func:`introduced_year` gives it.
         previous_indexing: What NLM indexed the concept with before, with the years, as NLM writes it.
+        mapped_to: Headings a record gets that is indexed with this supplementary concept.
+        pharmacological_actions: Headings of what the substance does.
     """
 
     mesh_ui: str | None = None
@@ -72,6 +74,8 @@ class MeshNeighbours:
     narrower: tuple[str, ...] = ()
     all_narrower: tuple[str, ...] | None = None
     previous_indexing: tuple[str, ...] | None = None
+    mapped_to: tuple[str, ...] | None = None
+    pharmacological_actions: tuple[str, ...] | None = None
 
 
 def introduced_year(history: str) -> str | None:
@@ -83,6 +87,19 @@ def introduced_year(history: str) -> str | None:
     if not (match := _INTRODUCED.match(history.strip())):
         return None
     return re.sub(r"(?<!\d)\d\d(?!\d)", r"19\g<0>", re.sub(r"(?<=[\d)])\s+\(", "(", match[0]))
+
+
+def without_reordered(heading: str, entry_terms: Iterable[str]) -> list[str]:
+    """*entry_terms* without those that have the words of the heading or of another one in another order.
+
+    Of ``Malignant Neoplasm`` and ``Neoplasm, Malignant`` the one without the comma stays, as papers write it.
+    """
+    chosen: dict[tuple[str, ...], str] = {}
+    for term in (heading, *entry_terms):
+        words = tuple(sorted(re.sub(r",(?=\s)", " ", term).casefold().split()))
+        if words not in chosen or (", " in chosen[words] and ", " not in term):
+            chosen[words] = term
+    return [term for term in chosen.values() if term != heading]
 
 
 class MeshSource(Protocol):
@@ -271,4 +288,5 @@ __all__ = [
     "look_up_terms",
     "plain_term",
     "subheading_clause",
+    "without_reordered",
 ]

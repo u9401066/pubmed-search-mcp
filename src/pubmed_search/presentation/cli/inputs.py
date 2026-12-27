@@ -173,7 +173,12 @@ def read_identifiers(arguments: Sequence[str], *, may_be_empty: bool = False, ki
 
 def _read_list(text: str, source: str, found: Identifiers) -> None:
     lines = re.split(r"\r\n|\r|\n", text)
-    first = next((line for line in lines if line.strip()), "")
+    first, second = ([line for line in lines if line.strip()] + ["", ""])[:2]
+    if first.startswith("# ") and " | " in second and (own := re.search(r"(?:^|\| )(?:PMID |(?=PMC))(\w+)", second)):
+        # What fulltext wrote, given to it again to search in.
+        raise PublicRequestError(
+            f"{source} is a saved article, not a list of identifiers: search it with grep, or name the article: {own[1]}"
+        )
     if first.lstrip().startswith("{"):
         for number, line in enumerate(lines, start=1):
             if line.strip():

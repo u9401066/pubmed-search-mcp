@@ -437,6 +437,19 @@ async def test_the_list_is_given_when_the_records_of_citing_articles_cannot_be_r
     assert payload["unchecked"]["pmids"] == ["20"] and [row["pmid"] for row in payload["records"]] == ["20"]
 
 
+async def test_a_list_without_elink_says_that_links_are_missing(literature: Literature, tools: dict) -> None:
+    async def linked(pmid: str, relation: str) -> LinkedPmids:
+        return LinkedPmids(("2",) if pmid == "1" else (), icite=1, elink_unavailable=True)
+
+    literature.get_linked_pmids = linked  # type: ignore[method-assign]
+    literature.add("1", "Paper", cites=("2",))
+    literature.add("2", "Paper")
+    assert "links that only it has are missing" in await tools["get_article_references"](pmids="1")
+    payload = json.loads(await tools["get_article_references"](pmids="1", output_format="json"))
+    assert "ELink did not answer" in payload["warning"]
+    assert "could not be read; retry later" in await tools["get_article_references"](pmids="2")
+
+
 async def test_citations_of_a_chapter_are_said_to_be_partial(literature: Literature, tools: dict) -> None:
     literature.add("1", "A chapter")
     literature.records["1"] |= {"book_accession": "NBK1", "journal": "StatPearls"}

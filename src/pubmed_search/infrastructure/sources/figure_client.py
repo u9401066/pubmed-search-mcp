@@ -11,8 +11,8 @@ Image URL resolution strategies, in order:
 - ``cloudpmc-path`` processing instructions in converted Europe PMC XML (exact)
 - PMC Open Access bucket listing (exact, and meant for programs)
 - PMC HTML scraping: parse <img> tags from article page (exact)
-- Europe PMC: https://europepmc.org/articles/{PMCID}/bin/{href}.jpg, a guess
-  that is flagged as unverified because the site may answer with a challenge
+
+An address that none of them gives is not made up from the file name: Europe PMC refuses such addresses.
 
 Security: All resolved URLs are validated against an allowed-domain whitelist
 to prevent SSRF attacks.
@@ -21,7 +21,6 @@ to prevent SSRF attacks.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import re
 from dataclasses import dataclass, replace
@@ -35,6 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Iterator, Mapping, Sequence
     from xml.etree.ElementTree import Element
 
+from pubmed_search.application.fulltext.images import PAGE_REFUSED
 from pubmed_search.application.fulltext.racing import FulltextDeadline, HedgedAttempt, run_hedged
 from pubmed_search.domain.entities.figure import ArticleFigure, ArticleFiguresResult
 from pubmed_search.domain.value_objects import normalize_pmcid
@@ -75,8 +75,6 @@ ALLOWED_IMAGE_DOMAINS = frozenset(
     }
 )
 
-# Europe PMC image URL patterns
-EPMC_IMAGE_BASE = "https://europepmc.org/articles"
 # PMC article page for HTML scraping fallback
 PMC_ARTICLE_BASE = "https://pmc.ncbi.nlm.nih.gov/articles"
 # Converted Europe PMC XML names each file's path on the PMC CDN. The XML
@@ -101,6 +99,10 @@ _SOURCE_NAMES = {"article_xml": "the text", "europepmc": "Europe PMC", "pmc_efet
 
 # Common image extensions to try
 IMAGE_EXTENSIONS = ("jpg", "jpeg", "gif", "png", "webp", "svg", "tif", "tiff")
+
+
+class PageRefusedError(Exception):
+    """PMC answered with a browser check instead of the page of the article."""
 
 
 def validate_image_url(url: str) -> bool:
@@ -190,7 +192,7 @@ class FigureClient(BaseAPIClient):
 
         def in_xml(found: str | None) -> _Found | None:
             figures, title = (
-                self._parse_jats_figures(found, pmcid, include_subfigures, include_tables) if found else (None, None)
+                self._parse_jats_figures(found, include_subfigures, include_tables) if found else (None, None)
             )
             return None if figures is None else _Found(figures, title or "", found or "")
 
@@ -252,16 +254,20 @@ class FigureClient(BaseAPIClient):
                     "type": "landing_page",
                 }
             )
+        why = "the lookup did not finish; retry, or see"
         try:
             # An address found before the time is up stays in the figure it belongs to.
-            checked = await asyncio.wait_for(
+            if await asyncio.wait_for(
                 self._resolve_exact_image_urls_if_needed(pmcid, found.figures, found.xml),
                 deadline.capped(_IMAGE_LOOKUP_SECONDS).remaining(),
-            )
+            ):
+                why = "no source gives them; see"
+        except PageRefusedError:
+            why = f"{PAGE_REFUSED}; ask again in a few minutes, or open"
         except asyncio.TimeoutError:
-            checked = False
-        if not checked:
-            result.notes.append("PMC did not answer in time, so image addresses marked unverified were not checked")
+            pass
+        if any(_unresolved_figures(found.figures)):
+            result.notes.append(f"some image addresses are missing: {why} {PMC_ARTICLE_BASE}/{pmcid}/")
         return result
 
     async def image_urls(
@@ -270,6 +276,7 @@ class FigureClient(BaseAPIClient):
         """The addresses of an article's image files, and of its *others*; ``None`` for a file that is not there.
 
         A file is missing from the answer when the lookup failed or took too long: nothing is known of it.
+        ``PAGE_REFUSED`` stands for an image when PMC did not show the page that may name it.
         One request for the PMC Open Access files, which NCBI publishes for programs. Only with *on_page*,
         for one article a reader asked for, the PMC page is read for the images that are not among them.
         """
@@ -283,10 +290,17 @@ class FigureClient(BaseAPIClient):
                 answered = await self.resolve_image_urls_from_html(pmcid, figures) and answered
             return answered
 
-        answered = False
-        with contextlib.suppress(asyncio.TimeoutError):
+        answered = refused = False
+        try:
             answered = await asyncio.wait_for(look(), _CAPTION_IMAGE_SECONDS)
-        return {figure.graphic_href: figure.image_url for figure in files if figure.image_url or answered}
+        except PageRefusedError:
+            refused = True
+        except asyncio.TimeoutError:
+            pass
+        found = {figure.graphic_href: figure.image_url for figure in files if figure.image_url or answered}
+        if refused:
+            found |= {figure.graphic_href: PAGE_REFUSED for figure in _unresolved_figures(figures)}
+        return found
 
     async def read_image(self, url: str, max_bytes: int) -> bytes:
         """One image file from the two places where NCBI keeps them, and from nowhere else.
@@ -356,7 +370,7 @@ class FigureClient(BaseAPIClient):
                 figure
                 for collection in collections
                 if isinstance(collection, dict)
-                for figure in self._parse_bioc_figures(collection, pmcid)
+                for figure in self._parse_bioc_figures(collection)
             ]
         except Exception:
             return []
@@ -368,7 +382,6 @@ class FigureClient(BaseAPIClient):
     def _parse_jats_figures(
         self,
         xml_content: str,
-        pmcid: str,
         include_subfigures: bool = False,
         include_tables: bool = False,
     ) -> tuple[list[ArticleFigure] | None, str | None]:
@@ -398,12 +411,12 @@ class FigureClient(BaseAPIClient):
         title = self._get_element_text(title_elem) if title_elem is not None else None
 
         rows = read_figures(root.iter())
-        figures = [self._figure(pmcid, row) for row in rows]
+        figures = [self._figure(row) for row in rows]
 
         # Images in the text without a <fig>, as many corrections print the corrected figure.
         for row in parsed["figures"]:
             for href in row["graphic_hrefs"] if row.get("loose") else ():
-                figures.append(self._image(pmcid, href, row["label"]))
+                figures.append(self._image(href, row["label"]))
                 figures[-1].caption_text = row["caption_text"]
 
         if include_subfigures:
@@ -417,7 +430,7 @@ class FigureClient(BaseAPIClient):
         if include_tables:
             for table_wrap in root.iter("table-wrap"):
                 if table_wrap.find(".//graphic") is not None and (row := figure_row(table_wrap)):
-                    figures.append(self._figure(pmcid, row))
+                    figures.append(self._figure(row))
 
         # Deduplicate by figure_id
         seen_ids: set[str] = set()
@@ -434,52 +447,30 @@ class FigureClient(BaseAPIClient):
 
         return unique_figures, title
 
-    def _figure(self, pmcid: str, row: Mapping[str, Any]) -> ArticleFigure:
+    def _figure(self, row: Mapping[str, Any]) -> ArticleFigure:
         """One figure as :func:`figure_row` gives it; its further images are its sub-figures."""
         first, *others = row["graphic_hrefs"] or [""]
         label = row["label"]
-        figure = self._image(pmcid, first, label, row["figure_id"])
+        figure = self._image(first, label, row["figure_id"])
         figure.caption_title, figure.caption_text = row["caption_title"], row["caption_text"]
         figure.subfigures = [
-            self._image(pmcid, href, f"{label} (image {number})".strip()) for number, href in enumerate(others, 2)
+            self._image(href, f"{label} (image {number})".strip()) for number, href in enumerate(others, 2)
         ] or None
         return figure
 
-    def _image(self, pmcid: str, graphic_href: str, label: str, figure_id: str = "") -> ArticleFigure:
-        image_url = self._resolve_image_url(pmcid, graphic_href)
-        return ArticleFigure(
-            figure_id=figure_id,
-            label=label,
-            image_url=image_url,
-            image_url_unverified=image_url not in {None, graphic_href},
-            graphic_href=graphic_href,
-        )
-
-    def _resolve_image_url(self, pmcid: str, graphic_href: str) -> str | None:
-        """Resolve graphic_href to an actual image URL.
-
-        A relative name only yields a guessed Europe PMC URL; callers flag it
-        as unverified until a source names the exact file URL.
-        """
-        if not graphic_href:
-            return None
-
-        if graphic_href.startswith(("https://", "http://")):
-            return graphic_href if validate_image_url(graphic_href) else None
-        # Relative graphic names are candidates; exact PMC HTML URLs take precedence.
-        parsed = urlparse(graphic_href)
-        if parsed.scheme or parsed.netloc or ".." in PurePosixPath(unquote(parsed.path)).parts:
-            return None
-        suffix = PurePosixPath(parsed.path).suffix.lower().lstrip(".")
-        filename = graphic_href if suffix in IMAGE_EXTENSIONS else f"{graphic_href}.jpg"
-        url = f"{EPMC_IMAGE_BASE}/{pmcid}/bin/{filename}"
-        return url if validate_image_url(url) else None
+    @staticmethod
+    def _image(graphic_href: str, label: str, figure_id: str = "") -> ArticleFigure:
+        image_url = graphic_href if validate_image_url(graphic_href) else None
+        return ArticleFigure(figure_id=figure_id, label=label, image_url=image_url, graphic_href=graphic_href)
 
     async def resolve_image_urls_from_html(self, pmcid: str, figures: list[ArticleFigure]) -> bool:
         """Set the exact image URLs that the PMC article page names.
 
         Returns:
             Whether the page was read; if not, it is not known which images it has.
+
+        Raises:
+            PageRefusedError: PMC answered with a browser check, which can last for some minutes.
         """
         url = f"{PMC_ARTICLE_BASE}/{pmcid}/"
         try:
@@ -488,30 +479,29 @@ class FigureClient(BaseAPIClient):
                 headers={"Accept": "text/html", "User-Agent": page_user_agent(configured_page_contact())},
                 expect_json=False,
             )
-            if not isinstance(html, str):
-                return False
-            if is_bot_challenge(html):
-                logger.warning("PMC article page answered with a bot challenge; figure URLs were not read from it")
-                return False
-
-            # Parse <img> tags to extract CDN URLs
-            img_pattern = re.compile(
-                r'<img[^>]+src="(https://cdn\.ncbi\.nlm\.nih\.gov/pmc/blobs/[^"]+)"',
-                re.IGNORECASE,
-            )
-            cdn_urls = img_pattern.findall(html)
-
-            # Match CDN URLs to figures by graphic_href
-            for fig in _unresolved_figures(figures):
-                for cdn_url in cdn_urls:
-                    if _image_name(unquote(urlparse(cdn_url).path)) == _image_name(fig.graphic_href):
-                        _set_exact_url(fig, cdn_url)
-                        break
-
-            return True
         except Exception as e:
             logger.warning("PMC HTML figure fallback failed (%s)", type(e).__name__)
             return False
+        if not isinstance(html, str):
+            return False
+        if is_bot_challenge(html):
+            logger.warning("PMC article page answered with a bot challenge; figure URLs were not read from it")
+            raise PageRefusedError
+
+        # Parse <img> tags to extract CDN URLs
+        img_pattern = re.compile(
+            r'<img[^>]+src="(https://cdn\.ncbi\.nlm\.nih\.gov/pmc/blobs/[^"]+)"',
+            re.IGNORECASE,
+        )
+        cdn_urls = img_pattern.findall(html)
+
+        # Match CDN URLs to figures by graphic_href
+        for fig in _unresolved_figures(figures):
+            for cdn_url in cdn_urls:
+                if _image_name(unquote(urlparse(cdn_url).path)) == _image_name(fig.graphic_href):
+                    _set_exact_url(fig, cdn_url)
+                    break
+        return True
 
     async def _resolve_image_urls_from_oa_storage(self, pmcid: str, figures: list[ArticleFigure]) -> bool:
         """Set the image URLs of the files stored for an Open Access article; false when they were not listed."""
@@ -534,13 +524,13 @@ class FigureClient(BaseAPIClient):
     async def _resolve_exact_image_urls_if_needed(
         self, pmcid: str, figures: list[ArticleFigure], xml_content: str = ""
     ) -> bool:
-        """Upgrade guessed figure URLs to exact image URLs when possible.
-
-        Each step only runs while a figure has no exact URL; a guess that no
-        step replaces stays flagged as unverified.
+        """Find the image URLs of the figures; each step only runs while a figure has none.
 
         Returns:
             Whether every place that had to be asked did answer.
+
+        Raises:
+            PageRefusedError: The page of the article was needed and PMC did not show it.
         """
         cdn_paths = {PurePosixPath(path).name: path for path in _CLOUDPMC_PATH_RE.findall(xml_content)}
         for fig in _unresolved_figures(figures):
@@ -594,7 +584,7 @@ class FigureClient(BaseAPIClient):
     # BioC JSON parsing
     # =========================================================================
 
-    def _parse_bioc_figures(self, data: dict[str, Any], pmcid: str) -> list[ArticleFigure]:
+    def _parse_bioc_figures(self, data: dict[str, Any]) -> list[ArticleFigure]:
         """Parse figure data from BioC JSON format.
 
         One figure is split over several passages (title, caption, panel text)
@@ -611,14 +601,8 @@ class FigureClient(BaseAPIClient):
                 figure = figures.get(key)
                 if figure is None:
                     id_match = _FIGURE_ID_RE.fullmatch(key)
-                    image_url = self._resolve_image_url(pmcid, file_name)
-                    figure = figures[key] = ArticleFigure(
-                        figure_id=key,
-                        label=f"Figure {id_match.group(1)}" if id_match else "",
-                        image_url=image_url,
-                        image_url_unverified=image_url not in {None, file_name},
-                        graphic_href=file_name,
-                    )
+                    label = f"Figure {id_match.group(1)}" if id_match else ""
+                    figure = figures[key] = self._image(file_name, label, key)
 
                 text = passage.get("text", "")
                 label_match = re.match(r"(Figure\s+\d+[A-Za-z]?)", text, re.IGNORECASE)
@@ -648,9 +632,9 @@ class FigureClient(BaseAPIClient):
 
 
 def _unresolved_figures(figures: list[ArticleFigure]) -> Iterator[ArticleFigure]:
-    """Figures and sub-figures that name an image file but have no exact URL yet."""
+    """Figures and sub-figures that name an image file but have no URL yet."""
     for figure in figures:
-        if figure.graphic_href and (figure.image_url is None or figure.image_url_unverified):
+        if figure.graphic_href and figure.image_url is None:
             yield figure
         yield from _unresolved_figures(figure.subfigures or [])
 
@@ -664,7 +648,6 @@ def _image_name(path: str) -> str:
 def _set_exact_url(figure: ArticleFigure, url: str) -> None:
     if validate_image_url(url):
         figure.image_url = url
-        figure.image_url_unverified = False
 
 
 def _normalize_pmcid(pmcid: str) -> str:

@@ -66,7 +66,13 @@ _TEMPORARY: dict[str, str] = {
 _FREE = frozenset({"gold", "green", "hybrid", "bronze", "open_access", "free_to_read"})
 
 _NOT_SET_UP = "needs NCBI_EMAIL or UNPAYWALL_EMAIL: "
-_BEHIND_PROXY = "publishers' sites are read through this proxy only with PUBMED_TRUST_OUTBOUND_PROXY=true"
+_BEHIND_PROXY = (
+    "publishers' and repositories' copies are opened through this proxy only with PUBMED_TRUST_OUTBOUND_PROXY=true"
+)
+#: The one source that shows some articles whose XML the publisher withholds.
+_PMC_PAGE = "pmc_html"
+#: PMC's browser check counts as a rate limit, and asking again at once meets it again.
+_PAGE_LIMITED = "gave a browser check or a rate limit, wait a few minutes"
 _PMC_UNKNOWN = "not known whether PMC has it, because NCBI did not answer (retry)"
 _REFUSALS = frozenset({401, 402, 403, 451})
 _ABSENT = frozenset({404, 410})
@@ -79,11 +85,11 @@ _EARLY_VERSION_RE = re.compile(r"\b(?:preliminary|interim)\s+(?:report|results|a
 def temporary_failures(result: FulltextServiceResult) -> dict[str, str]:
     """The PMC sources that failed for the moment, each with how, when that is why there is no text.
 
-    Empty when there is a text, and when PMC said that it gives none.
+    Empty when there is a text, and when PMC said that it gives none. That it does not give out the XML
+    says nothing about the page of the article, which is asked for last.
     """
-    decided = notices_of(result, "front_matter_only", "licence_notice", "pdf_only")
-    # What NCBI does not give out, Europe PMC does not either as a rule, and it is often slow to say so.
-    if result.has_retrieved_text or result.pmc_embargo_until or decided or "ncbi_pmc" in result.sources_completed:
+    decided = notices_of(result, "licence_notice", "pdf_only")
+    if result.has_retrieved_text or result.pmc_embargo_until or decided:
         return {}
     failed = {error.source: error.code for error in result.source_errors} | {
         skipped.source: "deadline_exceeded" for skipped in result.sources_skipped if skipped.reason == "deadline"
@@ -91,10 +97,15 @@ def temporary_failures(result: FulltextServiceResult) -> dict[str, str]:
     if not result.pmcid:
         # Whether PMC has the article is known only from its PMCID.
         return {NCBI_IDS: _TEMPORARY.get(failed[NCBI_IDS], "failed")} if NCBI_IDS in failed else {}
-    # Europe PMC answers with a server error for articles that it does not offer.
-    known = {"europe_pmc": frozenset(_TEMPORARY), "ncbi_pmc": TRANSIENT_CODES}
+    known: dict[str, frozenset[str]] = {_PMC_PAGE: TRANSIENT_CODES}
+    # What NCBI does not give out, Europe PMC does not either as a rule, and it is often slow to say so.
+    if not notices_of(result, "front_matter_only") and "ncbi_pmc" not in result.sources_completed:
+        # Europe PMC answers with a server error for articles that it does not offer.
+        known = {"europe_pmc": frozenset(_TEMPORARY), "ncbi_pmc": TRANSIENT_CODES, **known}
     return {
-        source: _TEMPORARY.get(failed[source], "failed")
+        source: _PAGE_LIMITED
+        if (source, failed[source]) == (_PMC_PAGE, "rate_limited")
+        else _TEMPORARY.get(failed[source], "failed")
         for source, codes in known.items()
         if failed.get(source) in codes
     }
@@ -103,7 +114,8 @@ def temporary_failures(result: FulltextServiceResult) -> dict[str, str]:
 def _about_the_article(result: FulltextServiceResult) -> list[str]:
     """What PMC says about giving out this article."""
     licence = bool(notices_of(result, "licence_notice"))
-    withheld = bool(notices_of(result, "front_matter_only"))
+    # The page may still have the text when it was only not shown this time.
+    withheld = bool(notices_of(result, "front_matter_only")) and _PMC_PAGE not in temporary_failures(result)
     pdf_only = sorted({notice.source for notice in result.source_notices if notice.code == "pdf_only"})
     return [
         *(["the publisher does not allow text download from PMC"] if withheld and not licence else []),
@@ -170,7 +182,7 @@ def why_no_text(result: FulltextServiceResult, *, behind_proxy: bool = False) ->
 
     Args:
         result: A retrieval without text.
-        behind_proxy: Publishers' pages and PDFs could not be read because of a proxy that is not trusted.
+        behind_proxy: Pages and PDFs of publishers and repositories could not be read because of a proxy that is not trusted.
     """
     pages = {
         notice.code: notice.source
@@ -254,7 +266,12 @@ def why_no_text(result: FulltextServiceResult, *, behind_proxy: bool = False) ->
         *_about_the_article(result),
         *(f"{_PAGE_REASONS[code]}: {doi_resolver_url(result.doi or '')}" for code in pages),
         *(f"{lead}: {named(list(hosts[reason]))}" for reason, lead in _PDF_REASONS.items() if reason in hosts),
-        *([_BEHIND_PROXY + (f": {named(list(unopened))}" if unopened else "")] if proxy else []),
+        # When the page in PMC is to be asked again, other copies do not matter yet.
+        *(
+            [_BEHIND_PROXY + (f": {named(list(unopened))}" if unopened else "")]
+            if proxy and _PMC_PAGE not in temporary
+            else []
+        ),
         *(lead + named(sources) for lead, sources in phrases.items() if sources),
     ]
 
@@ -374,7 +391,7 @@ def no_figures(outline: Sequence[FulltextSection]) -> str:
 
 def missing_parts(result: FulltextServiceResult) -> list[str]:
     """What belongs to the article and is not in the text that was asked for, and that it has no figures if so."""
-    missing = notices_of(result, "supplements_not_read", "tables_elsewhere")
+    missing = notices_of(result, "supplements_not_read", "image_addresses_missing", "tables_elsewhere")
     selection = result.section_selection
     if selection and selection.outline and selection.structured:
         missing += filter(None, [no_figures(selection.outline)])

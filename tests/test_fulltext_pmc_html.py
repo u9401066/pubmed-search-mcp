@@ -671,9 +671,10 @@ async def test_article_page_failure_is_reported_and_the_plan_offers_a_host_fetch
     page_error = next(error for error in result.source_errors if error.source == "pmc_html")
     assert (page_error.code, page_error.retry_after) == ("rate_limited", 5.0)
     steps = [step["step"] for step in result.fulltext_plan]
-    assert steps[0] == "retry_later"
-    assert result.fulltext_plan[0]["retry_after_seconds"] == 5.0
-    host_fetch = result.fulltext_plan[1]
+    # The host can open the page at once, while asking this server again has to wait.
+    assert steps[:2] == ["host_fetch", "retry_later"]
+    assert result.fulltext_plan[1]["retry_after_seconds"] == 5.0
+    host_fetch = result.fulltext_plan[0]
     assert host_fetch["step"] == "host_fetch"
     assert "front matter only" in host_fetch["why"]
     assert host_fetch["register_with"]["tool"] == "register_fulltext"

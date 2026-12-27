@@ -403,7 +403,7 @@ def _shown_figures(figures: list[dict[str, Any]], room: int) -> tuple[list[dict[
     """The figures of an article in a list, without their captions when they need more than *room* characters."""
     if not room or len(json.dumps(figures, ensure_ascii=False)) <= room:
         return figures, False
-    names = ("figure_id", "label", "image_url", "image_url_unverified")
+    names = ("figure_id", "label", "image_url")
     return [{name: figure[name] for name in names if figure.get(name)} for figure in figures], True
 
 
@@ -871,8 +871,7 @@ def _format_figures_markdown(figures: list[dict[str, Any]]) -> str:
         if fig.get("caption_text"):
             output += f"{escape_markdown_block(fig['caption_text'])}\n\n"
         if fig.get("image_url"):
-            note = " (unverified, may not open)" if fig.get("image_url_unverified") else ""
-            output += f"**Image URL:** {markdown_link('Open image', fig['image_url'])}{note}\n\n"
+            output += f"**Image URL:** {markdown_link('Open image', fig['image_url'])}\n\n"
     return output
 
 

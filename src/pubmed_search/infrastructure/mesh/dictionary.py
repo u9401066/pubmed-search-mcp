@@ -18,7 +18,7 @@ from pubmed_search.domain.services.mesh_phrase_matching import (
     word_stem,
 )
 
-from .store import has_current_schema
+from .store import lacking_values
 from .vocabulary import LocalMeshUnavailableError
 
 if TYPE_CHECKING:
@@ -70,14 +70,20 @@ class LocalMeshSource:
             while step:
                 every += step
                 step = [number for one in step for number in below.get(one, ())]
-            stored = reader.record(record.uid) if reader.has_history else None
+            stored = reader.record(record.uid)
+
+            def held(name: str) -> tuple[str, ...] | None:
+                return None if stored is None or name in reader.lacks else getattr(stored, name)
+
             return MeshNeighbours(
                 mesh_ui=record.mesh_ui,
                 broader=tuple(dict.fromkeys(name for name in above if name)),
                 narrower=tuple(sorted({headings[number] for number in children})),
                 all_narrower=tuple(sorted({headings[number] for number in every})),
                 year_introduced=stored.year_introduced if stored else None,
-                previous_indexing=stored.previous_indexing if stored else None,
+                previous_indexing=held("previous_indexing"),
+                mapped_to=held("mapped_to"),
+                pharmacological_actions=held("pharmacological_actions"),
             )
 
         return {record.uid: around(record) for record in records}
@@ -128,9 +134,8 @@ class MeshDictionary:
                 version = self._policy.local.installation.current()
                 year = f" {version.production_year}" if version else ""
                 name = f"the installed MeSH{year} vocabulary"
-                if version is None or has_current_schema(version.meta):
-                    return MeshAnswer(entries, name)
-                return MeshAnswer(entries, name, ("year_introduced", "previous_indexing"), UPDATE)
+                lacks = lacking_values(version.meta) if version else ()
+                return MeshAnswer(entries, name, lacks, UPDATE if lacks else "")
         entries = await look_up_terms(self._network, terms, candidates=candidates)
         why = _WHY_NOT_LOCAL.get(reason, reason)
         if reason.startswith("local store failed") or (

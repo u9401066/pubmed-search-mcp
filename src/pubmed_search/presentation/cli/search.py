@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.records import Reading, failure_reason
@@ -19,12 +19,22 @@ from pubmed_search.shared.exceptions import PublicRequestError, PubMedSearchErro
 from .inputs import read_text
 from .options import DEFAULT_PAGE
 from .output import shortened, some
-from .records import by_citations, left_out, narrowed, publication_types, record_output, untagged_problems
+from .records import (
+    absent_records,
+    by_citations,
+    left_out,
+    narrowed,
+    publication_types,
+    record_output,
+    screened_fact,
+    screened_records,
+    untagged_problems,
+)
 from .strategy import checked_query, interpretation, renamed_terms
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
     from pubmed_search.application.record_filter import Narrowed
     from pubmed_search.application.search.complete_set import SetOrder
@@ -51,6 +61,7 @@ class _Found:
         expanded: Whether PubMed expanded words without a field tag.
         stopwords: The words without a field tag that PubMed skipped.
         untagged: How many records only state the type asked for, with ``--untagged``.
+        screened: How many were left out as already screened.
         left_out: What the filters on the records left out.
         articles: The records, when a filter has read them.
     """
@@ -69,13 +80,15 @@ class _Found:
     expanded: bool = False
     stopwords: tuple[str, ...] = ()
     untagged: int = 0
+    screened: int = 0
     left_out: Narrowed | None = None
 
 
 def _filtered(args: argparse.Namespace, results: Sequence[_Found]) -> list[str]:
     """What the filters added and left out, over the *results* of all queries."""
     counts = [found.left_out for found in results if found.left_out]
-    facts = left_out(args, counts) if counts else []
+    facts = [screened_fact(sum(found.screened for found in results))] if args.screened else []
+    facts += left_out(args, counts) if counts else []
     if args.untagged:
         facts.append(f"{sum(found.untagged for found in results)} of them untagged")
     return facts
@@ -88,10 +101,13 @@ def _reads_records(args: argparse.Namespace) -> bool:
 
 async def search(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
     if (args.query is None) == (args.file is None):
-        raise PublicRequestError("give a QUERY, or --file with one query per line")
+        swallowed = "; --screened takes everything behind it, so put the QUERY first" if args.screened else ""
+        raise PublicRequestError(f"give a QUERY, or --file with one query per line{swallowed}")
+    screened = await screened_records(searcher, args, [args.file])
+    unknown = [absent_records(screened.unknown)] if screened.unknown else []
     if args.file is not None:
-        return await _several(args, searcher)
-    found = await _run(args, searcher, args.query, alone=True)
+        return await _several(args, searcher, frozenset(screened.pmids), unknown)
+    found = await _run(args, searcher, args.query, frozenset(screened.pmids), alone=True)
     return await record_output(
         searcher,
         args,
@@ -101,15 +117,20 @@ async def search(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
         extra=found.extra,
         types=found.types,
         metrics=found.metrics,
-        problems=found.problems,
-        incomplete=found.incomplete,
+        problems=[*unknown, *found.problems],
+        incomplete=bool(unknown) or found.incomplete,
         articles=found.articles,
         cut=found.total < found.hits,
     )
 
 
-async def _run(args: argparse.Namespace, searcher: LiteratureSearcher, typed: str, *, alone: bool) -> _Found:
-    """Run one query; *alone* it has the notes that would bury the others when every line of a file had them."""
+async def _run(
+    args: argparse.Namespace, searcher: LiteratureSearcher, typed: str, screened: Collection[str], *, alone: bool
+) -> _Found:
+    """Run one query and leave out what is *screened*.
+
+    *alone* it has the notes that would bury the others when every line of a file had them.
+    """
     query = asked = checked_query(typed)
     terms = publication_types(args)
     if terms:
@@ -120,13 +141,15 @@ async def _run(args: argparse.Namespace, searcher: LiteratureSearcher, typed: st
     limit = None if args.all else args.limit or DEFAULT_PAGE
     reads_all = _reads_records(args)
     split = False
-    if limit is None or limit > WINDOW or args.sort == "citations" or args.untagged or reads_all:
+    if limit is None or limit + len(screened) > WINDOW or args.sort == "citations" or args.untagged or reads_all:
         most = {"maximum": WINDOW} if reads_all else {}
         found = await complete_set(searcher, query, sort=order, min_year=args.since, max_year=args.until, **most)
         pmids, snapshot, split = found.pmids, found.snapshot, found.split
     else:
+        # As many as one reply holds, which are PMIDs only, tell how many of the hits were screened.
+        page = WINDOW if screened else limit
         snapshot = await searcher.esearch_snapshot(
-            query, retmax=limit, min_year=args.since, max_year=args.until, use_history=False, sort=order
+            query, retmax=page, min_year=args.since, max_year=args.until, use_history=False, sort=order
         )
         pmids = list(dict.fromkeys(snapshot["pmids"]))
     if dropped := filter_not_run(snapshot, terms):
@@ -153,7 +176,14 @@ async def _run(args: argparse.Namespace, searcher: LiteratureSearcher, typed: st
     if not result.hits and alone:
         problems += await why_nothing(searcher, query, snapshot, min_year=args.since, max_year=args.until)
     if wording(terms):
-        await _add_untagged(args, searcher, asked, terms, result)
+        await _add_untagged(args, searcher, asked, terms, result, screened)
+    if screened:
+        if len(result.pmids) < result.total:
+            result.facts.append(f"looked for screened records among the first {len(result.pmids):,} hits only")
+        kept = [pmid for pmid in result.pmids if pmid not in screened]
+        result.screened = len(result.pmids) - len(kept)
+        result.pmids = kept
+        result.total -= result.screened
     if reads_all:
         years = (args.since, args.until) if args.date == "issue" else (None, None)
         left = await narrowed(searcher, args, result.pmids, years=years)
@@ -178,7 +208,12 @@ async def _run(args: argparse.Namespace, searcher: LiteratureSearcher, typed: st
 
 
 async def _add_untagged(
-    args: argparse.Namespace, searcher: LiteratureSearcher, asked: str, terms: tuple[str, ...], result: _Found
+    args: argparse.Namespace,
+    searcher: LiteratureSearcher,
+    asked: str,
+    terms: tuple[str, ...],
+    result: _Found,
+    screened: Collection[str],
 ) -> None:
     """Say how many records state the type without its tag, or with ``--untagged`` keep only those of the wording."""
     untagged: Untagged = await untagged_hits(
@@ -189,7 +224,8 @@ async def _add_untagged(
         max_year=args.until,
         maximum=WINDOW if args.untagged else MAX_READ,
     )
-    result.problems += untagged_problems(args, untagged)
+    new = {pmid: stated for pmid, stated in untagged.types.items() if pmid not in screened}
+    result.problems += untagged_problems(args, replace(untagged, types=new))
     result.incomplete = untagged.failed
     if not args.untagged:
         return
@@ -199,11 +235,13 @@ async def _add_untagged(
     other = {*untagged.candidates} - {*untagged.pmids}
     result.pmids = [pmid for pmid in result.pmids if pmid not in other]
     result.hits = result.total = len(result.pmids)
-    result.untagged = len(untagged.pmids)
+    result.untagged = len(new)
     result.types = untagged.types
 
 
-async def _several(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
+async def _several(
+    args: argparse.Namespace, searcher: LiteratureSearcher, screened: Collection[str], unknown: Sequence[str]
+) -> Output:
     """One row per query and record; a query without any keeps one row, so that no line disappears."""
     text = read_text(args.file)
     named, unnamed = parse_strategy(text), unnamed_lines(text)
@@ -217,14 +255,14 @@ async def _several(args: argparse.Namespace, searcher: LiteratureSearcher) -> Ou
         except PublicRequestError as exc:
             refused[name] = str(exc)
     slots = asyncio.Semaphore(_CONCURRENCY)
-    problems: list[str] = []
+    problems = [*unknown]
 
     async def run(name: str) -> _Found | None:
         if name in refused:
             return None
         async with slots:
             try:
-                return await _run(args, searcher, queries[name], alone=False)
+                return await _run(args, searcher, queries[name], screened, alone=False)
             except PubMedSearchError as exc:
                 problems.append(f"line {name} was not run ({failure_reason(exc)})")
             except PublicRequestError as exc:
@@ -286,7 +324,7 @@ async def _several(args: argparse.Namespace, searcher: LiteratureSearcher) -> Ou
         types=types,
         metrics=Reading(counts, list(uncounted), "see above") if args.sort == "citations" else None,
         problems=problems,
-        incomplete=len(ran) < len(named) or any(found.incomplete for found in ran),
+        incomplete=bool(unknown) or len(ran) < len(named) or any(found.incomplete for found in ran),
         articles=Reading(articles) if _reads_records(args) else None,
         listing=listing,
         cut=written < sum(found.hits for found in ran),

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .options import DEFAULT_FIELDS, FIELDS, GREP_OPTIONAL_FIELDS, OPTIONAL_FIELDS, RELATION_FIELDS
-from .output import Output, table
+from .output import Output, chosen_columns, table
 
 if TYPE_CHECKING:
     import argparse
@@ -21,14 +21,16 @@ MEANINGS = {
     "--since and --until also match the electronic year (epub_year): search --date issue goes by this column",
     "journal": "abbreviated title; 'book: TITLE' for a chapter, 'book' for a whole book",
     "type": "study design from PubMed's publication types and MeSH. ? means read from title or abstract because "
-    "PubMed has not tagged it; rct|protocol? or rct|secondary_analysis? is tagged as a trial and reads as a protocol "
-    "or design paper, or as a secondary or post hoc analysis; empty (null in jsonl) means no type known",
+    "PubMed has not tagged it; rct|protocol? or rct|secondary_analysis? is a trial by its tag and reads as a protocol "
+    "or design paper, or as a secondary, post hoc, subgroup or pooled analysis; secondary_analysis? alone is such an "
+    "analysis of a trial without a tag. No mark does not prove a main report. Empty (null in jsonl) means no type known",
     "integrity": "the most serious of retracted, partially_retracted, expression_of_concern, corrected (has an erratum, "
     "still valid evidence, or an editor's note that PubMed files as one: notice_titles tells which), updated (no "
     "notice; another version exists: a newer one, or the article was republished); "
     "else notice_record (is itself a retraction, concern or erratum notice, not a study) or none_found: PubMed links "
     "no notice from the record. A few errata name their article by citation only and are not linked: check-refs looks for them",
-    "citations": "NIH iCite's count; empty when it has none, as for the newest papers",
+    "citations": "NIH iCite's count, which has the paper itself where iCite lists it as citing itself; empty when it "
+    "has none, as for the newest papers",
     "title": "title",
     "abstract": "abstract as plain text, each labelled section on its line in jsonl; a power is 10^6; "
     "the label UNLABELLED is left out, and so is PubMed's OtherAbstract (PIP's, for example, or one for lay "
@@ -43,6 +45,10 @@ MEANINGS = {
     "mesh": "MeSH headings, without subheadings and the mark of major topics; empty for a record PubMed has not indexed yet",
     "mesh_full": "MeSH headings with their subheadings, * before a major topic: Midwifery/economics/*methods; when "
     "--fields names it, --grep reads it in place of mesh",
+    "substances": "substances with registry number and MeSH ID: Oxaliplatin [04ZR38536J; D000077150]; one without a "
+    "number has the ID alone. The name can be a chemical or an older one, so look for the ID, which `mesh` gives. Then "
+    "the other supplementary concepts: drug protocols, rare diseases, populations, organisms. Empty for a record PubMed "
+    "has not indexed yet",
     "keywords": "the authors' keywords",
     "volume": "volume",
     "issue": "issue",
@@ -66,7 +72,8 @@ MEANINGS = {
     "retracted_and_republished_in:N (its notice or its replacement: PubMed does not say); on a notice "
     "republished_article:N",
     "notices": "every notice with PubMed's citation of it, which has its date",
-    "notice_dates": "day each notice entered PubMed (its crdt), as PMID:DATE; read only when asked for",
+    "notice_dates": "day each notice entered PubMed (its crdt), as PMID:DATE; read only when asked for. For edat, "
+    "epub_date or issue_date fetch the notice PMIDs, with +refers_to for the paper each is about",
     "notice_titles": "title of each notice that has a PMID, as PMID:TITLE; read only when asked for",
     "refers_to": "the article a comment or notice is about: comment_on:N, erratum_for:N, retraction_of:N, "
     "partial_retraction_of:N, expression_of_concern_for:N, update_of:N (this is the newer version); empty when PubMed links none, as for many letters",
@@ -95,7 +102,8 @@ MEANINGS = {
     "co_published": "other PMIDs of the same work, counted together",
     "versions": "the journal of each of those versions, with the given papers that cite it: PMID journal <- PMID,PMID",
     "merged_on": "what those versions have in common: title, year and leading authors",
-    "near_identical": "references with nearly the same title that count apart, each with the reason",
+    "near_identical": "references with nearly the same title, or versions of one Cochrane review, that count apart, "
+    "each with the reason",
     "links": "expand: how many included records it is linked to by citation, in either direction, each counted once",
     "linked_to": "expand: which ones and how: cites:PMID, cited_by:PMID, similar_to:PMID",
     "score": "expand: how strongly it is tied to the included records; for the order only",
@@ -103,19 +111,23 @@ MEANINGS = {
 
 
 async def fields(args: argparse.Namespace, _searcher: LiteratureSearcher) -> Output:
-    """One line per column: whether it is written by default, else the command it belongs to, and its meaning."""
+    """One line per column, or per column named.
+
+    It says whether the column is written by default, else the command it belongs to, and its meaning.
+    """
     tied: dict[str, list[str]] = {"match": ["search", "fetch"], "query": ["search"], "hits": ["search"]}
     for group in (RELATION_FIELDS, OPTIONAL_FIELDS, {"fulltext": GREP_OPTIONAL_FIELDS}):
         for command, names in group.items():
             for name in names:
                 tied.setdefault(name, []).append(command)
+    asked = chosen_columns(",".join(args.names) or None, tuple(MEANINGS), tuple(MEANINGS))
     rows = [
         {
             "field": name,
             "written": "default" if name in DEFAULT_FIELDS else "--fields" if name in FIELDS else " ".join(tied[name]),
-            "meaning": meaning,
+            "meaning": MEANINGS[name],
         }
-        for name, meaning in MEANINGS.items()
+        for name in asked
     ]
     return Output(table(["field", "written", "meaning"], rows, args.format), f"{len(rows)} columns")
 

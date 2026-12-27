@@ -141,12 +141,15 @@ def test_incremental_update_reports_and_applies_only_the_diff(tmp_path: Path) ->
     assert '"etag": "b"' in read_meta(target)["sources"]
 
 
-def as_schema_1(store: Path) -> None:
-    """Turn *store* into one written before the year and the previous indexing were kept."""
+def as_schema(version: str, store: Path) -> None:
+    """Turn *store* into one of an earlier version: 1 has no year and previous indexing, 2 no headings of a substance."""
+    missing = ["mapped_to", "pharmacological_actions"]
+    if version == "1":
+        missing += ["year_introduced", "previous_indexing"]
     with sqlite3.connect(store) as db:
-        for column in ("year_introduced", "previous_indexing"):
+        for column in missing:
             db.execute(f"ALTER TABLE record DROP COLUMN {column}")
-        db.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
+        db.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (version,))
 
 
 def test_a_store_has_the_year_and_previous_indexing_of_a_heading(tmp_path: Path) -> None:
@@ -162,14 +165,29 @@ def test_a_store_has_the_year_and_previous_indexing_of_a_heading(tmp_path: Path)
         reader.close()
 
 
-def test_a_store_of_the_earlier_schema_is_read_without_them_and_is_no_base(tmp_path: Path) -> None:
+def test_a_store_has_the_headings_of_a_substance(tmp_path: Path) -> None:
+    reader = MeshStoreReader(_build(tmp_path))
+    try:
+        propofol, bevonium = reader.record("D015742"), reader.record("C000002")
+        assert propofol and bevonium
+        assert propofol.pharmacological_actions == ("Hypnotics and Sedatives", "Anesthetics, Intravenous")
+        assert (propofol.mapped_to, bevonium.mapped_to) == ((), ("Benzilates",))
+    finally:
+        reader.close()
+
+
+@pytest.mark.parametrize(("version", "year"), [("1", None), ("2", "2017")])
+def test_a_store_of_an_earlier_schema_is_read_without_them_and_is_no_base(
+    tmp_path: Path, version: str, year: str | None
+) -> None:
     store = _build(tmp_path, "base.sqlite")
-    as_schema_1(store)
+    as_schema(version, store)
     reader = MeshStoreReader(store)
     try:
         assert _lookup(reader, "postoperative delirium") == [("Emergence Delirium", "descriptor", "entry_term")]
         emergence = reader.record("D000071257")
-        assert emergence and emergence.year_introduced is None and not reader.has_history
+        assert emergence and emergence.year_introduced == year
+        assert ("year_introduced" in reader.lacks) == (year is None) and "mapped_to" in reader.lacks
     finally:
         reader.close()
     with pytest.raises(MeshStoreError, match="earlier schema"):

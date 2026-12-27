@@ -337,8 +337,7 @@ def _format_figures_output(result: ArticleFiguresResult) -> str:
                 output += f"{escape_markdown_text(fig.caption_text)}\n\n"
             if fig.image_url:
                 safe_url = safe_markdown_url(fig.image_url)
-                note = " (unverified: derived from the file name, may not open)" if fig.image_url_unverified else ""
-                output += f"🔗 **Image URL**{note}: {safe_url or 'unsafe URL omitted'}\n"
+                output += f"🔗 **Image URL**: {safe_url or 'unsafe URL omitted'}\n"
             if fig.graphic_href:
                 output += f"📎 Graphic ref: `{escape_markdown_code(fig.graphic_href)}`\n"
             if fig.mentioned_in_sections:
@@ -356,8 +355,7 @@ def _format_figures_output(result: ArticleFiguresResult) -> str:
                     )
                     if sf.image_url:
                         safe_url = safe_markdown_url(sf.image_url)
-                        note = " (unverified)" if sf.image_url_unverified else ""
-                        output += f"\n    🔗 {safe_url or 'unsafe URL omitted'}{note}"
+                        output += f"\n    🔗 {safe_url or 'unsafe URL omitted'}"
                     output += "\n"
 
             output += "\n"
@@ -368,7 +366,8 @@ def _format_figures_output(result: ArticleFiguresResult) -> str:
     if result.figures:
         output += "---\n"
         output += "💡 **Tips**:\n"
-        output += "- Image URLs can be opened directly in a browser unless marked unverified\n"
+        if any(fig.image_url for fig in result.figures):
+            output += "- Image URLs can be opened directly in a browser\n"
         output += '- Use `get_fulltext(source={"kind":"pmcid","value":"PMC..."}, include_figures=True)` '
         output += "to get figures inline with text\n"
         if result.pdf_links:

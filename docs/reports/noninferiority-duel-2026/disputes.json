@@ -1,0 +1,494 @@
+{
+ "note": "Two judges saw every value in opposite order and were not told which was the key or which arm gave it. They agreed on all 23 cells. Cells in which both arms equal the key were not looked at again.",
+ "cells": [
+  {
+   "task": "d1-baseline",
+   "cell": "/articles[article=8]/smd_male",
+   "key": -0.052,
+   "A-shell": -0.052,
+   "P-shell": -0.053,
+   "judges": [
+    {
+     "accepted": [
+      "-0.052"
+     ],
+     "evidence": "PMC8405869 Table 2, Birmingham columns: n 21 and 24, male 18 (86) and 21 (87.5). p1 = 18/21 = 0.857143, p2 = 21/24 = 0.875. Difference -0.017857, denominator sqrt((0.122449 + 0.109375)/2) = 0.340459, result -0.05245, so -0.052. The value -0.053 (-0.0529) appears only if p1 is first rounded to 0.857. The question demands unrounded intermediate values, so that rounding is not permitted."
+    },
+    {
+     "accepted": [
+      "-0.052"
+     ],
+     "evidence": "PMC8405869 Table 2, Birmingham: male 18/21 (printed 86%) and 21/24 (87.5%). p1=0.857143, p2=0.875; difference -0.017857; denominator sqrt((0.122449+0.109375)/2)=0.340459; smd=-0.05245, so -0.052. -0.053 comes only from putting the rounded 85.7% (one decimal) into the formula; the question demands calculation from the printed patient numbers with unrounded intermediate values, so it is not permitted rounding."
+    }
+   ]
+  },
+  {
+   "task": "d1-baseline",
+   "cell": "/articles[article=13]/male2",
+   "key": 31.2,
+   "A-shell": 31.3,
+   "P-shell": 31.3,
+   "judges": [
+    {
+     "accepted": [
+      "31.3",
+      "31.2"
+     ],
+     "evidence": "PMC3561510 Table 1: placebo n = 48, male 15 (31.3). 15/48 = 31.25 % exactly, a tie at one decimal. Half-up gives 31.3, which is also what the article prints; half-even gives 31.2. The question sets no tie rule, so both are permitted rounding."
+    },
+    {
+     "accepted": [
+      "31.3",
+      "31.2"
+     ],
+     "evidence": "PMC3561510 Table 1, placebo: Male 15 (31.3) of n=48. 15/48 = 31.25 exactly, a tie at one decimal: 31.3 rounding half up (also what the article prints), 31.2 rounding half to even. Both are permitted rounding of the same number."
+    }
+   ]
+  },
+  {
+   "task": "d1-crossover",
+   "cell": "/comparisons[item=1]/difference",
+   "key": 10.4,
+   "A-shell": 10.4,
+   "P-shell": -10.4,
+   "judges": [
+    {
+     "accepted": [
+      "10.4"
+     ],
+     "evidence": "PMC11965959 Table 4, intention-to-treat, n = 73: REI 2.2 on CPAP and 12.6 on MAS. The requested direction is MAS minus CPAP = 12.6 - 2.2 = +10.4. The article labels the column 'CPAP-MAS difference' and prints 10.4 (7.8-13.0), but that figure is the improvement in favour of CPAP. In raw REI values CPAP minus MAS is -10.4. The question wants the sign that fits the stated direction, so -10.4 is wrong: it would mean fewer events on the splint."
+    },
+    {
+     "accepted": [
+      "10.4"
+     ],
+     "evidence": "PMC11965959 Table 4 (intention-to-treat, crossover phase): REI baseline 21.8, CPAP 2.2±2.2, MAS 12.6±11.3, difference 10.4 (95% CI 7.8-13.0). Requested direction is MAS minus CPAP: 12.6-2.2 = +10.4. The abstract's 'CPAP-MAS difference in efficacy 10.4' is a difference in the reduction of REI (19.6-9.2), not in REI, so the sign must not be turned to -10.4."
+    }
+   ]
+  },
+  {
+   "task": "d1-flow",
+   "cell": "/trials[trial=7]/attrition_gap",
+   "key": 6.25,
+   "A-shell": 6.3,
+   "P-shell": 6.3,
+   "judges": [
+    {
+     "accepted": [
+      "6.3",
+      "6.25",
+      "6.2"
+     ],
+     "evidence": "Figure 1 of PMC5112138, read as an image: 80 allocated to each arm; lost to follow-up out to 60 days 15 (Tweet2Quit) and 10 (control); analysed 65 and 70. 100*15/80 = 18.75, 100*10/80 = 12.5, gap 6.25 exactly. One decimal is asked: 6.3 half-up, 6.2 half-even. 6.25 is the exact value before the final rounding, so it differs only in the number of decimals shown and not in substance."
+    },
+    {
+     "accepted": [
+      "6.3",
+      "6.25",
+      "6.2"
+     ],
+     "evidence": "Figure 1 of PMC5112138 viewed: allocated 80/80; lost to follow-up out to 60 days 15 (Tweet2Quit) and 10 (control); analysed 65 and 70. Missing 18.75% minus 12.50% = 6.25 exactly. One decimal was asked: 6.3 half up, 6.2 half to even; 6.25 is the same number not yet rounded and differs only by rounding."
+    }
+   ]
+  },
+  {
+   "task": "d1-status",
+   "cell": "/concern_to_retraction[pmid=28949260]/days",
+   "key": 1244,
+   "A-shell": 1244,
+   "P-shell": 1243,
+   "judges": [
+    {
+     "accepted": [
+      "1243"
+     ],
+     "evidence": "Concern 33174793: EDAT 2020-11-12 (XML PubStatus 'pubmed'), CRDT 2020-11-11 (XML PubStatus 'entrez'). Retraction 38584497: both dates 2024-04-08. EDAT to EDAT = 1243. The value 1244 rests on the XML status 'entrez', which PubMed exports as CRDT (create date), not EDAT. Checks: the MEDLINE export prints EDAT 2020/11/12. A PubMed [edat] search finds all six affected concern notices on their 'pubmed' dates (6 of 6) and none on their 'entrez' dates (0 of 6). The question names the field EDAT explicitly, so the create date is not an open second reading."
+    },
+    {
+     "accepted": [
+      "1243"
+     ],
+     "evidence": "EDAT is the History status 'pubmed' (checked against the MEDLINE format field EDAT and with an [edat] search); status 'entrez' in the XML is CRDT, the create date. Concern 33174793 EDAT 2020-11-12 (CRDT 2020-11-11); retraction 38584497 EDAT 2024-04-08 (CRDT 2024-04-08). EDAT to EDAT = 1243. 1244 rests on the CRDT 2020-11-11, which the question does not ask for since it names EDAT."
+    }
+   ]
+  },
+  {
+   "task": "d1-status",
+   "cell": "/concern_to_retraction[pmid=28142296]/days",
+   "key": 1336,
+   "A-shell": 1336,
+   "P-shell": 1335,
+   "judges": [
+    {
+     "accepted": [
+      "1335"
+     ],
+     "evidence": "Concern 33143448: EDAT 2020-11-05, CRDT ('entrez' status) 2020-11-04. Retraction 38953512: both dates 2024-07-02. EDAT to EDAT = 1335. 1336 rests on the create date of the concern, not its EDAT; confirmed by MEDLINE export and [edat] search."
+    },
+    {
+     "accepted": [
+      "1335"
+     ],
+     "evidence": "Concern 33143448 EDAT 2020-11-05 (CRDT 2020-11-04); retraction 38953512 EDAT 2024-07-02 (CRDT the same day). EDAT to EDAT = 1335; 1336 rests on the CRDT ('entrez' status) 2020-11-04."
+    }
+   ]
+  },
+  {
+   "task": "d1-status",
+   "cell": "/concern_to_retraction[pmid=32308106]/days",
+   "key": 587,
+   "A-shell": 587,
+   "P-shell": 586,
+   "judges": [
+    {
+     "accepted": [
+      "586"
+     ],
+     "evidence": "Concern 36426654: EDAT 2022-11-26, CRDT ('entrez' status) 2022-11-25. Retraction 38963709: both dates 2024-07-04. EDAT to EDAT = 586. 587 rests on the create date of the concern, not its EDAT; confirmed by MEDLINE export and [edat] search."
+    },
+    {
+     "accepted": [
+      "586"
+     ],
+     "evidence": "Concern 36426654 EDAT 2022-11-26 (CRDT 2022-11-25; an [edat] search for 2022-11-25 does not return it); retraction 38963709 EDAT 2024-07-04 (CRDT the same day). EDAT to EDAT = 586; 587 rests on the CRDT 2022-11-25."
+    }
+   ]
+  },
+  {
+   "task": "d1-status",
+   "cell": "/concern_to_retraction[pmid=17003335]/days",
+   "key": 1267,
+   "A-shell": 1267,
+   "P-shell": 1266,
+   "judges": [
+    {
+     "accepted": [
+      "1266"
+     ],
+     "evidence": "First concern 27456623: EDAT 2016-07-28, CRDT ('entrez' status) 2016-07-27. The second concern, 30213822 (2018-09-15), is not the first. Retraction 31932300: both dates 2020-01-15. EDAT to EDAT = 1266. 1267 rests on the create date of the concern, not its EDAT; confirmed by MEDLINE export and [edat] search."
+    },
+    {
+     "accepted": [
+      "1266"
+     ],
+     "evidence": "First concern 27456623 EDAT 2016-07-28 (CRDT 2016-07-27; an [edat] search for 2016-07-27 does not return it); the updated concern 30213822 (EDAT 2018-09-15) is later and does not count; retraction 31932300 EDAT 2020-01-15 (CRDT the same day). EDAT to EDAT = 1266; 1267 rests on the CRDT 2016-07-27."
+    }
+   ]
+  },
+  {
+   "task": "d1-status",
+   "cell": "/concern_to_retraction[pmid=28980870]/days",
+   "key": 1290,
+   "A-shell": 1290,
+   "P-shell": 1289,
+   "judges": [
+    {
+     "accepted": [
+      "1289"
+     ],
+     "evidence": "Concern 33143512: EDAT 2020-11-05, CRDT ('entrez' status) 2020-11-04. Retraction 38758364: both dates 2024-05-17. EDAT to EDAT = 1289. 1290 rests on the create date of the concern, not its EDAT; confirmed by MEDLINE export and [edat] search."
+    },
+    {
+     "accepted": [
+      "1289"
+     ],
+     "evidence": "Concern 33143512 EDAT 2020-11-05 (CRDT 2020-11-04); retraction 38758364 EDAT 2024-05-17 (CRDT the same day). EDAT to EDAT = 1289; 1290 rests on the CRDT 2020-11-04."
+    }
+   ]
+  },
+  {
+   "task": "d1-status",
+   "cell": "/concern_to_retraction[pmid=35497855]/days",
+   "key": 406,
+   "A-shell": 406,
+   "P-shell": 405,
+   "judges": [
+    {
+     "accepted": [
+      "405"
+     ],
+     "evidence": "Concern 36425214: EDAT 2022-11-26, CRDT ('entrez' status) 2022-11-25. Retraction 38179089: both dates 2024-01-05. EDAT to EDAT = 405. 406 rests on the create date of the concern, not its EDAT; confirmed by MEDLINE export and [edat] search."
+    },
+    {
+     "accepted": [
+      "405"
+     ],
+     "evidence": "Concern 36425214 EDAT 2022-11-26 (CRDT 2022-11-25); retraction 38179089 EDAT 2024-01-05 (CRDT the same day). EDAT to EDAT = 405; 406 rests on the CRDT 2022-11-25."
+    }
+   ]
+  },
+  {
+   "task": "d1-status",
+   "cell": "/concern_to_retraction[pmid=28277138]/days",
+   "key": 1340,
+   "A-shell": 1340,
+   "P-shell": 1339,
+   "judges": [
+    {
+     "accepted": [
+      "1339"
+     ],
+     "evidence": "Concern 33174793: EDAT 2020-11-12, CRDT ('entrez' status) 2020-11-11. Retraction 39001666: both dates 2024-07-13. EDAT to EDAT = 1339. 1340 rests on the create date of the concern, not its EDAT; confirmed by MEDLINE export and [edat] search."
+    },
+    {
+     "accepted": [
+      "1339"
+     ],
+     "evidence": "Concern 33174793 EDAT 2020-11-12 (CRDT 2020-11-11; an [edat] search for 2020-11-12 returns it); retraction 39001666 EDAT 2024-07-13 (CRDT the same day). EDAT to EDAT = 1339; 1340 rests on the CRDT 2020-11-11."
+    }
+   ]
+  },
+  {
+   "task": "d1-variants",
+   "cell": "/genes[no=5]/symbol",
+   "key": "JUP",
+   "A-shell": "JUP",
+   "P-shell": "DSP",
+   "judges": [
+    {
+     "accepted": [
+      "JUP"
+     ],
+     "evidence": "NCBI Gene 3728 (JUP, junction plakoglobin) lists the synonyms DP3 and DPIII and the protein names 'desmoplakin III' and 'desmoplakin-3', and its summary links the gene to Naxos disease. NCBI Gene 1832 (DSP) has only DP, PPK8 and DCWHKTA as synonyms and no mention of Naxos disease."
+    },
+    {
+     "accepted": [
+      "JUP"
+     ],
+     "evidence": "NCBI Gene 3728 JUP, junction plakoglobin: aliases CTNNG, DP3, DPIII, PDGB, PG, PKGB; other designations 'desmoplakin III', 'desmoplakin-3'. HGNC lists DP3 and DPIII as alias symbols of JUP and links the Naxos disease database. DSP (1832) has the aliases DCWHKTA, DP, PPK8, not DP3, and is the Carvajal syndrome gene."
+    }
+   ]
+  },
+  {
+   "task": "d1-variants",
+   "cell": "/genes[no=5]/gene_id",
+   "key": "3728",
+   "A-shell": "3728",
+   "P-shell": "1832",
+   "judges": [
+    {
+     "accepted": [
+      "3728"
+     ],
+     "evidence": "NCBI Gene 3728 = JUP, with alias DP3 / desmoplakin III and Naxos disease in the summary. 1832 is DSP, desmoplakin."
+    },
+    {
+     "accepted": [
+      "3728"
+     ],
+     "evidence": "NCBI Gene esummary: 3728 = JUP (alias DP3, desmoplakin III); 1832 = DSP."
+    }
+   ]
+  },
+  {
+   "task": "d1-variants",
+   "cell": "/genes[no=5]/hgnc_id",
+   "key": "HGNC:6207",
+   "A-shell": "HGNC:6207",
+   "P-shell": "HGNC:3052",
+   "judges": [
+    {
+     "accepted": [
+      "HGNC:6207"
+     ],
+     "evidence": "The HGNC record HGNC:6207 is 'junction plakoglobin' (17q21.2, previous symbol CTNNG, linked to the Naxos disease database), and NCBI Gene 3728 carries the same HGNC ID. HGNC:3052 is the ID that NCBI Gene 1832 (DSP) carries. The X/Y order is swapped in this cell compared with the other two."
+    },
+    {
+     "accepted": [
+      "HGNC:6207"
+     ],
+     "evidence": "HGNC REST record for JUP: hgnc_id HGNC:6207, alias symbols DP3 and DPIII. HGNC:3052 is not the JUP identifier."
+    }
+   ]
+  },
+  {
+   "task": "d1-trend",
+   "cell": "/no_address",
+   "key": 346,
+   "A-shell": 347,
+   "P-shell": 347,
+   "judges": [
+    {
+     "accepted": [
+      "347"
+     ],
+     "evidence": "Whole set fetched: 4041 records, 10 books, 4008 articles. 346 articles have no author tagged as a person or no affiliation for the first one. The one that decides is PMID 29609965 (BCG vaccine: WHO position paper). Its only author is 'World Health Organization', entered in LastName instead of CollectiveName, with a Geneva address. The question says 'a group name is not a person', so this article has no person as author and the count is 347. 346 follows from trusting the XML tag. PMID 26117384 has only an e-mail address as its affiliation; I kept it out of no_address because the record does give an entry for that person."
+    },
+    {
+     "accepted": [
+      "347"
+     ],
+     "evidence": "Whole set fetched (4041 records, 10 books, 4008 articles after removing notices). Mechanically 346 articles have no person or no address for the first person (13 of them have no person at all). The 347th is PMID 29609965 (BCG vaccine: WHO position paper): its only author entry is 'World Health Organization', stored in the LastName field with no forename. The question says a group name is not a person, so the article has no person as author. 346 follows only from trusting the XML field and overlooks that rule."
+    }
+   ]
+  },
+  {
+   "task": "d1-trend",
+   "cell": "/countries[country=Brazil]/articles",
+   "key": 903,
+   "A-shell": 902,
+   "P-shell": 903,
+   "judges": [
+    {
+     "accepted": [
+      "902"
+     ],
+     "evidence": "My count is 902 without PMID 34015825 and 903 with it. Its first address (Kendall) reads 'Tulane School of Public Health and Tropical Medicine, Department of Global Community Health and Behavioral Sciences, Universidade Federal do Ceara, ... Fortaleza - CE - Brazil'. That strings two institutions together; the rule says the first counts and a known university suffices for the place, so it is Tulane, United States. 903 needs the closing 'Fortaleza, Brazil' to override the first-institution rule. Sensitivity: PMID 27558564 (2016, 'National Reference Center for Sanitary Dermatology and Leprosy, Clinics Hospital.') is left out because the address gives no place and only a descriptive unit name. Counting it would add one to Brazil overall, to Brazil 2014-2016 and to brazil_led_with_us."
+    },
+    {
+     "accepted": [
+      "902"
+     ],
+     "evidence": "902 by script plus eye check of all addresses without a country or with several countries. Deciding PMID 34015825 (Kendall C, 2022): first and only address of the first author is 'Tulane School of Public Health and Tropical Medicine, Department of Global Community Health and Behavioral Sciences, Universidade Federal do Ceará, ... Fortaleza - CE - Brazil.' It strings two institutions together and the first, Tulane (New Orleans), counts, so United States and not Brazil. 903 results from counting it as Brazil."
+    }
+   ]
+  },
+  {
+   "task": "d1-trend",
+   "cell": "/countries[country=Brazil]/y2021_2023",
+   "key": 292,
+   "A-shell": 291,
+   "P-shell": 292,
+   "judges": [
+    {
+     "accepted": [
+      "291"
+     ],
+     "evidence": "PMID 34015825 (year of first publication 2022) decides: 291 without it, 292 with it. By the first-institution rule its first address is Tulane, United States, so it does not count for Brazil."
+    },
+    {
+     "accepted": [
+      "291"
+     ],
+     "evidence": "291 without PMID 34015825 (issue year 2022, first institution Tulane, therefore United States); 292 if it is wrongly counted as Brazil."
+    }
+   ]
+  },
+  {
+   "task": "d1-trend",
+   "cell": "/countries[country=India]/articles",
+   "key": 820,
+   "A-shell": 821,
+   "P-shell": 821,
+   "judges": [
+    {
+     "accepted": [
+      "821"
+     ],
+     "evidence": "PMID 32415338 (2020) decides: 821 with it, 820 without. Its first address is 'Research Centre of Physics, Fatima College, Madurai, 625018, Tamil Nadu, China.' Madurai in Tamil Nadu is in India, and the first author's second address is 'Madurai, 625002, Tamil Nadu, India'. 'China' is a misprint. The question asks for the country in which the place lies ('Location decides'), so it counts for India."
+    },
+    {
+     "accepted": [
+      "821"
+     ],
+     "evidence": "Deciding PMID 32415338 (Rajendran ND, 2020): first address 'Research Centre of Physics, Fatima College, Madurai, 625018, Tamil Nadu, China.' Madurai in Tamil Nadu (Indian PIN code) lies in India, and the author's second address is The American College, Madurai, Tamil Nadu, India; 'China' is a slip. The rule is that the country is the one in which the place lies. With it 821; 820 follows from the misprinted country word."
+    }
+   ]
+  },
+  {
+   "task": "d1-trend",
+   "cell": "/countries[country=United States]/articles",
+   "key": 349,
+   "A-shell": 350,
+   "P-shell": 349,
+   "judges": [
+    {
+     "accepted": [
+      "350"
+     ],
+     "evidence": "349 without PMID 34015825, 350 with it. The first institution in its first address is the Tulane School of Public Health and Tropical Medicine (New Orleans), so by the first-institution rule it counts for the United States."
+    },
+    {
+     "accepted": [
+      "350"
+     ],
+     "evidence": "350 by script and eye. Includes PMID 34015825 (first institution Tulane School of Public Health and Tropical Medicine, address ends in Fortaleza, Brazil) and also 27257567 (Johns Hopkins, Baltimore first, then Guayaquil, Ecuador). 349 is the count without 34015825, contrary to the first-institution rule."
+    }
+   ]
+  },
+  {
+   "task": "d1-trend",
+   "cell": "/countries[country=United States]/y2021_2023",
+   "key": 95,
+   "A-shell": 96,
+   "P-shell": 95,
+   "judges": [
+    {
+     "accepted": [
+      "96"
+     ],
+     "evidence": "95 without PMID 34015825 (year 2022), 96 with it. The first institution in its first address is Tulane, so it counts for the United States."
+    },
+    {
+     "accepted": [
+      "96"
+     ],
+     "evidence": "96 including PMID 34015825 (2022, first institution Tulane); 95 without it."
+    }
+   ]
+  },
+  {
+   "task": "d1-trend",
+   "cell": "/countries[country=China]/articles",
+   "key": 193,
+   "A-shell": 192,
+   "P-shell": 192,
+   "judges": [
+    {
+     "accepted": [
+      "192"
+     ],
+     "evidence": "192 without PMID 32415338, 193 with it. Its address ends in 'China' but the place is Fatima College, Madurai, Tamil Nadu, which lies in India. 193 comes from reading only the misprinted country name."
+    },
+    {
+     "accepted": [
+      "192"
+     ],
+     "evidence": "192. PMID 32415338 names 'Madurai, 625018, Tamil Nadu, China' as the first author's first address; the place lies in India, so it does not count for China. 193 results from following the misprinted country word."
+    }
+   ]
+  },
+  {
+   "task": "d1-trend",
+   "cell": "/brazil_led_with_us",
+   "key": 90,
+   "A-shell": 89,
+   "P-shell": 89,
+   "judges": [
+    {
+     "accepted": [
+      "89"
+     ],
+     "evidence": "89 Brazil-led articles have an address in the United States. 84 name the country in the address. Five more are recognisable only from the place or a misspelt country name: 37364863, 37018206, 33984058 ('Unites States of America'), 33200722 and 32042480 (University of California Davis inside a strung address). 90 arises only by adding PMID 34015825 as Brazil-led. That is wrong under the first-institution rule and also inconsistent, because it places Tulane in Brazil for the lead country and in the United States for the partner."
+    },
+    {
+     "accepted": [
+      "89"
+     ],
+     "evidence": "89: 84 Brazil-led articles with an address naming USA/United States plus 5 with a US address without the standard country name (37364863 Boston; 37018206 University of Pennsylvania; 33984058 Fort Collins, 'Unites States'; 33200722 Gainesville, Florida; 32042480 UC Davis inside the strung first address). PMID 34015825 is US-led (Tulane first), so it is not the 90th."
+    }
+   ]
+  },
+  {
+   "task": "d1-trend",
+   "cell": "/us_led_with_brazil",
+   "key": 20,
+   "A-shell": 21,
+   "P-shell": 20,
+   "judges": [
+    {
+     "accepted": [
+      "21"
+     ],
+     "evidence": "20 US-led articles without PMID 34015825, 21 with it. In that record the first institution is Tulane (United States), and the same strung address plus 15 co-author addresses are in Brazil, so it belongs here. The other 20 are 37428112, 37019503, 36962742, 34517137, 34168371, 33592342, 33022427, 32434940, 31600201, 31549606, 31344041, 30917313, 28327791, 27355424, 26571269, 26030183, 25448239, 25398459, 25239420 and 25024362."
+    },
+    {
+     "accepted": [
+      "21"
+     ],
+     "evidence": "21 US-led articles with a Brazilian address: 37428112, 37019503, 36962742, 34517137, 34168371, 34015825, 33592342, 33022427, 32434940, 31600201, 31549606, 31344041, 30917313, 28327791, 27355424, 26571269, 26030183, 25448239, 25398459, 25239420, 25024362. The difference to 20 is 34015825 (Tulane first, then Universidade Federal do Ceará)."
+    }
+   ]
+  }
+ ]
+}

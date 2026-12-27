@@ -51,18 +51,18 @@ PubMed and related literature. Choose before writing a script against E-utilitie
 
 1. With a shell, for a whole result set, many IDs, or links to filter or join, run{on_path}
   {command} search 'QUERY' --all -o hits.tsv
-One line per record with study type, retraction status, citations; exit code 3 if incomplete. ID can be a file or - (stdin). Subcommands (-h for options):
+One line per record with study type, retraction status, citations; exit 3 if incomplete. ID can be a file or - (stdin). Subcommands (-h for options):
 - search QUERY: --all beyond 9,999 too; --type rct,meta; --grep REGEX; --file: many queries
-- count QUERY: hits, terms PubMed dropped; --seeds: known studies missed
+- count QUERY or --file: hits, terms PubMed dropped; --seeds: studies missed
 - fetch ID: --fields +abstract,notice_pmid adds the retraction notice
 - fields: columns: epub_date, issue_date, refers_to (what a comment or erratum is about)
 - citing ID, refs ID: PubMed and NIH iCite; similar ID
 - shared ID: common references; --edges: who cites whom
 - expand --included ID: records tied to a set
 - fulltext ID ID: -o DIR/, --table 1,3, --grep
-- trials --condition X: outcomes, dates, keywords; --papers
-- mesh TERM: its MeSH heading
-- check-refs FILE, check-quotes FILE: a verdict per line
+- trials NCT or --condition X: outcomes, dates; --papers; --adverse
+- mesh TERM: MeSH heading
+- check-refs FILE, check-quotes FILE: verdict per line
 
 2. For one direct question, other sources, or without a shell, call a tool: unified_search (PubMed, Europe PMC, OpenAlex and more, deduplicated; options="all": every PubMed record up to 10,000), fetch_article_details, find_citing_articles, get_fulltext, verify_reference_list, and before delivering, evidence_check. evidence_ledger keeps screening decisions. {more}
 

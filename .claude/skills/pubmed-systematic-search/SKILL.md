@@ -17,6 +17,8 @@ uvx -q --from pubmed-search-mcp pubmed-search search "$QUERY" --all -o hits.tsv
 uvx -q --from pubmed-search-mcp pubmed-search expand --included included.tsv --screened hits.tsv -o more.tsv
 # 已註冊的試驗與各自的論文：link 是連結來源，role 是論文自述的角色（mentioned 只在利益衝突等處提到，多半是別的研究）；不指定主要結果；背景文獻要加 --background
 uvx -q --from pubmed-search-mcp pubmed-search trials --condition depression --intervention psilocybin --allocation randomized --all --papers -o trials.tsv
+# 已有註冊號（檔案每行一個）：各自的 PubMed 論文；--adverse 改列已公布的不良事件
+uvx -q --from pubmed-search-mcp pubmed-search trials nct.txt --papers
 ```
 
 需要 PRISMA-S 紀錄、篩選紀錄或多人分工時，仍用 pipeline 與 `evidence_ledger`：指令不保存狀態。

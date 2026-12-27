@@ -141,6 +141,8 @@ def main() -> None:
         output = args.output / f"{name}-{arm}"
         if (output / "row.json").exists():
             return json.loads((output / "row.json").read_text(encoding="utf-8"))
+        # The agent without the plugin must not come across its files.
+        hide = [*args.hide, str(args.plugin_dir)] if arm.startswith("A-") else args.hide
         return harness.run_one(
             tasks[name],
             arm,
@@ -148,7 +150,7 @@ def main() -> None:
             output,
             None,
             args.timeout,
-            hide=args.hide,
+            hide=hide,
             plugin_dir=args.plugin_dir,
             survey=args.survey,
         )

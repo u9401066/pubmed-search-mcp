@@ -426,7 +426,7 @@ def test_the_name_of_a_line_is_not_searched_as_a_word(library: Library, shell: A
         (("search", "a", "--since", "2016/03/01"), 'in the QUERY: "2016/03/01"[dp] : "3000"[dp], or [crdt]'),
         (("count", "a", "--until", "2016-3-1"), 'in the QUERY: "1000"[dp] : "2016/03/01"[dp]'),
         (("citing", "1", "--since", "2016/03"), 'in --match: "2016/03"[dp] : "3000"[dp]'),
-        (("expand", "--included", "1", "--since", "2016/03/01"), "--fields +epub_date,crdt"),
+        (("expand", "--included", "1", "--since", "2016/03/01"), 'in --match: "2016/03/01"[dp]'),
         (
             ("trials", "--condition", "a", "--since", "2016/3/1"),
             "--term, for the start: AREA[StartDate]RANGE[2016-03-01,",
@@ -501,6 +501,10 @@ def test_every_column_is_explained_once(shell: Any) -> None:  # noqa: F811
     code, out, _ = shell("fields")
     assert code == 0 and len(out) == len(MEANINGS) + 1
     assert "day of the last revision" in MEANINGS["crdt"]
+    named = shell("fields", "edat", "crdt")[1]
+    assert [line.split("\t")[0] for line in named] == ["field", "edat", "crdt"] and set(named) < set(out)
+    code, wrong, err = shell("fields", "registy")
+    assert (code, wrong) == (2, []) and "unknown field registy (closest: registry" in err[-1]
     for command in ("fetch", "search", "citing", "shared", "expand"):
         text = " ".join(" ".join(shell(command, "-h")[1]).split())
         assert "pubmed-search fields" in text and "expression_of_concern" not in text
