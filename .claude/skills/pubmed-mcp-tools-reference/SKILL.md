@@ -11,7 +11,7 @@ description: "All 46 tools and the shell command: 工具列表, 有哪些工具,
 uvx -q --from pubmed-search-mcp pubmed-search search 'remimazolam[tiab] AND delirium[tiab]' --all -o hits.tsv
 ```
 
-其他子指令：`count`、`fetch`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`trials`、`mesh`、`check-refs`、`check-quotes`、`fields`（各有 `-h`）。與工具同一套服務，每筆一行、不截斷。
+其他子指令：`count`、`fetch`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`trials`、`mesh`、`check-refs`、`check-quotes`、`fields`（各有 `-h`）。`trials NCT... --adverse` 列出已公布的不良事件。與工具同一套服務，每筆一行、不截斷。
 
 ## 描述
 所有 46 個 MCP 工具的完整參考，包含參數說明和使用範例。

@@ -5,12 +5,12 @@ description: "Read articles, tables, figures: 全文, PDF, PMC, open access, ful
 
 # 全文取得指南
 
-有 shell，而且要讀多篇、特定表格，或在全文中找數字時（已安裝套件時省略 `uvx -q --from pubmed-search-mcp@0.25.0`）：
+有 shell，而且要讀多篇、特定表格，或在全文中找數字時（已安裝套件時省略 `uvx -q --from pubmed-search-mcp@0.26.0`）：
 
 ```bash
-uvx -q --from pubmed-search-mcp@0.25.0 pubmed-search fulltext PMC9531607 --toc
-uvx -q --from pubmed-search-mcp@0.25.0 pubmed-search fulltext PMC9531607 --table 1,2 --format tsv
-uvx -q --from pubmed-search-mcp@0.25.0 pubmed-search fulltext pmids.txt --grep 'delirium.*%'
+uvx -q --from pubmed-search-mcp@0.26.0 pubmed-search fulltext PMC9531607 --toc
+uvx -q --from pubmed-search-mcp@0.26.0 pubmed-search fulltext PMC9531607 --table 1,2 --format tsv
+uvx -q --from pubmed-search-mcp@0.26.0 pubmed-search fulltext pmids.txt --grep 'delirium.*%'
 ```
 
 要多個表格時一次列出或用 `--table all`，不要每個表格呼叫一次，TSV 每行會先列出表格標籤；文章沒有的編號會在 stderr 列出，其他照常輸出。不知道編號時可用圖表標題中的字，例如 `--table baseline`；要全文但不要某些章節時用 `--skip introduction,discussion`，stderr 會列出隨之略去的表格。
@@ -88,6 +88,7 @@ get_fulltext(source=[{"kind":"pmcid","value":"PMC7096777"}, {"kind":"pmid","valu
 | `source_notices[].code = texts_left_out` | 紀錄另附譯文、同儕審查、回覆或病例解答，沒有放進正文 | 需要那些內容時開 PMC 頁面；不要說全文裡沒有 |
 | `source_notices[].code = publication_status` | PubMed 連到撤稿、疑慮或更正公告，附公告的說明或查閱位置 | 引用數字前先看更正內容 |
 | `source_notices[].code = supplements_not_read` | 有補充檔案，伺服器沒有讀 | 不要說全文沒有報告；需要時開 PMC 頁面 |
+| `source_notices[].code = image_addresses_missing` | 有圖列出時沒有圖檔網址，附原因與文章頁 | 照訊息過幾分鐘再試，或開文章頁；不要自己拼網址 |
 | `source_notices[].code = tables_elsewhere` | 要求的結果章節引用了放在其他標題下的表格 | 照訊息把表格加進 `sections` |
 | `source_notices[].code = text_from_pdf` | 文字抽取自 PDF，同一頁可能有其他文章的內容 | 引用前確認該段屬於這篇；乾淨的摘要在 `abstract` 章節 |
 | `source_notices[].code = other_version` | 取得的文字不是 PubMed 紀錄描述的版本（例如 preliminary report） | 數字可能與最終版不同；引用最終版的數字前先核對 |
@@ -220,7 +221,7 @@ get_article_figures(source={"kind":"pmid","value":"40384072"})
 - 想快速找到流程圖、結果圖、顯微圖
 - 需要比全文更結構化的圖像資料
 
-`image_url_unverified` 表示圖檔網址是依規則組出、沒有確認過；開不了時改用文章頁。
+沒有 `image_url` 的圖表示沒有來源給出網址；`graphic_href` 是檔名，`notes` 說明原因並附文章頁。
 
 全文表格的合併儲存格會展開到它涵蓋的每一欄與列；無法展開的表格會附說明，不要自行推測對應的欄。
 
