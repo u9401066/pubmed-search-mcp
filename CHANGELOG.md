@@ -10,6 +10,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-27
+
+Two arms, with and without the plugin, did 39 new benchmark tasks
+([report](docs/reports/noninferiority_duel_2026-12-27.md)). The plugin arm was
+not worse; its lower cost cannot be credited to our tools. The deductions the
+agent made were reproduced on other records first; most are handled here, and
+the report names those that are not.
+
+### Added
+
+- **`trials --adverse`** gives the posted adverse events of given trials by arm,
+  and **`--event REGEX`** the matching terms. What the registry does not state
+  stays empty and is not 0; trials without posted results are named.
+- **`--screened IDS/FILE`** on `search`, `citing`, `refs` and `similar` leaves
+  out records already read, before the limit, and says how many.
+- **`expand`** takes `--match`, `--type` and `--untagged`.
+- **`substances`**, a column with registry number and MeSH ID, also in
+  `fetch_article_details`.
+- **`mesh`** has `mapped_to` (the headings of a supplementary concept) and
+  `pharmacological_actions`. An installed vocabulary gets them with
+  `pubmed-search-mcp-mesh update` or the next automatic check.
+- **`fields NAME`** explains one column.
+- **`check-refs`** reads an entry that is only a PMID.
+- **`shared --edges`** has a column `listed_by`, the source of each link, and
+  refuses options that do not apply.
+
+### Changed
+
+- **`type`** marks more analyses that call themselves secondary, post hoc,
+  subgroup or pooled, and marks those PubMed has not tagged yet as
+  `secondary_analysis?`. A registration number alone is no sign of a trial.
+- **`mesh`** leaves out entry terms that only reorder the words of another one;
+  `--fields entry_terms` gives all.
+- **`fulltext -o`** prints one line for each saved article, with the number of
+  images, in place of separate summary lines, and at most one line on stderr that
+  names the options that apply. Scripts that read the old
+  `ID<TAB>N characters<TAB>SOURCE` lines need a change.
+- **Links behind a proxy** that opens no unnamed hosts are given up sooner: an
+  article without text takes about 6 seconds and not 15.
+- **`shared`** names versions of one Cochrane review whatever their titles.
+- **Help and server instructions** name first what saves work.
+
+### Fixed
+
+- **A browser check of PMC** was reported as a refusal by the publisher. It is now
+  a temporary failure with the address of the page, in `fulltext`,
+  `get_fulltext` and for figure addresses.
+- **One failed link request** no longer ends `refs`, `citing`, `shared` or
+  `expand`: it is tried again. When ELink stays down, `refs` and `citing` still
+  write the links of PubMed and iCite and say what is missing.
+- **Descriptions and notes of trials** no longer have the backslashes of the
+  registry's API (`HbA1c \<6.5%`).
+- **`similar`** no longer says that its records are listed by PubMed only.
+- **`citing`** names a paper that iCite lists as citing itself and that is left
+  out.
+- **Standard input** given for two options was read once and the second taken as
+  empty; it is now refused.
+
+### Removed
+
+- **Figure addresses made up from file names** in `get_article_figures`, with the
+  field `image_url_unverified`: they did not open.
+
 ## [0.25.0] - 2026-12-26
 
 The changes come from the last batch of gate 2 of the non-inferiority benchmark

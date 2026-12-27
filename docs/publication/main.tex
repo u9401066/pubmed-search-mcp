@@ -166,7 +166,7 @@ is a candidate for removal from the default tool set.
 
 \section{System}\label{sec:system}
 \subsection{Structure}
-Version 0.25.0 exposes 46 MCP tools organized into 16 registry categories through
+Version 0.26.0 exposes 46 MCP tools organized into 16 registry categories through
 the MCP SDK v2 \texttt{MCPServer}; its local default publishes 14 of them. A shell
 command calls the same services. Presentation wrappers validate requests and
 delegate to application services; domain models represent articles, pipelines, and
@@ -468,6 +468,19 @@ verdict right. The agent took data from our command in 14 tasks and rated it 84 
 ratings), its own calls 83 (39 ratings). Over all sixty tasks no answer was wrong after the rulings,
 but tasks solved without our tools were right as well, and the rating of the command did not rise
 over two releases. Neither correctness nor preference therefore shows an advantage.
+
+\paragraph{Two arms.} Thirty-nine new tasks were then run once in each arm, with the released plugin
+and without it, under rules fixed before the first run. A fortieth was not run because of its cost.
+Two judges who did not know the arms settled 23 disputed cells and agreed on all of them; in one task
+the key was wrong and the plugin arm right. The mean score was 0.9995 with the plugin and 0.9978
+without, a difference of 0.002 (95\% interval $-0.003$ to 0.006). This meets the margin of $-0.05$ set
+in advance, and it shows no gain. Answers cost 0.915 times as much with the plugin (0.863 to 0.971),
+but the ten tasks in which the agent took no data from our tools were cheaper by the same factor (0.904,
+0.803 to 1.019). We therefore do not credit the saving to the tools; with one run per task, variation
+between runs may explain it. Time fell to 0.839 (0.717 to 0.982), and to 0.781 (0.640 to 0.955) in the 29
+tasks that used the tools against 1.030 (0.857 to 1.239) in the others, a split that was not
+randomized. The plugin arm left two wrong cells unexplained, the other arm none; both were errors of
+judgment on correct data. The command was rated 85 (11 ratings), as in the two releases before.
 
 \subsection{Refuted hypotheses}
 Five expectations failed, and each changed the design:

@@ -19,9 +19,13 @@
 
 第 0、1、2、4 項都用 S12 量，可以共用同一組單獨作業的對照。R7（研究缺口的前瞻查核）的結果要靠時間累積，和上表並行。方法與論證見[論文工作稿](docs/publication/README.md)。
 
+## Available in v0.26.0
+
+39 new tasks with and without the plugin (v0.25.0): not worse (difference +0.002, 95% interval -0.003 to +0.006, limit -0.05), not shown to be better. Cost 0.915 times (0.863 to 0.971), but 0.904 in the 10 tasks that did not use our tools, so it is no effect of theirs. Time 0.839 times (0.717 to 0.982), lower only where the tools were used. The command is rated 85, as in the two releases before. The deductions were reproduced and most handled in v0.26.0: adverse events, `--screened`, substances, mapped headings, temporary failures of PMC and ELink. See the [report](docs/reports/noninferiority_duel_2026-12-27.md). Next, once its cost is approved: tasks at which an agent alone clearly fails, first the screening of thousands of records (R5) against an agent with a shell. The remaining 390 tasks are not worth their cost, because both arms are close to the maximum.
+
 ## Available in v0.25.0
 
-The last 20 of 60 tasks of gate 2, run with v0.24.0, complete the gate: all 60 are right after blind rulings (53 with the first answer keys), data came from the command unasked in 47. The command is rated 84, as on v0.22.0; the goal of 99 is not reached. The deductions were reproduced and handled in v0.25.0: no text by another article's DOI, PMC pages without an address, `--skip`, journals and Cochrane versions in reference checks, grants and outcome descriptions. See the [report](docs/reports/noninferiority_gate2c_2026-12-26.md). Next, once its cost is approved: 40 new tasks with and without the plugin, to compare cost and time, because right answers no longer tell the arms apart.
+The last 20 of 60 tasks of gate 2, run with v0.24.0, complete the gate: all 60 are right after blind rulings (53 with the first answer keys), data came from the command unasked in 47. The command is rated 84, as on v0.22.0; the goal of 99 is not reached. The deductions were reproduced and handled in v0.25.0: no text by another article's DOI, PMC pages without an address, `--skip`, journals and Cochrane versions in reference checks, grants and outcome descriptions. See the [report](docs/reports/noninferiority_gate2c_2026-12-26.md).
 
 ## Available in v0.24.0
 
