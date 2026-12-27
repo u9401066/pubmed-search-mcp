@@ -62,6 +62,44 @@ TRIAL_FIELDS = (
 )
 #: Columns of ``trials --papers`` that say how a paper is tied to a trial.
 PAIR_FIELDS = ("nct", "pmid", "link", "role", "registrations", "primary_completion")
+#: Columns of ``trials --adverse``: the totals of each group of a trial.
+ADVERSE_DEFAULT_FIELDS = (
+    "nct",
+    "group",
+    "group_title",
+    "group_description",
+    "serious_affected",
+    "serious_at_risk",
+    "other_affected",
+    "other_at_risk",
+    "deaths_affected",
+    "deaths_at_risk",
+    "time_frame",
+)
+ADVERSE_FIELDS = (*ADVERSE_DEFAULT_FIELDS, "other_threshold", "reporting_description")
+#: Columns of ``trials --event``: one posted term in one group.
+EVENT_DEFAULT_FIELDS = (
+    "nct",
+    "group",
+    "group_title",
+    "kind",
+    "organ_system",
+    "term",
+    "affected",
+    "at_risk",
+    "events",
+    # Without it two rows of one term, such as "Infection" of the bladder and of the lung, look the same.
+    "notes",
+)
+EVENT_FIELDS = (
+    *EVENT_DEFAULT_FIELDS,
+    "vocabulary",
+    "assessment",
+    "group_description",
+    "time_frame",
+    "other_threshold",
+    "reporting_description",
+)
 
 _EPILOG = """\
 Columns beside the default ones (--fields +arms,masking adds them, --fields all prints every one):
@@ -117,17 +155,28 @@ Other columns:
   registrations   how many registrations the paper names: with several, it may only mention this one
   primary_completion   as registered, maybe an estimate; a paper from before it cannot have the final results
 
-The registry takes about 50 requests a minute, so a large set is read at that pace (1,000 trials a request).
+--adverse and --event repeat what the sponsor posted; a group can be several arms together. An empty cell is not
+stated, which is not 0; at_risk 0 means that nobody was assessed for it. stderr names the trials without a row.
+  deaths_*        from any cause; all three count participants
+  affected        participants with the term: one can have several, so terms cannot be added up; events counts events
+  other_threshold   other events are listed only above this percentage in a group, serious ones always
+  reporting_description   who was assessed and how; vocabulary, assessment: of a term
+  notes           the sponsor's, of a term. A few put the event itself there, so one term can have several rows.
+                  --event searches the term only, not organ_system; stderr names terms that only the notes match
+Posted outcome results are not read: https://clinicaltrials.gov/api/v2/studies/NCT...?fields=OutcomeMeasuresModule
 
-  pubmed-search trials --condition depression --intervention psilocybin --allocation randomized --all
-  pubmed-search trials NCT04959253 jRCTs042180102 --papers"""
+The registry takes about 50 requests a minute, so a large set is read at that pace (1,000 trials a request)."""
 
 
 def add_trial_options(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     trials = _command(
         commands,
         "trials",
-        "Trials registered at ClinicalTrials.gov, by search field or by registration number.",
+        "Trials registered at ClinicalTrials.gov, by registration number or by search field.\n\n"
+        "  pubmed-search trials NCT01206062 --fields nct,primary_outcomes,start_date,submitted_date,org_study_id,secondary_ids\n"
+        "  pubmed-search trials NCT01206062 --adverse   # deaths and adverse events by arm; by term: --event 'renal|kidney'\n"
+        "  pubmed-search trials nct.txt --papers   # the PubMed papers of each\n"
+        "  pubmed-search trials --condition depression --intervention psilocybin --allocation randomized --all",
         _EPILOG,
     )
     trials.add_argument(
@@ -175,12 +224,35 @@ def add_trial_options(commands: argparse._SubParsersAction[argparse.ArgumentPars
         "--background", action="store_true", help="with --papers: also references that are only background"
     )
     trials.add_argument(
+        "--adverse",
+        action="store_true",
+        help="posted deaths, serious and other adverse events of registration numbers: one row per trial and group",
+    )
+    trials.add_argument(
+        "--event",
+        action=_OnceAction,
+        metavar="REGEX",
+        help="the posted adverse event terms that match, in any case, instead of the totals: one row per term and "
+        "group; . for all",
+    )
+    trials.add_argument(
         "--fields",
         metavar="LIST",
         help=f"columns: a,b,c; +a,b adds to the default ones ({' '.join(TRIAL_DEFAULT_FIELDS)}); all; the others are "
-        f"below. With --papers: those of fetch, always after {' '.join(PAIR_FIELDS)}",
+        f"below. With --papers: those of fetch, always after {' '.join(PAIR_FIELDS)}. With --adverse also "
+        f"{' '.join(ADVERSE_FIELDS[len(ADVERSE_DEFAULT_FIELDS) :])}; with --event also "
+        f"{' '.join(EVENT_FIELDS[len(EVENT_DEFAULT_FIELDS) :])}",
     )
     _output_options(trials)
 
 
-__all__ = ["PAIR_FIELDS", "TRIAL_DEFAULT_FIELDS", "TRIAL_FIELDS", "add_trial_options"]
+__all__ = [
+    "ADVERSE_DEFAULT_FIELDS",
+    "ADVERSE_FIELDS",
+    "EVENT_DEFAULT_FIELDS",
+    "EVENT_FIELDS",
+    "PAIR_FIELDS",
+    "TRIAL_DEFAULT_FIELDS",
+    "TRIAL_FIELDS",
+    "add_trial_options",
+]

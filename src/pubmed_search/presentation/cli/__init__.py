@@ -255,18 +255,21 @@ def _finish(args: argparse.Namespace, output: Output) -> int:
     lines = cast("Iterable[str]", output.lines)
     try:
         if args.out is not None:
-            files = {args.out: lines}
+            files = {args.out: (lines, output.part)}
             if args.out.is_dir():
-                files = {args.out / name: part for name, part in output.files.items()}
-            for path, part in files.items():
+                files = {args.out / name: (part, name) for name, part in output.files.items()}
+            for path, (part, _) in files.items():
                 write_file(path, part)
-            lines = [] if args.quiet else [*(f"file\t{path}" for path in files), *output.summary]
+            named = ("\t".join(["file", str(path), *output.about.get(name, ())]) for path, (_, name) in files.items())
+            lines = [] if args.quiet else [*named, *output.summary]
         _write(sys.stdout, lines if _headed(args) else (line for line in lines if not isinstance(line, HeaderLine)))
     except WriteError as exc:
         _say(f"INCOMPLETE: {exc}")
         return EXIT_INCOMPLETE
     for problem in output.problems:
         _say(problem)
+    if output.hint and args.out is not None and not args.quiet:
+        _say(output.hint)
     if output.code == EXIT_INCOMPLETE or output.cut or not args.quiet:
         _say(("INCOMPLETE: " if output.code == EXIT_INCOMPLETE else "") + output.done)
     return output.code

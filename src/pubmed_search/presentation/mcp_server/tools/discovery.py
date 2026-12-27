@@ -196,14 +196,24 @@ ARTICLE_FIELDS = (
     "grants",
     "notice_titles",
     "mesh_full",
+    "substances",
 )
 
 
 _LIST_FIELDS = frozenset(
-    {"authors", "publication_types", "mesh_terms", "mesh_full", "keywords", "notice_dates", "notice_titles"}
+    {
+        "authors",
+        "publication_types",
+        "mesh_terms",
+        "mesh_full",
+        "substances",
+        "keywords",
+        "notice_dates",
+        "notice_titles",
+    }
 )
 #: Record keys that are shown only when a field asks for them.
-_ON_REQUEST_KEYS = frozenset({"received", "accepted", "orcids", "grants", "mesh_full"})
+_ON_REQUEST_KEYS = frozenset({"received", "accepted", "orcids", "grants", "mesh_full", "substances"})
 #: What to ask for when complete records of many papers do not fit into one answer.
 _SHORTER = (
     'Records of many papers are shorter with fields="title,year,abstract", and with '
@@ -247,10 +257,11 @@ def _project_article(article: dict[str, Any], fields: tuple[str, ...]) -> dict[s
         elif field == "design":
             from pubmed_search.domain.services.study_design import classify_study_design
             from pubmed_search.domain.services.trial_report import beside_type
+            from pubmed_search.domain.value_objects.trial_numbers import record_numbers
 
             text = {"title": str(article.get("title") or ""), "abstract": str(article.get("abstract") or "")}
             design = classify_study_design(article.get("publication_types"), article.get("mesh_terms"), **text)
-            row["design"] = beside_type(design.family, design, **text)
+            row["design"] = beside_type(design.family, design, **text, registered=any(record_numbers(article)))
         elif field == "year":
             row["year"] = str(article.get("year") or "")
         elif field in _LIST_FIELDS:
@@ -600,10 +611,10 @@ async def _linked_list_reply(
             output_format=output_format,
         )
     if not result.linked.pmids:
-        outage = "NIH iCite, which lists links PubMed lacks, could not be read; retry later"
+        outage = "a source of these links (NIH iCite or NCBI's ELink) could not be read; retry later"
         return ResponseFormatter.no_results(
             query=f"PMID {article}",
-            suggestions=[outage if result.linked.icite_unavailable else empty],
+            suggestions=[outage if result.linked.partial else empty],
             output_format=output_format,
             tool_name=tool_name,
         )

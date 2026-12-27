@@ -65,6 +65,8 @@ class Output:
             and the other attributes are final when it ends.
         done: How complete the data is and what was run.
         summary: Printed instead of the data when it goes to a file.
+        about: The cells that follow the name of a file in the summary, by the ``part`` it was written for.
+        hint: What the command could do next about the files; not said with ``--quiet``.
         problems: One line each: what is missing, ignored or wrong.
         part: The file that the line just given belongs to when ``--out`` is a directory.
         files: The lines of each such file.
@@ -75,6 +77,8 @@ class Output:
     lines: Iterable[str] | AsyncGenerator[str]
     done: str
     summary: list[str] = field(default_factory=list)
+    about: dict[str, Sequence[str]] = field(default_factory=dict)
+    hint: str = ""
     problems: list[str] = field(default_factory=list)
     part: str = ""
     files: dict[str, list[str]] = field(default_factory=dict)

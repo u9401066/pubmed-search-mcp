@@ -4,7 +4,16 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .options import DEFAULT_PAGE, _command, _positive, _record_options, _year_options
+from .options import (
+    DEFAULT_PAGE,
+    _command,
+    _match_option,
+    _positive,
+    _record_options,
+    _screened_option,
+    _type_options,
+    _year_options,
+)
 
 if TYPE_CHECKING:
     import argparse
@@ -23,14 +32,16 @@ def add_link_options(commands: argparse._SubParsersAction[argparse.ArgumentParse
         "  co_published    PMIDs of the other versions\n"
         "  versions        each version: PMID journal <- PMIDs of the papers that cite it\n"
         "  merged_on       year and leading authors they share, or --merge\n"
-        "  near_identical  references with a similar title that were not merged, and why; not yearly editions",
+        "  near_identical  references with a similar title, or versions of a Cochrane review, that were not merged, and\n"
+        "                  why; not yearly editions",
     )
     shared.add_argument("ids", nargs="+", metavar="ID", help="two or more papers: identifiers, a file, or -")
-    shared.add_argument("--min", type=_positive, default=2, metavar="K", help="cited by at least K of them (default 2)")
+    shared.add_argument("--min", type=_positive, metavar="K", help="cited by at least K of them (default 2)")
     shared.add_argument(
         "--edges",
         action="store_true",
-        help="instead: which of the papers cite each other, as citing/cited pairs; with two files also across them",
+        help="instead: which of the papers cite each other, with two files also across them: columns citing, cited "
+        "and listed_by (pubmed, elink, icite)",
     )
     shared.add_argument(
         "--by-pmid", action="store_true", help="count every PMID for itself, also versions of one work in two journals"
@@ -57,7 +68,8 @@ def add_link_options(commands: argparse._SubParsersAction[argparse.ArgumentParse
         "Every record linked to two or more of six papers, in either direction:\n"
         "  pubmed-search expand --included seeds.txt --min-links 2 --no-similar\n"
         "To find what a search missed, give what was read as --screened, screen the result, add its includes and\n"
-        "repeat until a round finds nothing.",
+        "repeat until a round finds nothing. By words of title and abstract:\n"
+        "  pubmed-search expand --included seeds.txt --all --fields pmid -o e.tsv; pubmed-search fetch e.tsv --grep REGEX",
     )
     expand.add_argument(
         "--included",
@@ -67,14 +79,7 @@ def add_link_options(commands: argparse._SubParsersAction[argparse.ArgumentParse
         metavar="ID",
         help="the papers to start from: identifiers, a file, or -",
     )
-    expand.add_argument(
-        "--screened",
-        action="extend",
-        nargs="+",
-        default=[],
-        metavar="ID",
-        help="records to leave out, such as every one read so far",
-    )
+    _screened_option(expand)
     expand.add_argument(
         "--min-links",
         type=_positive,
@@ -83,7 +88,9 @@ def add_link_options(commands: argparse._SubParsersAction[argparse.ArgumentParse
     )
     expand.add_argument("--no-similar", action="store_true", help="citations only, without PubMed's similar articles")
     expand.add_argument("--all", action="store_true", help="every record")
-    _year_options(expand, day_in="")
+    _type_options(expand)
+    _match_option(expand)
+    _year_options(expand, "--match")
     _record_options(expand, f"records written (default {DEFAULT_PAGE}, with --min-links all)", "expand")
 
 

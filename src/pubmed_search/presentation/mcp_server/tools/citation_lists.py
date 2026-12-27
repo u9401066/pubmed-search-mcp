@@ -134,6 +134,8 @@ def _line(record: LinkedRecord) -> str:
 def _sources(linked: LinkedPmids) -> str:
     if linked.icite_unavailable:
         return f"PubMed links {linked.pubmed:,}; NIH iCite could not be read, so the list may be incomplete"
+    if linked.elink_unavailable:
+        return "NCBI's ELink did not answer, so links that only it has are missing"
     if linked.icite is None:
         return ""
     return f"union of NIH iCite {linked.icite:,} and PubMed links {linked.pubmed:,}"
@@ -257,6 +259,8 @@ def _linked_json(
     }
     if result.linked.icite_unavailable or result.metrics_unavailable:
         payload["warning"] = "NIH iCite could not be read: the list or its citation counts may be incomplete"
+    elif result.linked.elink_unavailable:
+        payload["warning"] = "NCBI's ELink did not answer: links that only it has are missing"
     if result.title_only:
         payload["title_only_matches"] = result.title_only
     if result.linked.elink_only:

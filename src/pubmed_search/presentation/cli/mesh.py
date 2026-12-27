@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import TYPE_CHECKING, Any
 
-from pubmed_search.application.search.mesh_lookup import subheading_clause
+from pubmed_search.application.search.mesh_lookup import subheading_clause, without_reordered
 from pubmed_search.infrastructure.mesh.dictionary import LOCAL_ONLY, get_mesh_dictionary
 from pubmed_search.infrastructure.mesh.vocabulary import LocalMeshUnavailableError
 from pubmed_search.shared.exceptions import PublicRequestError
@@ -22,10 +22,11 @@ if TYPE_CHECKING:
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
 
-def _row(entry: MeshEntry) -> dict[str, Any]:
+def _row(entry: MeshEntry, *, all_terms: bool) -> dict[str, Any]:
     row: dict[str, Any] = {"term": entry.term, "match": entry.match, "heading": "none"}
     if record := entry.record:
         around = entry.neighbours
+        terms = record.entry_terms if all_terms else without_reordered(record.preferred, record.entry_terms)
         row |= {
             "heading": record.preferred,
             "id": around.mesh_ui or record.mesh_ui,
@@ -36,9 +37,11 @@ def _row(entry: MeshEntry) -> dict[str, Any]:
             "tree_numbers": list(record.tree_numbers),
             "broader": list(around.broader),
             "narrower": list(around.narrower),
-            "entry_terms": list(record.entry_terms),
-            "all_narrower": None if around.all_narrower is None else list(around.all_narrower),
-            "previous_indexing": None if around.previous_indexing is None else list(around.previous_indexing),
+            "entry_terms": terms,
+            "all_narrower": around.all_narrower,
+            "previous_indexing": around.previous_indexing,
+            "mapped_to": around.mapped_to,
+            "pharmacological_actions": around.pharmacological_actions,
         }
     else:
         row["candidates"] = [_name(record) for record in entry.candidates]
@@ -51,6 +54,9 @@ def _name(record: MeshRecord) -> str:
 
 async def mesh(args: argparse.Namespace, _searcher: LiteratureSearcher) -> Output:
     columns = chosen_columns(args.fields, MESH_DEFAULT_FIELDS, MESH_FIELDS)
+    # Whoever names the column wants every term.
+    named = chosen_columns(args.fields.removeprefix("+"), (), MESH_FIELDS) if args.fields else []
+    all_terms = "entry_terms" in named
     lines = read_text(args.file).splitlines() if args.file else []
     terms = list(dict.fromkeys(term for given in (*args.terms, *lines) if (term := given.strip())))
     if not terms:
@@ -78,12 +84,18 @@ async def mesh(args: argparse.Namespace, _searcher: LiteratureSearcher) -> Outpu
         for entry in entries
         if entry.unread
     ]
+    if "mapped_to" not in columns and not args.quiet:
+        problems += [
+            f"{entry.term}: a supplementary concept, indexed under {'; '.join(entry.neighbours.mapped_to)}"
+            for entry in entries
+            if entry.neighbours.mapped_to
+        ]
     lacking = " or ".join(name for name in answer.lacks if name in columns)
     if lacking and answer.remedy:
         lacking += f" until {answer.remedy} is run"
     matches = Counter(entry.match for entry in entries)
     return Output(
-        table(columns, map(_row, entries), args.format),
+        table(columns, [_row(entry, all_terms=all_terms) for entry in entries], args.format),
         f"{len(entries) - len(without)} of {len(entries)} terms have a heading | from {answer.source}"
         + (f", which has no {lacking}" if lacking else ""),
         summary=[tsv_line(("match", match, count)) for match, count in matches.most_common()],
