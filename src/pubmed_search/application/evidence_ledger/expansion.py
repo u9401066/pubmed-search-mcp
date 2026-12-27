@@ -54,7 +54,7 @@ from pubmed_search.shared.progress import report_progress, rows_known
 from .service import MAX_BATCH, EvidenceLedgerError, EvidenceLedgerService, agent_of, ledger_id_of, title_line
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping, Sequence
+    from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 
     from pubmed_search.application.records import Reading
     from pubmed_search.domain.value_objects.linked_pmids import LinkRelation
@@ -131,10 +131,11 @@ class Expansion:
 
     Attributes:
         chosen: The candidates asked for, inside the years asked for.
-        candidates: How many records outside the known set are tied to the seeds, inside those years.
+        candidates: How many records outside the known set are tied to the seeds, after every filter.
         outside_years: How many more are tied to them but published in other years.
         linked_to: For each chosen candidate the seeds it is tied to: ``(relation, seed)`` in the words of
             :class:`Candidate`.
+        filtered_out: How many more, inside those years, the caller's own filter did not keep.
         fewer_links: How many tied records had fewer links than asked for.
         known_linked: Records already known that have as many links as asked for.
         listed_by: For each chosen candidate who lists its citation links.
@@ -153,6 +154,7 @@ class Expansion:
     without_links: tuple[str, ...]
     without_icite_references: tuple[str, ...] = ()
     linked_to: Mapping[str, list[tuple[str, str]]] = field(default_factory=dict)
+    filtered_out: int = 0
     fewer_links: int = 0
     known_linked: tuple[str, ...] = ()
     listed_by: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
@@ -305,6 +307,7 @@ async def find_candidates(
     min_links: int = 0,
     similar: bool = True,
     check_citing: bool = False,
+    keep: Callable[[Sequence[str]], Awaitable[Collection[str]]] | None = None,
 ) -> Expansion:
     """Rank the records tied to *seeds* that are not in *known*; ``limit=None`` returns all of them.
 
@@ -312,6 +315,7 @@ async def find_candidates(
     *min_links* only records that cite or are cited by so many seeds are kept; ``similar=False`` leaves
     PubMed's similar articles out of the candidates and of the ranking. *check_citing* reads the records of
     the chosen that iCite does not list as citing a seed, to tell the wrong matches of PubMed's link service.
+    *keep* says which of the PMIDs left pass a filter of the caller, before *limit* is applied.
     """
     neighbours, unlisted = await _neighbours(source, seeds, similar=similar)
     ranked = await asyncio.to_thread(rank_candidates, neighbours, known)
@@ -323,6 +327,10 @@ async def find_candidates(
     if any(year is not None for year in years):
         dated = await found_among(source, [item.pmid for item in ranked], min_year=years[0], max_year=years[1])
         ranked = [item for item in ranked if item.pmid in dated]
+    in_years = len(ranked)
+    if keep is not None:
+        kept = await keep([item.pmid for item in ranked])
+        ranked = [item for item in ranked if item.pmid in kept]
     among = {(seed, pmid) for seed, item in neighbours.items() for pmid in item.references & neighbours.keys()}
     among |= {(pmid, seed) for seed, item in neighbours.items() for pmid in item.cited_by & neighbours.keys()}
     unlinked = tuple(seed for seed, item in neighbours.items() if not item.linked and not item.similar)
@@ -334,10 +342,11 @@ async def find_candidates(
     return Expansion(
         chosen,
         len(ranked),
-        tied - len(ranked),
+        tied - in_years,
         unlinked,
         unlisted,
         linked_to={item.pmid: _linked_to(neighbours, item.pmid) for item in chosen},
+        filtered_out=in_years - len(ranked),
         fewer_links=every - tied,
         known_linked=tuple(known_linked),
         listed_by={item.pmid: _listed_by(neighbours, item.pmid) for item in chosen},

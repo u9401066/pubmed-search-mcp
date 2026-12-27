@@ -430,7 +430,9 @@ def _unresolved_parts(m: Markup, row: dict[str, Any]) -> list[str]:
         closest = queries = []
     parts = [
         _identifier(m, row),
-        f"no {' or '.join(unread)} could be read in this text, so finding no PubMed record says little about the work"
+        f"PubMed has no record with PMID {m.text(cited['pmid'])}"
+        if cited["pmid"] and len(unread) == 3  # A bare number: nothing else to look for.
+        else f"no {' or '.join(unread)} could be read in this text, so finding no PubMed record says little about the work"
         if unread
         else "not found in PubMed",
         "a chapter of a book, and PubMed has few of them" if cited.get("book") else "",

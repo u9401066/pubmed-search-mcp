@@ -46,6 +46,8 @@ DOI_RE = re.compile(
     rf"\b(?:https?://(?:dx\.)?doi\.org/|doi:\s*)?({SICI_DOI_PATTERN}|10\.\d{{4,9}}/[-._;()/:A-Z0-9]+\b(?:\+(?!\w))?)",
     re.IGNORECASE,
 )
+# An entry that is only a number, too long for a year or pages: a PMID, as a bare DOI is a DOI.
+_BARE_PMID_RE = re.compile(r"([1-9]\d{4,8})[.,;]?")
 PMID_RE = re.compile(r"\bPMID\s*:?\s*([1-9][0-9]{0,19})\b", re.IGNORECASE)
 # Also the publisher's number of an article without a volume: ``S0385-8146(26)00152-5``.
 _URL_RE = re.compile(r"\bhttps?://\S+|\bPMCID\s*:?\s*PMC\d+|:?\s*\bS\d{4}-\d{3}[\dX]\(\d\d\)\d{5}-[\dX]", re.IGNORECASE)
@@ -249,6 +251,8 @@ def parse_reference_text(reference_text: str, *, index: int) -> ParsedReference:
     if "%3c" in cleaned.casefold():
         # A doi.org link percent-encodes the angle brackets of a SICI DOI.
         cleaned = unquote(cleaned)
+    if bare := _BARE_PMID_RE.fullmatch(cleaned):
+        cleaned = f"PMID: {bare[1]}"
     # ``Erratum in: JAMA. 2020;323:389. doi: ...`` names the DOI of the erratum.
     doi_match = DOI_RE.search(cleaned, 0, notice_start(cleaned))
     doi = normalize_article_doi(_PAGE_OF_DOI_RE.sub("", doi_match.group(1))) if doi_match else ""

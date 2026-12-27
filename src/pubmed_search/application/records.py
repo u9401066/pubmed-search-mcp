@@ -62,6 +62,7 @@ _NEWER_KEYS = {
     "author_details": "orcids",
     "grants": "grants",
     "mesh_full": "mesh_full",
+    "substances": "substances",
 }
 #: What is read from iCite; its rows also hold an abbreviated bibliography, which is not used.
 _ICITE_KEYS = ("citation_count", "relative_citation_ratio", "nih_percentile")
@@ -123,6 +124,9 @@ def failure_reason(error: BaseException) -> str:
         return f"HTTP {status}"
     if isinstance(error, asyncio.TimeoutError):
         return "timeout"
+    if getattr(error, "upstream_type", None) == RuntimeError.__name__:
+        # What Bio.Entrez raises for a reply that is an ERROR document.
+        return "NCBI answered with an error"
     cause = error.__cause__
     if cause is not None and (reason := failure_reason(cause)) != type(cause).__name__:
         return reason
@@ -312,10 +316,17 @@ async def read_record(source: RecordSource, pmid: str) -> dict[str, Any] | None:
 
 
 def _registrations(article: Mapping[str, Any]) -> list[str]:
-    """The entries of the databank list, then the trial numbers only title or abstract have, each with ``?``."""
+    """The entries of the databank list, then the trial numbers only title or abstract have, each with ``?``.
+
+    A number that PubMed has as digits alone says nothing without its databank: ``ChiCTR 1800016396``.
+    """
     listed, written = record_numbers(article)
+    entries = article.get("databank_entries") or ()
     return [
-        *(article.get("accession_numbers") or ()),
+        *(
+            next((entry for entry in entries if entry.endswith(f" {number}")), number) if number.isdigit() else number
+            for number in article.get("accession_numbers") or ()
+        ),
         *sorted(f"{number.value}?" for number in written - listed),
     ]
 
@@ -345,7 +356,8 @@ def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] 
     ``type`` is the study design from PubMed's publication types and MeSH
     headings; a trailing ``?`` marks one read from the title or abstract
     because PubMed has not tagged the record. ``rct|protocol?`` is a trial by
-    PubMed's tag that reads as a protocol.
+    PubMed's tag that reads as a protocol, ``secondary_analysis?`` a paper
+    without a tag that reads as one of a trial.
     """
     values: dict[str, Any] = {
         "citations": citation_count(metrics),
@@ -363,7 +375,13 @@ def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] 
         **values,
         "year": _year(row.get("year")),
         "journal": book_label(row) or row.get("journal_abbrev") or row.get("journal") or None,
-        "type": beside_type(name, design, title=title, abstract=abstract) if design.classified else None,
+        "type": beside_type(
+            name if design.classified else None,
+            design,
+            title=title,
+            abstract=abstract,
+            registered=any(record_numbers(row)),
+        ),
         "integrity": integrity.label,
         "title": row.get("title") or None,
         "abstract": labelled_abstract(row),
@@ -379,6 +397,7 @@ def record_values(article: Mapping[str, Any] | None, metrics: Mapping[str, Any] 
         "pubtypes": list(row.get("publication_types") or ()) or None,
         "mesh": list(row.get("mesh_terms") or ()) or None,
         "mesh_full": list(row.get("mesh_full") or ()) or None,
+        "substances": list(row.get("substances") or ()) or None,
         "keywords": list(row.get("keywords") or ()) or None,
         "volume": row.get("volume") or None,
         "issue": row.get("issue") or None,
