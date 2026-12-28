@@ -5,12 +5,12 @@ description: "Read articles, tables, figures: 全文, PDF, PMC, open access, ful
 
 # 全文取得指南
 
-有 shell，而且要讀多篇、特定表格，或在全文中找數字時（已安裝套件時省略 `uvx -q --from pubmed-search-mcp@0.26.0`）：
+有 shell，而且要讀多篇、特定表格，或在全文中找數字時（已安裝套件時省略 `uvx -q --from pubmed-search-mcp@0.26.1`）：
 
 ```bash
-uvx -q --from pubmed-search-mcp@0.26.0 pubmed-search fulltext PMC9531607 --toc
-uvx -q --from pubmed-search-mcp@0.26.0 pubmed-search fulltext PMC9531607 --table 1,2 --format tsv
-uvx -q --from pubmed-search-mcp@0.26.0 pubmed-search fulltext pmids.txt --grep 'delirium.*%'
+uvx -q --from pubmed-search-mcp@0.26.1 pubmed-search fulltext PMC9531607 --toc
+uvx -q --from pubmed-search-mcp@0.26.1 pubmed-search fulltext PMC9531607 --table 1,2 --format tsv
+uvx -q --from pubmed-search-mcp@0.26.1 pubmed-search fulltext pmids.txt --grep 'delirium.*%'
 ```
 
 要多個表格時一次列出或用 `--table all`，不要每個表格呼叫一次，TSV 每行會先列出表格標籤；文章沒有的編號會在 stderr 列出，其他照常輸出。不知道編號時可用圖表標題中的字，例如 `--table baseline`；要全文但不要某些章節時用 `--skip introduction,discussion`，stderr 會列出隨之略去的表格。
