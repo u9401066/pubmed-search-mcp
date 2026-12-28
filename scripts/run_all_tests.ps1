@@ -182,7 +182,7 @@ if ($Coverage) {
 if ($Security -or $All) {
     Write-Host "🔒 Security Reports:" -ForegroundColor Cyan
     Write-Host "   - bandit-report.json" -ForegroundColor Gray
-    Write-Host "   - safety-report.json" -ForegroundColor Gray
+    Write-Host "   - dependency-audit.json" -ForegroundColor Gray
     Write-Host ""
 }
 

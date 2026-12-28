@@ -27,10 +27,9 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import httpx
-from typing_extensions import Self
 
 from pubmed_search.domain.value_objects.article_identifiers import normalize_pmid
 from pubmed_search.shared.async_utils import (
@@ -41,6 +40,9 @@ from pubmed_search.shared.async_utils import (
 )
 
 from .base import build_ncbi_execution_policy
+
+if TYPE_CHECKING:
+    from typing_extensions import Self
 
 logger = logging.getLogger(__name__)
 

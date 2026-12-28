@@ -34,28 +34,22 @@ try {
 Write-Host ""
 
 # ============================================================
-# 2. Safety - Vulnerable Dependencies
+# 2. uv audit - Vulnerable Dependencies
 # ============================================================
-Write-Host "📦 2/3 Running Safety (dependency vulnerability scan)..." -ForegroundColor Yellow
+Write-Host "📦 2/3 Running uv audit (dependency vulnerability scan)..." -ForegroundColor Yellow
 
 try {
-    # Generate requirements from UV
-    uv export --no-hashes --no-dev -o requirements-check.txt 2>$null
-
-    # Run safety check
-    uv run safety check --file=requirements-check.txt --json --output safety-report.json
+    # The locked runtime versions, which the container image installs
+    uv audit --frozen --no-dev --no-extra pdf --no-extra institutional --no-extra browser-broker --output-format json > dependency-audit.json
 
     if ($LASTEXITCODE -eq 0) {
-        Write-Host "  ✅ Safety: No vulnerable dependencies found" -ForegroundColor Green
+        Write-Host "  ✅ uv audit: No vulnerable dependencies found" -ForegroundColor Green
     } else {
-        Write-Host "  ⚠️  Safety: Found vulnerable dependencies (see safety-report.json)" -ForegroundColor Yellow
+        Write-Host "  ⚠️  uv audit: Found vulnerable dependencies (see dependency-audit.json)" -ForegroundColor Yellow
         $exitCode = 1
     }
-
-    # Clean up temporary file
-    Remove-Item requirements-check.txt -ErrorAction SilentlyContinue
 } catch {
-    Write-Host "  ❌ Safety check failed: $_" -ForegroundColor Red
+    Write-Host "  ❌ uv audit failed: $_" -ForegroundColor Red
     $exitCode = 1
 }
 
@@ -134,6 +128,6 @@ if ($exitCode -eq 0) {
 Write-Host ""
 Write-Host "Reports generated:" -ForegroundColor Cyan
 Write-Host "  - bandit-report.json" -ForegroundColor Gray
-Write-Host "  - safety-report.json" -ForegroundColor Gray
+Write-Host "  - dependency-audit.json" -ForegroundColor Gray
 
 exit $exitCode

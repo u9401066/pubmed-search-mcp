@@ -13,11 +13,15 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import JSONResponse, PlainTextResponse, Response
+from starlette.routing import Route
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8766
@@ -27,6 +31,8 @@ MIN_BROKER_TOKEN_CHARS = 32
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
+
+    from starlette.requests import Request
 
 
 @dataclass(frozen=True)
@@ -274,7 +280,7 @@ async def _goto_with_download_capture(
             await download_task
 
 
-async def _fetch_pdf_with_browser(app: FastAPI, payload: dict[str, Any]) -> dict[str, Any]:
+async def _fetch_pdf_with_browser(app: Starlette, payload: dict[str, Any]) -> dict[str, Any]:
     context = app.state.browser_context
     config: BrokerConfig = app.state.config
     url = str(payload.get("url", "")).strip()
@@ -321,8 +327,8 @@ async def _fetch_pdf_with_browser(app: FastAPI, payload: dict[str, Any]) -> dict
             await asyncio.wait_for(page.close(), timeout=5.0)
 
 
-def create_app(config: BrokerConfig) -> FastAPI:
-    """Create the broker FastAPI app."""
+def create_app(config: BrokerConfig) -> Starlette:
+    """Create the broker Starlette app."""
     if not _is_loopback_host(config.host):
         msg = "Browser fetch broker may only bind a loopback host"
         raise ValueError(msg)
@@ -331,7 +337,7 @@ def create_app(config: BrokerConfig) -> FastAPI:
         raise ValueError(msg)
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: Starlette) -> AsyncIterator[None]:
         try:
             from playwright.async_api import async_playwright
         except ImportError as exc:
@@ -357,10 +363,6 @@ def create_app(config: BrokerConfig) -> FastAPI:
         finally:
             await playwright.stop()
 
-    app = FastAPI(title="PubMed Search Browser Fetch Broker", lifespan=lifespan)
-    app.state.config = config
-
-    @app.middleware("http")
     async def enforce_local_boundary(
         request: Request,
         call_next: Callable[[Request], Awaitable[Response]],
@@ -373,11 +375,9 @@ def create_app(config: BrokerConfig) -> FastAPI:
             return PlainTextResponse("Invalid Origin header", status_code=403)
         return await call_next(request)
 
-    @app.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok", "service": "pubmed-browser-fetch-broker"}
+    async def health(_request: Request) -> JSONResponse:
+        return JSONResponse({"status": "ok", "service": "pubmed-browser-fetch-broker"})
 
-    @app.post("/fetch")
     async def fetch(request: Request) -> JSONResponse:
         auth_header = request.headers.get("authorization", "")
         if not secrets.compare_digest(auth_header, f"Bearer {config.token}"):
@@ -406,6 +406,17 @@ def create_app(config: BrokerConfig) -> FastAPI:
         status_code = 200 if result.get("success") else 502
         return JSONResponse(result, status_code=status_code)
 
+    async def refused(_request: Request, exc: Exception) -> JSONResponse:
+        error = cast("HTTPException", exc)
+        return JSONResponse({"detail": error.detail}, status_code=error.status_code, headers=error.headers)
+
+    app = Starlette(
+        routes=[Route("/health", health), Route("/fetch", fetch, methods=["POST"])],
+        middleware=[Middleware(BaseHTTPMiddleware, dispatch=enforce_local_boundary)],
+        exception_handlers={HTTPException: refused},
+        lifespan=lifespan,
+    )
+    app.state.config = config
     return app
 
 

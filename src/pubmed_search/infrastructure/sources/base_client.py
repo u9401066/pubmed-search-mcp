@@ -15,10 +15,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextvars import ContextVar
-from typing import Any, Literal, NoReturn
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 import httpx
-from typing_extensions import Self
 
 from pubmed_search.shared.async_utils import (
     CircuitBreaker,
@@ -30,6 +29,9 @@ from pubmed_search.shared.async_utils import (
     parse_retry_after,
 )
 from pubmed_search.shared.source_contracts import SourceExecutionSettings, build_request_execution_policy
+
+if TYPE_CHECKING:
+    from typing_extensions import Self
 
 logger = logging.getLogger(__name__)
 

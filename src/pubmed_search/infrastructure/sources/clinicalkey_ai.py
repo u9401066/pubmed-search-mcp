@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, cast
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
-from typing_extensions import Self
 
 from pubmed_search.application.search.clinical_evidence import (
     ClinicalCitationBatch,
@@ -34,6 +33,8 @@ from pubmed_search.shared.article_identity import normalize_article_doi
 from pubmed_search.shared.async_utils import create_async_http_client, parse_retry_after
 
 if TYPE_CHECKING:
+    from typing_extensions import Self
+
     from pubmed_search.shared.settings import AppSettings
 
 CLINICALKEY_AI_OAUTH_URL = "https://access.identity.elsevier.com/realms/digital/protocol/openid-connect/token"

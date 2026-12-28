@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import logging
 import os
 from typing import TYPE_CHECKING, Any, cast
@@ -125,7 +126,6 @@ def _mount_auxiliary_routes(
     that returns session data goes through *guard* and is scoped to the calling
     tenant.
     """
-    from anyio import to_thread
     from starlette.responses import FileResponse, JSONResponse
     from starlette.routing import Route as StarletteRoute
 
@@ -191,7 +191,7 @@ def _mount_auxiliary_routes(
         if export_root is None:
             return JSONResponse({"detail": "Durable storage is required"}, status_code=403)
 
-        files = await to_thread.run_sync(list_export_artifacts, export_root)
+        files = await asyncio.to_thread(list_export_artifacts, export_root)
         for item in files:
             item["download_url"] = f"/download/{item['export_id']}"
         return JSONResponse({"files": files})
@@ -205,7 +205,7 @@ def _mount_auxiliary_routes(
             return JSONResponse({"detail": "Durable storage is required"}, status_code=403)
 
         export_id = str(request.path_params["export_id"])
-        filepath = await to_thread.run_sync(resolve_export_artifact, export_root, export_id)
+        filepath = await asyncio.to_thread(resolve_export_artifact, export_root, export_id)
         if filepath is None:
             return JSONResponse({"error": "File not found"}, status_code=404)
 

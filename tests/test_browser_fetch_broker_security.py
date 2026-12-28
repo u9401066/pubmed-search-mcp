@@ -240,3 +240,21 @@ async def test_navigation_cancellation_releases_download_listener() -> None:
                     await pending
                 except asyncio.CancelledError:
                     pass
+
+
+@pytest.mark.asyncio
+async def test_refusals_are_json_with_a_detail(tmp_path: Path) -> None:
+    app = broker.create_app(_config(tmp_path))
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://127.0.0.1:8766",
+    ) as client:
+        unauthorized = await client.post("/fetch", json={"mode": "pdf"})
+        wrong_method = await client.get("/fetch")
+        missing = await client.get("/nothing")
+
+    assert (unauthorized.status_code, unauthorized.json()) == (401, {"detail": "Invalid bearer token"})
+    assert (wrong_method.status_code, wrong_method.json()) == (405, {"detail": "Method Not Allowed"})
+    assert wrong_method.headers["allow"] == "POST"
+    assert (missing.status_code, missing.json()) == (404, {"detail": "Not Found"})

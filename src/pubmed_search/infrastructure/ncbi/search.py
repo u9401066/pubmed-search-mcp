@@ -13,7 +13,6 @@ from io import BytesIO
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from Bio import Entrez
-from typing_extensions import Self
 
 from pubmed_search.application.records import citation_count, most_cited_first, read_metrics
 from pubmed_search.application.search.pubmed_query import (
@@ -43,6 +42,8 @@ from .base import (
 from .diagnostics import parse_esearch_diagnostics
 
 if TYPE_CHECKING:
+    from typing_extensions import Self
+
     from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
     from pubmed_search.infrastructure.cache.record_cache import PublicRecordCache
 
