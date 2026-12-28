@@ -33,8 +33,6 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, TypeVar
 from weakref import WeakKeyDictionary
 
-from typing_extensions import Self
-
 from .exceptions import (
     RateLimitError,
     is_retryable_error,
@@ -49,6 +47,8 @@ from .transient_errors import (
 if TYPE_CHECKING:
     from asyncio import AbstractEventLoop
     from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, MutableMapping
+
+    from typing_extensions import Self
 
 logger = logging.getLogger(__name__)
 

@@ -18,7 +18,7 @@ The PubMed search code can be traced to November 25, 2025 in `med-paper-assistan
 
 | Choose a version | Start here |
 | --- | --- |
-| Published v0.26.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.26.0` as its argument. Set `NCBI_EMAIL` to your research contact. The stdio command publishes 14 core research tools; set `PUBMED_TOOL_PROFILE=full` for all **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
+| Published v0.26.1 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.26.1` as its argument. Set `NCBI_EMAIL` to your research contact. The stdio command publishes 14 core research tools; set `PUBMED_TOOL_PROFILE=full` for all **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
 | Development checkout | Build the plugin from this checkout with the command below to test local changes. |
 
 ```sh
@@ -28,6 +28,14 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 Select the generated directory in your agent's plugin installer. Keep the checkout available. The generated launcher uses this source tree. The version-pinned launcher in `plugins/pubmed-search/` uses the published package. [Client configurations and plugin installation](#/troubleshooting)
 
 Four blinded review cases tested whether MeSH previews improve search decisions. [Methods, screening costs and results](#/mesh-preflight)
+
+## What's new in v0.26.1
+
+A maintenance release: it changes what is installed, not what the tools return.
+
+- **Known vulnerabilities:** `mcp` 2.2, `biopython` 1.87 and `starlette` 1.3.1 are now the oldest versions allowed, and the locked versions that the container image installs are updated.
+- **Fewer dependencies:** 14 direct runtime packages instead of 17. `fastapi` is no longer installed, nor is what only it needed.
+- **An advantage no longer seen:** guided screening of 2,074 records is no longer detectably better once the agent alone also has a shell. [Report (繁中)](reports/screening_shell_2026-12-28.md)
 
 ## What's new in v0.26.0
 

@@ -11,12 +11,12 @@ import os
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from typing_extensions import Self
-
 from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.shared.proxy_env import sanitize_no_proxy_env
 
 if TYPE_CHECKING:
+    from typing_extensions import Self
+
     from pubmed_search.application.unified.planning import UnifiedSearchPlan
     from pubmed_search.application.unified.request import UnifiedSearchRequest
     from pubmed_search.application.unified.use_case import UnifiedSearchUseCase

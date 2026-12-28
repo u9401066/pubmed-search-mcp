@@ -4,7 +4,7 @@
 
 # Publication and citation workspace / 論文與引用
 
-**Status: working manuscript, not submitted.** The manuscript, revised December 27, 2026, describes v0.26.0; most experiments ran on earlier versions, as stated there. It has no arXiv identifier, publication DOI, or acceptance. Cite the version used for a software result using [CITATION.cff](https://github.com/u9401066/pubmed-search-mcp/blob/master/CITATION.cff).
+**Status: working manuscript, not submitted.** The manuscript, revised December 28, 2026, describes v0.26.1; most experiments ran on earlier versions, as stated there. It has no arXiv identifier, publication DOI, or acceptance. Cite the version used for a software result using [CITATION.cff](https://github.com/u9401066/pubmed-search-mcp/blob/master/CITATION.cff).
 Author and affiliation, confirmed September 21, 2026: **Tz-Ping Gau,
 Kaohsiung Medical University Hospital**.
 
@@ -58,7 +58,9 @@ The earliest entry in the GitHub Releases list when checked on November 20, 2026
   fell in every task; Sonnet and Opus paid 1.3 to 7.4 times the native cost.
 - **R5, one 2,074-record screen:** guided ledger use raised Opus's F2 by 0.115 ±
   0.044 at 2.6 times the cost. Three runs per arm on one topic. Without guidance
-  (two runs) no difference was detectable.
+  (two runs) no difference was detectable. No arm had a shell; repeated with one
+  (December 28), the guided gain was no longer detectable (+0.031, 95% interval
+  -0.026 to +0.088).
 - **Research history (R3, R5):** the claim check and the grader read the same
   citation source, so a link precision of 1.0 is not independent evidence.
 - **Replays (ordering, stopping, second look):** no model was called. The first

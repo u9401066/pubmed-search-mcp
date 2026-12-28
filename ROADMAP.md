@@ -2,13 +2,13 @@
 
 ## Next: from tool to capability amplifier / 下一波：能力放大器
 
-> **R6 之後的更正（2026-12-24）**：R1 到 R5 的對照組沒有 shell。換成能自己寫程式的 Opus 後，補漏閉環沒有量到增益（召回率差 −0.004 ± 0.21，成本 1.5 倍）。下表引用 S12 或 R1 的證據，都要先在有 shell 的對照組下重做。[報告](docs/reports/recall_completion_2026-12-23.md)
+> **R6 之後的更正（2026-12-24）**：R1 到 R5 的對照組沒有 shell。換成能自己寫程式的 Opus 後，補漏閉環沒有量到增益（召回率差 −0.004 ± 0.21，成本 1.5 倍）。下表引用 S12 或 R1 的證據，只適用於沒有 shell 的 agent。[報告](docs/reports/recall_completion_2026-12-23.md)
 
 判斷交給 agent，伺服器提供模型變強之後仍然拿不到的東西：即時、完整、可查核、可重現、可跨 agent 共用的證據。每個方向都要先有一個能推翻它的測試，沒通過就不出貨。依現有證據的強弱排序：
 
 | 順序 | 方向 | 放大什麼 | 現有證據 | 什麼結果會推翻它 |
 | --- | --- | --- | --- | --- |
-| 0 | **重新確認 S12**：對照組開放 shell，外掛組可讀技能 | 確認下面各項的前提 | R5 照指引時 F2 0.651 對 0.536，但對照組沒有 shell | 有 shell 的單獨作業 F2 追平，則大量篩選不再列為放大的證據 |
+| 0 | **不能執行程式的 agent 與較小的模型**：用 0.26.0 以後的 MCP 工具重測 | 沒有 shell 的 host（聊天介面、手機）能做到的事 | 量到的增益全部來自沒有 shell 的 agent：R1 的三格（兩格是 Haiku）、R5 的 Opus | 這些 agent 加外掛後分數沒有提高，或成本增加而分數不變 |
 | 1 | **便宜的第一輪**：ledger 先只給標題，每批交給新 context 的 subagent | 同樣的 context 能讀更多紀錄 | S12 照指引時成本是單獨作業的 2.6 倍；沒有指引時 0/2 選用 ledger | S12 成本沒降，或召回率低於 0.91 |
 | 2 | **小模型篩、大模型裁決**：Haiku 篩整批，Opus 只看意見不一與邊緣的紀錄 | 大模型的判斷只用在需要的地方 | R1：Haiku 加外掛後 S8、S9 達到 0.99 以上，5 題成本全降 | S12 的 F2 低於、或成本高於 Opus 單獨作業 |
 | 3 | **預設工具變少**：量每輪工具說明的 token，新模型已能自己做好的功能退出預設 | 留給研究內容的 context | R1：Sonnet 與 Opus 的 10 格全部比單獨作業貴 | 精簡與完整工具集成本相同，或精簡後分數下降 |
@@ -17,11 +17,15 @@
 | 6 | **結論失效提醒**：論文被撤稿時，指出哪些既有判定與主張受影響 | 結論的有效期限 | 尚無；事件紀錄與撤稿檢查已具備 | 植入撤稿後漏報或誤報 |
 | 7 | **人能快速查核的證據包**：主張 → 紀錄 → 原文段落 | 使用者的查核時間 | 尚無 | 讀者沒有更快，或找到的植入錯誤更少 |
 
-第 0、1、2、4 項都用 S12 量，可以共用同一組單獨作業的對照。R7（研究缺口的前瞻查核）的結果要靠時間累積，和上表並行。方法與論證見[論文工作稿](docs/publication/README.md)。
+S12 已在有 shell 的對照組下重做（[R9](docs/reports/screening_shell_2026-12-28.md)）：照指引的 F2 只高 0.031（−0.026 到 +0.088），所以**大量篩選不再列為放大「有 shell 的 agent」的證據**。第 1 項的前半（先只給標題）已經出貨；第 1、2、4 項若要再測，對象改為沒有 shell 的 agent。R7（研究缺口的前瞻查核）的結果要靠時間累積，和上表並行。方法與論證見[論文工作稿](docs/publication/README.md)。
+
+## Available in v0.26.1
+
+Fewer and safer dependencies: 14 direct runtime packages instead of 17, raised minimum versions for known vulnerabilities, no change in results. `biopython` and `numpy` make up two thirds of the default install and serve only NCBI replies and one small classifier; replacing them is possible but would make this project maintain a parser of its own.
 
 ## Available in v0.26.0
 
-39 new tasks with and without the plugin (v0.25.0): not worse (difference +0.002, 95% interval -0.003 to +0.006, limit -0.05), not shown to be better. Cost 0.915 times (0.863 to 0.971), but 0.904 in the 10 tasks that did not use our tools, so it is no effect of theirs. Time 0.839 times (0.717 to 0.982), lower only where the tools were used. The command is rated 85, as in the two releases before. The deductions were reproduced and most handled in v0.26.0: adverse events, `--screened`, substances, mapped headings, temporary failures of PMC and ELink. See the [report](docs/reports/noninferiority_duel_2026-12-27.md). Next, once its cost is approved: tasks at which an agent alone clearly fails, first the screening of thousands of records (R5) against an agent with a shell. The remaining 390 tasks are not worth their cost, because both arms are close to the maximum.
+39 new tasks with and without the plugin (v0.25.0): not worse (difference +0.002, 95% interval -0.003 to +0.006, limit -0.05), not shown to be better. Cost 0.915 times (0.863 to 0.971), but 0.904 in the 10 tasks that did not use our tools, so it is no effect of theirs. Time 0.839 times (0.717 to 0.982), lower only where the tools were used. The command is rated 85, as in the two releases before. The deductions were reproduced and most handled in v0.26.0: adverse events, `--screened`, substances, mapped headings, temporary failures of PMC and ELink. See the [report](docs/reports/noninferiority_duel_2026-12-27.md). The screening of 2,074 records, repeated against an agent with a shell, showed no detectable gain either ([R9](docs/reports/screening_shell_2026-12-28.md)). The remaining 390 tasks are not worth their cost, because both arms are close to the maximum.
 
 ## Available in v0.25.0
 

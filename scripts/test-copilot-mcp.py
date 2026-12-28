@@ -19,7 +19,7 @@ import os
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-import requests
+import httpx
 from mcp.types.version import LATEST_MODERN_VERSION
 from mcp_types import CLIENT_CAPABILITIES_META_KEY, PROTOCOL_VERSION_META_KEY
 
@@ -66,7 +66,7 @@ def _params(values: dict[str, Any] | None = None) -> dict[str, Any]:
     return result
 
 
-def _decode_response(response: requests.Response) -> dict[str, Any]:
+def _decode_response(response: httpx.Response) -> dict[str, Any]:
     """Decode either JSON mode or a one-event SSE response."""
     content_type = response.headers.get("content-type", "").lower()
     if "application/json" in content_type:
@@ -82,7 +82,7 @@ def _decode_response(response: requests.Response) -> dict[str, Any]:
 
 
 def _post(
-    session: requests.Session,
+    client: httpx.Client,
     endpoint: str,
     *,
     method: str,
@@ -97,7 +97,7 @@ def _post(
         "method": method,
         "params": _params(params),
     }
-    response = session.post(
+    response = client.post(
         endpoint,
         json=payload,
         headers=_headers(method, token),
@@ -136,14 +136,14 @@ def _select_live_search(tool_names: set[str]) -> tuple[str, dict[str, Any]] | No
 
 def test_mcp_server(endpoint: str, *, token: str | None, live_search: bool) -> bool:
     """Validate health, tool discovery, and modern stateless tool calls."""
-    session = requests.Session()
+    client = httpx.Client(follow_redirects=True)
 
-    health = session.get(_health_url(endpoint), timeout=REQUEST_TIMEOUT_SECONDS)
+    health = client.get(_health_url(endpoint), timeout=REQUEST_TIMEOUT_SECONDS)
     health.raise_for_status()
     print(f"[ok] health: {health.status_code} {_health_url(endpoint)}")
 
     listed = _post(
-        session,
+        client,
         endpoint,
         method="tools/list",
         request_id=1,
@@ -160,7 +160,7 @@ def test_mcp_server(endpoint: str, *, token: str | None, live_search: bool) -> b
     if diagnostic is not None:
         name, arguments = diagnostic
         _post(
-            session,
+            client,
             endpoint,
             method="tools/call",
             request_id=2,
@@ -178,7 +178,7 @@ def test_mcp_server(endpoint: str, *, token: str | None, live_search: bool) -> b
             raise RuntimeError(msg)
         name, arguments = selected
         _post(
-            session,
+            client,
             endpoint,
             method="tools/call",
             request_id=3,
@@ -201,7 +201,7 @@ def main() -> int:
 
     try:
         test_mcp_server(args.url, token=args.token, live_search=args.live_search)
-    except (requests.RequestException, RuntimeError, ValueError, json.JSONDecodeError) as exc:
+    except (httpx.HTTPError, RuntimeError, ValueError, json.JSONDecodeError) as exc:
         print(f"[failed] {exc}")
         return 1
     return 0

@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from pubmed_search.shared.settings import (
     DEFAULT_DATA_DIR,
     DEFAULT_EMAIL,
+    AppSettings,
     get_settings,
     load_settings,
     reset_settings_cache,
@@ -180,3 +181,21 @@ class TestWorkspaceDirPrecedence:
 
         assert settings.workspace_dir is None
         assert settings.workspace_dir_source is None
+
+
+def test_environment_names_are_read_in_any_case_and_arguments_win(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ncbi_email", "lower@example.com")
+    monkeypatch.setenv("PUBMED_TOOL_PROFILE", "core")
+
+    settings = AppSettings(PUBMED_TOOL_PROFILE="full")
+
+    assert settings.ncbi_email == "lower@example.com"
+    assert settings.tool_profile == "full"
+    assert AppSettings(ncbi_email="given@example.com").ncbi_email == "given@example.com"
+
+
+def test_an_invalid_environment_value_is_refused_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PUBMED_FULLTEXT_DEADLINE_SECONDS", "5")
+
+    with pytest.raises(ValidationError, match="PUBMED_FULLTEXT_DEADLINE_SECONDS"):
+        AppSettings()

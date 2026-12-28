@@ -16,7 +16,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.26.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.26.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.26.1 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.26.1`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -26,6 +26,14 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 在 agent 的 plugin 安裝介面選擇產生的目錄，並保留原始 checkout。這個 launcher 會執行分支程式碼。倉庫內 `plugins/pubmed-search/` 的固定版本 launcher 會執行正式版。[各 client 安裝與設定](#/troubleshooting)
 
 四個回顧主題的盲測記錄了 agent 看過 MeSH 預查後的選擇、找回的已知納入篇目與新增待篩筆數。[方法與逐題結果](#/mesh-preflight)
+
+## v0.26.1 更新
+
+維護版：改的是會安裝哪些套件，工具回傳的內容不變。
+
+- **已知漏洞：** 最低版本提高到 `mcp` 2.2、`biopython` 1.87、`starlette` 1.3.1，container 映像檔安裝的鎖定版本也一併更新。
+- **套件變少：** 直接相依的執行期套件由 17 個減為 14 個，不再安裝 `fastapi` 和只有它需要的套件。
+- **量不到的優勢：** 單獨作業的 agent 也有 shell 時，照指引篩選 2,074 筆紀錄已量不到外掛的增益。[報告](reports/screening_shell_2026-12-28.md)
 
 ## v0.26.0 更新
 

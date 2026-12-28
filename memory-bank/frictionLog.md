@@ -92,7 +92,7 @@ transcript count is.
 - **Fix:** one shared `PublicRequestError`; tools show its message.
 - **Re-measure:** no harness task triggers it yet; pinned by tests.
 
-### F7 - no cheap first pass in the ledger, so Opus screens titles by hand (open)
+### F7 - no cheap first pass in the ledger, so Opus screens titles by hand (title pass shipped; not chosen by an agent with a shell)
 
 - **Evidence:** R5 S12 P (no guidance, 2,074 candidates), 2 runs: both
   loaded the `evidence_ledger` definition, then fetched every title with
@@ -106,8 +106,10 @@ transcript count is.
 - **Fix candidates:** a title-only first pass in `next_batch`, with
   abstracts only for records kept at the title stage; and/or F4's subagent
   screening.
-- **Re-measure:** S12 P ledger adoption unprompted; S12 P-guided cost and
-  recall against R5 (`docs/reports/beyond_context_r5_2026-12-18.md`).
+- **Re-measured:** R9 with a shell and the title pass shipped since: ledger
+  unprompted 0/3, guided recall 0.91 at $2.85 per run (alone 0.91 at $2.37).
+  Other model version, so the change is not credited to the title pass
+  (`docs/reports/screening_shell_2026-12-28.md`).
 
 ### F8 - screening losses are judgments the agent never revisits (open)
 

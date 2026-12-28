@@ -62,6 +62,8 @@ def build_auth(settings: AppSettings) -> tuple[StaticTokenVerifier | None, AuthS
             issuer_url=AnyHttpUrl(issuer),
             resource_server_url=resource_server_url,
             required_scopes=[DEFAULT_SCOPE],
+            # Static tokens are configured for this server alone and name no audience to check.
+            validate_token_resource=False,
         ),
     )
 

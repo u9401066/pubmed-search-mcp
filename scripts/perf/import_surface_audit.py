@@ -22,13 +22,11 @@ PACKAGE = "pubmed_search"
 
 HEAVY_IMPORTS = {
     "Bio",
-    "fastapi",
     "httpx",
     "mcp",
     "playwright",
     "pydantic",
     "pydantic_settings",
-    "requests",
     "starlette",
     "toons",
     "trafilatura",

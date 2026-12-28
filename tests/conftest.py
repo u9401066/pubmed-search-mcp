@@ -111,6 +111,11 @@ def _block_unmarked_external_network(
     if request.node.get_closest_marker("integration") is not None and live_tests_enabled():
         return
 
+    # Behind a local proxy every request goes to a loopback address, which the guard lets through.
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+
     original_getaddrinfo = socket.getaddrinfo
     original_connect = socket.socket.connect
     original_connect_ex = socket.socket.connect_ex

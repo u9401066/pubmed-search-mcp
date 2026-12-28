@@ -122,7 +122,7 @@ infrastructure (NCBI/source clients, HTTP, cache, auth, scheduling)
 |----------|------------------|
 | Language | Python >= 3.10 |
 | Dependency management | `uv` / `uv run` |
-| MCP | `mcp>=2,<3`, protocol 2026-07-28 era |
+| MCP | `mcp>=2.2,<3`, protocol 2026-07-28 era |
 | HTTP | async `httpx`; sync Entrez isolated with `asyncio.to_thread` |
 | Tests | pytest, pytest-asyncio, strict mypy, Ruff, custom contract checks |
 | Visualization | Mermaid 11.16.1 + jsdom 26.1.0 pinned in real-render CI |
