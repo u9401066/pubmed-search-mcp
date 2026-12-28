@@ -12,7 +12,7 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.26.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.26.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.26.1 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.26.1`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -23,9 +23,17 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 
 四個回顧主題的盲測記錄了 agent 看過 MeSH 預查後的選擇、找回的已知納入篇目與新增待篩筆數。[方法與逐題結果](docs/reports/mesh-preflight-2017/README.md)
 
+## v0.26.1 更新
+
+維護版：改的是會安裝哪些套件，工具回傳的內容不變。
+
+- **已知漏洞：** 最低版本提高到 `mcp` 2.2、`biopython` 1.87、`starlette` 1.3.1，container 映像檔安裝的鎖定版本也一併更新。
+- **套件變少：** 直接相依的執行期套件由 17 個減為 14 個，不再安裝 `fastapi` 和只有它需要的套件。
+- **量不到的優勢：** 單獨作業的 agent 也有 shell 時，照指引篩選 2,074 筆紀錄已量不到外掛的增益。[報告](docs/reports/screening_shell_2026-12-28.md)
+
 ## v0.26.0 更新
 
-兩組有 shell 的 agent 做了 39 題新題目，一組裝 v0.25.0 的外掛，一組沒裝。裁決後，有外掛的那組不輸（滿分 1，1.000 對 0.998），但沒有證明更好，因為題目已經分不出高下。它的作答費用低 8.5%，可是沒用到我們工具的題目也一樣便宜，所以不能算是工具的功勞。沒有提示時，它在 39 題中的 29 題用指令取得資料，給指令 85 分，沒有達到 99 分的目標。[報告](docs/reports/noninferiority_duel_2026-12-27.md)篩選 2,074 筆紀錄時，單獨作業的 agent 只要也有 shell，同樣量不到外掛的增益。[報告](docs/reports/screening_shell_2026-12-28.md)
+兩組有 shell 的 agent 做了 39 題新題目，一組裝 v0.25.0 的外掛，一組沒裝。裁決後，有外掛的那組不輸（滿分 1，1.000 對 0.998），但沒有證明更好，因為題目已經分不出高下。它的作答費用低 8.5%，可是沒用到我們工具的題目也一樣便宜，所以不能算是工具的功勞。沒有提示時，它在 39 題中的 29 題用指令取得資料，給指令 85 分，沒有達到 99 分的目標。[報告](docs/reports/noninferiority_duel_2026-12-27.md)
 
 - **已公布的不良事件：** `trials NCT... --adverse` 列出各組數據，`--event REGEX` 只列指定的事件。
 - **排除已讀的紀錄：** `search`、`citing`、`refs`、`similar` 都有 `--screened`；`expand` 可用 `--match` 與 `--type` 篩選。

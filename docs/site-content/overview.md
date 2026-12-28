@@ -18,7 +18,7 @@ The PubMed search code can be traced to November 25, 2025 in `med-paper-assistan
 
 | Choose a version | Start here |
 | --- | --- |
-| Published v0.26.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.26.0` as its argument. Set `NCBI_EMAIL` to your research contact. The stdio command publishes 14 core research tools; set `PUBMED_TOOL_PROFILE=full` for all **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
+| Published v0.26.1 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.26.1` as its argument. Set `NCBI_EMAIL` to your research contact. The stdio command publishes 14 core research tools; set `PUBMED_TOOL_PROFILE=full` for all **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
 | Development checkout | Build the plugin from this checkout with the command below to test local changes. |
 
 ```sh
@@ -29,9 +29,17 @@ Select the generated directory in your agent's plugin installer. Keep the checko
 
 Four blinded review cases tested whether MeSH previews improve search decisions. [Methods, screening costs and results](#/mesh-preflight)
 
+## What's new in v0.26.1
+
+A maintenance release: it changes what is installed, not what the tools return.
+
+- **Known vulnerabilities:** `mcp` 2.2, `biopython` 1.87 and `starlette` 1.3.1 are now the oldest versions allowed, and the locked versions that the container image installs are updated.
+- **Fewer dependencies:** 14 direct runtime packages instead of 17. `fastapi` is no longer installed, nor is what only it needed.
+- **An advantage no longer seen:** guided screening of 2,074 records is no longer detectably better once the agent alone also has a shell. [Report (繁中)](reports/screening_shell_2026-12-28.md)
+
 ## What's new in v0.26.0
 
-Two agents with a shell did 39 new benchmark tasks, one with v0.25.0 of the plugin and one without. The plugin arm was not worse (1.000 against 0.998 of 1 after blind rulings), and not shown to be better: the tasks no longer tell the arms apart. Its answers cost 8.5% less, but tasks in which it did not use our tools were just as much cheaper, so the saving cannot be credited to them. It took data from the command unasked in 29 of 39 tasks and rated it 85 of 100; our goal of 99 is not reached. [Report (繁中)](reports/noninferiority_duel_2026-12-27.md) Screening 2,074 records gave no detectable gain either once the agent alone also had a shell. [Report (繁中)](reports/screening_shell_2026-12-28.md)
+Two agents with a shell did 39 new benchmark tasks, one with v0.25.0 of the plugin and one without. The plugin arm was not worse (1.000 against 0.998 of 1 after blind rulings), and not shown to be better: the tasks no longer tell the arms apart. Its answers cost 8.5% less, but tasks in which it did not use our tools were just as much cheaper, so the saving cannot be credited to them. It took data from the command unasked in 29 of 39 tasks and rated it 85 of 100; our goal of 99 is not reached. [Report (繁中)](reports/noninferiority_duel_2026-12-27.md)
 
 - **Posted adverse events** by arm: `trials NCT... --adverse`, or `--event REGEX` for given terms.
 - **Screened records stay out:** `--screened` on `search`, `citing`, `refs` and `similar`; `expand` can be filtered by `--match` and `--type`.

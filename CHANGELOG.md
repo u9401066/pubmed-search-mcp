@@ -10,6 +10,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-28
+
+A maintenance release from an audit of every dependency. What the tools return
+is unchanged.
+
+### Security
+
+- Minimum versions exclude releases with known vulnerabilities: `mcp>=2.2`
+  (five advisories, two of them about servers), `biopython>=1.87`
+  (CVE-2025-68463) and `starlette>=1.3.1`.
+- The lock file, from which the container image is built, has fixed versions of
+  `mcp`, `pyjwt`, `httpx2`, `opentelemetry-api` and `certifi`; the image's
+  packages have no known vulnerability on this date. Outside the image, the
+  lock still holds Pillow versions without a fix, used by the optional `pdf`
+  extra (12.3.0 on Python 3.10, 13.0.0 on later versions).
+
+### Changed
+
+- 14 direct runtime dependencies instead of 17. `fastapi` is replaced by
+  `starlette` in the browser fetch broker and `anyio` by `asyncio`. `pywin32` and `typing-extensions` still come with
+  `mcp`. `uvicorn`, which was used but not declared, is declared.
+- The browser fetch broker no longer serves `/docs` and `/openapi.json`, and
+  `/health` also answers HEAD.
+- `scripts/run_security_scan.ps1` uses `uv audit` instead of `safety`, and
+  `scripts/test-copilot-mcp.py` uses `httpx` instead of `requests`.
+
+### Removed
+
+- The `scripts` extra (`requests`), and the unused development packages
+  `mutmut`, `safety` and `types-requests`.
+
 ### Documentation
 
 - The screening of 2,074 records was repeated with a shell in every arm

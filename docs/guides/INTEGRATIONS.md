@@ -58,7 +58,7 @@ Choose the trust boundary before choosing client-specific options:
 
 ### MCP SDK v2 Protocol Baseline
 
-This release uses `mcp>=2.0,<3` and the modern 2026-07-28 MCP request model.
+This release uses `mcp>=2.2,<3` and the modern 2026-07-28 MCP request model.
 A current HTTP client sends JSON-RPC `tools/list` and `tools/call` requests
 directly; it does **not** begin with `initialize` and does not depend on
 `Mcp-Session-Id`. Service clients must send their bearer credential on every

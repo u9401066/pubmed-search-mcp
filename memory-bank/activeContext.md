@@ -2,7 +2,7 @@
 
 ## Working record — R9 large screening with a shell (2026-12-28)
 
-The R5 advantage does not hold for an agent with a shell: guided F2 +0.031 (-0.026
+The R5 advantage was not detectable for an agent with a shell: guided F2 +0.031 (-0.026
 to +0.088), 3 runs per arm, $22.84. That agent keeps the records in files, so
 they need not fit its context. No score gain has been measured for Opus with a
 shell in R6, R8 or R9; every measured gain is from agents without one (R1, R5).

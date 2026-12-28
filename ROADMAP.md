@@ -19,6 +19,10 @@
 
 S12 已在有 shell 的對照組下重做（[R9](docs/reports/screening_shell_2026-12-28.md)）：照指引的 F2 只高 0.031（−0.026 到 +0.088），所以**大量篩選不再列為放大「有 shell 的 agent」的證據**。第 1 項的前半（先只給標題）已經出貨；第 1、2、4 項若要再測，對象改為沒有 shell 的 agent。R7（研究缺口的前瞻查核）的結果要靠時間累積，和上表並行。方法與論證見[論文工作稿](docs/publication/README.md)。
 
+## Available in v0.26.1
+
+Fewer and safer dependencies: 14 direct runtime packages instead of 17, raised minimum versions for known vulnerabilities, no change in results. `biopython` and `numpy` make up two thirds of the default install and serve only NCBI replies and one small classifier; replacing them is possible but would make this project maintain a parser of its own.
+
 ## Available in v0.26.0
 
 39 new tasks with and without the plugin (v0.25.0): not worse (difference +0.002, 95% interval -0.003 to +0.006, limit -0.05), not shown to be better. Cost 0.915 times (0.863 to 0.971), but 0.904 in the 10 tasks that did not use our tools, so it is no effect of theirs. Time 0.839 times (0.717 to 0.982), lower only where the tools were used. The command is rated 85, as in the two releases before. The deductions were reproduced and most handled in v0.26.0: adverse events, `--screened`, substances, mapped headings, temporary failures of PMC and ELink. See the [report](docs/reports/noninferiority_duel_2026-12-27.md). The screening of 2,074 records, repeated against an agent with a shell, showed no detectable gain either ([R9](docs/reports/screening_shell_2026-12-28.md)). The remaining 390 tasks are not worth their cost, because both arms are close to the maximum.

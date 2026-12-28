@@ -167,7 +167,7 @@ is a candidate for removal from the default tool set.
 
 \section{System}\label{sec:system}
 \subsection{Structure}
-Version 0.26.0 exposes 46 MCP tools organized into 16 registry categories through
+Version 0.26.1 exposes 46 MCP tools organized into 16 registry categories through
 the MCP SDK v2 \texttt{MCPServer}; its local default publishes 14 of them. A shell
 command calls the same services. Presentation wrappers validate requests and
 delegate to application services; domain models represent articles, pipelines, and
@@ -244,7 +244,7 @@ The first round (R1) crossed five tasks with three model sizes (Haiku, Sonnet, a
 Opus, in the versions available in December 2026), with ten runs per cell. Later
 rounds used only Opus.
 
-The last round (R6) added a shell to every arm, since coding agents usually have one,
+Round R6 added a shell to every arm, since coding agents usually have one,
 and enabled the tool that opens skills. Each run saw empty directories in place of the
 repository, earlier transcripts, and the shared temporary directory. Its protocol was
 written after one pilot run in each of two arms and before the measured runs. It planned two
@@ -346,7 +346,7 @@ arms, three runs each, under rules fixed before the first run. Mean F2 was 0.601
 0.632 with guidance. Guided use thus led by 0.031 (Welch 95\% interval $-0.026$ to $+0.088$) and
 unguided use by 0.015 ($-0.044$ to $+0.074$); recall was 0.911, 0.933, and 0.911, and cost \$2.37,
 \$2.39, and \$2.85 per run. The agent alone saved all records to files, sorted them by keyword, and
-read titles, key sentences, and at most about 280 longer abstracts, so the set no longer had to fit in its context. All nine
+read most titles and at most about 280 longer abstracts, so the set no longer had to fit in its context. All nine
 runs missed the same included study after seeing its title. The unguided runs fetched the
 records with our command and never chose the ledger. One topic and three runs per arm could reveal only a large effect.
 The model version and the plugin also changed since R5, so the two rounds cannot be compared directly.
