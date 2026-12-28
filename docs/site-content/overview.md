@@ -31,7 +31,7 @@ Four blinded review cases tested whether MeSH previews improve search decisions.
 
 ## What's new in v0.26.0
 
-Two agents with a shell did 39 new benchmark tasks, one with v0.25.0 of the plugin and one without. The plugin arm was not worse (1.000 against 0.998 of 1 after blind rulings), and not shown to be better: the tasks no longer tell the arms apart. Its answers cost 8.5% less, but tasks in which it did not use our tools were just as much cheaper, so the saving cannot be credited to them. It took data from the command unasked in 29 of 39 tasks and rated it 85 of 100; our goal of 99 is not reached. [Report (繁中)](reports/noninferiority_duel_2026-12-27.md)
+Two agents with a shell did 39 new benchmark tasks, one with v0.25.0 of the plugin and one without. The plugin arm was not worse (1.000 against 0.998 of 1 after blind rulings), and not shown to be better: the tasks no longer tell the arms apart. Its answers cost 8.5% less, but tasks in which it did not use our tools were just as much cheaper, so the saving cannot be credited to them. It took data from the command unasked in 29 of 39 tasks and rated it 85 of 100; our goal of 99 is not reached. [Report (繁中)](reports/noninferiority_duel_2026-12-27.md) Screening 2,074 records gave no detectable gain either once the agent alone also had a shell. [Report (繁中)](reports/screening_shell_2026-12-28.md)
 
 - **Posted adverse events** by arm: `trials NCT... --adverse`, or `--event REGEX` for given terms.
 - **Screened records stay out:** `--screened` on `search`, `citing`, `refs` and `similar`; `expand` can be filtered by `--match` and `--type`.

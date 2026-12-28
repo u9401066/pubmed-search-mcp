@@ -15,7 +15,7 @@
 \input{evidence.tex}
 \title{PubMed Search MCP as a Capability Amplifier:\\ When an Auditable Evidence Layer Helps\\ Literature-Research Agents, and When It Does Not}
 \author{Tz-Ping Gau\\Kaohsiung Medical University Hospital}
-\date{December 24, 2026\\\small Working manuscript; not submitted}
+\date{December 28, 2026\\\small Working manuscript; not submitted}
 
 \begin{document}
 \maketitle
@@ -40,7 +40,8 @@ not detectable. In those rounds the native agent had no shell. When we gave it o
 and asked it to find studies that a review's search had missed, the server added
 nothing measurable (recall \RsixDiff{} $\pm$ \RsixDiffCI{} over six reviews) and cost
 \RsixCostRatio{} times as much, although the same procedure had recovered most missed
-studies in a replay. These results rest on few tasks and one agent host. They
+studies in a replay. Repeated with a shell in every arm, the large screen no longer showed
+a detectable gain (F2 $+0.031$, 95\% interval $-0.026$ to $+0.088$). These results rest on few tasks and one agent host. They
 support a narrow design rule: build what a stronger agent still cannot supply
 for itself, measure it against that agent with its usual tools, and retire the rest.
 \end{abstract}
@@ -339,6 +340,16 @@ Without guidance the difference was \UnguidedGain{} $\pm$ \UnguidedGainCI{} over
 only two runs. Both runs loaded the ledger's description, then screened titles
 through a different tool. That choice was cheap and fast. It also shows that the
 ledger lacked an inexpensive first pass.
+
+\paragraph{The same screen with a shell.} We repeated S12 with v0.26.0 and a shell in all three
+arms, three runs each, under rules fixed before the first run. Mean F2 was 0.601 for Opus alone, 0.617 with the plugin, and
+0.632 with guidance. Guided use thus led by 0.031 (Welch 95\% interval $-0.026$ to $+0.088$) and
+unguided use by 0.015 ($-0.044$ to $+0.074$); recall was 0.911, 0.933, and 0.911, and cost \$2.37,
+\$2.39, and \$2.85 per run. The agent alone saved all records to files, sorted them by keyword, and
+read titles, key sentences, and at most about 280 longer abstracts, so the set no longer had to fit in its context. All nine
+runs missed the same included study after seeing its title. The unguided runs fetched the
+records with our command and never chose the ledger. One topic and three runs per arm could reveal only a large effect.
+The model version and the plugin also changed since R5, so the two rounds cannot be compared directly.
 \input{frontier-table.tex}
 
 \subsection{Adoption depends on the description}
@@ -505,7 +516,7 @@ lacked quotable text and Opus lacked room for 2,074 abstracts. The tool must sup
 it in fewer tokens than the agent would otherwise spend. And the agent must choose
 the tool, which depends on whether its description names the task. When the first
 condition fails, a tool is overhead, and most of our Sonnet and Opus cells are
-examples. R6 adds one: a shell already gave the agent what the tool offered.
+examples. R6 and the repeated S12 add another: a shell already gave the agent what the tool offered.
 
 The first condition moves as models improve. We therefore treat a paired rerun on
 each new model generation as part of maintenance. Capabilities that the unaided
@@ -514,8 +525,8 @@ occupies context whether or not the tool is used.
 
 \subsection{Directions and how each could fail}
 Table~\ref{tab:directions} lists candidate next steps in the order of the evidence
-behind them. Each comes with a test that could reject it. None is a reported result. All tests on S12
-first require a new native baseline with a shell.
+behind them. Each comes with a test that could reject it. None is a reported result. Since the S12 gain
+did not reappear with a shell, tests on S12 now concern agents that cannot run code.
 
 \begin{table}[htbp]
 \centering\small
@@ -549,8 +560,8 @@ runs per cell, and S13 has one complete pass over six reviews. All agent runs us
 Coding agents usually have one, and an agent that can write a script calls the
 same public services in bulk. The gains in those rounds are therefore measured
 against a handicapped baseline and may not hold for such an agent. This includes
-S12, the only task on which the server helped the largest model; it has not
-been repeated with a shell.
+S12, the only task on which the server helped the largest model: repeated with a shell,
+the gain was no longer detectable.
 \item \textbf{Preference ratings.} The evaluators, the graders, and the agents that
 helped to build the command belong to one model family. Each task had one evaluator, and
 the evaluators were told that the command exists. Both servers were called through a
@@ -586,7 +597,7 @@ A literature server does not make a capable model better at judgment. In our
 measurements it helped where the agent lacked something specific: verbatim text and
 stable identifiers for a small model, and a way through 2,074 records for a large
 one without a shell. Elsewhere it mostly added cost, and once the large model had a shell
-we could not measure a gain on the one task we tried. That model preferred our services once they came as a
+we could not measure a gain in recall completion, in 39 tasks with exact answers, or in the large screen. That model preferred our services once they came as a
 shell command, which is not the same as working better with them. We think that is the right way to assess such
 tools: by the difference they make to an agent that is already capable, at a stated
 cost, and again whenever the agent improves.

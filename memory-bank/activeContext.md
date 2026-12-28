@@ -1,5 +1,14 @@
 # Active Context
 
+## Working record — R9 large screening with a shell (2026-12-28)
+
+The R5 advantage does not hold for an agent with a shell: guided F2 +0.031 (-0.026
+to +0.088), 3 runs per arm, $22.84. That agent keeps the records in files, so
+they need not fit its context. No score gain has been measured for Opus with a
+shell in R6, R8 or R9; every measured gain is from agents without one (R1, R5).
+Next candidates: hosts without a shell and smaller models, with the user's
+approval of the cost. Evidence: `docs/reports/screening_shell_2026-12-28.md`.
+
 ## Release record — v0.26.0 two arms (2026-12-27)
 
 With and without the plugin, 39 tasks come out the same (0.9995 and 0.9978). A

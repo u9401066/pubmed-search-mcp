@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- The screening of 2,074 records was repeated with a shell in every arm
+  ([report](docs/reports/screening_shell_2026-12-28.md)). Guided use of the
+  ledger is no longer detectably better (F2 +0.031, 95% interval -0.026 to
+  +0.088), so large screenings are not cited as evidence that the plugin
+  amplifies an agent with a shell. README, roadmap and manuscript say so.
+
 ## [0.26.0] - 2026-12-27
 
 Two arms, with and without the plugin, did 39 new benchmark tasks

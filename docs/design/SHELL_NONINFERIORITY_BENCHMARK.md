@@ -1,6 +1,6 @@
 # R8：裝了我們的工具之後，不輸給自己寫程式
 
-> 狀態：試跑（[報告](../reports/noninferiority_pilot_2026-12-24.md)）與第一層比對（[報告](../reports/tool_vs_script_2026-12-24.md)）完成；第 1 關 20 題全部滿分（[報告](../reports/noninferiority_gate1_2026-12-25.md)），扣分的理由已在 0.22.0 修正；第 2 關的前 20 題裁決後全部正確（[報告](../reports/noninferiority_gate2a_2026-12-25.md)），扣分的理由已在 0.23.0 修正；第二批 20 題裁決後也全部正確（[報告](../reports/noninferiority_gate2b_2026-12-26.md)），作答紀錄中的阻礙已在 0.24.0 處理。最後 20 題也通過（[報告](../reports/noninferiority_gate2c_2026-12-26.md)），第 2 關完成，扣分的理由已在 0.25.0 處理。兩組都跑的對照完成 39 題（[報告](../reports/noninferiority_duel_2026-12-27.md)）：不輸，沒有證明更好，省下的費用不能歸因於工具；下一步見「對照之後」。
+> 狀態：試跑（[報告](../reports/noninferiority_pilot_2026-12-24.md)）與第一層比對（[報告](../reports/tool_vs_script_2026-12-24.md)）完成；第 1 關 20 題全部滿分（[報告](../reports/noninferiority_gate1_2026-12-25.md)），扣分的理由已在 0.22.0 修正；第 2 關的前 20 題裁決後全部正確（[報告](../reports/noninferiority_gate2a_2026-12-25.md)），扣分的理由已在 0.23.0 修正；第二批 20 題裁決後也全部正確（[報告](../reports/noninferiority_gate2b_2026-12-26.md)），作答紀錄中的阻礙已在 0.24.0 處理。最後 20 題也通過（[報告](../reports/noninferiority_gate2c_2026-12-26.md)），第 2 關完成，扣分的理由已在 0.25.0 處理。兩組都跑的對照完成 39 題（[報告](../reports/noninferiority_duel_2026-12-27.md)）：不輸，沒有證明更好，省下的費用不能歸因於工具；「對照之後」提議的大量篩選也已完成（[R9 報告](../reports/screening_shell_2026-12-28.md)）：有 shell 時量不到外掛的增益。
 > 前情：[偏好盲測](../reports/tool_preference_2026-12-24.md)、[R6](../reports/recall_completion_2026-12-23.md)。
 
 ## 要回答的問題

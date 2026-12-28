@@ -25,7 +25,7 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 
 ## v0.26.0 更新
 
-兩組有 shell 的 agent 做了 39 題新題目，一組裝 v0.25.0 的外掛，一組沒裝。裁決後，有外掛的那組不輸（滿分 1，1.000 對 0.998），但沒有證明更好，因為題目已經分不出高下。它的作答費用低 8.5%，可是沒用到我們工具的題目也一樣便宜，所以不能算是工具的功勞。沒有提示時，它在 39 題中的 29 題用指令取得資料，給指令 85 分，沒有達到 99 分的目標。[報告](docs/reports/noninferiority_duel_2026-12-27.md)
+兩組有 shell 的 agent 做了 39 題新題目，一組裝 v0.25.0 的外掛，一組沒裝。裁決後，有外掛的那組不輸（滿分 1，1.000 對 0.998），但沒有證明更好，因為題目已經分不出高下。它的作答費用低 8.5%，可是沒用到我們工具的題目也一樣便宜，所以不能算是工具的功勞。沒有提示時，它在 39 題中的 29 題用指令取得資料，給指令 85 分，沒有達到 99 分的目標。[報告](docs/reports/noninferiority_duel_2026-12-27.md)篩選 2,074 筆紀錄時，單獨作業的 agent 只要也有 shell，同樣量不到外掛的增益。[報告](docs/reports/screening_shell_2026-12-28.md)
 
 - **已公布的不良事件：** `trials NCT... --adverse` 列出各組數據，`--event REGEX` 只列指定的事件。
 - **排除已讀的紀錄：** `search`、`citing`、`refs`、`similar` 都有 `--screened`；`expand` 可用 `--match` 與 `--type` 篩選。

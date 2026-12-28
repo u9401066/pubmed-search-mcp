@@ -1,4 +1,10 @@
-# Progress (Updated: 2026-12-27)
+# Progress (Updated: 2026-12-28)
+
+## 2026-12-28 — R9 large screening with a shell
+
+- Done: S12 in three arms with a shell, 3 runs each, rules pushed before the
+  first run; no detectable gain. Claims corrected in README, roadmap, manuscript.
+- In progress: audit of third-party dependencies.
 
 ## 2026-12-27 — v0.26.0 comparison of two arms and its deductions
 
