@@ -65,6 +65,7 @@ description: "Orchestrate pre-commit workflow including Memory Bank sync, README
 │  ✅ commit-size-guard│                                      │
 │  ✅ async-test-checker│                                      │
 │  ✅ tool-count-sync  │                                      │
+│  ✅ external-services-sync│                                 │
 │  ✅ skills-frontmatter│                                     │
 │  ✅ evolution-cycle  │                                      │
 │  ✅ future-annotations│                                      │

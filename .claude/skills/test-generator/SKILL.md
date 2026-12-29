@@ -31,12 +31,11 @@ shared validation rules; this skill describes how to choose useful cases.
 ```bash
 # First run the affected existing suite:
 uv run pytest -q tests/test_source_contracts.py
-# Before push, use the same complete gate as the installed pre-push hook:
-uv run --frozen python scripts/check_repo.py full
+# Then the module it belongs to (scripts/test_modules.yaml); the pre-push hook adds the rest:
+uv run --frozen python scripts/check_repo.py module sources
 ```
 
-Default execution is single-process with the configured test timeout. Choose
-explicit parallelism only when available memory permits it. Live provider tests
+A new test file needs an owner in `scripts/test_modules.yaml`. Live provider tests
 are opt-in; unit and contract tests must not depend on PubMed/API uptime.
 
 Coverage can reveal untested branches, but it is not a quota. Keep meaningful
