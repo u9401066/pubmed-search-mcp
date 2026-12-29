@@ -10,6 +10,101 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-29
+
+### Added
+
+- PDFs are read in the default install, with `pypdfium2` in place of
+  `pdfplumber`. Hyphenated words are joined, paragraphs and columns stay in
+  order, and running heads are left out. The `pdf` extra is empty and stays
+  only so that older install commands work.
+- Supplementary files can be read: `pubmed-search fulltext PMC... --supplement
+  [N|NAME|all]`, and `sections="supplement 2"` in `get_fulltext`. Word, Excel,
+  csv, tsv, text and PDF files of articles in PMC's open-access files.
+- `trials NCT... --outcomes` prints posted results by group, with denominators,
+  units, spread and analyses; `--outcome REGEX` or `--outcome 2,5` picks some.
+- `check-quotes` looks for the source of a quote given without a PMID and says
+  whether it is there word for word, only similar, in a full text, or not found,
+  and when not all records with its words were compared.
+- [One list of every external service](docs/providers/EXTERNAL_SERVICES.md)
+  with its purpose, addresses, keys and pace, and the order in which full text
+  is looked for. Also as `pubmed-search sources` and the resource
+  `pubmed://sources`. Tests fail when the code names an address that is not in
+  it.
+- A list of everything that any release since 0.5.17 offered, and of what was
+  taken away with its replacement (`scripts/removed_features.yaml`). A test fails
+  when a tool, parameter, value, command, option, column or setting disappears
+  without an entry. Compared with 0.26.1, 0.27.0 takes nothing away.
+
+### Changed
+
+- Full text of PMC articles is read from NCBI first (PMC's open-access files,
+  then E-utilities), with Europe PMC as the backup. The median of 66 articles
+  was 1.9 s instead of 7.6 s, and 20 articles took 6.7 s instead of 11.6 s.
+- `unified_search(fulltext="prefetch")` prepares the text from the same files, so
+  that a later `get_fulltext` joins the download instead of starting another.
+- Requests for article files of Europe PMC keep to its new limit (3 a second,
+  80 a minute) across full text, prefetch and figures.
+- NCBI's E-utilities are asked and read by our own small client instead of
+  `biopython`. The records are the same: 22,805 PubMed records from 1781 to
+  2026 and about 120 other replies were compared element by element. Reading
+  takes half the processor time and memory, and nothing is written to
+  `~/.config/biopython` any more.
+- The local screening ranker and the study-design classifier use the standard
+  library instead of `numpy`. On 12 replayed topics 95% recall is reached at the
+  same record in 9, 4 records earlier in two and 62 later in one; the
+  suggested stop is the same in all. Both policy versions are now `/2`.
+- The default install is 56 MB instead of 119 MB.
+- A detail that NCBI adds to an article or to another reply no longer makes the
+  whole request fail; it is left out with a warning in the log. An unknown
+  element that may hold results, such as a new kind of record or a new name for
+  the list of links, is still an error, not a shorter or empty result.
+- `get_fulltext` and `analyze_search_query` are marked as read-only, so that a
+  client may run several at once. Tool descriptions fit within the 4,096
+  characters that some clients show, and JSON replies have no indentation.
+- `get_fulltext` works on long texts beside other requests, and no longer renders
+  a very large text only to leave most of it out.
+- On macOS before 13 the package installs without a PDF reader and says that
+  PDFs were not read.
+- Pushes test the modules that changed; the whole suite runs on every push of a
+  version that is not released yet.
+  CI starts only for pull requests that change shipped code.
+
+### Fixed
+
+- The Claude Code plugin starts its MCP server. Until 0.26.1 the manifest did
+  not name it, so only the skills were loaded.
+- Full text from NCBI has the authors' keywords, every back-matter statement, and
+  readable references where the source only tags the fields. Editors of a book
+  are named as editors, not as authors of the chapter.
+- Formulas and symbols are read from MathML when the article has it, so that
+  "≥" no longer appears as `\ge`.
+- The heading row of a table is no longer lost when all its cells span two rows.
+- When part of a long section does not fit into a reply, later parts that fit
+  are still given in their order.
+- When a supplementary file cannot be read, the error keeps the address where the
+  file is, instead of cutting it as if it were a secret.
+- Full text asked for by PMCID also gives the article's DOI.
+- Examples of tool calls in the skills and guides that the server refused, and a
+  wrong compound number, are corrected; a test now checks every example against
+  the published parameters.
+- A quote shortened with `[…]` or `(…)` is checked part by part, as with `...`.
+- Requests for genes, compounds, variants and figures count toward the same NCBI
+  budget as searches, so that together they stay within its limit.
+- A request that NCBI does not answer ends after 40 seconds instead of holding
+  back every later one.
+- During an outage of NLM the local MeSH files stay at the current year instead
+  of going back to the year before.
+- A browser check of PMC is reported with the address to open in a browser, not
+  as a failure to repeat.
+
+### Security
+
+- XML replies that declare entities are refused, and the DTD a reply names is
+  never loaded.
+- `pillow`, whose locked versions had a known vulnerability without a fix, is no
+  longer installed by any extra.
+
 ## [0.26.1] - 2026-12-28
 
 A maintenance release from an audit of every dependency. What the tools return

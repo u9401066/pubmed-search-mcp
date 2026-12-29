@@ -14,7 +14,8 @@ The PubMed search code can be traced to November 25, 2025 in `med-paper-assistan
 
 | Choose a version | Start here |
 | --- | --- |
-| Published v0.26.1 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.26.1` as its argument. Set `NCBI_EMAIL` to your research contact. The stdio command publishes 14 core research tools; set `PUBMED_TOOL_PROFILE=full` for all **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
+| Published v0.27.0 | Configure the client's stdio command as `uvx`, with `pubmed-search-mcp@0.27.0` as its argument. Set `NCBI_EMAIL` to your research contact. The stdio command publishes 14 core research tools; set `PUBMED_TOOL_PROFILE=full` for all **46 MCP Tools**, including a persistent research workspace and `register_fulltext`. On first start it downloads NLM's MeSH (about 65 MB) in the background for local MeSH lookups. |
+| Claude Code plugin | `/plugin marketplace add u9401066/pubmed-search-mcp`, then `/plugin install pubmed-search@pubmed-search-mcp`: 13 skills and all 46 tools in one step. |
 | Development checkout | Build the plugin from this checkout with the command below to test local changes. |
 
 ```sh
@@ -25,23 +26,18 @@ Select the generated directory in your agent's plugin installer. Keep the checko
 
 Four blinded review cases tested whether MeSH previews improve search decisions. [Methods, screening costs and results](docs/reports/mesh-preflight-2017/README.md)
 
-## What's new in v0.26.1
+## What's new in v0.27.0
 
-A maintenance release: it changes what is installed, not what the tools return.
+- **Full text sooner:** articles in PMC are read from NCBI first and from Europe PMC as the backup. The median of 66 articles was 1.9 s instead of 7.6 s.
+- **PDFs without an extra:** the default install reads them, joins hyphenated words and keeps columns in order.
+- **Supplementary files:** `fulltext PMC... --supplement` lists and reads Word, Excel, csv, text and PDF files of open-access articles; `get_fulltext` takes `sections="supplement 2"`.
+- **Posted trial outcomes** by arm, with their analyses: `trials NCT... --outcomes`.
+- **The source of a quote:** `check-quotes` also takes a quote without a PMID and looks for the article it stands in.
+- **The Claude Code plugin now starts its MCP server.** Until v0.26.1 it only loaded the skills.
+- **Every service we contact** is in one [list](docs/providers/EXTERNAL_SERVICES.md), also as `pubmed-search sources`. Tests fail when an address is missing from it.
+- **A smaller install:** 56 MB instead of 119 MB. `biopython` and `numpy` are replaced by our own code.
 
-- **Known vulnerabilities:** `mcp` 2.2, `biopython` 1.87 and `starlette` 1.3.1 are now the oldest versions allowed, and the locked versions that the container image installs are updated.
-- **Fewer dependencies:** 14 direct runtime packages instead of 17. `fastapi` is no longer installed, nor is what only it needed.
-- **An advantage no longer seen:** guided screening of 2,074 records is no longer detectably better once the agent alone also has a shell. [Report (繁中)](docs/reports/screening_shell_2026-12-28.md)
-
-## What's new in v0.26.0
-
-Two agents with a shell did 39 new benchmark tasks, one with v0.25.0 of the plugin and one without. The plugin arm was not worse (1.000 against 0.998 of 1 after blind rulings), and not shown to be better: the tasks no longer tell the arms apart. Its answers cost 8.5% less, but tasks in which it did not use our tools were just as much cheaper, so the saving cannot be credited to them. It took data from the command unasked in 29 of 39 tasks and rated it 85 of 100; our goal of 99 is not reached. [Report (繁中)](docs/reports/noninferiority_duel_2026-12-27.md)
-
-- **Posted adverse events** by arm: `trials NCT... --adverse`, or `--event REGEX` for given terms.
-- **Screened records stay out:** `--screened` on `search`, `citing`, `refs` and `similar`; `expand` can be filtered by `--match` and `--type`.
-- **Substances and concepts:** a `substances` column, and the headings that a supplementary concept is mapped to.
-- **Failures said as they are:** a browser check of PMC is a temporary failure, not a refusal by the publisher, and one failed link request no longer ends a long run.
-- **Secondary analyses** of trials are marked more often, also when PubMed has not tagged them yet.
+These changes were tested on articles, trials and quotes, not yet with agents; whether an agent rates the tools higher is unknown.
 
 v0.20.0 introduced the shell command and made 14 core tools the default over stdio (`PUBMED_TOOL_PROFILE=full` publishes all 46). Every release is in the [changelog](CHANGELOG.md).
 
@@ -69,7 +65,7 @@ uvx -q --from pubmed-search-mcp pubmed-search search 'remimazolam AND delirium' 
 cut -f1 hits.tsv | uvx -q --from pubmed-search-mcp pubmed-search fetch - --fields pmid,title,abstract --format jsonl
 ```
 
-Other commands: `count`, `citing`, `refs`, `similar`, `shared`, `expand`, `fulltext`, `trials`, `mesh`, `check-refs`, `check-quotes`. [Command guide](docs/guides/TOOLS_USAGE_GUIDE.md#the-pubmed-search-shell-command)
+Other commands: `count`, `citing`, `refs`, `similar`, `shared`, `expand`, `fulltext`, `trials`, `mesh`, `check-refs`, `check-quotes`, `sources`. [Command guide](docs/guides/TOOLS_USAGE_GUIDE.md#the-pubmed-search-shell-command)
 
 ## Search limits and recovery
 

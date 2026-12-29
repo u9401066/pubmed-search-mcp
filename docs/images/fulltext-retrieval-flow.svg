@@ -47,8 +47,8 @@
   <path class="arrow" d="M 770 198 H 808"/>
 
   <rect class="box" x="70" y="338" width="190" height="92" fill="#f7fbf9" stroke="#3a7c69"/>
-  <text class="label" x="98" y="374">Europe PMC</text>
-  <text class="body" x="98" y="402">PMCID XML</text>
+  <text class="label" x="98" y="374">PMC (NCBI)</text>
+  <text class="body" x="98" y="402">XML; Europe PMC next</text>
   <text class="body" x="98" y="422">sections and PMC PDF</text>
 
   <rect class="box" x="300" y="338" width="190" height="92" fill="#f7f8ff" stroke="#4f68a8"/>

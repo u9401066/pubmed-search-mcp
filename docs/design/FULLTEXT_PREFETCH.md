@@ -48,8 +48,11 @@ only serves its open-access subset through
 - At most three background jobs per server, with one background XML operation
   at a time. A 15-second deadline includes queue time. The speculative client
   has a 10-second transport timeout, one attempt and a 2 MiB response cap.
-- Share the ordinary Europe PMC rate, concurrency and Retry-After cooldown
-  keys. Existing provider quotas are not raised. A running background operation
+- Since 0.27.0 the XML comes from PMC's open-access files, which `get_fulltext`
+  asks first, so that a read joins a running download. Where
+  `PUBMED_FULLTEXT_NCBI_PMC_FALLBACK=false` it comes from Europe PMC as before.
+- Share the rate, concurrency and Retry-After cooldown keys of that source with
+  every other read of it. Existing provider quotas are not raised. A running background operation
   cannot be preempted safely; some contention remains possible.
 - Cache at most 32 XML entries and 16 MiB of UTF-8 content per server, with a
   2 MiB per-entry cap. Python object and parsing overhead are additional. XML
@@ -71,7 +74,8 @@ only serves its open-access subset through
   expired/late work cannot publish a cache entry. Shutdown cancels work before
   closing source clients and discards cached XML.
 - `PUBMED_FULLTEXT_PREFETCH_LIMIT=0` disables speculation; values 1–3 lower the
-  candidate window. A disabled Europe PMC source also prevents prefetch.
+  candidate window. Where NCBI is switched off for full text, a disabled Europe PMC
+  source also prevents prefetch.
 - Pipeline calls reject `fulltext="prefetch"` before pipeline execution. Search
   dry-run mode does not schedule speculation. Pipeline budgets are not bypassed
   by hidden fulltext work.

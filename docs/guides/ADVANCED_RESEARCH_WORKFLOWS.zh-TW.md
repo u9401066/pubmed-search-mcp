@@ -172,8 +172,8 @@ build_citation_tree(pmid="3878092", depth=1, direction="both", output_format="me
 當視覺 finding 已經被文字化，且目標是找 open biomedical image evidence 時，使用 `search_biomedical_images`。
 
 ```python
-search_biomedical_images("chest X-ray pneumonia", sources="openi", image_type="x", limit=10)
-search_biomedical_images("histology liver fibrosis", sources="openi", image_type="mc", license_type="by")
+search_biomedical_images("chest X-ray pneumonia", image_type="x", limit=10)
+search_biomedical_images("histology liver fibrosis", image_type="mc", license_type="by")
 ```
 
 Open-i 需要英文醫學詞。中文或其他非英文提示應先由 agent 翻譯 anatomy、finding、modality，再呼叫 `search_biomedical_images`。Open-i 適合 radiology、microscopy、clinical photos、teaching images；如果要抓論文本身的圖表，請對 PMC Open Access 文章使用 `get_article_figures`。

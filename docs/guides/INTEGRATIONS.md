@@ -334,7 +334,7 @@ warnings. This bounded mode is not an exhaustive systematic-review claim.
 | `PUBMED_DECISION_MODEL_API_KEY` | No | Bearer token for the endpoint; inject from a secret store | — |
 | `PUBMED_SCREENING_DECIDERS` | No | Local deciders that order `evidence_ledger` screening batches, no service needed: `lexical` (BM25 against the ledger question until one include and one exclude exist), `learned` (a classifier retrained on the ledger's decisions from then on); `off` keeps insertion order, or the decision model's order alone when one is configured | `lexical,learned` |
 | `PUBMED_DESIGN_CLASSIFIER` | No | Local study-design classifier for chronicle records that indexing and text patterns leave unclassified, trained on the population's indexed records and marked `[learned]` | `true` |
-| `PUBMED_TOOL_PROFILE` | No | Which tools the server publishes. `core`: 14 research tools (`unified_search`, `generate_search_queries`, `analyze_search_query`, `fetch_article_details`, `find_related_articles`, `find_citing_articles`, `get_article_references`, `get_citation_metrics`, `get_fulltext`, `verify_reference_list`, `evidence_check`, `evidence_ledger`, `get_pipeline_history`, `pipeline_screening`) in about 68 KB of definitions. `full`: all 46 tools in about 190 KB. Both send instructions of at most 1,900 characters when a session starts. Next-tool suggestions never name an unpublished tool. Hosts that load tool definitions on demand lose little with `full`; hosts that put every definition in the context should keep `core` | `core` for the stdio command; `full` for the HTTP service, the Python SDK's `create_server()` and the Agent Plugin (its `mcp.json` sets it) |
+| `PUBMED_TOOL_PROFILE` | No | Which tools the server publishes. `core`: 14 research tools (`unified_search`, `generate_search_queries`, `analyze_search_query`, `fetch_article_details`, `find_related_articles`, `find_citing_articles`, `get_article_references`, `get_citation_metrics`, `get_fulltext`, `verify_reference_list`, `evidence_check`, `evidence_ledger`, `get_pipeline_history`, `pipeline_screening`) in about 60 KB of definitions. `full`: all 46 tools in about 170 KB. Both send instructions of at most 1,900 characters when a session starts. Next-tool suggestions never name an unpublished tool. Hosts that load tool definitions on demand lose little with `full`; hosts that put every definition in the context should keep `core` | `core` for the stdio command; `full` for the HTTP service, the Python SDK's `create_server()` and the Agent Plugin (its `mcp.json` sets it) |
 | `PUBMED_SEARCH_DISABLED_SOURCES` | No | Comma-separated source keys to globally disable in unified_search and cross-search | — |
 | `PUBMED_SERVER_MODE` | HTTP only | `local` for loopback development or `service` for fail-closed remote/team use | `local` |
 | `PUBMED_LOCAL_ALLOW_CONTAINER_BIND` | No | Explicit local-container exception permitting an internal `0.0.0.0` bind; the host port must still publish only to loopback | `false` |
@@ -353,7 +353,7 @@ warnings. This bounded mode is not an exhaustive systematic-review claim.
 | `PUBMED_ARTIFACT_INCLUDE_LOCAL_PATHS` | No | Include server-local artifact paths for trusted local clients | `false` |
 | `PUBMED_FULLTEXT_PREFETCH_LIMIT` | No | Top-result window (0–3) for explicit `fulltext="prefetch"`; 0 disables background XML | `3` |
 | `PUBMED_FULLTEXT_DEADLINE_SECONDS` | No | Overall `get_fulltext` budget (10–600 s) for a text that a source lists as open or that is arriving; an article nobody hands out is refused after about 15 s. Sources not started in time are reported in `sources_skipped` | `60` |
-| `PUBMED_FULLTEXT_NCBI_PMC_FALLBACK` | No | Allow the NCBI E-utilities PMC fallback (`efetch db=pmc`, ESummary PMCID lookup) when Europe PMC cannot supply a body; uses the shared NCBI rate budget | `true` |
+| `PUBMED_FULLTEXT_NCBI_PMC_FALLBACK` | No | Read PMC full text from NCBI first (Open Access files, then E-utilities `efetch db=pmc`) and look up PMCIDs with ESummary; `false` leaves only Europe PMC. E-utilities use the shared NCBI rate budget | `true` |
 | `PUBMED_FULLTEXT_PMC_HTML` | No | Read the public PMC article page (`pmc_html`) when an XML source fails, has no body or is front matter only. Only explicit single-article `get_fulltext` requests use it (never search prefetch or batch paths); the request names this software with your `NCBI_EMAIL`, or without one with its version and public repository; one page per request, 1 request/s process-wide, hourly budgets, per-tenant cache, back-off on 429, 403 or a bot challenge | `true` |
 | `PUBMED_FULLTEXT_PMC_HTML_HOURLY_LIMIT` | No | Rolling hourly cap on PMC article-page fetches for the whole process (1–3600; cache hits do not count); exhausted reads report `rate_limited` | `60` |
 | `PUBMED_FULLTEXT_PMC_HTML_TENANT_HOURLY_LIMIT` | No | Rolling hourly cap on PMC article-page fetches per tenant (1–3600) | `20` |
@@ -393,6 +393,7 @@ warnings. This bounded mode is not an exhaustive systematic-review claim.
 | `BROWSER_FETCH_REQUIRE_LOCAL` | No | Require the configured broker URL to be localhost | `true` |
 | `BROWSER_FETCH_VERIFY_TLS` | No | Verify TLS when calling an HTTPS broker URL | `true` |
 | `HTTP_PROXY` / `HTTPS_PROXY` | No | Proxy settings for outbound requests | — |
+| `SSL_CERT_FILE` | No | Certificate file (PEM) for a network that inspects TLS with its own authority. Without it, PubMed searches may work through the certificates of the system while the other services fail with a certificate error | — |
 | `BROWSER_FETCH_BROKER_TOKEN` | Required to start broker | Bearer token expected by the local broker server (minimum 32 characters) | Falls back to `BROWSER_FETCH_TOKEN`; missing/weak values fail closed |
 | `BROWSER_FETCH_BROKER_HOST` | No | Broker bind host | `127.0.0.1` |
 | `BROWSER_FETCH_BROKER_PORT` | No | Broker bind port | `8766` |
@@ -634,7 +635,19 @@ Because downloads are intercepted inside the Playwright-controlled browser, publ
 
 ### Claude Code
 
-**Quick setup** (one command):
+**Plugin** (13 skills and all 46 tools, started with the version of the plugin):
+
+```text
+/plugin marketplace add u9401066/pubmed-search-mcp
+/plugin install pubmed-search@pubmed-search-mcp
+```
+
+The plugins of releases up to 0.26.1 loaded the skills in Claude Code and
+started no server. Do not add the server a second time with the command below.
+A session with the plugin starts with about 2,100 tokens from it: the skill
+list, the server's instructions and the names of the tools.
+
+**Server only** (one command):
 
 ```bash
 claude mcp add pubmed-search -e PUBMED_TOOL_PROFILE=full -- uvx pubmed-search-mcp
@@ -871,9 +884,10 @@ configuration and review tracked project-rule updates normally.
 
 [`plugins/pubmed-search/`](../../plugins/pubmed-search/plugin.json) is an
 [Agent Plugins 1.0.0](https://agent-plugins.org/) package: `plugin.json`,
-`mcp.json` (stdio `uvx pubmed-search-mcp@0.13.0`), and the same research
-skills selected by `install_research_skills.py`. Point a compatible client at
-that directory; installation, enablement, and updates stay client-managed.
+`mcp.json` (stdio `uvx`, pinned to the release), and the same research
+skills selected by `install_research_skills.py`. For Claude Code, which reads other
+names, `.claude-plugin/plugin.json` and `.mcp.json` hold the same content. Point
+a compatible client at that directory; installation, enablement, and updates stay client-managed.
 The package uses the default `~/.pubmed-search-mcp` data directory, so plugin
 and standalone installs share sessions, pipelines, and chronicles.
 
@@ -1077,12 +1091,12 @@ If you're behind a corporate proxy:
 ```
 
 PMC article pages and the PMC Open Access files are read through the proxy;
-publisher pages, repository copies and other PDFs only with `PUBMED_TRUST_OUTBOUND_PROXY=true`. PDFs also need a PDF reader, behind a proxy or
-not: the standard installation has none. Install the `pdf` extra, with
-`"args": ["--from", "pubmed-search-mcp[pdf]", "pubmed-search-mcp"]` in the
-configuration above or `uv tool install "pubmed-search-mcp[pdf]"`. It adds
-pdfplumber; an installed PyMuPDF is used as well. Without a reader, replies name
-the missing reader and the links of the PDFs.
+publisher pages, repository copies and other PDFs only with
+`PUBMED_TRUST_OUTBOUND_PROXY=true`.
+
+The standard installation reads PDFs with pypdfium2, for which there are builds for
+Linux (glibc and musl), macOS 13 or later and Windows. On another system the server
+runs without it: replies then say that a PDF was found and not read, with its link.
 
 ---
 

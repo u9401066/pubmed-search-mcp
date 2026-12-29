@@ -1,16 +1,12 @@
 # Source Contracts
 
-Contract reference for every upstream corpus, resolver, and access layer used by PubMed Search MCP.
+What each literature source promises and what an agent may promise in turn:
+rights, provenance, full text, and how the broker protects providers.
 
-This document answers seven operational questions for each source:
-
-1. What role does the source play in the product?
-2. What repo-side rate policy do we enforce in code?
-3. Which credential is required or optional?
-4. Whether the source gives direct full text, figure access, or only metadata.
-5. Whether licensing is uniform or article-level.
-6. Whether provenance is direct or indirect.
-7. What an agent should and should not promise to a user.
+The complete list of services, with hosts, credentials, pace, the order for full
+text and the weekly checks, is generated from the code: see
+[External services](../providers/EXTERNAL_SERVICES.md) or run
+`pubmed-search sources`. Those facts are not repeated here.
 
 ## Contract Semantics
 
@@ -105,9 +101,9 @@ effect promptly. Cooldowns apply to sibling callers, including the first 429
 without a header; expiration permits one request, followed by normal pacing.
 When a server requests a wait longer than the local retry cap, fail the current
 operation and retain the full shared cooldown instead of retrying early.
-Bio.Entrez/urllib retryable HTTP errors are normalized with their status and
+Retryable HTTP errors of the E-utilities client (urllib) are normalized with their status and
 Retry-After before reaching this kernel; the failed response handle is closed.
-Bio.Entrez runs with `max_tries=1`, so this kernel owns NCBI retries: stdlib
+That client sends each request once, so this kernel owns NCBI retries: stdlib
 network failures (`URLError` from DNS, refused or reset connections and socket
 timeouts, `RemoteDisconnected`, `IncompleteRead`, SSL EOF) are retried like
 httpx transport errors, within the same per-attempt and total-timeout budget.
@@ -348,38 +344,65 @@ artifacts without that identifier.
 
 A new adapter should be admitted only when it adds a distinct corpus,
 identifier authority, or legal-access path. It must register one canonical,
-exact source key plus capabilities (source aliases are not accepted), declare credentials and a conservative upstream policy, emit the
+exact source key plus capabilities (source aliases are not accepted), declare
+credentials and a conservative upstream policy, emit the
 shared result/error envelope, preserve canonical identifiers and licenses, and
 ship contract, timeout, 429, empty-result, deduplication, and partial-failure
 tests. This prevents a larger source list from merely multiplying duplicate
-records and rate-limit failures.
+records and rate-limit failures. The steps are in
+[Adding a source connector](../development/DEVELOPER_GUIDE.md#adding-a-source-connector).
 
 ## Search And Discovery Sources
 
-| Source | Product role | Repo-side rate policy | Credentials | Full text / figures | License posture | Indirect provenance |
-| ------ | ------------ | --------------------- | ----------- | ------------------- | --------------- | ------------------- |
-| PubMed / NCBI Entrez | Primary biomedical search, identifiers, abstracts, citation links | 0.34 s between requests without key, 0.1 s with key in Entrez base client | `NCBI_EMAIL` required by policy, `NCBI_API_KEY` optional | Metadata and abstracts direct; full text is indirect via PMC, DOI, LinkOut, or downstream resolvers | No single article-content license; metadata and abstract visibility follow NCBI plus publisher rights | Low for PubMed records themselves; higher once you pivot to PMC/LinkOut for content |
-| Europe PMC | Search, OA/fulltext discovery, fullTextXML, text-mined terms (from the separate Annotations API) | 0.1 s minimum interval | No API key; email is used for polite identification | Direct OA fullTextXML for supported records; can surface PMC-backed figures/full text | Article-level OA licenses vary by record | Yes. Europe PMC aggregates PubMed plus partner sources and mirrors OA content |
-| OpenAlex | Broad discovery, OA indicators, entity graph, inferred topics/keywords, journal context | Keyword client uses a shared budget; native semantic mode has a separate 1 RPS contract; cursor traversal is bounded by pages/results/time/cost | Casual anonymous use; `OPENALEX_API_KEY` raises the credit budget and enables cursor continuation. Actual limits/cost come from response headers/meta | No hosted full text; only OA location hints and metadata | Metadata is CC0; linked full text/figures retain their original rights | Yes. OpenAlex aggregates and infers graph metadata; semantic/topics must retain provider provenance |
-| Semantic Scholar | Cross-domain relevance/bulk discovery, batch enrichment, citation graph, OA PDF hints; release/diff manifests live in the operator data plane | Authenticated keys begin conservatively at one shared request/second; unauthenticated calls use an unstable shared pool; exhausted 429s enter cooldown | `SEMANTIC_SCHOLAR_API_KEY` is optional for live calls and required for dataset partition/diff URLs | No hosted full text in live search; may expose `openAccessPdf` hints. Dataset content rights are release/record specific | Preserve each release README/license; linked article/full-text rights do not become uniform | Yes. Metadata, machine annotations and OA hints are aggregated or inferred |
-| CORE | Large OA aggregator for repositories and full-text-enabled outputs | 6.0 s without key, 2.5 s with key | `CORE_API_KEY` optional but strongly recommended | Can return OA records and full-text-backed outputs when repositories expose them | Repository-specific; no single global content license | Yes. CORE aggregates thousands of repositories and providers |
-| Crossref | DOI registry, title lookup, funder metadata, references, enrichment | 0.05 s minimum interval | `CROSSREF_EMAIL` optional but recommended for polite pool | No direct full text; metadata and DOI resolution only | Metadata only; full-text rights remain with publisher or OA host | Yes. Crossref points to publisher and registry records rather than hosting article content |
-| arXiv | Preprint discovery across quantitative biology, statistics, computing, and adjacent fields | 3.0 s minimum interval and one in-flight request | No API key | Abstract metadata plus direct arXiv PDF links | Record-level arXiv license; do not infer peer review or downstream reuse rights | Low for arXiv records; published-version matching is an indirect DOI/title link |
-| medRxiv / bioRxiv | Medical and biological preprint discovery by keyword through Europe PMC (`SRC:PPR`) | Shared provider budget and a 20 s broker-side source deadline; no fixed repo interval | No API key | Abstract metadata and the preprint page URL | Article-level preprint license; not evidence of peer review | Low for native preprint records; published-version matching is indirect |
-| Scopus | Licensed bibliographic and citation discovery; default off and never silently added to `auto` | 0.2 s minimum interval; maximum 25 records per adapter request | `SCOPUS_ENABLED=true` plus `SCOPUS_API_KEY`; optional institutional token | Metadata, identifiers, citation fields, and links; no repository-hosted article body | Elsevier API/subscription terms and the caller's institutional entitlements | Low for the Scopus index record; linked publisher content remains indirect |
-| Web of Science | Licensed bibliographic and citation discovery; default off and never silently added to `auto` | 0.2 s minimum interval; maximum 25 records per adapter request | `WEB_OF_SCIENCE_ENABLED=true` plus `WEB_OF_SCIENCE_API_KEY` | Metadata, identifiers, citation fields, and links; no repository-hosted article body | Clarivate API/subscription terms and the caller's institutional entitlements | Low for the Web of Science record; linked publisher content remains indirect |
-| NCBI Extended (Gene, PubChem, ClinVar) | Structured gene, compound, and variant data outside PubMed | 0.34 s without key, 0.1 s with key | `NCBI_EMAIL` required by policy, `NCBI_API_KEY` optional | No article full text; structured database records only | Database-record specific; not a literature full-text source | Low. These are canonical NCBI databases, but not direct article-body providers |
+| Source | Product role | Full text / figures | License posture | Indirect provenance |
+| ------ | ------------ | ------------------- | --------------- | ------------------- |
+| PubMed / NCBI Entrez | Primary biomedical search, identifiers, abstracts, citation links | Metadata and abstracts direct; full text is indirect via PMC, DOI, LinkOut, or downstream resolvers | No single article-content license; metadata and abstract visibility follow NCBI plus publisher rights | Low for PubMed records themselves; higher once you pivot to PMC/LinkOut for content |
+| Europe PMC | Search, OA/fulltext discovery, fullTextXML, text-mined terms (from the separate Annotations API) | Direct OA fullTextXML for supported records; can surface PMC-backed figures/full text | Article-level OA licenses vary by record | Yes. Europe PMC aggregates PubMed plus partner sources and mirrors OA content |
+| OpenAlex | Broad discovery, OA indicators, entity graph, inferred topics/keywords, journal context | No hosted full text; only OA location hints and metadata | Metadata is CC0; linked full text/figures retain their original rights | Yes. OpenAlex aggregates and infers graph metadata; semantic/topics must retain provider provenance |
+| Semantic Scholar | Cross-domain relevance/bulk discovery, batch enrichment, citation graph, OA PDF hints; release/diff manifests live in the operator data plane | No hosted full text in live search; may expose `openAccessPdf` hints. Dataset content rights are release/record specific | Preserve each release README/license; linked article/full-text rights do not become uniform | Yes. Metadata, machine annotations and OA hints are aggregated or inferred |
+| CORE | Large OA aggregator for repositories and full-text-enabled outputs | Can return OA records and full-text-backed outputs when repositories expose them | Repository-specific; no single global content license | Yes. CORE aggregates thousands of repositories and providers |
+| Crossref | DOI registry, title lookup, funder metadata, references, enrichment | No direct full text; metadata and DOI resolution only | Metadata only; full-text rights remain with publisher or OA host | Yes. Crossref points to publisher and registry records rather than hosting article content |
+| arXiv | Preprint discovery across quantitative biology, statistics, computing, and adjacent fields | Abstract metadata plus direct arXiv PDF links | Record-level arXiv license; do not infer peer review or downstream reuse rights | Low for arXiv records; published-version matching is an indirect DOI/title link |
+| medRxiv / bioRxiv | Medical and biological preprint discovery by keyword through Europe PMC (`SRC:PPR`) | Abstract metadata and the preprint page URL | Article-level preprint license; not evidence of peer review | Low for native preprint records; published-version matching is indirect |
+| Scopus | Licensed bibliographic and citation discovery; default off and never silently added to `auto` | Metadata, identifiers, citation fields, and links; no repository-hosted article body | Elsevier API/subscription terms and the caller's institutional entitlements | Low for the Scopus index record; linked publisher content remains indirect |
+| Web of Science | Licensed bibliographic and citation discovery; default off and never silently added to `auto` | Metadata, identifiers, citation fields, and links; no repository-hosted article body | Clarivate API/subscription terms and the caller's institutional entitlements | Low for the Web of Science record; linked publisher content remains indirect |
+| NCBI Extended (Gene, PubChem, ClinVar) | Structured gene, compound, and variant data outside PubMed | No article full text; structured database records only | Database-record specific; not a literature full-text source | Low. These are canonical NCBI databases, but not direct article-body providers |
+
+Limits that are not a pace or a key:
+
+- OpenAlex native semantic mode keeps one request a second, and cursor traversal
+  is bounded by pages, results, time and cost. The actual limits and cost come
+  from the response headers and metadata.
+- Semantic Scholar needs a key for dataset partition and diff URLs, not for live
+  calls. A 429 that outlasts the retries starts a shared cooldown.
+- arXiv has one request in flight at a time.
+- Searches of medRxiv and bioRxiv go through the Europe PMC client and share its
+  pace, with a 20 s deadline in the broker.
+- Scopus and Web of Science return at most 25 records per adapter request.
 
 ## OA Resolution, Full Text, And Visual Sources
 
-| Source | Product role | Repo-side rate policy | Credentials | Full text / figures | License posture | Indirect provenance |
-| ------ | ------------ | --------------------- | ----------- | ------------------- | --------------- | ------------------- |
-| Unpaywall | Legal OA resolver used for enrichment and download fallback | 0.1 s minimum interval | `UNPAYWALL_EMAIL` expected | No hosted full text; returns legal OA locations and license hints | License comes from the chosen OA location | Yes. Unpaywall is a resolver over repositories and publisher OA endpoints |
-| PMC Open Access / FigureClient | Structured figure extraction and PMC-backed visual retrieval | 0.2 s minimum interval in figure client | No dedicated key | Direct figure metadata and image URLs only for PMC Open Access-compatible articles | Article-level OA license; figure reuse depends on the article's license | Mixed. FigureClient uses Europe PMC XML, PMC efetch XML, and PMC BioC fallback |
-| FulltextDownloader chain | PDF/fulltext link collection and fallback routing | Concurrency-limited downloader with per-source fallbacks; no single shared interval | No single key; downstream keys come from CORE, Unpaywall, and source-specific services | Can return direct PDF links, text, or structured sections depending on the source | License varies by the final OA host | Yes. This layer is intentionally indirect and should cite the final host it selected |
-| Open-i | Biomedical image discovery across image-bearing biomedical articles | 1.0 s minimum interval | No API key | Image metadata and URLs; not general article full text | Supports license filtering by CC-style Open-i license codes | Yes. Open-i is an image-focused aggregator rather than the canonical publisher host |
-| ClinicalTrials.gov | Explicit `options="clinical_trials"` Markdown adjunct; never an implicit literature-search leg | One bounded request in the registry's relevance order, three displayed records or up to `limit` (50) when it is above 10, 0.5 s prefetch budget | No key | Structured registry records only; no article full text | Registry data, not article-license content | Low. Canonical trial registry, but not a paper/full-text source; query/outcome are stored separately under artifact `adjunct_queries` |
-| OpenURL resolver | Institutional subscription handoff | No outbound fetch in resolver builder itself | `OPENURL_RESOLVER` or preset config | Subscription access handoff only; not a content corpus | Governed by your institution's subscription agreements | Yes. This is a redirect/access layer, not a source of record |
+| Source | Product role | Full text / figures | License posture | Indirect provenance |
+| ------ | ------------ | ------------------- | --------------- | ------------------- |
+| Unpaywall | Legal OA resolver used for enrichment and download fallback | No hosted full text; returns legal OA locations and license hints | License comes from the chosen OA location | Yes. Unpaywall is a resolver over repositories and publisher OA endpoints |
+| PMC Open Access files (`pmc-oa-opendata` bucket) | First source of structured full text by PMCID | Direct JATS, PDF, images and supplements of the open-access subset and author manuscripts; the newest version of an article | Article-level license in the JATS | No. NCBI is PMC's own host |
+| PMC Open Access / FigureClient | Structured figure extraction and PMC-backed visual retrieval | Direct figure metadata and image URLs only for PMC Open Access-compatible articles | Article-level OA license; figure reuse depends on the article's license | Mixed. FigureClient uses Europe PMC XML, PMC efetch XML, PMC BioC and the article page |
+| FulltextDownloader chain | PDF/fulltext link collection and fallback routing | Can return direct PDF links, text, or structured sections depending on the source | License varies by the final OA host | Yes. This layer is intentionally indirect and should cite the final host it selected |
+| Open-i | Biomedical image discovery across image-bearing biomedical articles | Image metadata and URLs; not general article full text | Supports license filtering by CC-style Open-i license codes | Yes. Open-i is an image-focused aggregator rather than the canonical publisher host |
+| ClinicalTrials.gov | Explicit `options="clinical_trials"` Markdown adjunct; never an implicit literature-search leg | Structured registry records only; no article full text | Registry data, not article-license content | Low. Canonical trial registry, but not a paper/full-text source; query/outcome are stored separately under artifact `adjunct_queries` |
+| OpenURL resolver | Institutional subscription handoff | Subscription access handoff only; not a content corpus | Governed by your institution's subscription agreements | Yes. This is a redirect/access layer, not a source of record |
+
+Limits that are not a pace or a key:
+
+- Unpaywall needs a real contact address. Without one, or with a placeholder,
+  no request is sent.
+- The downloader has one budget for all the files it fetches; the link lookups
+  before it use the budgets of their own services.
+- A search asks ClinicalTrials.gov once, in the registry's relevance order, and
+  shows three records, or up to `limit` (50) when that is above 10, within a
+  budget of 0.5 s.
+- The OpenURL builder sends nothing. `test_institutional_access` does contact
+  the resolver.
 
 ## Licensed AI Evidence Adapters
 
@@ -406,7 +429,7 @@ records and rate-limit failures.
 | Need | Prefer | Why |
 | ---- | ------ | --- |
 | Highest-trust biomedical identifiers | PubMed / NCBI Entrez | Canonical PMID-first workflow |
-| Structured OA XML | Europe PMC | Direct fullTextXML support |
+| Structured OA XML | PMC Open Access files, then E-utilities; Europe PMC as the hedge | PMC's own copies, without a limit per minute |
 | OA figure extraction | PMC Open Access via FigureClient | Direct figure metadata and image URLs |
 | Broad OA corpus expansion | CORE or OpenAlex | Aggregated discovery beyond PubMed |
 | Legal OA link resolution | Unpaywall | Best OA location plus license hints |
