@@ -8,10 +8,10 @@ description: "All 46 tools and the shell command: 工具列表, 有哪些工具,
 有 shell，而且要存檔、過濾或串接整批結果時，用指令，不必自己寫 E-utilities 或 iCite 腳本（已安裝則直接用 `pubmed-search`）：
 
 ```bash
-uvx -q --from pubmed-search-mcp@0.26.1 pubmed-search search 'remimazolam[tiab] AND delirium[tiab]' --all -o hits.tsv
+uvx -q --from pubmed-search-mcp@0.27.0 pubmed-search search 'remimazolam[tiab] AND delirium[tiab]' --all -o hits.tsv
 ```
 
-其他子指令：`count`、`fetch`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`trials`、`mesh`、`check-refs`、`check-quotes`、`fields`（各有 `-h`）。`trials NCT... --adverse` 列出已公布的不良事件。與工具同一套服務，每筆一行、不截斷。
+其他子指令：`count`、`fetch`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`trials`、`mesh`、`check-refs`、`check-quotes`、`fields`、`sources`（各有 `-h`）。`trials NCT...` 加 `--outcomes` 或 `--adverse` 列出已公布的結果或不良事件；`check-quotes` 也能找出引文的出處。與工具同一套服務，每筆一行、不截斷。
 
 ## 描述
 所有 46 個 MCP 工具的完整參考，包含參數說明和使用範例。
@@ -185,7 +185,7 @@ PMID 格式、JSON 容器字串與整批驗證，依該指南的「輸入格式�
 
 | 工具 | 說明 |
 |------|------|
-| `search_biomedical_images` | Search biomedical images from NLM Open-i. |
+| `search_biomedical_images` | Search biomedical images from NLM Open-i: X-ray, CT, microscopy, clinical photographs. |
 
 ## Pipeline 管理
 *Pipeline 持久化、載入、排程、PRISMA 篩選紀錄*

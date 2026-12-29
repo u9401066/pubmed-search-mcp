@@ -70,13 +70,13 @@ search_compound(query="remimazolam")
 ### 2. 取得化合物詳情
 
 ```python
-get_compound_details(cid="11526795")
+get_compound_details(cid="9867812")
 ```
 
 ### 3. 取得化合物相關文獻
 
 ```python
-get_compound_literature(cid="11526795", limit=20)
+get_compound_literature(cid="9867812", limit=20)
 ```
 
 ### 4. 做更廣泛的機轉或比較搜尋
