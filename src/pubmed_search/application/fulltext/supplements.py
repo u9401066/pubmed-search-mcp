@@ -50,6 +50,8 @@ class SupplementText:
 
     sections: list[dict[str, Any]]
     notes: list[str] = field(default_factory=list)
+    is_structured: bool = True
+    """Its tables are tables. Those of a PDF are lines of its text."""
 
 
 class SupplementSource(Protocol):
@@ -86,6 +88,18 @@ class SupplementReading:
     """What was asked for and is missing."""
     notes: list[str] = field(default_factory=list)
     """What the files hold that is no text, such as pictures, or that the article has none."""
+    unstructured: list[SupplementFile] = field(default_factory=list)
+    """The files that were read and whose tables, if they have any, are only in the running text."""
+
+    @property
+    def tables_note(self) -> str:
+        """What to say to a request for tables; empty when all tables of the files that were read can be given."""
+        if not self.unstructured:
+            return ""
+        names = ", ".join(map(str, self.unstructured))
+        return (
+            f"{names}: a PDF comes without table structure, so its tables cannot be picked out; search or read its text"
+        )
 
 
 def _type_of(name: str) -> str:
@@ -180,6 +194,8 @@ async def read_supplements(
             reading.problems.append(f"{file} not read: {exc}; it is at {file.address or page}")
             continue
         found += text.sections
+        if not text.is_structured:
+            reading.unstructured.append(file)
         left -= sum(len(part["content"]) for part in text.sections)
         reading.notes += [f"{file.name}: {note}" for note in text.notes]
     if found:
@@ -187,6 +203,8 @@ async def read_supplements(
         selection = await asyncio.to_thread(
             select_sections, {"sections": found}, sections, max_section_chars=max_section_chars
         )
+        if any(name.lower().startswith("tab") for name in selection.unmatched) and reading.tables_note:
+            reading.notes.append(reading.tables_note)
         result.section_selection = selection
         result.fulltext_content = await asyncio.to_thread(render_sections, selection.sections)
         result.fulltext_source_name = _SOURCE_NAME

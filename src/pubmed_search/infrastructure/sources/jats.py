@@ -206,6 +206,22 @@ _BACK_MATTER_TITLES = {
     "sec": "Notes",
     "supplementary-materials": "Supplementary material",
 }
+#: The names of statements in the front matter that say only by an attribute what they are.
+_FRONT_STATEMENT_TYPES = {
+    "coi-statement": "Conflict of Interest",
+    "conflict": "Conflict of Interest",
+    "con": "Author Contributions",
+    "supported-by": "Funding",
+    "funding-statement": "Funding",
+    "financial-disclosure": "Financial Disclosure",
+    "data-sharing-statement": "Data Sharing Statement",
+}
+#: What stands there too and is no statement of the authors about the work.
+_NO_STATEMENT_RE = re.compile(
+    r"(?:article )?(?:accepted|published|received|revised|open access|correspond|edited|reviewed|handling editor|citation"
+    r"|present address|e-?mail|correction|retraction|first author|how to cite)",
+    re.IGNORECASE,
+)
 # Short companions of the abstract; used only when no full abstract exists.
 _NAMES_SUPPORT_RE = re.compile(r"financ|\bfund|\bgrant|sponsor|support", re.IGNORECASE)
 _SHORT_ABSTRACT_TYPES = frozenset(
@@ -1188,6 +1204,12 @@ def _parse_back_matter(article: Element, body: Element | None, floating: dict[st
             if not (is_copy and any(content == section["content"] for _, content in sections)):
                 sections.setdefault((title, section["content"]), section)
         stack.extend((child, (*path, title) if title else path, is_copy) for child in reversed(node))
+    for title, text in _front_statements(article):
+        # The name stands at the head of the text as printed, where a search finds it.
+        bare = text.removeprefix(title).lstrip(": ")
+        said = any(bare in section["content"] for section in sections.values())
+        if not said and not any(title.casefold() == section["title"].casefold() for section in sections.values()):
+            sections[title, text] = {"title": title, "content": text}
     funding = _first_in_main(article, "funding-statement")
     text = element_text(funding) if funding is not None else ""
     if text and not any("funding" in section["title"].lower() for section in sections.values()):
@@ -1199,6 +1221,39 @@ def _parse_back_matter(article: Element, body: Element | None, floating: dict[st
                 return list(sections.values())
         sections["Funding", text] = {"title": "Funding", "content": text}
     return list(sections.values())
+
+
+def _front_statements(article: Element) -> Iterator[tuple[str, str]]:
+    """The statements that some journals keep beside the authors' addresses, such as conflicts of interest.
+
+    Each begins with its name in bold, or has its type as an attribute. A paragraph without either goes on with the
+    one before it. Dates, addresses and the licence are left out: these are given elsewhere.
+    """
+    statements: dict[str, list[str]] = {}
+    title = ""
+    notes = _first_in_main(article, "author-notes")
+    for node in notes if notes is not None else ():
+        if node.tag not in {"p", "fn"}:
+            title = ""
+            continue
+        kind = (node.get("fn-type") or node.get("content-type") or "").strip().lower()
+        for number, paragraph in enumerate([node] if node.tag == "p" else node.findall("p")):
+            text = element_text(paragraph)
+            bold = paragraph.find("bold")
+            leads = bold is not None and not (paragraph.text or "").strip()
+            label = element_text(bold).strip() if leads and bold is not None else ""
+            if label and (label.endswith(":") or text[len(label) :].lstrip().startswith(":")):
+                title = label.rstrip(": ")
+            elif kind and not number:
+                title = _FRONT_STATEMENT_TYPES.get(kind, "")
+            is_heading = len(text) < 40 and text.endswith(":")
+            if title and text and not is_heading and not _NO_STATEMENT_RE.match(title):
+                statements.setdefault(title, []).append(text)
+    yield from ((name, "\n\n".join(texts)) for name, texts in statements.items())
+    for meta in (node for node in _iter_main(article) if node.tag == "custom-meta"):
+        name, value = (meta.findtext("meta-name") or "").strip(), meta.find("meta-value")
+        if name.lower().startswith("data avail") and value is not None and (text := element_text(value)):
+            yield name, text
 
 
 def _section(

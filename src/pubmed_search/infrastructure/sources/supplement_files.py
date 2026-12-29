@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import textwrap
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.fulltext.coverage import NO_PDF_READER, PDF_READER_MISSING, PdfTextError
@@ -42,6 +43,8 @@ _FETCH_SECONDS = 60.0
 #: The longest one file is read; a sheet of 10 MB takes about 15 s.
 READING_SECONDS = 60.0
 _READER_KINDS = {"docx": "docx", "xlsx": "xlsx", "csv": "csv", "tsv": "csv", "txt": "txt"}
+#: A PDF with fewer letters than this for each of its pages is taken for a scan.
+_LEAST_LETTERS = 20
 #: The caption of a table can be a line with its number and a line or two with its title.
 _CAPTION_LINES = 3
 _CAPTION_CHARS = 1_000
@@ -87,7 +90,7 @@ class PMCSupplementFiles:
         data = await _fetched(address, MAX_FILE_BYTES)
         kind = name.rpartition(".")[2].lower()
         if kind == "pdf" or data.startswith(b"%PDF-"):
-            return SupplementText([_section((name,), await _pdf_text(data))])
+            return SupplementText([_section((name,), await _pdf_text(data))], is_structured=False)
         if kind not in _READER_KINDS:
             raise PublicRequestError(f"files of the type .{kind} are not read")
         try:
@@ -111,10 +114,15 @@ class PMCSupplementFiles:
 
 async def _pdf_text(data: bytes) -> str:
     try:
-        return (await FulltextExtractPhase().read_pdf(data))[1]
+        pages, text = await FulltextExtractPhase().read_pdf(data)
     except PdfTextError as exc:
         reason = NO_PDF_READER if str(exc) == PDF_READER_MISSING else str(exc)
         raise PublicRequestError(reason) from None
+    if text and sum(map(str.isalpha, text)) < _LEAST_LETTERS * pages:
+        # Of a scanned form only a sign or a page number is text. As a text that was read, it would answer every search.
+        shown = textwrap.shorten(text, 100, placeholder=" ...")
+        raise PublicRequestError(f"its {pages} pages are pictures with almost no text ({shown!r})")
+    return text
 
 
 def _section(path: Sequence[str], text: str) -> dict[str, Any]:

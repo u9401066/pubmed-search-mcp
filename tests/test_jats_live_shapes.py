@@ -1003,3 +1003,33 @@ def test_a_funding_statement_that_a_footnote_repeats_is_shown_once(
         f"</article-meta></front><body><p>Text.</p></body><back><fn-group><fn><p>{note}</p></fn></fn-group></back></article>"
     )
     assert [(row["title"], row["content"]) for row in article["back_matter"]] == expected
+
+
+def test_statements_that_a_journal_keeps_in_the_front_matter_are_read() -> None:
+    """A search for the conflicts of interest of an article in JAMA or PLOS found nothing and called the text whole."""
+
+    def back_matter(front: str, back: str = "") -> list[tuple[str, str]]:
+        article = parse_jats_article(
+            f"<article><front><article-meta>{front}</article-meta></front>"
+            f"<body><sec><title>Methods</title><p>We measured.</p></sec></body><back>{back}</back></article>",
+            source="x",
+        )
+        return [(row["title"], row["content"]) for row in article["back_matter"]]
+
+    notes = """<author-notes><title>Article Information</title><p><bold>Accepted for Publication:</bold> May 1.</p>
+        <corresp><bold>Corresponding Author:</bold> A. Bee</corresp>
+        <p content-type="author-contributions"><bold>Author Contributions:</bold> Dr Bee had access.</p>
+        <p><italic>Supervision:</italic> Bee.</p>
+        <p content-type="COI-statement"><bold>Conflict of Interest Disclosures:</bold> None reported.</p></author-notes>"""
+    assert back_matter(notes) == [
+        ("Author Contributions", "Author Contributions: Dr Bee had access.\n\nSupervision: Bee."),
+        ("Conflict of Interest Disclosures", "Conflict of Interest Disclosures: None reported."),
+    ]
+    by_type = """<author-notes><fn fn-type="conflict"><p>None declared.</p></fn><fn fn-type="equal"><p>Both alike.</p></fn>
+        </author-notes><custom-meta-group><custom-meta><meta-name>pmc-status-live</meta-name><meta-value>yes</meta-value>
+        </custom-meta><custom-meta><meta-name>Data Availability</meta-name><meta-value>On request.</meta-value></custom-meta>
+        </custom-meta-group>"""
+    assert back_matter(by_type) == [("Conflict of Interest", "None declared."), ("Data Availability", "On request.")]
+    # What the back matter says too is said once.
+    said = "<sec><title>Disclosures</title><p>None declared.</p></sec><sec><title>Data availability</title><p>Open.</p></sec>"
+    assert [title for title, _ in back_matter(by_type, said)] == ["Disclosures", "Data availability"]

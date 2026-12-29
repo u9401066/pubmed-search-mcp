@@ -42,6 +42,8 @@ _RAISED_SIGN_RE = re.compile(r"(?<=\w)([\u2212\u2013-])\^(?=\d)")
 _RAISED_DASH = "\u207b"
 #: A sentence may end in a citation: "in mice.12", "in mice. [3]".
 _SENTENCE_END_RE = re.compile(r"[.!?:;][\"\u201d\u2019)\]]*(?:\^?[\d,\u2013-]+|\s?\[[\d,\u2013 -]+\])?$")
+#: A footnote with its number or mark: "4To illustrate", "* Corresponding author".
+_FOOTNOTE_RE = re.compile(r"(?:\^?\d{1,2}|[*\u2020\u2021\u00a7\u00b6]+)\s?[A-Z]")
 _WORD_RE = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*")
 _OPEN_ADDRESS_RE = re.compile(r"(?:https?://|www\.|doi\.org/)\S*[./_=?&]$")
 #: In some fonts the equals sign has the code of this fraction.
@@ -52,6 +54,11 @@ _INTERRUPTED = 12
 _COLUMN_WIDTH = 10
 #: Half of a word is kept apart from the other by its hyphen when both are words of this length.
 _WHOLE_WORD = 4
+
+#: So many lines at the top and at the bottom of a page can be a running head, and the outermost of them can be one
+#: even where a line that is no part of it stands outside it.
+_EDGE_LINES = 8
+_ALWAYS_EDGE = 3
 
 #: A line with no height at all is taken for one of this size, in points.
 _LEAST_SIZE = 0.01
@@ -380,6 +387,8 @@ def _interrupted(found: Sequence[_Paragraph], first: _Paragraph) -> _Paragraph |
     for distance, paragraph in enumerate(reversed(found[-_INTERRUPTED:])):
         if not paragraph.is_open or abs(paragraph.last.size / first.last.size - 1) > 0.1:
             continue
+        if paragraph.last.size < 0.95 * first.last.size and _FOOTNOTE_RE.match(paragraph.text):
+            continue
         if paragraph.last.is_cut or (continues and (first.lines > 1 or not distance)):
             return paragraph
         if not distance and paragraph.fills_line and first.lines > 1:
@@ -402,11 +411,33 @@ def _without_repeated_edges(pages: Sequence[Sequence[_Line]]) -> list[list[_Line
 
     edges: list[dict[int, set[str]]] = []
     for page, lines in enumerate(pages):
-        heights = sorted({round(line.base) for line in lines})
-        outer = {*heights[:3], *heights[-3:]}
+        # Lines that run up the page have a base below zero. Beside others they are the axis labels of figures.
+        upright = [line for line in lines if line.base >= 0]
+        level = upright if 2 * len(upright) > len(lines) else lines
+        heights = sorted({round(line.base) for line in level})
+        outer = {*heights[:_EDGE_LINES], *heights[-_EDGE_LINES:]}
         edges.append({place: forms(line.text, page) for place, line in enumerate(lines) if round(line.base) in outer})
     count = Counter(form for edge in edges for form in set().union(*edge.values()))
     repeated = {form for form, pages_with_it in count.items() if pages_with_it > 2}
+    usual = {form for form in repeated if 2 * count[form] > len(pages)}
+    for lines, edge in zip(pages, edges, strict=True):
+        # A line further in is of the edge only when all lines outside it are, and most pages have it: the headings
+        # of a table that goes on for some pages are not.
+        by_height: dict[int, list[int]] = {}
+        for place in edge:
+            by_height.setdefault(round(lines[place].base), []).append(place)
+        upward = sorted(by_height)
+        inside = set(upward)
+        for heights in (upward, upward[::-1]):
+            is_head = True
+            for number, height in enumerate(heights):
+                is_head = is_head and all(edge[place] & usual for place in by_height[height])
+                if number >= _ALWAYS_EDGE and not is_head:
+                    break
+                inside.discard(height)
+        for height in inside:
+            for place in by_height[height]:
+                del edge[place]
     seen: set[str] = set()
     kept: list[list[_Line]] = []
     for lines, edge in zip(pages, edges, strict=True):

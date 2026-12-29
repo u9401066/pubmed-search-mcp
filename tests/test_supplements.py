@@ -24,7 +24,7 @@ from pubmed_search.infrastructure.sources import supplement_files, supplement_re
 from pubmed_search.infrastructure.sources.supplement_files import PMCSupplementFiles
 from pubmed_search.presentation.cli import main
 from pubmed_search.presentation.mcp_server.tools import europe_pmc
-from tests.fixtures.small_pdf import pdf_of
+from tests.fixtures.small_pdf import line, pdf_of, small_pdf
 
 _W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 _S = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
@@ -576,6 +576,38 @@ async def test_the_tool_reads_supplementary_files_named_as_sections(surfaces: _B
     surfaces.files = files
     failed = await ask("supplement 9")
     assert "no supplementary file '9'; it has: 1 s1.docx, 2 s2.csv" in failed and "Suggestion" in failed
+
+
+def test_the_tables_of_a_pdf_are_not_said_to_be_absent_and_a_scan_is_not_a_text(
+    surfaces: _Bucket, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Both ended as a complete answer: "the article has no tables", and a search in the text "≥" without a match."""
+    surfaces.files["s1.pdf"] = small_pdf(line(72, 720, "eTable 1. Falls by group: 5.47 and 5.56"))
+    surfaces.files["s4.pdf"] = pdf_of(line(72, 720, "a"), b"", b"")
+    note = "3 s1.pdf: a PDF comes without table structure, so its tables cannot be picked out"
+
+    def shell(*argv: str) -> tuple[int, str, str]:
+        code = main(["fulltext", "PMC123", *argv])
+        return code, *capsys.readouterr()
+
+    for tables in ("all", "1"):
+        code, _, err = shell("--supplement", "3", "--table", tables)
+        assert code == 3 and note in err and "no tables" not in err
+    code, out, err = shell("--supplement", "1,3", "--table", "all")
+    assert code == 3 and "Delirium" in out and note in err
+    code, _, err = shell("--supplement", "4", "--grep", "blinding")
+    assert code == 3 and "4 s4.pdf not read: its 3 pages are pictures with almost no text ('a')" in err
+
+
+async def test_the_tool_too_says_why_a_table_of_a_pdf_is_not_found(surfaces: _Bucket) -> None:
+    from pubmed_search.presentation.mcp_server.tools.article_source import PMCIDSource
+
+    surfaces.files["s1.pdf"] = small_pdf(line(72, 720, "eTable 1. Falls by group: 5.47 and 5.56"))
+    tools: dict[str, Any] = {}
+    europe_pmc.register_europe_pmc_tools(SimpleNamespace(tool=lambda **_: lambda f: tools.setdefault(f.__name__, f)))
+    source = PMCIDSource(kind="pmcid", value="PMC123")
+    note = "3 s1.pdf: a PDF comes without table structure"
+    assert note in await tools["get_fulltext"](source, sections="supplement 3, Table 1")
 
 
 async def test_a_large_sheet_is_not_rendered_to_leave_it_out_and_other_requests_go_on(

@@ -74,9 +74,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The Claude Code plugin starts its MCP server. Until 0.26.1 the manifest did
   not name it, so only the skills were loaded.
-- Full text from NCBI has the authors' keywords, every back-matter statement, and
-  readable references where the source only tags the fields. Editors of a book
-  are named as editors, not as authors of the chapter.
+- Full text from NCBI has the authors' keywords and readable references where the
+  source only tags the fields. Editors of a book are named as editors, not as
+  authors of the chapter.
+- Conflicts of interest, the role of the funder, author contributions and data
+  availability are part of the back matter also in journals that keep them in the
+  front of the article, such as JAMA and PLOS. A search for them used to find
+  nothing.
 - Formulas and symbols are read from MathML when the article has it, so that
   "≥" no longer appears as `\ge`.
 - The heading row of a table is no longer lost when all its cells span two rows.

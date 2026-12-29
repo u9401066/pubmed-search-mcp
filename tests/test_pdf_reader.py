@@ -154,6 +154,43 @@ async def test_the_head_and_foot_of_the_pages_do_not_cut_a_sentence_and_no_row_i
     assert all(f"Subject | {number * 7}.5" in text for number in range(1, 5))
 
 
+def _line(text: str, base: float, size: float = 10) -> pdf_reader._Line:
+    return pdf_reader._Line(text, 60, 60 + 5 * len(text), base, size, is_cut=False)
+
+
+def test_a_foot_of_four_lines_goes_also_below_the_axis_labels_of_figures_but_no_table_heading() -> None:
+    """Its first line stood on each page in the middle of a sentence; the labels run up the page, with a base below 0."""
+    foot = ["© 2026 The Study Group.", "All rights reserved.", "Supplement 2", "Downloaded today"]
+    body = [
+        [f"{word} of {name}" for word in ("Onset", "Course", "Cause")] for name in ("falls", "pain", "sepsis", "gout")
+    ]
+    pages = [
+        [_line(text, 700 - 12 * row) for row, text in enumerate([*texts, "Arm and dose", texts[0][::-1]])]
+        + [_line(text, 50 - 10 * row) for row, text in enumerate(foot)]
+        for texts in body
+    ]
+    pages[2] += [_line(f"Change in {name}", -400 - 20 * row) for row, name in enumerate("abcd")]
+    kept = [[line.text for line in page] for page in pdf_reader._without_repeated_edges(pages)]
+    assert [sum(text in page for page in kept) for text in foot] == [1, 1, 1, 1]
+    assert all({*texts, "Arm and dose"} <= {*page} for texts, page in zip(body, kept, strict=True))
+    assert sum("Change" in text for text in kept[2]) == 4
+
+
+async def test_a_sentence_goes_on_after_the_footnote_of_the_page_before() -> None:
+    """The end of the sentence became that of the footnote, and with it a formula that the paper does not have."""
+    text = pdf_reader._paragraphs(
+        [
+            [
+                _line("The keys and the values are projected and give in parallel", 200),
+                _line("the wide", 188),
+                _line("4To illustrate this, the dot product of both is", 60, 9),
+            ],
+            [_line("output values. These are put together and are projected", 700), _line("once more.", 688)],
+        ]
+    )
+    assert "the wide output values. These are put together and are projected once more." in text
+
+
 async def test_a_scan_a_damaged_pdf_and_a_missing_reader_are_told_apart(monkeypatch: pytest.MonkeyPatch) -> None:
     """All three were reported as "no text in the PDF"."""
     phase = FulltextExtractPhase()

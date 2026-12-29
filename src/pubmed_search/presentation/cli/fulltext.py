@@ -346,9 +346,12 @@ async def _printed(
                         with_supplements += [identifier] if unread_files else []
                     else:
                         output.problems += [f"{identifier}: {part}" for part in unread_files]
+            if args.table and files is not None and names and files.tables_note:
+                missing = [*(note for note in missing if not note.endswith("it has no tables")), files.tables_note]
             problems += [*missing, *incomplete]
             if form == "table" and names and not missing and not any(section.is_table for section in names):
-                output.problems.append(f"{identifier}: the article has no tables")
+                having = "the article has" if of_article else "these supplementary files have"
+                output.problems.append(f"{identifier}: {having} no tables")
             rows: list[dict[str, Any]] = []
             if patterns:
                 cited = [section for section in sections if section is references and not args.section]
