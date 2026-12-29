@@ -28,6 +28,11 @@ tool-native locations such as `.github/copilot-instructions.md` or
 - Update relevant docs when behavior, tool surface, or setup instructions change.
 - When MCP tools are added, removed, or renamed, keep registry, docs, and
   generated artifacts in sync.
+- Nothing that a release offered may disappear without a word. After adding a
+  tool, parameter, command, option, column or setting, run
+  `uv run --frozen python scripts/public_surface.py --add`. For one taken away, say in
+  `scripts/removed_features.yaml` what does the same now; the list itself never
+  loses a line.
 - Note export alone does not verify bibliography or claim support. Preserve the
   unverified status and abstract opt-out semantics documented in `docs/guides/TOOLS_USAGE_GUIDE.md`.
 - When note export behavior changes, keep skills, Copilot instructions, Cline
@@ -53,10 +58,8 @@ tool-native locations such as `.github/copilot-instructions.md` or
 ## Verification Baseline
 
 - Narrow changes: run the smallest relevant validation first.
-- Repo-wide validation when integration surfaces change:
-  - `uv run pytest -q`
-  - `uv run mypy src/ tests/`
-  - `uv run python scripts/check_async_tests.py`
+- Before a release, or when a change crosses many modules:
+  - `uv run --frozen python scripts/check_repo.py full`
 
 ## Installation and Test Ownership
 
@@ -67,17 +70,23 @@ tool-native locations such as `.github/copilot-instructions.md` or
   review updates manually rather than mixing files from different versions.
 - Prefer regression and public-contract tests over coverage-only assertions.
   Remove a duplicate only after identifying the stronger retained coverage.
-- Before push, run `uv run --frozen python scripts/check_repo.py full`. It runs
-  every pre-commit hook over all files first (only the commit-time branch and
-  size guards are skipped), because ordinary CI does not. It sets
-  `PUBMED_HOOK_SCOPE=all`, so hooks that read the staged diff themselves judge
-  every tracked file; new hooks of that kind must select files through
-  `scripts/hooks/hook_scope.py`. Fresh clones and cloud
-  containers have no git hooks: run `uv run pre-commit install` before the first
-  commit so the hooks also run per commit.
-  Ordinary CI verifies real runtime/artifact smoke on Ubuntu and Windows;
-  extended compatibility and Mermaid checks remain explicit. Tag publication
-  verifies the exact distributions and real container HTTP/MCP calls. See
+- Check locally, in small steps, and leave GitHub Actions for what a local
+  checkout cannot prove. While working, run the tests of the module you change:
+  `uv run --frozen python scripts/check_repo.py module NAME` (names and owners in
+  `scripts/test_modules.yaml`). The pre-push hook runs `check_repo.py push`: every
+  pre-commit hook over all files, lint, types, the tests of the changed modules
+  and a few small tests across modules. It runs the whole suite (`full`) only
+  for a new version or changed locked packages, so do not run `full` for an
+  ordinary change. Fresh clones and cloud containers have no git hooks: run
+  `uv run pre-commit install` before the first commit.
+- A new source or test file needs an owner in `scripts/test_modules.yaml`. Keep one
+  module under about two minutes; a test that waits for a real delay, or a
+  second test of the same behaviour, belongs shortened or merged.
+- Do not add CI triggers. A pull request starts CI only when shipped code
+  changes, a merge starts none, and a version change on master starts the
+  release, which verifies the exact distributions and the container. Gather
+  fixes into one push instead of pushing each. Hooks that read the staged diff
+  themselves must select files through `scripts/hooks/hook_scope.py`. See
   `CONTRIBUTING.md` and `docs/development/TESTING.md`.
 
 ## Shared Constraints

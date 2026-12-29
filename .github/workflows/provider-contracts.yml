@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 20
     env:
       PUBMED_RUN_LIVE_TESTS: "1"
+      # Without the repository variable the check of Unpaywall is skipped: it answers only a real contact address.
       NCBI_EMAIL: ${{ vars.NCBI_EMAIL || 'pubmed-search@example.com' }}
     steps:
       - name: Checkout

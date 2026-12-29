@@ -1,11 +1,19 @@
 name: CI
 
+# Local checks come first (docs/development/TESTING.md). A pull request runs only
+# what a Linux checkout cannot prove, and only when shipped code can change. A
+# merge starts nothing here: publish.yml verifies the exact files of a release.
 on:
-  push:
-    branches:
-      - master
-      - main
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - ".github/workflows/ci.yml"
+      - "plugins/**"
+      - "pyproject.toml"
+      - "scripts/check_repo.py"
+      - "scripts/hooks/**"
+      - "src/**"
+      - "uv.lock"
   workflow_dispatch:
     inputs:
       run_extended_checks:
@@ -95,12 +103,14 @@ jobs:
 
   quality-and-package:
     name: Artifact and runtime smoke (${{ matrix.os }})
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # The local gate already ran on Linux, except for contributors' forks.
+        os: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && '["ubuntu-latest", "windows-latest"]' || '["windows-latest"]') }}
 
     steps:
       - name: Checkout
