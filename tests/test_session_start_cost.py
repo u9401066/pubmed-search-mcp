@@ -193,3 +193,15 @@ async def test_calls_in_the_guides_code_blocks_match_the_published_schemas() -> 
         arguments |= {str(keyword.arg): ast.literal_eval(keyword.value) for keyword in call.keywords}
         errors = [error.message for error in Draft202012Validator(schema).iter_errors(arguments)]
         assert errors == [], ast.unparse(call)
+
+
+#: Claude Code cuts the description of a tool that it loads at the start here, and its tool search reads no further.
+MAX_DESCRIPTION = 4_096
+
+
+async def test_hosts_show_every_tool_description_whole() -> None:
+    async with Client(create_server()) as client:
+        described = {tool.name: tool.description or "" for tool in (await client.list_tools()).tools}
+    assert {name: len(text) for name, text in described.items() if len(text) > MAX_DESCRIPTION} == {}
+    # Python before 3.13 leaves the indentation of the source in a docstring.
+    assert [name for name, text in described.items() if text != text.strip() or "\n        Args:" in text] == []
