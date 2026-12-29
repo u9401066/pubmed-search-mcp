@@ -125,7 +125,7 @@ def failure_reason(error: BaseException) -> str:
     if isinstance(error, asyncio.TimeoutError):
         return "timeout"
     if getattr(error, "upstream_type", None) == RuntimeError.__name__:
-        # What Bio.Entrez raises for a reply that is an ERROR document.
+        # What the NCBI client raises for a reply that is an ERROR document.
         return "NCBI answered with an error"
     cause = error.__cause__
     if cause is not None and (reason := failure_reason(cause)) != type(cause).__name__:

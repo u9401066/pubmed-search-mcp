@@ -25,6 +25,10 @@ ImageProviderStatus = Literal["ok", "empty", "partial"]
 ImageProviderIssueKind = Literal["malformed_response", "malformed_rows"]
 
 
+class ImageProviderUnavailableError(RuntimeError):
+    """The provider answers with a web page in place of data, as Open-i does with HTTP 200 during maintenance."""
+
+
 class ImageProviderResponseError(RuntimeError):
     """Sanitized failure raised when a provider response violates its schema."""
 
@@ -191,6 +195,18 @@ class OpenIImageSourceAdapter:
                 video_only=video_only,
                 hmp_type=hmp_type,
             )
+        except ImageProviderUnavailableError as exc:
+            return SourceAdapterResult.failure(
+                source=self.source_name,
+                operation="search_images",
+                error=SourceAdapterError(
+                    source=self.source_name,
+                    operation="search_images",
+                    message=str(exc),
+                    kind="retryable",
+                    retryable=True,
+                ),
+            )
         except ImageProviderResponseError:
             return SourceAdapterResult.failure(
                 source=self.source_name,
@@ -260,6 +276,7 @@ __all__ = [
     "ImageProviderIssue",
     "ImageProviderIssueKind",
     "ImageProviderResponseError",
+    "ImageProviderUnavailableError",
     "ImageProviderSearchResult",
     "ImageProviderStatus",
     "ImageSourceAdapter",

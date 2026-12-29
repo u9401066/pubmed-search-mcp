@@ -16,7 +16,7 @@ from .article_ids import NCBI_IDS
 from .coverage import (
     LINK_NOT_OPENED,
     LINK_NOT_REACHED,
-    PDF_EXTRA,
+    NO_PDF_READER,
     PDF_NOT_READABLE,
     PDF_PREVIEW,
     PDF_READER_MISSING,
@@ -43,7 +43,7 @@ _OTHER_VERSIONS = {"submitted": "submitted version or preprint", "accepted": "ac
 
 #: A PDF that was there, and why it gave no text.
 _PDF_REASONS = {
-    PDF_READER_MISSING: f"a PDF was found, but no PDF reader is installed ({PDF_EXTRA} adds one)",
+    PDF_READER_MISSING: f"a PDF was found, but {NO_PDF_READER}",
     PDF_WITHOUT_TEXT: "the PDF has no text, as a scan has none",
     PDF_NOT_READABLE: "the PDF is damaged or protected and could not be read",
     PDF_TOO_SLOW: "the PDF took too long to read",
@@ -59,6 +59,7 @@ _PAGE_REASONS: dict[FulltextSourceNoticeCode, str] = {
 #: How a temporary failure is called; every other one is said to have failed.
 _TEMPORARY: dict[str, str] = {
     "rate_limited": "rate limited",
+    "browser_check": "asked for a browser check",
     "timeout": "did not answer in time",
     "deadline_exceeded": "did not answer in time",
 }
@@ -71,8 +72,10 @@ _BEHIND_PROXY = (
 )
 #: The one source that shows some articles whose XML the publisher withholds.
 _PMC_PAGE = "pmc_html"
-#: PMC's browser check counts as a rate limit, and asking again at once meets it again.
-_PAGE_LIMITED = "gave a browser check or a rate limit, wait a few minutes"
+#: Asking for the page again at once meets the limit again.
+_PAGE_LIMITED = "gave a rate limit, wait a few minutes"
+#: Seen to last for half a minute in one network and for days in another.
+_BROWSER_CHECK = "PMC asked for a browser check, so a browser opens the page and this command may after some minutes"
 _PMC_UNKNOWN = "not known whether PMC has it, because NCBI did not answer (retry)"
 _REFUSALS = frozenset({401, 402, 403, 451})
 _ABSENT = frozenset({404, 410})
@@ -101,7 +104,12 @@ def temporary_failures(result: FulltextServiceResult) -> dict[str, str]:
     # What NCBI does not give out, Europe PMC does not either as a rule, and it is often slow to say so.
     if not notices_of(result, "front_matter_only") and "ncbi_pmc" not in result.sources_completed:
         # Europe PMC answers with a server error for articles that it does not offer.
-        known = {"europe_pmc": frozenset(_TEMPORARY), "ncbi_pmc": TRANSIENT_CODES, **known}
+        known = {
+            "pmc_open_access": TRANSIENT_CODES,
+            "ncbi_pmc": TRANSIENT_CODES,
+            "europe_pmc": frozenset(_TEMPORARY),
+            **known,
+        }
     return {
         source: _PAGE_LIMITED
         if (source, failed[source]) == (_PMC_PAGE, "rate_limited")
@@ -109,6 +117,13 @@ def temporary_failures(result: FulltextServiceResult) -> dict[str, str]:
         for source, codes in known.items()
         if failed.get(source) in codes
     }
+
+
+def needs_a_browser(result: FulltextServiceResult) -> bool:
+    """Whether a browser check of PMC is all that stands between the reader and the page of the article."""
+    return set(temporary_failures(result)) == {_PMC_PAGE} and any(
+        (error.source, error.code) == (_PMC_PAGE, "browser_check") for error in result.source_errors
+    )
 
 
 def _about_the_article(result: FulltextServiceResult) -> list[str]:
@@ -210,7 +225,7 @@ def why_no_text(result: FulltextServiceResult, *, behind_proxy: bool = False) ->
             continue
         if error.status_code in _ABSENT:
             absent.append(error.source)
-        elif error.code == "rate_limited":
+        elif error.code in {"rate_limited", "browser_check"}:
             groups["rate limited"].append(error.source)
         elif error.code == "configuration_required":
             groups["setup"].append(error.source)
@@ -261,7 +276,8 @@ def why_no_text(result: FulltextServiceResult, *, behind_proxy: bool = False) ->
     }
     return [
         *([_PMC_UNKNOWN] if pmc_unknown else []),
-        *([f"temporary failure, ask again: {failures_text(temporary)}"] if temporary else []),
+        *([_BROWSER_CHECK] if (check := needs_a_browser(result)) else []),
+        *([f"temporary failure, ask again: {failures_text(temporary)}"] if temporary and not check else []),
         *_unchecked_doi(result),
         *_about_the_article(result),
         *(f"{_PAGE_REASONS[code]}: {doi_resolver_url(result.doi or '')}" for code in pages),
@@ -389,11 +405,29 @@ def no_figures(outline: Sequence[FulltextSection]) -> str:
     return "no figures in the source" + (f", only images in the text, marked {_IMAGE_MARK} ...]" if marked else "")
 
 
+#: The source of a result that holds the text of supplementary files in place of the article.
+SUPPLEMENTS = "pmc_supplements"
+#: The types of supplementary files that can be read, by the ending of the name.
+READ_TYPES = ("docx", "xlsx", "csv", "tsv", "txt", "pdf")
+
+
+def unread_supplements(result: FulltextServiceResult) -> list[str]:
+    """Which supplementary files were not read, and how to read them when one is of a type that is read."""
+    notes = notices_of(result, "supplements_not_read")
+    if SUPPLEMENTS in result.sources_tried or not any(name.lower().endswith(READ_TYPES) for name in result.supplements):
+        return notes
+    how = 'read with --supplement all, or its number or name (get_fulltext: sections="supplement all")'
+    return [f"{note}; {how}" for note in notes]
+
+
 def missing_parts(result: FulltextServiceResult) -> list[str]:
     """What belongs to the article and is not in the text that was asked for, and that it has no figures if so."""
-    missing = notices_of(result, "supplements_not_read", "image_addresses_missing", "tables_elsewhere")
+    missing = [
+        *unread_supplements(result),
+        *notices_of(result, "image_addresses_missing", "tables_elsewhere"),
+    ]
     selection = result.section_selection
-    if selection and selection.outline and selection.structured:
+    if selection and selection.outline and selection.structured and SUPPLEMENTS not in result.sources_tried:
         missing += filter(None, [no_figures(selection.outline)])
     return missing
 
@@ -405,6 +439,8 @@ def table_legend(text: str) -> str:
 
 __all__ = [
     "COVERED_COLUMN",
+    "READ_TYPES",
+    "SUPPLEMENTS",
     "article_page",
     "best_links",
     "failures_text",
@@ -419,9 +455,11 @@ __all__ = [
     "table_gap_note",
     "table_gap_notes",
     "table_legend",
+    "needs_a_browser",
     "temporary_failures",
     "text_notes",
     "text_warnings",
+    "unread_supplements",
     "version_note",
     "why_no_text",
 ]

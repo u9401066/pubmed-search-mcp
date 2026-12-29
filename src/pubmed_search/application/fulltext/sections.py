@@ -44,8 +44,8 @@ VERSION_WORDS = (
     r"revised|updated|amended|edited|modified|current|former|old|new|appear(?:s|ed)|should"
 )
 _ITEM_RE = re.compile(
-    rf"^(?:(?:{VERSION_WORDS})\s+)?((?:supplementa\w*|supporting|extended data|appendix)\s+)?"
-    r"(tab(?:le|la|elle|leau)?|fig(?:ure)?|[表图圖図])s?\.?\s*([a-z]?\d+[a-z]?|[ivx]+)\b",
+    rf"^(?:(?:{VERSION_WORDS})\s+)?((?:suppl(?:ement\w*)?\.?|supporting|extended data|appendix)\s+|e(?=tab|fig))?"
+    r"(tab(?:le|la|elle|leau)?|fig(?:ure)?|[表图圖図])s?\.?\s*([a-z]?\d+[a-z]?|s?[ivx]+)\b",
     re.IGNORECASE,
 )
 _KIND_PATTERNS = {
@@ -143,6 +143,8 @@ class FulltextSection:
     """The text of printed pages, as from a PDF, which holds the abstract once more."""
     citations: Citations = ()
     """Where the source links this text to its reference list."""
+    is_from_file: bool = False
+    """A table of a supplementary file: the programs that write them hardly ever mark a heading row."""
 
     @property
     def title(self) -> str:
@@ -246,7 +248,8 @@ def fit_sections(
 
     The abstract comes first, then tables in up to half of the room, then text
     by how informative its part of the article is, then further tables. A
-    section that does not fit is passed over, not the smaller ones after it.
+    section that does not fit is passed over, not the smaller ones after it;
+    the later parts of a long section are, since it is read from its start.
     """
 
     def rank(section: FulltextSection) -> int:
@@ -264,10 +267,16 @@ def fit_sections(
     kept: set[int] = set()
     used = 0
     for group, room in ((abstract, limit), (leading, limit // 2), (text, limit), (tables, limit)):
+        cut: set[tuple[str, ...]] = set()
         for position in group:
-            if position not in kept and used + (needed := size(sections[position])) <= room:
+            section = sections[position]
+            if position in kept or (section.part and section.path in cut):
+                continue
+            if used + (needed := size(section)) <= room:
                 kept.add(position)
                 used += needed
+            else:
+                cut.add(section.path)
     if not kept and order:
         kept.add((abstract or order)[0])
     return (
@@ -624,7 +633,7 @@ def _table_lines(section: FulltextSection) -> Iterator[tuple[str, int | None]]:
 
 def _table_passages(pattern: Searchable, section: FulltextSection) -> Iterator[Passage]:
     """The matching rows of a rendered table, and of the text around them the matching sentences or list items."""
-    context = TableContext(section.rows, section.row_levels)
+    context = TableContext(section.rows, section.row_levels, is_from_file=section.is_from_file)
     at = 0
     for line, number in _table_lines(section):
         before, at = at, at + printed_length(line)
@@ -633,7 +642,10 @@ def _table_passages(pattern: Searchable, section: FulltextSection) -> Iterator[P
             if _is_match(pattern, line):
                 place = context.place(number)
                 where = f"{section.title}, row {number + 1}" + (f", {place}" if place else "")
-                yield Passage(where, line, context.columns(number), cites)
+                columns = context.columns(number)
+                # The empty cells at the end of a row of a file are not in it, but the reader of one row must see them.
+                empty = (len(columns) - len(section.rows[number])) if section.is_from_file else 0
+                yield Passage(where, line + " |" * empty, columns, cites)
             continue
         if not _is_match(pattern, line):
             continue
@@ -700,6 +712,12 @@ def item_of(section: FulltextSection) -> tuple[str, str] | None:
     return _item(section.path[-1])
 
 
+def _bare(item: tuple[str, str]) -> tuple[str, str]:
+    """The kind and number of a table or figure without the words and the ``S`` that call it supplementary."""
+    kind, number = item
+    return kind.removeprefix("supplementary "), number.removeprefix("s")
+
+
 def _requests(values: Sequence[str], outline: Sequence[FulltextSection]) -> list[str]:
     """The names in *values*, which commas separate."""
     known = frozenset().union(*(_names(section.path) for section in outline)) if outline else frozenset()
@@ -764,7 +782,12 @@ def _matching(
         return [section for section in outline if section.path[0] == "Figures"]
     item = _item(request)
     if item is not None and _ITEM_RE.fullmatch(request.strip().rstrip(".:")):
-        return [section for section in outline if _item(section.path[-1]) == item]
+        return [section for section in outline if _item(section.path[-1]) == item] or [
+            # In a supplementary file, "Table 2" can only be its Supplementary Table 2 or Table S2.
+            section
+            for section in outline
+            if section.is_from_file and (found := item_of(section)) and _bare(found) == _bare(item)
+        ]
     kind = _kind_of(request)
     return (
         [section for section in outline if kind in section.kinds]
@@ -860,7 +883,7 @@ def _outline(parsed: dict[str, Any], max_section_chars: int) -> tuple[FulltextSe
         own_text = replace(row, citations=citations if whole_text else ())
         pieces.extend(replace(own_text, content=piece) for piece in _pieces(text, max_section_chars) if piece)
         for table in tables:
-            label = table_label(table["text"])
+            label = table.get("label") or table_label(table["text"])
             if not label:
                 unlabelled += 1
                 label = f"Unnumbered table {unlabelled}"
@@ -884,6 +907,7 @@ def _outline(parsed: dict[str, Any], max_section_chars: int) -> tuple[FulltextSe
                 row_levels=levels,
                 table_id=str(table.get("id") or ""),
                 citations=tuple(table.get("citations") or ()) if len(parts) == 1 else (),
+                is_from_file=bool(table.get("from_file")),
             )
             pieces.extend(replace(whole_row, content=part) for part in parts)
     return _numbered_parts(pieces)

@@ -127,8 +127,9 @@ async def run_hedged(
     """Run attempts in order with hedging; return one outcome per attempt.
 
     The next attempt starts as soon as a running attempt answers unusably or
-    fails, or when ``hedge_after`` seconds pass without a usable answer (unless
-    that attempt opted out with ``start_on_hedge=False``).
+    fails, or when ``hedge_after`` seconds pass without a usable answer. An
+    attempt with ``start_on_hedge=False`` is not started for slowness alone: an
+    earlier attempt must have failed or answered unusably first.
     The first usable answer cancels the rest (``stopped="superseded"``). When
     the deadline elapses, running attempts are cancelled
     (``stopped="deadline"``) and unstarted ones are ``skipped_by_deadline``.
@@ -137,6 +138,7 @@ async def run_hedged(
     outcomes = [HedgedOutcome[T](source=attempt.source) for attempt in attempts]
     pending: dict[asyncio.Future[T], int] = {}
     next_index = 0
+    disappointed = False
     winner: int | None = None
     ended = asyncio.ensure_future(until.wait()) if until is not None else None
 
@@ -160,7 +162,9 @@ async def run_hedged(
             # Only a hedge-bound wait may start the next source when it times
             # out; a deadline-bound wait that wakes early just re-checks time.
             hedge_bound = (
-                can_hedge and attempts[next_index].start_on_hedge and (remaining is None or hedge_after < remaining)
+                can_hedge
+                and (attempts[next_index].start_on_hedge or disappointed)
+                and (remaining is None or hedge_after < remaining)
             )
             timeout = hedge_after if hedge_bound else remaining
             watched: set[asyncio.Future[Any]] = set(pending) if ended is None else {*pending, ended}
@@ -182,6 +186,7 @@ async def run_hedged(
             # A running attempt answered unusably or failed, or the hedge delay
             # elapsed: bring in the next source while still accepting a late
             # usable answer from the earlier ones.
+            disappointed = disappointed or bool(done)
             if can_hedge and (done or hedge_bound):
                 await start_next()
     finally:

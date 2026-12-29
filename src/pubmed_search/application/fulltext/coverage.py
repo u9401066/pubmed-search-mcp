@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from pubmed_search.shared.async_utils import RetryableOperationError
-from pubmed_search.shared.exceptions import ParseError, RateLimitError
+from pubmed_search.shared.exceptions import BrowserCheckError, ParseError, RateLimitError
 
 from .cache import FulltextCacheError
 
@@ -38,6 +38,7 @@ FulltextSourceErrorCode = Literal[
     "source_unavailable",
     "upstream_retries_exhausted",
     "rate_limited",
+    "browser_check",
     "upstream_http_error",
     "upstream_connection_error",
     "timeout",
@@ -76,6 +77,7 @@ FulltextSkipReason = Literal["deadline"]
 TRANSIENT_CODES: frozenset[FulltextSourceErrorCode] = frozenset(
     {
         "rate_limited",
+        "browser_check",
         "upstream_retries_exhausted",
         "upstream_connection_error",
         "timeout",
@@ -89,14 +91,14 @@ LINK_NOT_REACHED = "not reached in time"
 #: Why a download link gave no text when the connection itself failed.
 LINK_NOT_OPENED = "PDF request failed"
 #: Why a PDF that was there gave no text. Only the second says something about the PDF's contents.
-PDF_READER_MISSING = "no PDF reader is installed"
+PDF_READER_MISSING = "PDFs cannot be read on this system"
 PDF_WITHOUT_TEXT = "no text in the PDF"
 PDF_NOT_READABLE = "the PDF could not be read"
 PDF_TOO_SLOW = "reading the PDF took too long"
 OTHER_DOCUMENT = "the PDF is another document"
 PDF_PREVIEW = "the PDF is only a preview"
-#: What to install for :data:`PDF_READER_MISSING`.
-PDF_EXTRA = "pubmed-search-mcp[pdf]"
+#: Why, for :data:`PDF_READER_MISSING`: the package is installed with this one wherever there is a build of it.
+NO_PDF_READER = "pypdfium2, which reads PDFs, is missing or has no build for this system"
 
 
 class PdfTextError(RuntimeError):
@@ -207,7 +209,7 @@ NOTICE_MESSAGES: dict[FulltextSourceNoticeCode, str] = {
         "The publisher's page was read, but it could not be told whether its text is the whole article; "
         "open the page to see."
     ),
-    "no_pdf_reader": f"A PDF was found, but this installation has no PDF reader; install {PDF_EXTRA} to read PDFs.",
+    "no_pdf_reader": f"A PDF was found but not read: {NO_PDF_READER}.",
     "pdf_without_text": "A PDF was found, but it has no text, as a scan has none.",
     "pdf_preview": "A PDF was found, but it holds only the first pages of the article, so it is not presented as fulltext.",
 }
@@ -254,6 +256,16 @@ def classify_source_failure(source: str, error: BaseException) -> FulltextSource
         return _timeout(source)
     status_code = _int_attribute(error, "status_code")
     retry_after = _retry_after(error)
+    if isinstance(error, BrowserCheckError):
+        return FulltextSourceError(
+            source=source,
+            code="browser_check",
+            message=(
+                "The site asked for a browser check instead of giving the page. Open the page in a browser, "
+                "or retry this one article after some minutes."
+            ),
+            retry_after=retry_after,
+        )
     if isinstance(error, RateLimitError) or status_code == 429:
         return _rate_limited(source, retry_after, status_code)
     if isinstance(error, RetryableOperationError):
@@ -384,7 +396,7 @@ def _seconds(value: float | None) -> str:
 
 __all__ = [
     "LINK_NOT_REACHED",
-    "PDF_EXTRA",
+    "NO_PDF_READER",
     "PDF_NOT_READABLE",
     "PDF_PREVIEW",
     "PDF_READER_MISSING",

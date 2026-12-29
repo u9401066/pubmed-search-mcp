@@ -408,7 +408,7 @@ class MilestoneDetector:
         """Create a TimelineEvent from article data; *metadata* extends the article context."""
         pmid = str(article.get("pmid", ""))
 
-        # Ensure year and month are int (BioPython may return StringElement)
+        # Ensure year and month are int (a provider may give them as text)
         raw_year = article.get("year") or article.get("pub_year")
         year = parse_publication_year(raw_year) or 0
 

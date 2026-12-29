@@ -37,7 +37,7 @@ class SecondAttempts:
         waits = [
             _COOLDOWN_SECONDS if error.retry_after is None else error.retry_after
             for error in result.source_errors
-            if error.source in failures and error.code == "rate_limited"
+            if error.source in failures and error.code in {"rate_limited", "browser_check"}
         ]
         pause = _PAUSE_SECONDS + max(waits, default=0.0)
         latest = self._clock() + _WINDOW_SECONDS
