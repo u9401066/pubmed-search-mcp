@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE eSummaryResult PUBLIC "-//NLM//DTD esummary v1 20041029//EN" "https://eutils.ncbi.nlm.nih.gov/eutils/dtd/20041029/esummary-v1.dtd">
+<eSummaryResult>
+<DocSum>
+	<Id>35952011</Id>
+	<Item Name="PubDate" Type="Date">1994</Item>
+	<Item Name="EPubDate" Type="Date"></Item>
+	<Item Name="Source" Type="String"></Item>
+	<Item Name="AuthorList" Type="List"></Item>
+	<Item Name="LastAuthor" Type="String"></Item>
+	<Item Name="Title" Type="String">Guselkumab.</Item>
+	<Item Name="Volume" Type="String"></Item>
+	<Item Name="Issue" Type="String"></Item>
+	<Item Name="Pages" Type="String"></Item>
+	<Item Name="LangList" Type="List">
+		<Item Name="Lang" Type="String">English</Item>
+	</Item>
+	<Item Name="NlmUniqueID" Type="String"></Item>
+	<Item Name="ISSN" Type="String"></Item>
+	<Item Name="ESSN" Type="String"></Item>
+	<Item Name="PubTypeList" Type="List">
+		<Item Name="PubType" Type="String">Review</Item>
+	</Item>
+	<Item Name="RecordStatus" Type="String">PubMed</Item>
+	<Item Name="PubStatus" Type="String"></Item>
+	<Item Name="ArticleIds" Type="List">
+		<Item Name="bookaccession" Type="String">NBK582738</Item>
+		<Item Name="pubmed" Type="String">35952011</Item>
+	</Item>
+	<Item Name="History" Type="List"></Item>
+	<Item Name="References" Type="List"></Item>
+	<Item Name="HasAbstract" Type="Integer">1</Item>
+	<Item Name="PmcRefCount" Type="Integer">0</Item>
+	<Item Name="FullJournalName" Type="String"></Item>
+	<Item Name="ELocationID" Type="String"></Item>
+	<Item Name="SO" Type="String">1994;</Item>
+</DocSum>
+
+<DocSum>
+	<Id>11541304</Id>
+	<Item Name="PubDate" Type="Date">1990 Feb</Item>
+	<Item Name="EPubDate" Type="Date"></Item>
+	<Item Name="Source" Type="String">Acta Astronaut</Item>
+	<Item Name="AuthorList" Type="List">
+		<Item Name="CollectiveName" Type="String">New Collective Author</Item>
+	</Item>
+	<Item Name="LastAuthor" Type="String">New Collective Author</Item>
+	<Item Name="Title" Type="String">SETI post detection protocol: a selection of papers presented at the 37th Congress of the International Astronautical Federation, Innsbruck, Austria, 4-11 October 1986 and the 38th Congress of the International Astronautical Federation, Brighton, U.K., 10-17 October 1987. Special Issue.</Item>
+	<Item Name="Volume" Type="String">21</Item>
+	<Item Name="Issue" Type="String">2</Item>
+	<Item Name="Pages" Type="String">69-154</Item>
+	<Item Name="LangList" Type="List">
+		<Item Name="Lang" Type="String">English</Item>
+	</Item>
+	<Item Name="NlmUniqueID" Type="String">9890631</Item>
+	<Item Name="ISSN" Type="String">0094-5765</Item>
+	<Item Name="ESSN" Type="String"></Item>
+	<Item Name="PubTypeList" Type="List">
+		<Item Name="PubType" Type="String">Conference Proceedings</Item>
+		<Item Name="PubType" Type="String">Overall</Item>
+	</Item>
+	<Item Name="RecordStatus" Type="String">PubMed - indexed for MEDLINE</Item>
+	<Item Name="PubStatus" Type="String">ppublish</Item>
+	<Item Name="ArticleIds" Type="List">
+		<Item Name="pubmed" Type="String">11541304</Item>
+	</Item>
+	<Item Name="History" Type="List">
+		<Item Name="pubmed" Type="Date">1990/02/01 00:00</Item>
+		<Item Name="medline" Type="Date">2001/09/11 10:01</Item>
+		<Item Name="entrez" Type="Date">1990/02/01 00:00</Item>
+	</Item>
+	<Item Name="References" Type="List"></Item>
+	<Item Name="HasAbstract" Type="Integer">0</Item>
+	<Item Name="PmcRefCount" Type="Integer">0</Item>
+	<Item Name="FullJournalName" Type="String">Acta astronautica</Item>
+	<Item Name="ELocationID" Type="String"></Item>
+	<Item Name="SO" Type="String">1990 Feb;21(2):69-154</Item>
+</DocSum>
+
+</eSummaryResult>

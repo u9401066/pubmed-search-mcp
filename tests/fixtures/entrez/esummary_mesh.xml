@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE eSummaryResult PUBLIC "-//NLM//DTD esummary v1 20041029//EN" "https://eutils.ncbi.nlm.nih.gov/eutils/dtd/20041029/esummary-v1.dtd">
+<eSummaryResult>
+<DocSum>
+	<Id>81000188</Id>
+	<Item Name="DS_YearIntroduced" Type="String">1966</Item>
+	<Item Name="DS_ScopeNote" Type="String">Used with disease headings for the treatment of disease by the administration of drugs, chemicals, and antibiotics. For diet therapy and radiotherapy, use specific subheadings. Excludes immunotherapy for which therapy is used.</Item>
+	<Item Name="DS_RegistryNumber" Type="String"></Item>
+	<Item Name="DS_HeadingMappedTo" Type="String"></Item>
+	<Item Name="DS_MeshTerms" Type="List">
+		<Item Name="string" Type="String">drug therapy</Item>
+		<Item Name="string" Type="String">pharmacologic therapy</Item>
+		<Item Name="string" Type="String">pharmacotherapy</Item>
+		<Item Name="string" Type="String">chemotherapy</Item>
+	</Item>
+	<Item Name="DS_Subheading" Type="List"></Item>
+	<Item Name="DS_PaPx" Type="List"></Item>
+	<Item Name="DS_PreviousIndexing" Type="List"></Item>
+	<Item Name="DS_SeeRelated" Type="List"></Item>
+	<Item Name="DS_PaList" Type="List"></Item>
+	<Item Name="DS_IdxLinks" Type="List">
+		<Item Name="LinksType" Type="Structure">
+			<Item Name="Parent" Type="Integer">81000628</Item>
+			<Item Name="TreeNum" Type="String">Y11.020</Item>
+			<Item Name="Children" Type="List"></Item>
+		</Item>
+	</Item>
+	<Item Name="DS_EntryDate" Type="Date">1/01/01 00:00</Item>
+	<Item Name="DS_RevisionDate" Type="Date">1/01/01 00:00</Item>
+	<Item Name="DS_HeadingMappedToList" Type="List"></Item>
+</DocSum>
+
+<DocSum>
+	<Id>68015242</Id>
+	<Item Name="DS_YearIntroduced" Type="String">1989</Item>
+	<Item Name="DS_ScopeNote" Type="String">A synthetic fluoroquinolone antibacterial agent that inhibits the supercoiling activity of bacterial DNA GYRASE, halting DNA REPLICATION.</Item>
+	<Item Name="DS_RegistryNumber" Type="String">A4P49JAZ9H</Item>
+	<Item Name="DS_HeadingMappedTo" Type="String"></Item>
+	<Item Name="DS_MeshTerms" Type="List">
+		<Item Name="string" Type="String">Ofloxacin</Item>
+		<Item Name="string" Type="String">Ofloxacine</Item>
+		<Item Name="string" Type="String">Tarivid</Item>
+		<Item Name="string" Type="String">Ofloxacin Hydrochloride</Item>
+		<Item Name="string" Type="String">DL-8280</Item>
+		<Item Name="string" Type="String">DL8280</Item>
+		<Item Name="string" Type="String">DL 8280</Item>
+		<Item Name="string" Type="String">Hoe-280</Item>
+		<Item Name="string" Type="String">Hoe280</Item>
+		<Item Name="string" Type="String">Hoe 280</Item>
+		<Item Name="string" Type="String">ORF-28489</Item>
+		<Item Name="string" Type="String">ORF28489</Item>
+		<Item Name="string" Type="String">ORF 28489</Item>
+		<Item Name="string" Type="String">Ru-43280</Item>
+		<Item Name="string" Type="String">Ru43280</Item>
+		<Item Name="string" Type="String">Ru 43280</Item>
+		<Item Name="string" Type="String">DR-3355</Item>
+		<Item Name="string" Type="String">DR3355</Item>
+		<Item Name="string" Type="String">DR 3355</Item>
+	</Item>
+	<Item Name="DS_Subheading" Type="List">
+		<Item Name="string" Type="String">administration and dosage</Item>
+		<Item Name="string" Type="String">adverse effects</Item>
+		<Item Name="string" Type="String">agonists</Item>
+		<Item Name="string" Type="String">analogs and derivatives</Item>
+		<Item Name="string" Type="String">analysis</Item>
+		<Item Name="string" Type="String">antagonists and inhibitors</Item>
+		<Item Name="string" Type="String">blood</Item>
+		<Item Name="string" Type="String">cerebrospinal fluid</Item>
+		<Item Name="string" Type="String">chemical synthesis</Item>
+		<Item Name="string" Type="String">chemistry</Item>
+		<Item Name="string" Type="String">classification</Item>
+		<Item Name="string" Type="String">economics</Item>
+		<Item Name="string" Type="String">history</Item>
+		<Item Name="string" Type="String">immunology</Item>
+		<Item Name="string" Type="String">isolation and purification</Item>
+		<Item Name="string" Type="String">metabolism</Item>
+		<Item Name="string" Type="String">pharmacokinetics</Item>
+		<Item Name="string" Type="String">pharmacology</Item>
+		<Item Name="string" Type="String">poisoning</Item>
+		<Item Name="string" Type="String">radiation effects</Item>
+		<Item Name="string" Type="String">standards</Item>
+		<Item Name="string" Type="String">supply and distribution</Item>
+		<Item Name="string" Type="String">therapeutic use</Item>
+		<Item Name="string" Type="String">toxicity</Item>
+		<Item Name="string" Type="String">urine</Item>
+	</Item>
+	<Item Name="DS_PaPx" Type="List">
+		<Item Name="int" Type="Integer">82000892</Item>
+		<Item Name="int" Type="Integer">82000900</Item>
+		<Item Name="int" Type="Integer">82059005</Item>
+		<Item Name="int" Type="Integer">82065609</Item>
+	</Item>
+	<Item Name="DS_PreviousIndexing" Type="List">
+		<Item Name="string" Type="String">Anti-Infective Agents (1981-1988)</Item>
+		<Item Name="string" Type="String">Anti-Infective Agents, Urinary (1981-1988)</Item>
+		<Item Name="string" Type="String">Oxazines (1981-1988)</Item>
+	</Item>
+	<Item Name="DS_SeeRelated" Type="List"></Item>
+	<Item Name="DS_PaList" Type="List"></Item>
+	<Item Name="DS_IdxLinks" Type="List">
+		<Item Name="LinksType" Type="Structure">
+			<Item Name="Parent" Type="Integer">68024841</Item>
+			<Item Name="TreeNum" Type="String">D03.633.100.810.835.830.250.500</Item>
+			<Item Name="Children" Type="List">
+				<Item Name="int" Type="Integer">68064704</Item>
+			</Item>
+		</Item>
+	</Item>
+	<Item Name="DS_EntryDate" Type="Date">1/01/01 00:00</Item>
+	<Item Name="DS_RevisionDate" Type="Date">1/01/01 00:00</Item>
+	<Item Name="DS_HeadingMappedToList" Type="List"></Item>
+</DocSum>
+
+</eSummaryResult>

@@ -1,0 +1,58 @@
+PMID- 20290178
+OWN - NLM
+STAT- MEDLINE
+DCOM- 20100318
+LR  - 20181201
+VI  - 15
+IP  - 1
+DP  - 1946
+TI  - [Biological peculiarities in the blood of patients with manic-depressive
+      psychosis during the maniacal and the depressive phases].
+PG  - 32-7
+FAU - POLIAKOVA, M J
+AU  - POLIAKOVA MJ
+LA  - und
+PT  - Journal Article
+TT  - O biologicheskikh osobennostiakh krovi u bol'nykh maniakal'no-depressiv nym
+      psikhozom v maniakal'noi i depressivnoi faze.
+PL  - Russia (Federation)
+TA  - Nevropatol Psikhiatriia
+JT  - Nevropatologiia i psikhiatriia
+JID - 21820270R
+RN  - Major Affective Disorder 1
+SB  - OM
+MH  - *Bipolar Disorder
+MH  - Humans
+MH  - Mental Disorders/*blood
+MH  - *Psychotic Disorders
+OID - CLML: 4712:827c
+OTO - NLM
+OT  - *INSANITY/blood
+OT  - *INSANITY/manic depressive
+EDAT- 1946/01/01 00:00
+MHDA- 1946/01/01 00:01
+CRDT- 2010/03/19 06:00
+PHST- 2010/03/19 06:00 [entrez]
+PHST- 1946/01/01 00:00 [pubmed]
+PHST- 1946/01/01 00:01 [medline]
+PST - ppublish
+SO  - Nevropatol Psikhiatriia. 1946;15(1):32-7.
+
+PMID- 35952011
+STAT- Publisher
+CTDT- 20221001
+PB  - Organization of Teratology Information Specialists (OTIS)
+DP  - 1994
+TI  - Guselkumab.
+BTI - MotherToBaby | Fact Sheets
+AB  - Esta hoja trata sobre la exposicion a guselkumab en el embarazo y durante la
+      lactancia. Esta informacion no debe usarse como un sustituto de la atencion
+      medica o los consejos de su proveedor de atencion de salud.
+CI  - Copyright de OTIS, Octubre de 2022.
+LA  - eng
+PT  - Review
+PT  - Book Chapter
+PL  - Brentwood (TN)
+EDAT- 2022/10/01 00:00
+CRDT- 2022/10/01 00:00
+AID - NBK582738 [bookaccession]

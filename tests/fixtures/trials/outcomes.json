@@ -1,0 +1,875 @@
+{
+ "studies": [
+  {
+   "protocolSection": {
+    "identificationModule": {
+     "nctId": "NCT01206062"
+    }
+   },
+   "hasResults": true,
+   "resultsSection": {
+    "outcomeMeasuresModule": {
+     "outcomeMeasures": [
+      {
+       "type": "PRIMARY",
+       "title": "Number of Participants With First Occurrence of a Myocardial Infarction (MI), Acute Coronary Syndrome (ACS), Stroke, Heart Failure (HF), or CVD Death",
+       "reportingStatus": "POSTED",
+       "paramType": "COUNT_OF_PARTICIPANTS",
+       "unitOfMeasure": "Participants",
+       "timeFrame": "6 years",
+       "groups": [
+        {
+         "id": "OG000",
+         "title": "Intensive Control of SBP",
+         "description": "Participants randomized into the Intensive BP arm had a goal"
+        },
+        {
+         "id": "OG001",
+         "title": "Standard Control of SBP",
+         "description": "Participants randomized into the Standard arm had a goal of "
+        }
+       ],
+       "denoms": [
+        {
+         "units": "Participants",
+         "counts": [
+          {
+           "groupId": "OG000",
+           "value": "4678"
+          },
+          {
+           "groupId": "OG001",
+           "value": "4683"
+          }
+         ]
+        }
+       ],
+       "classes": [
+        {
+         "categories": [
+          {
+           "measurements": [
+            {
+             "groupId": "OG000",
+             "value": "243"
+            },
+            {
+             "groupId": "OG001",
+             "value": "319"
+            }
+           ]
+          }
+         ]
+        }
+       ],
+       "analyses": [
+        {
+         "groupIds": [
+          "OG000",
+          "OG001"
+         ],
+         "nonInferiorityType": "SUPERIORITY_OR_OTHER_LEGACY",
+         "pValue": "<0.001",
+         "statisticalMethod": "Regression, Cox",
+         "paramType": "Hazard Ratio (HR)",
+         "paramValue": "0.75",
+         "ciPctValue": "95",
+         "ciNumSides": "TWO_SIDED",
+         "ciLowerLimit": "0.64",
+         "ciUpperLimit": "0.89"
+        }
+       ],
+       "description": ""
+      },
+      {
+       "type": "SECONDARY",
+       "title": "Participants Who Developed End Stage Renal Disease",
+       "reportingStatus": "POSTED",
+       "paramType": "COUNT_OF_PARTICIPANTS",
+       "unitOfMeasure": "Participants",
+       "timeFrame": "6 years",
+       "groups": [
+        {
+         "id": "OG000",
+         "title": "Intensive Control of SBP",
+         "description": "Participants randomized into the Intensive BP arm had a goal"
+        },
+        {
+         "id": "OG001",
+         "title": "Standard Control of SBP",
+         "description": "Participants randomized into the Standard arm had a goal of "
+        }
+       ],
+       "denoms": [
+        {
+         "units": "Participants",
+         "counts": [
+          {
+           "groupId": "OG000",
+           "value": "4678"
+          },
+          {
+           "groupId": "OG001",
+           "value": "4683"
+          }
+         ]
+        }
+       ],
+       "classes": [
+        {
+         "categories": [
+          {
+           "measurements": [
+            {
+             "groupId": "OG000",
+             "value": "12"
+            },
+            {
+             "groupId": "OG001",
+             "value": "8"
+            }
+           ]
+          }
+         ]
+        }
+       ],
+       "description": ""
+      }
+     ]
+    }
+   }
+  },
+  {
+   "protocolSection": {
+    "identificationModule": {
+     "nctId": "NCT00369486"
+    }
+   },
+   "hasResults": true,
+   "resultsSection": {
+    "outcomeMeasuresModule": {
+     "outcomeMeasures": [
+      {
+       "type": "SECONDARY",
+       "title": "Reduction of ≥ 50% in Retinal Thickening in the Central Subfield From Baseline Through 34 Weeks",
+       "description": "Number of eyes that had a reduction in central subfield retinal thickness by ≥ 50% at each",
+       "populationDescription": "The correlation between eyes of patients who have two study eyes (one eye in the laser group and one eye in either of the Triamcinolone groups) was accounted for in the primary analysis. Primary analyses excluded patients who missed the visit",
+       "reportingStatus": "POSTED",
+       "paramType": "NUMBER",
+       "unitOfMeasure": "eyes",
+       "timeFrame": "4, 8, 17, 34 weeks",
+       "typeUnitsAnalyzed": "Eyes",
+       "denomUnitsSelected": "Participants",
+       "groups": [
+        {
+         "id": "OG000",
+         "title": "Focal Laser Photocoagulation",
+         "description": "Modified Early Treatment diabetic retinopathy Study techniqu"
+        },
+        {
+         "id": "OG001",
+         "title": "Posterior Peribulbar Injection of 40 mg Triamcinolone",
+         "description": "Posterior peribulbar injection of 40 mg triamcinolone (Kenal"
+        }
+       ],
+       "denoms": [
+        {
+         "units": "Participants",
+         "counts": [
+          {
+           "groupId": "OG000",
+           "value": "38"
+          },
+          {
+           "groupId": "OG001",
+           "value": "21"
+          }
+         ]
+        },
+        {
+         "units": "Eyes",
+         "counts": [
+          {
+           "groupId": "OG000",
+           "value": "38"
+          },
+          {
+           "groupId": "OG001",
+           "value": "21"
+          }
+         ]
+        }
+       ],
+       "classes": [
+        {
+         "title": "4 Weeks",
+         "categories": [
+          {
+           "measurements": [
+            {
+             "groupId": "OG000",
+             "value": "5"
+            },
+            {
+             "groupId": "OG001",
+             "value": "8"
+            }
+           ]
+          }
+         ]
+        }
+       ],
+       "analyses": []
+      },
+      {
+       "type": "SECONDARY",
+       "title": "Persistence/Recurrence of Diabetic Macular Edema (DME) Either Retreated or Meeting Criteria for Retreatment at 17 Weeks",
+       "description": "Number of eyes that were retreated at 17 weeks. According to the protocol, primary criteri",
+       "populationDescription": "The correlation between eyes of patients who have two study eyes (one eye in the laser group and one eye in either of the Triamcinolone groups) was accounted for in the primary analysis. Primary analyses excluded patients who missed the visit",
+       "reportingStatus": "POSTED",
+       "paramType": "NUMBER",
+       "unitOfMeasure": "eyes",
+       "timeFrame": "17 weeks",
+       "typeUnitsAnalyzed": "Eyes",
+       "denomUnitsSelected": "Participants",
+       "groups": [
+        {
+         "id": "OG000",
+         "title": "Focal Laser Photocoagulation",
+         "description": "Modified Early Treatment diabetic retinopathy Study techniqu"
+        },
+        {
+         "id": "OG001",
+         "title": "Posterior Peribulbar Injection of 40 mg Triamcinolone",
+         "description": "Posterior peribulbar injection of 40 mg triamcinolone (Kenal"
+        },
+        {
+         "id": "OG002",
+         "title": "Anterior Peribulbar Injection of 20 mg Triamcinolone",
+         "description": "Anterior peribulbar injection of 20 mg triamcinolone"
+        },
+        {
+         "id": "OG003",
+         "title": "Posterior Peribulbar Injection of 40 mg Triamcinolone + Laser",
+         "description": "Posterior peribulbar injection of 40 mg triamcinolone follow"
+        },
+        {
+         "id": "OG004",
+         "title": "Anterior Peribulbar Injection of 20 mg Triamcinolone + Laser",
+         "description": "Anterior peribulbar injection of 20 mg triamcinolone followe"
+        }
+       ],
+       "denoms": [
+        {
+         "units": "Participants",
+         "counts": [
+          {
+           "groupId": "OG000",
+           "value": "38"
+          },
+          {
+           "groupId": "OG001",
+           "value": "21"
+          },
+          {
+           "groupId": "OG002",
+           "value": "22"
+          },
+          {
+           "groupId": "OG003",
+           "value": "21"
+          },
+          {
+           "groupId": "OG004",
+           "value": "24"
+          }
+         ]
+        },
+        {
+         "units": "Eyes",
+         "counts": [
+          {
+           "groupId": "OG000",
+           "value": "38"
+          },
+          {
+           "groupId": "OG001",
+           "value": "21"
+          },
+          {
+           "groupId": "OG002",
+           "value": "22"
+          },
+          {
+           "groupId": "OG003",
+           "value": "21"
+          },
+          {
+           "groupId": "OG004",
+           "value": "24"
+          }
+         ]
+        }
+       ],
+       "classes": [
+        {
+         "title": "Eyes that were retreated",
+         "categories": [
+          {
+           "measurements": [
+            {
+             "groupId": "OG000",
+             "value": "22"
+            },
+            {
+             "groupId": "OG001",
+             "value": "15"
+            },
+            {
+             "groupId": "OG002",
+             "value": "14"
+            },
+            {
+             "groupId": "OG003",
+             "value": "9"
+            },
+            {
+             "groupId": "OG004",
+             "value": "9"
+            }
+           ]
+          }
+         ]
+        }
+       ],
+       "analyses": [
+        {
+         "groupIds": [
+          "OG000",
+          "OG001",
+          "OG002"
+         ],
+         "groupDescription": "Analysis combined posterior and anterior injection only groups to compare with laser only treatment group.",
+         "testedNonInferiority": false,
+         "nonInferiorityType": "SUPERIORITY_OR_OTHER",
+         "pValue": "0.63",
+         "statisticalMethod": "generalized estimating equations",
+         "paramType": "Odds Ratio (OR)",
+         "paramValue": "1.2",
+         "ciPctValue": "95",
+         "ciLowerLimit": "0.5",
+         "ciUpperLimit": "2.9"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "protocolSection": {
+    "identificationModule": {
+     "nctId": "NCT00127608"
+    }
+   },
+   "hasResults": true,
+   "resultsSection": {
+    "outcomeMeasuresModule": {
+     "outcomeMeasures": [
+      {
+       "type": "PRIMARY",
+       "title": "Viral Load: Number of Varicella Zoster Virus (VZV) Deoxyribonucleic Acid (DNA) Copies Per Clinical Sample",
+       "description": "The estimated means of the viral load in log10 values for each storage condition (dry and ",
+       "populationDescription": "One subject who was Varicella Zoster Virus (VZV) deoxyribonucleic acid (DNA)-negative in all samples taken, was considered not to have varicella and was not included in the analyses.",
+       "reportingStatus": "POSTED",
+       "paramType": "LOG_MEAN",
+       "dispersionType": "95% Confidence Interval",
+       "unitOfMeasure": "VZV genome copies per sample",
+       "timeFrame": "At Visit 1 (Day 0)",
+       "typeUnitsAnalyzed": "samples",
+       "denomUnitsSelected": "samples",
+       "groups": [
+        {
+         "id": "OG000",
+         "title": "Varicella Group",
+         "description": "Subjects aged between 0 and 16 years of age, with clinically"
+        }
+       ],
+       "denoms": [
+        {
+         "units": "Participants",
+         "counts": [
+          {
+           "groupId": "OG000",
+           "value": "35"
+          }
+         ]
+        },
+        {
+         "units": "samples",
+         "counts": [
+          {
+           "groupId": "OG000",
+           "value": "472"
+          }
+         ]
+        }
+       ],
+       "classes": [
+        {
+         "title": "Vesicle fluid (dry storage)",
+         "denoms": [
+          {
+           "units": "Participants",
+           "counts": [
+            {
+             "groupId": "OG000",
+             "value": "35"
+            }
+           ]
+          },
+          {
+           "units": "samples",
+           "counts": [
+            {
+             "groupId": "OG000",
+             "value": "65"
+            }
+           ]
+          }
+         ],
+         "categories": [
+          {
+           "measurements": [
+            {
+             "groupId": "OG000",
+             "value": "6.49",
+             "lowerLimit": "4.58",
+             "upperLimit": "7.58"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "title": "Vesicle swab (dry storage)",
+         "denoms": [
+          {
+           "units": "Participants",
+           "counts": [
+            {
+             "groupId": "OG000",
+             "value": "35"
+            }
+           ]
+          },
+          {
+           "units": "samples",
+           "counts": [
+            {
+             "groupId": "OG000",
+             "value": "63"
+            }
+           ]
+          }
+         ],
+         "categories": [
+          {
+           "measurements": [
+            {
+             "groupId": "OG000",
+             "value": "6.46",
+             "lowerLimit": "4.64",
+             "upperLimit": "7.69"
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "protocolSection": {
+    "identificationModule": {
+     "nctId": "NCT00049127"
+    }
+   },
+   "hasResults": true,
+   "resultsSection": {
+    "outcomeMeasuresModule": {
+     "outcomeMeasures": [
+      {
+       "type": "SECONDARY",
+       "title": "Percentage of Patients Progression-free",
+       "description": "The percentage of patient progression-free at 12 months, 18 months, and PFS will be estima",
+       "reportingStatus": "POSTED",
+       "paramType": "MEAN",
+       "dispersionType": "95% Confidence Interval",
+       "unitOfMeasure": "months",
+       "timeFrame": "Time from study registration to date of disease progression or last follow-up, assessed up to 5 years",
+       "groups": [
+        {
+         "id": "OG000",
+         "title": "Study 1 Arm C",
+         "description": "Phase I patients on EIACs and \\<=2 prior regimens"
+        },
+        {
+         "id": "OG001",
+         "title": "Study 2 Arm A",
+         "description": "Phase II patients on EIACs and \\<=2 prior regimens"
+        }
+       ],
+       "denoms": [
+        {
+         "units": "Participants",
+         "counts": [
+          {
+           "groupId": "OG000",
+           "value": "12"
+          },
+          {
+           "groupId": "OG001",
+           "value": "0"
+          }
+         ]
+        }
+       ],
+       "classes": [
+        {
+         "categories": [
+          {
+           "measurements": [
+            {
+             "groupId": "OG000",
+             "value": "1.9",
+             "lowerLimit": "1.7",
+             "upperLimit": "NA",
+             "comment": "Upper Confidence Interval (CI) was not reached"
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "protocolSection": {
+    "identificationModule": {
+     "nctId": "NCT00045435"
+    }
+   },
+   "hasResults": true,
+   "resultsSection": {
+    "outcomeMeasuresModule": {
+     "outcomeMeasures": [
+      {
+       "type": "PRIMARY",
+       "title": "Disease-free Survival-incidence of Survival Without Relapse",
+       "description": "Sufficient evidence will be taken to be an observed rate of DFS at one year after transpla",
+       "reportingStatus": "POSTED",
+       "paramType": "NUMBER",
+       "unitOfMeasure": "percentage of participants",
+       "timeFrame": "By 1 year after transplant",
+       "groups": [
+        {
+         "id": "OG000",
+         "title": "Treatment (Nonmyeloablative Donor PBSC Transplant)",
+         "description": "Patients receive fludarabine phosphate IV on days -4 to -2 a"
+        }
+       ],
+       "denoms": [
+        {
+         "units": "Participants",
+         "counts": [
+          {
+           "groupId": "OG000",
+           "value": "17"
+          }
+         ]
+        }
+       ],
+       "classes": [
+        {
+         "categories": [
+          {
+           "measurements": [
+            {
+             "groupId": "OG000",
+             "value": "47"
+            }
+           ]
+          }
+         ]
+        }
+       ],
+       "analyses": [
+        {
+         "groupIds": [
+          "OG000"
+         ],
+         "groupDescription": "The study was to be stopped after 20 patients if the upper bound of a 1-sided 95% confidence interval for relapse-free survival was \\<35%.",
+         "nonInferiorityType": "OTHER",
+         "paramType": "Percent",
+         "paramValue": "47",
+         "ciPctValue": "95",
+         "ciNumSides": "ONE_SIDED",
+         "ciUpperLimit": "69",
+         "estimateComment": "The criterion for stopping was not met."
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "protocolSection": {
+    "identificationModule": {
+     "nctId": "NCT00031551"
+    }
+   },
+   "hasResults": true,
+   "resultsSection": {
+    "outcomeMeasuresModule": {
+     "outcomeMeasures": [
+      {
+       "type": "PRIMARY",
+       "title": "What is the Clinical Efficacy of an Etanercept Mouthwash Used for the Treatment of Autologous or Allogeneic Peripheral Blood Stem Cell Transplant or Bone Marrow Transplant Treatment-related Stomatitis?",
+       "description": "Clinical efficacy will be determined by measurement of stomatitis grade and oropharyngeal ",
+       "populationDescription": "Participants withdrew and analyses were terminated before any data collected.",
+       "reportingStatus": "POSTED",
+       "timeFrame": "2 years",
+       "groups": [
+        {
+         "id": "OG000",
+         "title": "Main Study: Etanercept Mouthwash",
+         "description": "Etanercept 2.5 mg in 20cc mouthwash is swished and spit by t"
+        },
+        {
+         "id": "OG001",
+         "title": "Main Study: Placebo Mouthwash",
+         "description": "Placebo 20cc mouthwash is swished and spit by the participan"
+        }
+       ],
+       "denoms": [
+        {
+         "units": "Participants",
+         "counts": [
+          {
+           "groupId": "OG000",
+           "value": "0"
+          },
+          {
+           "groupId": "OG001",
+           "value": "0"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "protocolSection": {
+    "identificationModule": {
+     "nctId": "NCT01272037"
+    }
+   },
+   "hasResults": true,
+   "resultsSection": {
+    "outcomeMeasuresModule": {
+     "outcomeMeasures": [
+      {
+       "type": "SECONDARY",
+       "title": "Overall Survival (OS)",
+       "description": "Time from date of randomization (2nd Registration) to date of death due to any cause. Part",
+       "reportingStatus": "NOT_POSTED",
+       "anticipatedPostingDate": "2026-12",
+       "timeFrame": "5.5 years after randomization",
+       "denomUnitsSelected": "Participants"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "protocolSection": {
+    "identificationModule": {
+     "nctId": "NCT00010374"
+    }
+   },
+   "hasResults": true,
+   "resultsSection": {
+    "outcomeMeasuresModule": {
+     "outcomeMeasures": [
+      {
+       "type": "PRIMARY",
+       "title": "Enrolled Subjects Achieve Clinically Acceptable Tidal Volume Sustained Over a Continuous 4 Hour Period.",
+       "description": "Number of enrolled subjects that successfully maintained clinically acceptable tidal volum",
+       "reportingStatus": "POSTED",
+       "paramType": "COUNT_OF_PARTICIPANTS",
+       "unitOfMeasure": "Participants",
+       "timeFrame": "Within one year after implantation",
+       "groups": [
+        {
+         "id": "OG000",
+         "title": "Treatment",
+         "description": "Laparoscopic implantation of 4 NeuRx DPS electrodes and subs"
+        }
+       ],
+       "denoms": [
+        {
+         "units": "Participants",
+         "counts": [
+          {
+           "groupId": "OG000",
+           "value": "53"
+          }
+         ]
+        }
+       ],
+       "classes": [
+        {
+         "categories": [
+          {
+           "title": "Success: Vt>Basal Req. Continuous use > 4 hours",
+           "measurements": [
+            {
+             "groupId": "OG000",
+             "value": "52"
+            }
+           ]
+          },
+          {
+           "title": "Partial success: Vt>Basal Req. max use < 4 hours",
+           "measurements": [
+            {
+             "groupId": "OG000",
+             "value": "1"
+            }
+           ]
+          }
+         ]
+        }
+       ],
+       "analyses": [
+        {
+         "groupIds": [
+          "OG000"
+         ],
+         "nonInferiorityType": "OTHER",
+         "nonInferiorityComment": "Performance goal of 35%",
+         "pValue": "<0.001",
+         "statisticalMethod": "Exact two-sided binomial test",
+         "paramType": "Exact two-sided binomial test",
+         "paramValue": "96.2",
+         "ciPctValue": "95",
+         "ciNumSides": "TWO_SIDED",
+         "ciLowerLimit": "87.0",
+         "ciUpperLimit": "99.5"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "protocolSection": {
+    "identificationModule": {
+     "nctId": "NCT00289731"
+    }
+   },
+   "hasResults": true,
+   "resultsSection": {
+    "outcomeMeasuresModule": {
+     "outcomeMeasures": [
+      {
+       "type": "PRIMARY",
+       "title": "Number of Subjects With Anti-HAV and Anti-HBs Antibody Concentrations Above the Cut-off Value",
+       "description": "Seropositivity for anti-HAV antibodies was defined as anti-HAV antibody concentration ≥ 15",
+       "populationDescription": "The analysis was performed on the ATP cohort for immunogenicity, which included all subjects who met all eligibility criteria and for whom data concerning immunogenicity endpoint measures were available.",
+       "reportingStatus": "POSTED",
+       "paramType": "COUNT_OF_PARTICIPANTS",
+       "unitOfMeasure": "Participants",
+       "timeFrame": "At Month 7",
+       "groups": [
+        {
+         "id": "OG000",
+         "title": "Twinrix Group",
+         "description": "Healthy and non-healthy male or female subjects, aged 41 yea"
+        },
+        {
+         "id": "OG001",
+         "title": "Engerix-B+Havrix Group",
+         "description": "Healthy and non-healthy male or female subjects, aged 41 yea"
+        }
+       ],
+       "denoms": [
+        {
+         "units": "Participants",
+         "counts": [
+          {
+           "groupId": "OG000",
+           "value": "181"
+          },
+          {
+           "groupId": "OG001",
+           "value": "182"
+          }
+         ]
+        }
+       ],
+       "classes": [
+        {
+         "title": "Anti-HAV",
+         "categories": [
+          {
+           "measurements": [
+            {
+             "groupId": "OG000",
+             "value": "176"
+            },
+            {
+             "groupId": "OG001",
+             "value": "180"
+            }
+           ]
+          }
+         ]
+        }
+       ],
+       "analyses": [
+        {
+         "groupIds": [
+          "OG000",
+          "OG001"
+         ],
+         "groupDescription": "Difference in seropositivity rates against hepatitis A virus (HAV) antigen: To demonstrate that the immunogenicity of Twinrix vaccine (Twinrix Group) administered at Months 0, 1 and 6 was non-inferior to that of separately administered monovalent vaccines Engerix-B at Months 0, 1 and 6 and Havrix at Months 0 and 6 (Engerix-B+Havrix Group), in terms of anti-HAV seropositivity rates, at Month 7.",
+         "nonInferiorityType": "NON_INFERIORITY",
+         "nonInferiorityComment": "Non-inferiority was defined as the lower limit of the 95% CI for the difference between the two treatment groups (Twinrix Group minus Engerix-B+Havrix Group), in terms of seropositivity rates for anti-HAV antibody, being - 10%.",
+         "paramType": "Difference in seropositivity rate",
+         "paramValue": "-1.66",
+         "ciPctValue": "95",
+         "ciNumSides": "TWO_SIDED",
+         "ciLowerLimit": "-5.34",
+         "ciUpperLimit": "1.48"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  }
+ ]
+}
