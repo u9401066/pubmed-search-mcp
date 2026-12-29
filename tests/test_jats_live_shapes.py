@@ -339,7 +339,12 @@ def test_thumbnail_is_used_only_when_no_other_graphic_exists() -> None:
 
 
 def test_formulas_are_rendered_once_without_latex_preamble() -> None:
+    """The MathML has the symbols themselves; the LaTeX is for an article that has nothing else."""
     assert _content(_parse(EFETCH_FORMULA_ALTERNATIVES), "Methods") == (
+        "Let the evidence base form a set T=t_1 of treatments.\n\ny=x (1)"
+    )
+    only_latex = re.sub(r"<mml:math.*?</mml:math>(?=<inline-graphic)", "", EFETCH_FORMULA_ALTERNATIVES)
+    assert _content(_parse(only_latex), "Methods") == (
         r"Let the evidence base form a set \mathbbm{T}=\left\{{t}_1,\dots, {t}_T\right\} of treatments."
         "\n\ny=x (1)"
     )
@@ -881,3 +886,120 @@ def test_citations_in_a_sentence_stay_links_beside_a_range(text: str) -> None:
         source="NCBI PMC",
     )
     assert article["sections"][0]["content"].count("], [") == 2
+
+
+def test_the_copy_of_ncbi_loses_nothing_that_the_copy_of_europe_pmc_shows() -> None:
+    """Shapes of PMC12700254, PMC12607216 and PMC12729265, which Europe PMC writes out and NCBI only tags."""
+    article = _parse(
+        '<article xmlns:ali="http://www.niso.org/schemas/ali/1.0/"><front><article-meta>'
+        "<permissions><license><ali:license_ref>https://creativecommons.org/licenses/by/4.0/</ali:license_ref>"
+        "<license-p>Open access under CC BY 4.0.</license-p></license></permissions>"
+        "<abstract><sec><title>Conclusion</title><p>It works.</p></sec></abstract>"
+        '<kwd-group kwd-group-type="npg-subject"><kwd>Health sciences</kwd></kwd-group>'
+        '<kwd-group kwd-group-type="author"><title>Keywords</title><kwd>COPD</kwd><kwd>coaching</kwd></kwd-group>'
+        "</article-meta></front><body><sec><title>Results</title><p>Text.</p></sec></body><back>"
+        "<notes><title>Consent for publication</title><p>Not applicable.</p></notes>"
+        "<notes><title>Informed Consent Statement</title><p>Not applicable.</p></notes>"
+        '<ref-list><ref id="r1"><mixed-citation publication-type="journal"><person-group><name><surname>Lee</surname>'
+        "<given-names>IM</given-names></name></person-group> <article-title>Inactivity</article-title>"
+        "<source>Lancet</source><year>2012</year><volume>380</volume><fpage>219</fpage><lpage>229</lpage>"
+        '<pub-id pub-id-type="pmid">22818936</pub-id></mixed-citation></ref></ref-list></back></article>'
+    )
+    assert article["abstract"] == "Conclusion\nIt works.\nKeywords: COPD, coaching"
+    assert [(row["title"], row["content"]) for row in article["back_matter"]] == [
+        ("Consent for publication", "Not applicable."),
+        ("Informed Consent Statement", "Not applicable."),
+    ]
+    [reference] = article["references"]
+    assert reference["text"] == "Lee IM. Inactivity. Lancet. 2012;380:219-229."
+    assert reference["pmid"] == "22818936"
+    assert article["license"]["text"] == "Open access under CC BY 4.0."
+
+
+def test_keywords_and_statements_that_are_written_twice_are_shown_once() -> None:
+    """Europe PMC's dialect has the keywords in the abstract and repeats the back matter inside the body."""
+    article = _parse(
+        "<article><front><article-meta><abstract><p>It works.</p><p>Keywords: COPD</p></abstract>"
+        "<kwd-group><kwd>COPD</kwd></kwd-group></article-meta></front>"
+        '<body><sec><title>Results</title><p>Text.</p></sec><sec sec-type="notes"><title>Consent</title>'
+        "<p>Not applicable.</p></sec></body>"
+        "<back><notes><title>Consent for publication</title><p>Not applicable.</p></notes></back></article>"
+    )
+    assert article["abstract"].count("Keywords") == 1
+    assert [row["title"] for row in article["back_matter"]] == ["Consent for publication"]
+
+
+def _keyword_lines(*groups: str) -> list[str]:
+    xml = f"<article><front><article-meta><abstract><p>A.</p></abstract>{''.join(groups)}</article-meta></front></article>"
+    return _parse(xml)["abstract"].split("\n")[1:]
+
+
+def test_each_kind_of_keyword_group_is_named_for_what_it_is() -> None:
+    """Shapes of PMC6205405, PMC12148311, PMC6015141, PMC11892385 and PMC13310839."""
+    own = "<kwd-group><title>{}</title><kwd>Actigraph</kwd><kwd>Type 1 diabetes</kwd></kwd-group>".format
+    abbreviations = (
+        "<kwd-group><title>Abbreviations</title><kwd>GH, growth hormone</kwd><kwd>CH, other</kwd></kwd-group>"
+    )
+    mesh = "<kwd-group><title>KEYWORDS (MeSH terms):</title><kwd>Motor activity</kwd></kwd-group>"
+    keywords = "Keywords: Actigraph, Type 1 diabetes"
+
+    assert _keyword_lines(abbreviations, own("Keywords")) == ["Abbreviations: GH, growth hormone; CH, other", keywords]
+    assert _keyword_lines(mesh, own("AUTHOR\u2019S KEYWORDS:")) == ["KEYWORDS (MeSH terms): Motor activity", keywords]
+    translated = '<kwd-group xml:lang="en"><title>Keywords</title><kwd>Risk</kwd></kwd-group>'
+    assert _keyword_lines(own("Mots cl\u00e9s"), translated) == [keywords]
+    created = '<kwd-group kwd-group-type="{}"><kwd>GM(1, 1) model</kwd><kwd>Mortality</kwd></kwd-group>'.format
+    assert _keyword_lines(created("author-created")) == ["Keywords: GM(1, 1) model; Mortality"]
+    assert _keyword_lines(created("npg-subject")) == []
+
+
+@pytest.mark.parametrize(
+    ("fields", "text"),
+    [
+        (
+            "{author}<chapter-title>Central hypothyroidism</chapter-title>{editors}<source>The thyroid</source>",
+            "Persani L. Central hypothyroidism. In: Braverman LE, Cooper DS, editors. The thyroid. 2013.",
+        ),
+        (
+            "{author}{editors}<source>Usability</source>",
+            "Persani L. Braverman LE, Cooper DS, editors. Usability. 2013.",
+        ),
+        ("{editors}<source>JBI Manual</source>", "Braverman LE, Cooper DS, editors. JBI Manual. 2013."),
+        (
+            "{author}<part-title>Growth</part-title>{editors}<series>Physiology of Fishes</series>",
+            "Persani L. Growth. In: Braverman LE, Cooper DS, editors. Physiology of Fishes. 2013.",
+        ),
+    ],
+)
+def test_editors_of_a_book_are_not_listed_as_authors(fields: str, text: str) -> None:
+    """Shapes of PMC6205405, PMC13824885, PMC13857725 and PMC11908558."""
+
+    def group(role: str, *names: tuple[str, str]) -> str:
+        people = "".join(f"<name><surname>{last}</surname><given-names>{g}</given-names></name>" for last, g in names)
+        return f'<person-group person-group-type="{role}">{people}</person-group>'
+
+    author = group("author", ("Persani", "L"))
+    citation = fields.format(author=author, editors=group("editor", ("Braverman", "LE"), ("Cooper", "DS")))
+    article = _parse(
+        f'<article><back><ref-list><ref id="r1"><element-citation publication-type="book">{citation}'
+        "<year>2013</year></element-citation></ref></ref-list></back></article>"
+    )
+    assert [reference["text"] for reference in article["references"]] == [text]
+
+
+@pytest.mark.parametrize(
+    ("statement", "note", "expected"),
+    [
+        ("Funding: Capes, code 001.", "Funding: Capes, code 001.", [("Funding", "Funding: Capes, code 001.")]),
+        ("Supported by CNPq.", "Thesis. Supported by CNPq.", [("Footnotes", "Thesis. Supported by CNPq.")]),
+        ("None.", "None.", [("Footnotes", "None."), ("Funding", "None.")]),
+    ],
+)
+def test_a_funding_statement_that_a_footnote_repeats_is_shown_once(
+    statement: str, note: str, expected: list[tuple[str, str]]
+) -> None:
+    """Shapes of PMC10185309 and PMC12148309; "None." can be the answer to another question."""
+    article = _parse(
+        f"<article><front><article-meta><funding-group><funding-statement>{statement}</funding-statement></funding-group>"
+        f"</article-meta></front><body><p>Text.</p></body><back><fn-group><fn><p>{note}</p></fn></fn-group></back></article>"
+    )
+    assert [(row["title"], row["content"]) for row in article["back_matter"]] == expected

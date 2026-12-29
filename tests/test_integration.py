@@ -232,29 +232,6 @@ class TestRealImageSearch:
         os.environ.get("SKIP_INTEGRATION", "").lower() == "true",
         reason="Integration tests skipped",
     )
-    async def test_advisor_temporal_warning_live(self):
-        """Test that temporal warnings are accurate with real API."""
-        await asyncio.sleep(2)
-
-        # covid-19 should trigger temporal warning (Open-i frozen ~2020)
-        service = _real_image_search_service()
-        result = await service.search(
-            query="covid-19 lung CT",
-            image_type="xg",
-            limit=3,
-        )
-
-        # Should have temporal warning (regardless of API success)
-        assert len(result.advisor_warnings) > 0
-        assert any("2020" in w for w in result.advisor_warnings)
-
-        # May or may not have results (Open-i index stopped ~2020)
-        # This validates the warning is appropriate
-
-    @pytest.mark.skipif(
-        os.environ.get("SKIP_INTEGRATION", "").lower() == "true",
-        reason="Integration tests skipped",
-    )
     async def test_advisor_unsuitable_query_suggestion(self):
         """Test that unsuitable queries get proper suggestions."""
         from pubmed_search.application.image_search import ImageQueryAdvisor

@@ -41,6 +41,8 @@ def test_build_github_wiki_outputs_expected_pages(tmp_path) -> None:
         "Repository-Reliability-Audit.md",
         "Quick-Reference.md",
         "Source-Contracts.md",
+        "External-Services.md",
+        "External-Services.zh-TW.md",
         "Semantic-Scholar-Data-Plane.md",
         "OpenAlex-Search-And-Data-Plane.md",
         "ClinicalKey-AI-Boundary.md",

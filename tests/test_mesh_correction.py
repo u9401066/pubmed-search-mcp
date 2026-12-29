@@ -1,6 +1,6 @@
 """Automatic, disclosed MeSH correction through a deterministic NCBI boundary.
 
-``tests/fixtures/mesh_entrez.FakeEntrez`` stands in for Bio.Entrez only; the
+``tests/fixtures/mesh_entrez.FakeEntrez`` stands in for ``Entrez`` only; the
 production gateway, exact MeSH lookup, MEDLINE parsing, transport kernel and
 services run for real. Fixture provenance (2026-11-25), see the fixture module:
 

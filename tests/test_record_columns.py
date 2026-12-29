@@ -9,12 +9,12 @@ import io
 from typing import Any
 
 import pytest
-from Bio import Entrez
 
 from pubmed_search.application.record_filter import matching_text, text_pattern
 from pubmed_search.application.records import record_values
 from pubmed_search.domain.services.publication_integrity import _REFERS_TO, assess_integrity
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
+from pubmed_search.infrastructure.ncbi.base import Entrez
 from pubmed_search.presentation.cli.fields import MEANINGS
 from pubmed_search.presentation.cli.options import FIELDS
 

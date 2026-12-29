@@ -60,6 +60,16 @@ async def test_in_memory_protocol_lists_tools_resources_and_prompts():
         screening = {decider["name"]: decider["enabled"] for decider in policies[0]["deciders"]}
         assert screening == {"lexical": True, "model": False, "learned": True}
 
+        services = json.loads((await client.read_resource("pubmed://sources")).contents[0].text)
+        assert {"pubmed", "unpaywall", "openurl"} <= {service["key"] for service in services["services"]}
+        assert services["fulltext_order"][1] == {
+            "step": "pmc_open_access",
+            "on": True,
+            "services": ["pmc_open_data"],
+            "asked_with": ["pmcid"],
+            "only_for_its_own_dois": False,
+        }
+
         prompt_result = await client.list_prompts()
         assert any(prompt.name == "quick_search" for prompt in prompt_result.prompts)
 
@@ -135,11 +145,13 @@ async def test_every_tool_exposes_a_usable_contract():
     by_name = {tool.name: tool for tool in tools}
     assert by_name["unified_search"].annotations.read_only_hint is False
     assert by_name["unified_search"].annotations.open_world_hint is True
-    assert by_name["get_fulltext"].annotations.read_only_hint is False
+    # Hosts run read-only tools side by side and may skip the confirmation; a lost idempotent call is repeated.
+    assert by_name["get_fulltext"].annotations.read_only_hint is True
+    assert by_name["unified_search"].annotations.idempotent_hint is True
     preview = by_name["analyze_search_query"].annotations
     assert preview.open_world_hint is True
-    assert preview.read_only_hint is False
-    assert preview.idempotent_hint is False
+    assert preview.read_only_hint is True
+    assert preview.idempotent_hint is True
     assert preview.destructive_hint is False
     assert by_name["validate_pico_plan"].annotations.open_world_hint is False
     assert by_name["list_resolver_presets"].annotations.open_world_hint is False
@@ -720,7 +732,7 @@ async def test_an_unpublished_tool_name_is_called_unknown_not_a_failure_to_retry
 @pytest.mark.parametrize("options", [None, "all,pmids"])
 async def test_a_query_with_a_line_number_is_refused_not_answered_with_zero(monkeypatch, options):
     """PubMed answers "Wrong subquery #1" with a count of zero, which would read as an empty result."""
-    from Bio import Entrez
+    from pubmed_search.infrastructure.ncbi.base import Entrez
 
     monkeypatch.setattr(Entrez, "esearch", lambda **_: pytest.fail("PubMed was asked"))
     arguments = {"query": "#1 OR remimazolam[tiab]", "sources": "pubmed"}

@@ -4,7 +4,7 @@ Regression: ``LiteratureSearcher`` emits ``publication_types`` and ``pmc_id``
 while ``article_from_pubmed`` read ``article_type`` and ``pmc``, so every PubMed
 record reaching ``unified_search`` or a pipeline had ``article_type="unknown"``,
 ``pmc=None`` and no open-access flag (all 30 records of the 2026-11-25 pilot
-search). These tests run synthetic EFetch XML through Biopython and the real
+search). These tests run synthetic EFetch XML through ``Entrez.read`` and the real
 parser, so the contract is checked end to end without network access.
 """
 
@@ -16,7 +16,6 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from Bio import Entrez
 
 from pubmed_search.application.fulltext.cache import FulltextCache
 from pubmed_search.application.pipeline.run_recorder import _article_record
@@ -27,6 +26,7 @@ from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.domain.entities.article import ArticleType, OpenAccessStatus
 from pubmed_search.domain.services.article_mapper import article_from_pubmed
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
+from pubmed_search.infrastructure.ncbi.base import Entrez
 from pubmed_search.presentation.mcp_server.tools.unified_runner import run_unified_search
 
 # PMID: (publication types, PMCID or None)

@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from pubmed_search.application.image_search import (
@@ -311,6 +312,29 @@ class TestOpenILivePayload:
         image = OpenIClient._map_to_image_result(_live_row("PMC1", "PMC1_a", **fields))
 
         assert (image.pub_year, image.image_type, image.collection, image.pmcid) == (None, None, None, None)
+
+
+async def test_a_maintenance_page_is_an_outage_and_not_a_changed_format(openi_client):
+    """Open-i under maintenance sends its error page with HTTP 200."""
+
+    def answer(**body: Any) -> httpx.Response:
+        return httpx.Response(200, request=httpx.Request("GET", "https://openi.nlm.nih.gov/api/search"), **body)
+
+    page = answer(html="<!DOCTYPE html>\n<html><title>There seems to be an error</title></html>")
+    with patch.object(openi_client, "_execute_request", return_value=page):
+        result = await _image_search_service(openi_client).search("pneumonia", collection="cxr")
+
+    assert result.images == []
+    assert result.search_status == "failed"
+    assert "Open-i is not available" in result.errors[0] and "maintenance" in result.errors[0]
+
+    changed = answer(text="<results><image/></results>")
+    with patch.object(openi_client, "_execute_request", return_value=changed):
+        result = await _image_search_service(openi_client).search("pneumonia", collection="cxr")
+    assert result.search_status == "failed" and "not available" not in result.errors[0]
+    with patch.object(openi_client, "_execute_request", return_value=answer(json={"rows": []})):
+        changed = await _image_search_service(openi_client).search("pneumonia", collection="cxr")
+    assert "malformed" in changed.errors[0]
 
 
 class TestOpenIClientMeSH:
@@ -999,9 +1023,9 @@ class TestSearchBiomedicalImagesTool:
         tool_fn, _service = self._get_tool()
         guide = tool_fn.__doc__
 
-        for line in ('"ra": Research Article', '"rw": Review Article', '"ca": Cardiology', '"c": Cancer'):
+        for line in ("ra (research article)", "rw (review)", "ca (cardiology)", "c (cancer)"):
             assert line in guide
-        for wrong in ('"or": Original', '"re": Review', '"c": Cardiology', '"r": Radiology', "newest first"):
+        for wrong in ("or (original", "re (review", " c (cardiology", " r (radiology", "newest first"):
             assert wrong not in guide
 
     async def test_ignored_sort_is_disclosed(self, openi_client):

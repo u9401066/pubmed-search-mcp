@@ -114,10 +114,10 @@ class TestReferenceVerificationService:
         # check does not depend on machine speed.
         def best_seconds(entry: str) -> float:
             best = float("inf")
-            for _ in range(7):
-                started = time.perf_counter()
+            for _ in range(15):
+                started = time.thread_time()  # what other processes take does not count
                 self.service.parse_reference(entry, index=1)
-                best = min(best, time.perf_counter() - started)
+                best = min(best, time.thread_time() - started)
             return best
 
         long_entry = (unit * (MAX_REFERENCE_CHARS // len(unit)))[:MAX_REFERENCE_CHARS].strip()

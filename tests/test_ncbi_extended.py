@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from pubmed_search.infrastructure.ncbi.base import build_ncbi_execution_policy
 from pubmed_search.infrastructure.sources import get_ncbi_extended_client
 from pubmed_search.infrastructure.sources.base_client import APIRequestError
 from pubmed_search.infrastructure.sources.ncbi_extended import (
@@ -51,6 +52,12 @@ class TestInit:
 
     async def test_no_api_key_interval(self, client_no_key):
         assert client_no_key._min_interval == 0.34
+
+    async def test_requests_count_toward_the_budget_of_pubmed(self, client_no_key):
+        """NCBI meters its E-utilities per address, whichever database is asked."""
+        pubmed = build_ncbi_execution_policy().rate_limit
+        ours = client_no_key._build_execution_policy().rate_limit
+        assert pubmed is not None and ours is not None and ours.name == pubmed.name
 
     async def test_timeout(self, client):
         assert client._timeout == 30.0

@@ -32,6 +32,7 @@ class FakeNLM:
     requests: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
     truncate: set[str] = field(default_factory=set)
     archived: set[str] = field(default_factory=set)
+    outage: bool = False
     revision: int = 0
 
     def publish(self, name: str, xml: bytes) -> None:
@@ -42,6 +43,8 @@ class FakeNLM:
     def handler(self, request: httpx.Request) -> httpx.Response:
         name = request.url.path.rsplit("/", 1)[-1]
         self.requests.append((request.method, name, dict(request.headers)))
+        if self.outage and "2027" in name:
+            return httpx.Response(503)
         directory = f"/{name[4:8]}/xmlmesh/" if name in self.archived else "/MESH_FILES/xmlmesh/"
         if name not in self.files or directory not in request.url.path:
             return httpx.Response(302, headers={"Location": "https://www.nlm.nih.gov/"})
@@ -167,6 +170,20 @@ def test_missing_calendar_year_falls_back_to_the_previous_year(tmp_path: Path, n
     assert result.status == "installed"
     assert result.production_year == 2026
     assert ("HEAD", "desc2027.gz") in [(method, name) for method, name, _headers in nlm.requests]
+
+
+def test_an_outage_of_nlm_does_not_bring_back_the_previous_year(tmp_path: Path, nlm: FakeNLM) -> None:
+    nlm.publish("desc2027.gz", DESC)
+    nlm.publish("supp2027.gz", SUPP)
+    updater = _updater(tmp_path, nlm, year=2027)
+    assert updater.update().production_year == 2027
+    nlm.outage = True
+
+    result = updater.update()
+
+    assert (result.status, result.error) == ("failed", "HTTPStatusError: NLM answered HTTP 503")
+    current = updater.installation.current()
+    assert current is not None and current.production_year == 2027
 
 
 @pytest.mark.parametrize(("today", "pinned"), [(2026, None), (2027, None), (2028, 2026)])

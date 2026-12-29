@@ -8,7 +8,6 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from Bio.Entrez.Parser import StringElement
 
 from pubmed_search.application.evidence_check import EvidenceCheckService, EvidenceItem
 from pubmed_search.domain.entities.article import ArticleType
@@ -17,6 +16,7 @@ from pubmed_search.domain.services.publication_integrity import assess_integrity
 from pubmed_search.domain.services.quote_grounding import quote_in_source
 from pubmed_search.domain.services.study_design import classify_study_design
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
+from pubmed_search.infrastructure.ncbi.entrez_xml import StringElement
 from pubmed_search.presentation.mcp_server.tools.discovery import register_discovery_tools
 
 _UPDATE_OF_PREPRINT = {"publication_types": ["Journal Article"], "comments_corrections": [{"ref_type": "UpdateOf"}]}
@@ -68,7 +68,7 @@ def _parsed(parts: list[Any]) -> tuple[str, list[dict[str, Any]]]:
 
 
 def _part(text: str, label: str) -> StringElement:
-    return StringElement(text, "AbstractText", {"Label": label}, None)
+    return StringElement(text, {"Label": label})
 
 
 def test_section_labels_stay_in_the_text_and_offsets_skip_them() -> None:

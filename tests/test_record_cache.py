@@ -9,11 +9,11 @@ from contextlib import closing
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from Bio import Entrez
 
 from pubmed_search.infrastructure.cache import record_cache as record_cache_module
 from pubmed_search.infrastructure.cache.record_cache import PublicRecordCache, build_record_cache
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
+from pubmed_search.infrastructure.ncbi.base import Entrez
 from pubmed_search.shared.settings import AppSettings
 
 if TYPE_CHECKING:

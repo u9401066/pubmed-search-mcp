@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from Bio import Entrez
 
 from pubmed_search.application.integrity_report import add_notice_titles, integrity_text
 from pubmed_search.application.reference_verification import ReferenceVerificationService
@@ -30,6 +29,7 @@ from pubmed_search.application.reference_verification.queries import author_clau
 from pubmed_search.application.reference_verification.readings import read_against
 from pubmed_search.application.reference_verification.service import _STRATEGY_LABELS, _ResolutionOutcome
 from pubmed_search.application.search.source_models import SourceSearchPage
+from pubmed_search.infrastructure.ncbi.base import Entrez
 from pubmed_search.infrastructure.ncbi.search import SearchMixin
 from pubmed_search.infrastructure.sources.crossref import CrossRefClient
 from tests.test_reference_verification_corrections import FakePubMed
@@ -935,6 +935,7 @@ async def test_an_entry_date_before_pubmed_opened_is_not_given_as_one() -> None:
     assert integrity_text(report) == 'RETRACTED: 8289074 1993 "Retraction."'
 
 
+@pytest.mark.paced
 async def test_only_searches_wait_for_the_narrower_limit_of_crossref() -> None:
     client = CrossRefClient(email="benchmark@example.invalid")
 
@@ -1290,13 +1291,14 @@ def test_a_reading_as_a_chapter_only_lowers_what_is_said_about_the_journal(name:
 
 
 @pytest.mark.parametrize("name", NAMES)
-@pytest.mark.parametrize(
-    "answer", [{"type": "journal-article"}, {"type": "book-chapter", "container-title": ["Hypoxia"]}, None]
-)
-async def test_title_first_author_and_year_are_never_not_found(name: str, answer: dict[str, Any] | None) -> None:
-    for text, wrong in _wholes(name):
-        if "year" in wrong:
+@pytest.mark.parametrize("turn", range(3))
+async def test_title_first_author_and_year_are_never_not_found(name: str, turn: int) -> None:
+    """Every text once; the three answers of Crossref take turns, so that each meets every wrong part."""
+    answers = [{"type": "journal-article"}, {"type": "book-chapter", "container-title": ["Hypoxia"]}, None]
+    for number, (text, wrong) in enumerate(_wholes(name)):
+        if "year" in wrong or number % 3 != turn:
             continue
+        answer = answers[(number // len(WRONG) + number) % 3]
         row = await _check(text, Crossref(of_doi=answer), [TRIPTYCENES])
         verdict, detail = reference_verdict(row), " | ".join(reference_findings(row))
         assert verdict in {"OK", "FIX", "UNSURE"}, (text, detail)

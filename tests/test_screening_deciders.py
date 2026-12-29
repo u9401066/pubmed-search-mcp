@@ -9,10 +9,13 @@ the decision model is no longer asked once the learner can rank.
 
 from __future__ import annotations
 
+import sys
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
 
+from pubmed_search.application.deciders import screening
 from pubmed_search.application.deciders.screening import (
     LEARNED,
     LEXICAL,
@@ -36,6 +39,7 @@ from pubmed_search.application.decision_model import (
     DecisionQuestion,
 )
 from pubmed_search.application.evidence_ledger import EvidenceLedgerService
+from pubmed_search.application.evidence_ledger import service as ledger_service
 from pubmed_search.domain.value_objects.domain_events import DECISION_POLICY_APPLIED
 from pubmed_search.infrastructure.event_log import SQLiteEventLog
 from pubmed_search.infrastructure.evidence_ledger import SQLiteEvidenceLedgerStore
@@ -241,6 +245,52 @@ async def test_decisions_retrain_the_order(tmp_path: Path) -> None:
     assert events[0].event.data["head"][:2] == _pmids(batch)
 
 
+async def test_batches_reuse_the_prepared_texts_while_the_queue_moves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two agents, so leases hide records in turn, and more open records than are ranked at once.
+    topics = ("dexmedetomidine delirium trial", "hip fracture registry")
+    texts = {str(pmid): (f"{topics[pmid % 2]} group{pmid % 7}", "") for pmid in range(100, 160)}
+    monkeypatch.setattr(sys.modules[__name__], "LEDGER_TEXTS", texts)
+    monkeypatch.setattr(ledger_service, "SCREENING_RANK_LIMIT", 20)
+    monkeypatch.setattr(ledger_service, "SCREENING_TRAIN_LIMIT", 40)
+    monkeypatch.setattr(ledger_service, "SCREENING_TEXT_BLOCK", 30)
+    prepared: list[int] = []
+    prepare = screening.tfidf_matrix
+
+    def counted(documents: Sequence[Sequence[str]]) -> Any:
+        prepared.append(len(documents))
+        return prepare(documents)
+
+    screening._text_matrix.cache_clear()
+    monkeypatch.setattr(screening, "tfidf_matrix", counted)
+    service = _ledger(tmp_path)
+
+    def decisions(pmids: list[str]) -> list[dict[str, str]]:
+        return [
+            {"pmid": pmid, "decision": "exclude" if int(pmid) % 2 else "include", "reason": "topic"} for pmid in pmids
+        ]
+
+    await service.record("dex", agent="a", dispositions=decisions(["100", "101"]))
+    held: dict[str, list[str]] = {}
+    for _ in range(6):
+        for agent in ("a", "b"):
+            if held.get(agent):
+                await service.record("dex", agent=agent, dispositions=decisions(held[agent]))
+            batch = await service.next_batch("dex", agent=agent, kind="screen", limit=2)
+            assert batch["prioritized_by"]["basis"] == LEARNED
+            assert batch["prioritized_by"]["ranked"] == 20
+            held[agent] = _pmids(batch)
+    assert prepared == [30, 60]
+
+
+def test_the_learner_reads_whole_blocks_of_the_queue_unless_that_is_far_more_than_it_needs() -> None:
+    state: Any = SimpleNamespace(records=[{"pmid": str(pmid)} for pmid in range(20_000)])
+    assert len(ledger_service._learner_records(state, ["3", "998"])) == 1_000
+    assert len(ledger_service._learner_records(state, ["3", "8999"])) == 9_000
+    assert ledger_service._learner_records(state, ["9000", "3"]) == ["9000", "3"]
+
+
 async def test_switching_the_deciders_off_keeps_insertion_order(tmp_path: Path) -> None:
     batch = await _ledger(tmp_path, deciders="off").next_batch("dex", agent="a", kind="screen", limit=3)
 
@@ -388,3 +438,29 @@ async def test_insertion_order_gets_no_stopping_signal(tmp_path: Path) -> None:
     batch = await _ledger(tmp_path, deciders="off").next_batch("dex", agent="a", kind="screen", limit=3)
     assert "prioritized_by" not in batch
     assert "stopping" not in batch
+
+
+async def test_a_ledger_ranked_under_an_older_policy_opens_and_records_the_new_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    decided = [
+        {"pmid": "13", "decision": "include", "reason": "trial"},
+        {"pmid": "11", "decision": "exclude", "reason": "registry"},
+    ]
+    service = _ledger(tmp_path)
+    await service.record("dex", agent="a", dispositions=decided)
+    with monkeypatch.context() as patch:
+        patch.setattr("pubmed_search.application.evidence_ledger.service.POLICY_VERSION", "screening-priority/1")
+        await service.next_batch("dex", agent="a", kind="screen", limit=2)
+
+    events = SQLiteEventLog(tmp_path)
+    reopened = EvidenceLedgerService(
+        SQLiteEvidenceLedgerStore(tmp_path), TextRecords(), events=events, screening_deciders=ScreeningDeciders()
+    )
+    await reopened.record("dex", agent="a", dispositions=[{"pmid": "12", "decision": "exclude", "reason": "off topic"}])
+    batch = await reopened.next_batch("dex", agent="a", kind="screen", limit=2)
+
+    assert batch["prioritized_by"]["labels"] == {"include": 1, "exclude": 2}
+    recorded = [event.event.data["policy"] for event in events.read(types=[DECISION_POLICY_APPLIED])]
+    assert recorded == ["screening-priority/1", POLICY_VERSION]
+    assert POLICY_VERSION != "screening-priority/1"

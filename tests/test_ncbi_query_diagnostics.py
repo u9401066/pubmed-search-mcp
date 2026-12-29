@@ -1,6 +1,6 @@
 """PubMed ESearch diagnostics reach callers instead of only the log.
 
-Record shapes mirror Biopython ``Entrez.read`` output observed live on
+Record shapes mirror ``Entrez.read`` output observed live on
 2026-11-25: a quoted MeSH heading that does not exist is reported under
 ``WarningList.QuotedPhraseNotFound`` with its field tag, while an unquoted
 unknown term is reported under ``ErrorList.PhraseNotFound`` without it.
