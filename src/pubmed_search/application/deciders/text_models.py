@@ -5,6 +5,7 @@ found that a TF-IDF logistic regression retrained on the screener's own
 decisions ranked CLEF TAR records twice as well as a zero-shot model, and that
 BM25 against the review question matched the zero-shot model. Both need no
 service, no download and no GPU, so they can run inside every MCP process.
+The regression itself is in ``logistic.py``.
 
 The models are deterministic: the same records and labels give the same
 scores, which keeps a ranked screening queue reproducible.
@@ -14,17 +15,23 @@ from __future__ import annotations
 
 import itertools
 import math
-import re
-from collections import Counter
-from dataclasses import dataclass
+from collections import Counter, defaultdict
+from functools import partial
+from operator import getitem, itemgetter
 from typing import TYPE_CHECKING
 
-import numpy as np
+from pubmed_search.application.deciders.logistic import (
+    SparseRows,
+    fit_logistic,
+    logistic_margins,
+    predict_logistic,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-_TOKEN = re.compile(r"[a-z0-9]+")
+#: Every byte that is not a lower-case letter or a digit becomes a space.
+_WORD_BYTES = bytes(byte if chr(byte) in "abcdefghijklmnopqrstuvwxyz0123456789" else 32 for byte in range(256))
 # Common English function words; content words in biomedical titles stay.
 STOP_WORDS = frozenset(
     """
@@ -41,7 +48,8 @@ STOP_WORDS = frozenset(
 
 def tokenize(text: str) -> list[str]:
     """Lower-cased alphanumeric tokens without function words or single characters."""
-    return [token for token in _TOKEN.findall(text.lower()) if len(token) > 1 and token not in STOP_WORDS]
+    words = text.lower().encode("ascii", "replace").translate(_WORD_BYTES).decode("ascii").split()
+    return [word for word in words if len(word) > 1 and word not in STOP_WORDS]
 
 
 def bm25_scores(
@@ -66,124 +74,79 @@ def bm25_scores(
     return scores
 
 
-@dataclass(frozen=True)
-class SparseRows:
-    """Row-compressed sparse matrix (CSR) without a SciPy dependency."""
-
-    data: np.ndarray
-    indices: np.ndarray
-    indptr: np.ndarray
-    n_features: int
-
-    @property
-    def n_rows(self) -> int:
-        return len(self.indptr) - 1
-
-    def take(self, rows: Sequence[int]) -> SparseRows:
-        data, indices, indptr = [], [], [0]
-        for row in rows:
-            start, end = self.indptr[row], self.indptr[row + 1]
-            data.append(self.data[start:end])
-            indices.append(self.indices[start:end])
-            indptr.append(indptr[-1] + end - start)
-        return SparseRows(
-            np.concatenate(data) if data else np.zeros(0),
-            np.concatenate(indices) if indices else np.zeros(0, dtype=np.int64),
-            np.asarray(indptr, dtype=np.int64),
-            self.n_features,
-        )
-
-    def dot(self, weights: np.ndarray) -> np.ndarray:
-        """X @ w."""
-        products = self.data * weights[self.indices]
-        sums = np.zeros(self.n_rows)
-        lengths = np.diff(self.indptr)
-        nonempty = lengths > 0
-        if products.size:
-            sums[nonempty] = np.add.reduceat(products, self.indptr[:-1][nonempty])
-        return sums
-
-    def tdot(self, values: np.ndarray) -> np.ndarray:
-        """X.T @ v."""
-        repeated = np.repeat(values, np.diff(self.indptr))
-        return np.bincount(self.indices, weights=self.data * repeated, minlength=self.n_features)
+#: A term and its count in a document are kept as ``count << _TERM_BITS | term``:
+#: a million small tuples would keep the garbage collector busy.
+_TERM_BITS = 40
+_TERM_MASK = (1 << _TERM_BITS) - 1
 
 
 def tfidf_matrix(documents: Sequence[Sequence[str]], *, min_df: int = 2) -> SparseRows:
     """Unigram+bigram TF-IDF rows (sublinear tf, smoothed idf, L2-normalized).
 
     Terms in fewer than ``min_df`` documents are dropped: a word seen once
-    cannot generalize from one record to another.
+    cannot generalize from one record to another. Terms are numbered as they
+    appear, so nothing here depends on hash order.
     """
-    grams = [[*document, *(f"{a} {b}" for a, b in itertools.pairwise(document))] for document in documents]
-    df: Counter[str] = Counter()
-    for gram in grams:
-        df.update(set(gram))
-    vocabulary = {term: index for index, term in enumerate(sorted(term for term, n in df.items() if n >= min_df))}
+    once, repeated, n_terms = _numbered_terms(documents)
+    df = [0] * (n_terms + 1)
+    for row in once:
+        for term in row:
+            df[term] += 1
+    for row in repeated:
+        for counted in row:
+            df[counted & _TERM_MASK] += 1
     total = len(documents)
-    idf = np.zeros(len(vocabulary))
-    for term, index in vocabulary.items():
-        idf[index] = math.log((1 + total) / (1 + df[term])) + 1
-    data: list[float] = []
-    indices: list[int] = []
-    indptr = [0]
-    for gram in grams:
-        counts = Counter(term for term in gram if term in vocabulary)
-        row = sorted((vocabulary[term], (1 + math.log(n)) * idf[vocabulary[term]]) for term, n in counts.items())
-        norm = math.sqrt(sum(value * value for _, value in row)) or 1.0
-        indices.extend(index for index, _ in row)
-        data.extend(value / norm for _, value in row)
-        indptr.append(len(indices))
-    return SparseRows(
-        np.asarray(data, dtype=float),
-        np.asarray(indices, dtype=np.int64),
-        np.asarray(indptr, dtype=np.int64),
-        len(vocabulary),
-    )
+    # Column 0 is padding (see SparseRows); terms below min_df land there.
+    column_of = [0] * len(df)
+    values = [0.0]
+    for term, n in enumerate(df):
+        if n >= max(min_df, 1):
+            column_of[term] = len(values)
+            values.append(math.log((1 + total) / (1 + n)) + 1)
+    variant_of: dict[int, int] = {}
+    variant_columns: list[int] = []
+    variant_factors: list[float] = []
+    for number, row in enumerate(repeated):
+        kept = [counted for counted in row if column_of[counted & _TERM_MASK]]
+        for counted in kept:
+            if counted not in variant_of:
+                variant_of[counted] = len(variant_columns)
+                variant_columns.append(column_of[counted & _TERM_MASK])
+                variant_factors.append(1 + math.log(counted >> _TERM_BITS))
+        repeated[number] = list(map(variant_of.__getitem__, kept))
+    squares = [value * value for value in values]
+    variant_squares = [
+        squares[column] * factor * factor for column, factor in zip(variant_columns, variant_factors, strict=True)
+    ]
+    scales = []
+    for number, row in enumerate(once):
+        once[number] = columns = [0, 0, *filter(None, map(column_of.__getitem__, row))]
+        norm = sum(itemgetter(*columns)(squares)) + sum(map(variant_squares.__getitem__, repeated[number]))
+        scales.append(1 / math.sqrt(norm) if norm else 0.0)
+    return SparseRows(once, repeated, scales, values, variant_columns, variant_factors)
 
 
-def _sigmoid(values: np.ndarray) -> np.ndarray:
-    return np.asarray(1.0 / (1.0 + np.exp(-np.clip(values, -35, 35))))
+def _numbered_terms(documents: Sequence[Sequence[str]]) -> tuple[list[list[int]], list[list[int]], int]:
+    """Per document, the terms it holds once and those it repeats (with their count); and how many terms exist.
 
-
-def fit_logistic(
-    rows: SparseRows, labels: Sequence[int], *, c: float = 1.0, iterations: int = 300
-) -> tuple[np.ndarray, float]:
-    """L2-regularized logistic regression with balanced class weights.
-
-    Minimizes the class-weighted mean log loss plus ``||w||^2 / (2 c n)``
-    (the scikit-learn objective divided by ``n``) with Nesterov-accelerated
-    gradient descent. Rows are L2-normalized, so a fixed step converges.
+    Terms are numbered from 1. Bigrams are looked up by first word, because many
+    small tables are read faster than one huge one.
     """
-    y = np.asarray(labels, dtype=float)
-    n = len(y)
-    positives = float(y.sum())
-    if n == 0 or positives in (0.0, float(n)):
-        msg = "logistic regression needs both classes"
-        raise ValueError(msg)
-    sample_weight = np.where(y == 1, n / (2 * positives), n / (2 * (n - positives))) / n
-    regularization = 1.0 / (c * n)
-    # Weights sum to 1 and rows have unit norm (plus the bias column), so the
-    # Hessian's largest eigenvalue is at most 0.25 * 2 + regularization.
-    step = 1.0 / (0.5 + regularization)
-    weights = np.zeros(rows.n_features)
-    bias = 0.0
-    previous_weights, previous_bias = weights.copy(), bias
-    for iteration in range(1, iterations + 1):
-        momentum = (iteration - 1) / (iteration + 2)
-        look_weights = weights + momentum * (weights - previous_weights)
-        look_bias = bias + momentum * (bias - previous_bias)
-        error = (_sigmoid(rows.dot(look_weights) + look_bias) - y) * sample_weight
-        gradient = rows.tdot(error) + regularization * look_weights
-        previous_weights, previous_bias = weights, bias
-        weights = look_weights - step * gradient
-        bias = look_bias - step * float(error.sum())
-    return weights, bias
-
-
-def predict_logistic(rows: SparseRows, model: tuple[np.ndarray, float]) -> np.ndarray:
-    weights, bias = model
-    return _sigmoid(rows.dot(weights) + bias)
+    next_term = itertools.count(1).__next__
+    words: defaultdict[str, int] = defaultdict(next_term)
+    bigrams: defaultdict[int, defaultdict[int, int]] = defaultdict(partial(defaultdict, next_term))
+    once: list[list[int]] = []
+    repeated: list[list[int]] = []
+    for document in documents:
+        terms = list(map(words.__getitem__, document))
+        terms += list(map(getitem, map(bigrams.__getitem__, terms), terms[1:]))
+        counts = Counter(terms)
+        several = [n << _TERM_BITS | term for term, n in counts.items() if n > 1]
+        for counted in several:
+            del counts[counted & _TERM_MASK]
+        once.append(list(counts))
+        repeated.append(several)
+    return once, repeated, next_term() - 1
 
 
 def ranks(scores: Sequence[float]) -> list[float]:
@@ -212,6 +175,7 @@ __all__ = [
     "SparseRows",
     "bm25_scores",
     "fit_logistic",
+    "logistic_margins",
     "mean_rank",
     "predict_logistic",
     "ranks",

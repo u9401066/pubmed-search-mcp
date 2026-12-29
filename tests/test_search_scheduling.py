@@ -18,6 +18,7 @@ from tests.fixtures.pipeline_runners import pipeline_executor
 
 
 @pytest.mark.parametrize("provider,capacity", [("ncbi", 1), ("rest", 2)])
+@pytest.mark.paced
 async def test_production_provider_instances_share_default_capacity(provider, capacity):
     full, release = asyncio.Event(), asyncio.Event()
     active = peak = calls = 0

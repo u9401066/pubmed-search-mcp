@@ -14,12 +14,11 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from Bio import Entrez
-
 from pubmed_search.domain.value_objects.article_identifiers import try_normalize_pmid
 
 from .base import (
     DEFAULT_ENTREZ_TOOL,
+    Entrez,
     NCBIProviderSchemaError,
     execute_entrez_operation,
     raise_ncbi_infrastructure_error,
@@ -66,7 +65,7 @@ class UtilsMixin:
         )
 
     def _entrez_runtime_kwargs(self) -> dict[str, Any]:
-        """Return consistent Bio.Entrez runtime metadata for this caller."""
+        """Return consistent Entrez runtime metadata for this caller."""
         return {
             "email": getattr(self, "_email", None),
             "api_key": getattr(self, "_api_key", None),

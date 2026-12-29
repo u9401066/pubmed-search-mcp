@@ -532,7 +532,7 @@ def register_export_tools(
                     "Notes were written to isolated tenant storage. Use the returned logical locators; "
                     "server filesystem paths are intentionally hidden."
                 )
-            return json.dumps(result, ensure_ascii=False, indent=2)
+            return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
         except ValueError as e:
             return ResponseFormatter.error(

@@ -544,7 +544,7 @@ def _generate_skill_tools_reference(stats: dict, tool_details: dict) -> str:
         "uvx -q --from pubmed-search-mcp pubmed-search search 'remimazolam[tiab] AND delirium[tiab]' --all -o hits.tsv",
         "```",
         "",
-        "其他子指令：`count`、`fetch`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`trials`、`mesh`、`check-refs`、`check-quotes`、`fields`（各有 `-h`）。`trials NCT... --adverse` 列出已公布的不良事件。與工具同一套服務，每筆一行、不截斷。",
+        "其他子指令：`count`、`fetch`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`trials`、`mesh`、`check-refs`、`check-quotes`、`fields`、`sources`（各有 `-h`）。`trials NCT...` 加 `--outcomes` 或 `--adverse` 列出已公布的結果或不良事件；`check-quotes` 也能找出引文的出處。與工具同一套服務，每筆一行、不截斷。",
         "",
         "## 描述",
         f"所有 {total} 個 MCP 工具的完整參考，包含參數說明和使用範例。",

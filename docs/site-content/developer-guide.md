@@ -107,20 +107,47 @@ Use `uv run python scripts/count_mcp_tools.py --json` as the source of truth for
 
 ## Adding A Source Connector
 
-Source connectors belong behind infrastructure boundaries. Keep provider-specific concerns out of MCP tool files.
+Every service that the software contacts has one entry in
+`src/pubmed_search/infrastructure/sources/service_catalog.py`. The
+[list of external services](#/external-services), `pubmed-search sources` and the resource
+`pubmed://sources` are made from it. Start there and let one test tell you what is still missing:
 
-Recommended flow:
+```bash
+uv run pytest -q tests/test_service_catalog.py
+```
 
-1. Add the provider client or adapter under `infrastructure/sources/` or the appropriate infrastructure package.
-2. Model any stable cross-source concept in domain/application before it reaches presentation.
-3. Gate commercial or credentialed connectors behind explicit settings.
-4. Make the connector default-off if it depends on licensed access.
-5. Add mocked tests for CI. Keep live integration tests opt-in with
-   `PUBMED_RUN_LIVE_TESTS=1 uv run pytest -m integration` (PowerShell: set
-   `$env:PUBMED_RUN_LIVE_TESTS='1'` first).
-6. Update source contracts and user docs with rate limits, rights expectations, optional keys, and provenance behavior.
+1. **Client.** Write it under `infrastructure/sources/` with `BaseAPIClient`. Put its pace in
+   `SECONDS_BETWEEN_REQUESTS` at the top of the module, and `SECONDS_BETWEEN_REQUESTS_WITH_KEY` when a key allows
+   more. The test now names each host that the catalog does not know, and the module that sends requests.
+2. **Catalog entry.** Add an `ExternalService`: roles, what it does in English and Traditional Chinese, hosts, module,
+   official documentation, credentials, and in `other_paces` the requests that do not keep the pace of the module. A new environment variable needs a field in `shared/settings.py` first. The
+   test now names what does not agree yet: the settings, the registries, the documentation link, the weekly check.
+3. **Where it is used**, one or more:
+   - *Search:* a `SourceDefinition` in `infrastructure/sources/registry.py` and the adapter in
+     `_DEFAULT_SEARCH_ADAPTER_NAMES` of `unified_broker.py`; the entry names it in `search_keys`.
+     `tests/test_source_registry.py` and `tests/test_unified_broker_correctness.py` fail until both agree. The first
+     one lists the sources that `all` asks: change that list on purpose.
+   - *Links to a full text:* a method in `fulltext_discovery.py` and a line in
+     `FulltextDownloader._build_link_source_calls`; the entry names it in `link_keys`.
+   - *A step of `get_fulltext`:* `application/fulltext/registry.py` and `service.py`; the entry names it in
+     `fulltext_keys`. The order on the generated page follows the registry.
+4. **Tests.** Mock the provider for the client: result, empty result, timeout, 429, changed format. If the service
+   needs no contract, add a small test of the real one to `tests/test_provider_contracts_live.py` (an outage skips, a
+   changed format fails), name it in `live_check`, and run it once with `PUBMED_RUN_LIVE_TESTS=1` and
+   `-m integration`.
+5. **Pages.** The commit hook `external-services-sync` checks the first, `tests/test_docs_site_sync.py` both.
 
-Do not silently add a provider to `source="all"` if it can fail without credentials or has licensing constraints.
+   ```bash
+   uv run python scripts/build_external_services.py
+   uv run python scripts/build_docs_site.py
+   ```
+
+6. **Rights.** Add rights, provenance and what an agent may promise to
+   [Source contracts](#/source-contracts). The generated page has the rest.
+
+A licensed source stays off until a setting turns it on. Do not add a provider to `source="all"` if it can fail
+without credentials. Model a concept that several sources share in domain or application before it reaches
+presentation, and keep provider details out of MCP tool files.
 
 ## Search And Session Behavior
 
@@ -321,6 +348,6 @@ Before publishing or pushing integration-heavy changes:
 3. Inspect `git status --short` and stage only intentional files.
 4. Confirm generated files changed for source changes that require generation.
 5. Push and check GitHub Actions, especially the Pages workflow when docs changed.
-6. To release, merge a version bump (pyproject, `__version__`, CHANGELOG). When
-   master CI passes, `release-tag.yml` tags that commit and starts `publish.yml`
+6. To release, merge a version bump (pyproject, `__version__`, CHANGELOG).
+   `release-tag.yml` then tags that commit and starts `publish.yml`
    on the tag. Pushing the tag by hand still works; the workflow then skips it.

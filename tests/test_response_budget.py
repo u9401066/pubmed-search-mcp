@@ -83,7 +83,7 @@ async def test_summary_detail_steps_down_and_keeps_every_record(monkeypatch: pyt
     budget = payload["response_budget"]
     assert budget["requested_detail"] == "summary" and budget["detail"] in {"compact", "list"}
     assert (budget["shown"], budget["omitted"]) == (20, 0)
-    assert budget["compact_json"] is True and "\n" not in raw  # indentation went first
+    assert "\n" not in raw
 
 
 async def test_records_are_omitted_only_after_the_lightest_detail_and_say_so(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -48,8 +48,9 @@ from pubmed_search.infrastructure.http.safe_outbound import (
 from pubmed_search.infrastructure.sources.base_client import _CONTINUE, BaseAPIClient
 from pubmed_search.infrastructure.sources.contact import page_user_agent
 from pubmed_search.infrastructure.sources.europe_pmc import EPMC_FULLTEXT_ACCEPT, is_fulltext_not_served
+from pubmed_search.infrastructure.sources.europe_pmc_files import article_file_policy
 from pubmed_search.infrastructure.sources.jats import figure_row, inline_text, read_figures
-from pubmed_search.infrastructure.sources.ncbi_pmc import parse_pmc_article
+from pubmed_search.infrastructure.sources.ncbi_pmc import get_ncbi_pmc_client, parse_pmc_article
 from pubmed_search.infrastructure.sources.pmc_html import configured_page_contact, is_bot_challenge
 from pubmed_search.infrastructure.sources.pmc_oa_storage import (
     PMC_OA_HOST,
@@ -74,6 +75,8 @@ ALLOWED_IMAGE_DOMAINS = frozenset(
         PMC_OA_HOST,
     }
 )
+
+SECONDS_BETWEEN_REQUESTS = 0.2
 
 # PMC article page for HTML scraping fallback
 PMC_ARTICLE_BASE = "https://pmc.ncbi.nlm.nih.gov/articles"
@@ -143,7 +146,7 @@ class FigureClient(BaseAPIClient):
         super().__init__(
             base_url="",  # Multiple base URLs used
             timeout=timeout,
-            min_interval=0.2,  # 5 req/sec max
+            min_interval=SECONDS_BETWEEN_REQUESTS,
         )
         self._deadline_seconds = deadline_seconds
         self._host_breakers: dict[str, CircuitBreaker] = {}
@@ -153,7 +156,7 @@ class FigureClient(BaseAPIClient):
         policy = super()._execution_policy_for(url)
         host = urlparse(url).hostname or ""
         pace = policy.rate_limit
-        return replace(
+        policy = replace(
             policy,
             rate_limit=replace(pace, name=f"{pace.name}:{host}") if pace else None,
             concurrency_name=f"{policy.concurrency_name}:{host}",
@@ -161,6 +164,7 @@ class FigureClient(BaseAPIClient):
                 host, CircuitBreaker(failure_threshold=10, recovery_timeout=60.0)
             ),
         )
+        return article_file_policy(policy, url)
 
     async def get_article_figures(
         self,
@@ -210,7 +214,7 @@ class FigureClient(BaseAPIClient):
             [
                 *([HedgedAttempt("article_xml", known)] if xml else []),
                 HedgedAttempt("europepmc", lambda: from_xml(self._fetch_epmc_xml(pmcid))),
-                HedgedAttempt("pmc_efetch", lambda: from_xml(self._fetch_pmc_efetch_xml(pmcid.replace("PMC", "")))),
+                HedgedAttempt("pmc_efetch", lambda: from_xml(self._fetch_pmc_efetch_xml(pmcid))),
                 HedgedAttempt("bioc", from_bioc, start_on_hedge=False),
             ],
             usable=lambda found: found is not None,
@@ -345,16 +349,10 @@ class FigureClient(BaseAPIClient):
         except Exception:
             return None
 
-    async def _fetch_pmc_efetch_xml(self, pmcid_numeric: str) -> str | None:
-        """Fetch JATS XML from NCBI PMC efetch."""
-        url = f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id={pmcid_numeric}&rettype=xml"
+    async def _fetch_pmc_efetch_xml(self, pmcid: str) -> str | None:
+        """Fetch JATS XML from NCBI PMC efetch, with the key and within the budget of every request to that host."""
         try:
-            result = await self._make_request(
-                url,
-                headers={"Accept": "application/xml"},
-                expect_json=False,
-            )
-            return result if isinstance(result, str) else None
+            return await get_ncbi_pmc_client().get_article_xml(pmcid)
         except Exception:
             return None
 

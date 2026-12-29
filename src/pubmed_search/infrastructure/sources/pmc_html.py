@@ -65,7 +65,7 @@ from pubmed_search.infrastructure.sources.table_text import (
     table_row_lines,
 )
 from pubmed_search.shared.async_utils import RetryableOperationError, get_rate_limiter, parse_retry_after
-from pubmed_search.shared.exceptions import RateLimitError
+from pubmed_search.shared.exceptions import BrowserCheckError, RateLimitError
 from pubmed_search.shared.tenancy import current_tenant
 
 from .contact import first_contact_email, get_source_contact_email, is_configured_contact, page_user_agent
@@ -79,7 +79,7 @@ logger = logging.getLogger(__name__)
 PMC_ARTICLE_PAGE = "https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/"
 # Process-wide budget for PMC article pages (separate from E-utilities).
 PMC_HTML_RATE_LIMIT = "ncbi-pmc-article-page"
-PMC_HTML_REQUESTS_PER_SECOND = 1.0
+SECONDS_BETWEEN_REQUESTS = 1.0
 MAX_PMC_PAGE_BYTES = 4 * 1024 * 1024
 DEFAULT_PMC_PAGE_TIMEOUT_SECONDS = 20.0
 _FALLBACK_COOLDOWN_SECONDS = 30.0
@@ -1086,6 +1086,7 @@ class PMCArticlePageClient:
         self._resolver = resolver
         self._clock = clock
         self._budget = budget
+        self._asked_for_a_browser = False
 
     @staticmethod
     def article_page_url(pmcid: str) -> str:
@@ -1108,7 +1109,8 @@ class PMCArticlePageClient:
         Raises:
             RetryableOperationError: HTTP 429 (``retry_after`` when declared)
                 or a 5xx answer; a shared cooldown is applied on 429.
-            RateLimitError: PMC answered with a bot-challenge interstitial, a
+            BrowserCheckError: PMC answered with a bot-challenge interstitial, now or before the cooldown.
+            RateLimitError: A
                 cooldown is active, the per-second limiter could not be
                 acquired promptly, or an hourly page budget is spent.
             APIRequestError: Other HTTP errors (403 also applies a cooldown),
@@ -1118,7 +1120,7 @@ class PMCArticlePageClient:
         """
         normalized = normalize_pmcid(pmcid)
         url = self.article_page_url(normalized)
-        limiter = get_rate_limiter(PMC_HTML_RATE_LIMIT, rate=PMC_HTML_REQUESTS_PER_SECOND, per=1.0, conservative=True)
+        limiter = get_rate_limiter(PMC_HTML_RATE_LIMIT, rate=1.0, per=SECONDS_BETWEEN_REQUESTS, conservative=True)
         self._raise_if_cooling(limiter)
         try:
             await asyncio.wait_for(limiter.acquire(), timeout=_MAX_LIMITER_WAIT_SECONDS)
@@ -1181,7 +1183,8 @@ class PMCArticlePageClient:
             # client or the user's browser instead of retrying here.
             logger.warning("PMC article page answered with a bot challenge; backing off")
             await limiter.apply_cooldown(_CHALLENGE_COOLDOWN_SECONDS)
-            raise RateLimitError(
+            self._asked_for_a_browser = True
+            raise BrowserCheckError(
                 f"{_SERVICE_NAME} served a bot challenge instead of the article",
                 retry_after=_CHALLENGE_COOLDOWN_SECONDS,
             )
@@ -1197,10 +1200,14 @@ class PMCArticlePageClient:
         )
         return json.dumps(parsed, ensure_ascii=False)
 
-    @staticmethod
-    def _raise_if_cooling(limiter: Any) -> None:
+    def _raise_if_cooling(self, limiter: Any) -> None:
         cooling = limiter.cooldown_remaining()
-        if cooling > 0:
+        if cooling <= 0:
+            self._asked_for_a_browser = False
+        elif self._asked_for_a_browser:
+            # The reason has not changed, and only a person with a browser can remove it.
+            raise BrowserCheckError(f"{_SERVICE_NAME} still asks for a browser check", retry_after=round(cooling, 1))
+        else:
             # Never sit out a long back-off inside a get_fulltext deadline.
             raise RateLimitError(f"{_SERVICE_NAME} is cooling down", retry_after=round(cooling, 1))
 

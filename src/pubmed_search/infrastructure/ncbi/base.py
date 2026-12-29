@@ -19,8 +19,6 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, NoReturn, TypeVar
 from urllib.error import HTTPError
 
-from Bio import Entrez
-
 from pubmed_search.domain.services.mathml import plain_formulas
 from pubmed_search.shared.article_identity import plain_title
 from pubmed_search.shared.async_utils import (
@@ -36,10 +34,15 @@ from pubmed_search.shared.async_utils import (
 from pubmed_search.shared.exceptions import APIError, ErrorContext, is_retryable_error
 from pubmed_search.shared.transient_errors import classify_transient_error
 
+from . import entrez
+
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from pubmed_search.shared.async_utils import RateLimiter
+
+#: The module by the name that the other modules and the tests know it by.
+Entrez = entrez
 
 T = TypeVar("T")
 _MISSING = object()
@@ -151,8 +154,6 @@ class SearchStrategy(Enum):
 
 
 _entrez_runtime_lock = threading.Lock()
-# The transport kernel retries, also a request that is made without the lock and its settings.
-Entrez.max_tries = 1
 
 
 @dataclass(frozen=True)
@@ -191,6 +192,11 @@ _NCBI_RETRYABLE_MESSAGES = (
 )
 
 
+#: NCBI allows three requests a second, and ten with an API key.
+SECONDS_BETWEEN_REQUESTS = 1.0 / 3.0
+SECONDS_BETWEEN_REQUESTS_WITH_KEY = 1.0 / 10.0
+
+
 def build_ncbi_execution_policy(
     *,
     api_key: str | None = None,
@@ -201,8 +207,6 @@ def build_ncbi_execution_policy(
     base_delay: float = 1.0,
 ) -> RequestExecutionPolicy:
     """Build the shared transport policy used by all Entrez operations."""
-    rate = 10.0 if api_key else 3.0
-
     return RequestExecutionPolicy(
         service_name=service_name,
         timeout=timeout,
@@ -213,7 +217,9 @@ def build_ncbi_execution_policy(
             max_delay=max(base_delay * 8, 30.0),
             retryable_messages=_NCBI_RETRYABLE_MESSAGES,
         ),
-        rate_limit=RateLimitPolicy(name="ncbi-entrez", rate=1.0, per=1.0 / rate),
+        rate_limit=RateLimitPolicy(
+            name="ncbi-entrez", rate=1.0, per=SECONDS_BETWEEN_REQUESTS_WITH_KEY if api_key else SECONDS_BETWEEN_REQUESTS
+        ),
         # NCBI limits how many requests start per second, not how many are open; it sends one answer at about
         # 3 MB/s, so a long list of records is read three times as fast this way.
         concurrency_limit=3,
@@ -244,7 +250,7 @@ def _attempt_entrez(callable_obj: Any, *args: Any, **kwargs: Any) -> Any:
     except HTTPError as exc:
         if exc.code not in RetryPolicy().retryable_status_codes:
             raise
-        # urllib/Bio.Entrez exposes headers rather than retry_after. Keep
+        # urllib exposes headers rather than retry_after. Keep
         # server cooldowns visible to the shared transport before retrying.
         retry_after = parse_retry_after(exc.headers.get("Retry-After")) if exc.headers else None
         exc.close()
@@ -287,7 +293,7 @@ def run_entrez_callable(
     tool: str = DEFAULT_ENTREZ_TOOL,
     **kwargs: Any,
 ) -> Any:
-    """Execute a Bio.Entrez callable with isolated runtime configuration."""
+    """Execute an Entrez callable with isolated runtime configuration."""
 
     with _entrez_runtime_lock:
         snapshot = {

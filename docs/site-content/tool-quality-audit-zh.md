@@ -252,7 +252,7 @@ Dependency 欄列出主要 application service、store 或 external adapter，�
 
 | Tool | 角色 | 主要依賴與關係 | Side effect 與契約 |
 | --- | --- | --- | --- |
-| `unified_search` | Canonical 多來源文獻搜尋與可選 pipeline 執行。 | Unified request planner、query intelligence、source registry 與 adapter、result aggregator、search-run journal、artifact envelope；持久化研究 lineage 僅由 Research Chronicle 負責。 | write；strict；non-idempotent、open-world；記錄 run 並可能保存 result artifact。預印本排除明示為 heuristic（`exclude_detected_preprints`），result-order metadata 使用 `rank_percentile`，recall/precision 標為未驗證 proxy，且 PubMed 不宣告 systematic traversal。 |
+| `unified_search` | Canonical 多來源文獻搜尋與可選 pipeline 執行。 | Unified request planner、query intelligence、source registry 與 adapter、result aggregator、search-run journal、artifact envelope；持久化研究 lineage 僅由 Research Chronicle 負責。 | write；strict；idempotent、open-world；記錄 run 並可能保存 result artifact。預印本排除明示為 heuristic（`exclude_detected_preprints`），result-order metadata 使用 `rank_percentile`，recall/precision 標為未驗證 proxy，且 PubMed 不宣告 systematic traversal。 |
 
 ### 2. `query_intelligence` — 查詢規劃與驗證
 
@@ -260,7 +260,7 @@ Dependency 欄列出主要 application service、store 或 external adapter，�
 | --- | --- | --- | --- |
 | `validate_pico_plan` | 驗證 agent 產生的 PICO plan 並建立可執行搜尋 handoff。 | PICO plan model 與 validator；輸出交給 `unified_search`，不是第二套搜尋引擎。 | none；strict tagged plan；read-only、idempotent、local-only。 |
 | `generate_search_queries` | 產生 PubMed query variant、MeSH expansion 與拼字感知建議。 | Strategy generator、NCBI translation、MeSH 與 spelling service；補充 `validate_pico_plan`。 | none；strict bounded topic；read-only、idempotent、open-world。 |
-| `analyze_search_query` | 本機分析查詢意圖，或實測各可調條件排除的篇目。 | `QueryAnalyzer` 支援查詢規劃。指定組合比較時使用 PubMed ESearch 與租戶 session artifact。 | write，有界條件，預查寫入 artifact，non-idempotent、open-world。 |
+| `analyze_search_query` | 本機分析查詢意圖，或實測各可調條件排除的篇目。 | `QueryAnalyzer` 支援查詢規劃。指定組合比較時使用 PubMed ESearch 與租戶 session artifact。 | none；read-only、有界條件，預查會保留計數依據，idempotent、open-world。 |
 
 ### 3. `discovery` — 論文與引用探索
 
@@ -284,7 +284,7 @@ Dependency 欄列出主要 application service、store 或 external adapter，�
 
 | Tool | 角色 | 主要依賴與關係 | Side effect 與契約 |
 | --- | --- | --- | --- |
-| `get_fulltext` | 依 explicit source 與 access policy 解析並取得全文。 | Fulltext service 與 registry、已登錄（supplied）全文、PMC、Europe PMC、單篇才讀的 PMC 文章頁、Unpaywall、CORE、institutional adapter 與 immutable typed link discovery；partial source coverage 會一路進入 artifact persistence。 | write；判別式 `source`；non-idempotent、open-world；可能保存大型 full-text artifact；回傳精確 coverage status、completed/attempted source key、sanitized source error、取得出處，沒有可用正文時另附有序的 `fulltext_plan`。 |
+| `get_fulltext` | 依 explicit source 與 access policy 解析並取得全文。 | Fulltext service 與 registry、已登錄（supplied）全文、PMC、Europe PMC、單篇才讀的 PMC 文章頁、Unpaywall、CORE、institutional adapter 與 immutable typed link discovery；partial source coverage 會一路進入 artifact persistence。 | none；read-only、判別式 `source`；idempotent、open-world；可能快取大型 full-text artifact；回傳精確 coverage status、completed/attempted source key、sanitized source error、取得出處，沒有可用正文時另附有序的 `fulltext_plan`。 |
 | `register_fulltext` | 以必填 provenance 保存 host agent 或使用者取得的文章文字，供後續重用。 | Application intake service 與 tenant supplied-fulltext store；與 provider 路徑共用 JATS／HTML／PDF adapter；由 `get_fulltext`、筆記匯出與 Chronicle 證據查詢讀回。 | destructive（取代該文目前提供的文字）；判別式 `source`、封閉的 provenance 物件、有上界的 content 或允許清單內的本機檔案；non-idempotent、local-only；保存 artifact；從不標為 provider 驗證。 |
 | `get_text_mined_terms` | 取得單一 explicit article source 的 provider text-mined annotations。 | Europe PMC annotation client 與共用 article-source normalization。 | none；判別式 `source`；read-only、idempotent、open-world。 |
 

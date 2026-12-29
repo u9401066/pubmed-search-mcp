@@ -47,8 +47,8 @@ class PostedAdverseEvents:
     only_in_notes: list[tuple[str, str]] = field(default_factory=list)
 
 
-def term_pattern(regex: str) -> re.Pattern[str]:
-    """What ``--event`` looks for. Case never counts: each sponsor writes the terms in its own.
+def term_pattern(regex: str, option: str = "--event") -> re.Pattern[str]:
+    """What ``--event`` or another *option* looks for. Case never counts: each sponsor writes the terms in its own.
 
     Raises:
         PublicRequestError: *regex* is not a regular expression.
@@ -56,7 +56,7 @@ def term_pattern(regex: str) -> re.Pattern[str]:
     try:
         return re.compile(search_pattern(regex).pattern, re.IGNORECASE)
     except re.error as exc:
-        raise PublicRequestError(f"--event {regex!r} is not a regular expression: {exc}") from None
+        raise PublicRequestError(f"{option} {regex!r} is not a regular expression: {exc}") from None
 
 
 def _only_in_notes(posted: Mapping[str, Any], pattern: re.Pattern[str]) -> list[tuple[str, str]]:

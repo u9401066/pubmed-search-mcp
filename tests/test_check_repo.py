@@ -22,7 +22,7 @@ def test_push_gate_is_installed_and_cloud_does_not_duplicate_the_full_matrix() -
     assert "pre-push" in hooks["default_install_hook_types"]
     push = [hook for repo in hooks["repos"] for hook in repo["hooks"] if "pre-push" in hook.get("stages", [])]
     assert len(push) == 1
-    assert push[0]["entry"] == "uv run --frozen python scripts/check_repo.py full"
+    assert push[0]["entry"] == "uv run --frozen python scripts/check_repo.py push"
     assert push[0]["always_run"] is True
     gate = runpy.run_path(str(GATE))
     plans = gate["commands"]
@@ -42,16 +42,22 @@ def test_push_gate_is_installed_and_cloud_does_not_duplicate_the_full_matrix() -
     assert "tests/test_all_tools_mcp_acceptance.py" in smoke_tests[0]
     assert "tests/test_release_transport_smoke.py" in smoke_tests[0]
     assert "tests/test_e2e_workflows.py" in smoke_tests[0]
-    assert plans("pretest") == plans("full")
     assert not any(command[0] in {"ruff", "mypy"} for command in plans("smoke"))
     assert "slow" not in full_tests[0][-1] and "slow" not in smoke_tests[0][-1]
     assert "not integration" in full_tests[0][-1] and "not integration" in smoke_tests[0][-1]
     workflow = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     # Ordinary CI checks the actual merge result and OS-dependent artifacts;
     # manual extended full matrices remain available without repeating each push.
-    assert sum("if" not in job for job in workflow["jobs"].values()) == 1
+    assert sum("workflow_dispatch" not in job["if"] for job in workflow["jobs"].values()) == 1
     platforms = workflow["jobs"]["quality-and-package"]["strategy"]["matrix"]["os"]
-    assert "ubuntu-latest" in platforms and "windows-latest" in platforms
+    # The local gate stands for Linux, except in a fork, whose author may have no hooks.
+    assert "head.repo.fork" in platforms and platforms.endswith("""|| '["windows-latest"]') }}""")
+    # PyYAML reads the bare key `on` as True. A merge starts no run of its own.
+    triggers = workflow[True]
+    assert set(triggers) == {"pull_request", "workflow_dispatch"}
+    assert "ready_for_review" in triggers["pull_request"]["types"]  # a draft starts nothing until then
+    assert {"src/**", "pyproject.toml", "uv.lock"} <= set(triggers["pull_request"]["paths"])
+    assert not {"docs/**", "tests/**"} & set(triggers["pull_request"]["paths"])
     windows_steps = workflow["jobs"]["quality-and-package"]["steps"]
     assert any(
         step.get("if") == "runner.os == 'Windows'"
@@ -90,21 +96,16 @@ def test_live_provider_probes_run_every_week_outside_the_release_gate() -> None:
         assert "schedule" not in yaml.safe_load((root / name).read_text(encoding="utf-8"))[True]
 
 
-def test_a_merged_version_bump_is_tagged_once_ci_passes_and_publishes_through_the_same_gates() -> None:
+def test_a_merged_version_bump_is_tagged_and_publishes_only_after_its_files_are_tested() -> None:
     root = GATE.parents[1]
     release = yaml.safe_load((root / ".github/workflows/release-tag.yml").read_text(encoding="utf-8"))
     # PyYAML reads the bare key `on` as True.
-    trigger = release[True]["workflow_run"]
-    assert trigger == {"workflows": ["CI"], "types": ["completed"], "branches": ["master"]}
+    assert release[True] == {"push": {"branches": ["master"], "paths": ["pyproject.toml"]}}
     job = release["jobs"]["tag"]
-    assert "workflow_run.conclusion == 'success'" in job["if"]
-    assert "workflow_run.event == 'push'" in job["if"]
     assert job["permissions"] == {"contents": "write", "actions": "write"}
     commands = "\n".join(step.get("run", "") for step in job["steps"])
-    # An existing tag (pushed by hand or by an earlier run) is never moved, and
-    # only the newest master commit is tagged.
+    # An existing tag (pushed by hand or by an earlier run) is never moved.
     assert "git ls-remote --exit-code --tags origin" in commands
-    assert "git rev-parse origin/master" in commands
     assert "gh workflow run publish.yml" in commands
     tag_steps = [step for step in job["steps"] if "git tag -a" in step.get("run", "")]
     assert len(tag_steps) == 1 and tag_steps[0]["if"] == "steps.release.outputs.create == 'true'"
@@ -115,6 +116,9 @@ def test_a_merged_version_bump_is_tagged_once_ci_passes_and_publishes_through_th
     # A dispatch on a branch never reaches the upload.
     assert publish["jobs"]["verify"]["if"] == "github.ref_type == 'tag'"
     assert publish["jobs"]["publish"]["environment"] == "pypi"
+    # CI runs for pull requests only: a release that waited for its run on master would never be published.
+    assert "push" not in yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))[True]
+    assert "ci.yml" not in (root / ".github/workflows/publish.yml").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
@@ -127,7 +131,7 @@ def test_gate_stops_at_first_failed_child_or_only_previews_commands(
     later.write_text("from pathlib import Path\nPath('should-not-run').touch()\n", encoding="utf-8")
     main = runpy.run_path(str(GATE))["main"]
     monkeypatch.setitem(main.__globals__, "ROOT", tmp_path)
-    monkeypatch.setitem(main.__globals__, "commands", lambda _: [("python", str(fail)), ("python", str(later))])
+    monkeypatch.setitem(main.__globals__, "commands", lambda *_: [("python", str(fail)), ("python", str(later))])
     monkeypatch.setattr(sys, "argv", [str(GATE), "full", *(["--dry-run"] if dry_run else [])])
 
     assert main() == (0 if dry_run else 17)
@@ -162,17 +166,17 @@ def test_gate_reruns_after_success_and_replaces_stale_evidence(tmp_path: Path, m
     child.write_text("raise SystemExit(0)\n")
     main = runpy.run_path(str(GATE))["main"]
     monkeypatch.setitem(main.__globals__, "ROOT", tmp_path)
-    monkeypatch.setitem(main.__globals__, "commands", lambda _: [("python", str(child))])
-    monkeypatch.setattr(sys, "argv", [str(GATE), "pretest"])
+    monkeypatch.setitem(main.__globals__, "commands", lambda *_: [("python", str(child))])
+    monkeypatch.setattr(sys, "argv", [str(GATE), "full"])
     assert main() == 0
-    report = tmp_path / "build/validation/pretest.json"
+    report = tmp_path / "build/validation/full.json"
     assert json.loads(report.read_text())["status"] == "passed"
     child.write_text("raise SystemExit(23)\n")
     assert main() == 23
     assert json.loads(report.read_text())["status"] == "failed"
     # A preview neither runs the failing child nor changes existing evidence.
     previous = report.read_bytes()
-    monkeypatch.setattr(sys, "argv", [str(GATE), "pretest", "--dry-run"])
+    monkeypatch.setattr(sys, "argv", [str(GATE), "full", "--dry-run"])
     assert main() == 0
     assert report.read_bytes() == previous
 
@@ -238,7 +242,7 @@ def test_hook_validation_stages_only_in_child_repository(git_repository: Path, m
     )
     main = runpy.run_path(str(GATE))["main"]
     monkeypatch.setitem(main.__globals__, "ROOT", child)
-    monkeypatch.setitem(main.__globals__, "commands", lambda _: [("python", "-c", script, git)])
+    monkeypatch.setitem(main.__globals__, "commands", lambda *_: [("python", "-c", script, git)])
     monkeypatch.setattr(sys, "argv", [str(GATE), "full"])
 
     assert main() == 0

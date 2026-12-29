@@ -82,8 +82,8 @@ LogCallback = Callable[[LogLevel, str], Awaitable[None]]
 # would load pydantic-settings on every tool import (see tests/test_import_surface.py).
 # Overall get_fulltext budget; sources not started in time are reported as skipped.
 DEFAULT_FULLTEXT_DEADLINE_SECONDS = 60.0
-# Wait this long for the preferred structured source before also asking the fallback.
-DEFAULT_STRUCTURED_HEDGE_SECONDS = 6.0
+# Wait this long for one structured source before also asking the next; NCBI's answer within half a second.
+DEFAULT_STRUCTURED_HEDGE_SECONDS = 2.0
 # An article for which no source has shown a text by now is refused; what is still running is named.
 # What a source lists as open (an article by Europe PMC's record, a file being asked for) and a file that is
 # arriving may use the whole deadline.
@@ -102,7 +102,13 @@ _XML_LEAD_SECONDS = 8.0
 _RECORD_CHECK_SECONDS = 1.5
 # Request budget kept back from the downloader so it can return and clean up in time.
 _DOWNLOADER_RESERVE_SECONDS = 1.0
-_STRUCTURED_SOURCES = frozenset({"europe_pmc", "ncbi_pmc", "pmc_html"})
+_STRUCTURED_STEPS = {
+    "pmc_open_access": (2.0, "Trying the PMC Open Access files..."),
+    "ncbi_pmc": (2.25, "Trying NCBI PMC (E-utilities) fulltext..."),
+    "europe_pmc": (2.5, "Trying Europe PMC fulltext..."),
+    "pmc_html": (2.75, "Reading the public PMC article page..."),
+}
+_STRUCTURED_SOURCES = frozenset({"pmc_open_access", "ncbi_pmc", "europe_pmc", "pmc_html"})
 _MAX_PAGE_DOCUMENT_CHARS = 8 * 1024 * 1024
 # What belongs to one retrieved text and must come from a single source.
 _TEXT_FIELDS = (
@@ -497,6 +503,8 @@ class FulltextService:
         structured_xml_fetcher: Callable[[str], Awaitable[str | None]] | None = None,
         ncbi_pmc_client_factory: Callable[[], Any] | None = None,
         ncbi_xml_fetcher: Callable[[str], Awaitable[str | None]] | None = None,
+        pmc_files_client_factory: Callable[[], Any] | None = None,
+        pmc_files_xml_fetcher: Callable[[str], Awaitable[str | None]] | None = None,
         cached_structured_sources: Callable[[str], frozenset[str]] | None = None,
         article_page_fetcher: Callable[[str], Awaitable[str | None]] | None = None,
         supplied_fulltext_lookup: SuppliedFulltextLookup | None = None,
@@ -527,6 +535,8 @@ class FulltextService:
         self._structured_xml_fetcher = structured_xml_fetcher
         self._ncbi_pmc_client_factory = ncbi_pmc_client_factory
         self._ncbi_xml_fetcher = ncbi_xml_fetcher
+        self._pmc_files_client_factory = pmc_files_client_factory
+        self._pmc_files_xml_fetcher = pmc_files_xml_fetcher
         self._cached_structured_sources = cached_structured_sources
         self._article_page_fetcher = article_page_fetcher
         self._supplied_lookup = supplied_fulltext_lookup
@@ -550,8 +560,9 @@ class FulltextService:
     ) -> FulltextServiceResult:
         """Execute fulltext retrieval according to registry policy.
 
-        Structured PMC sources run first. Europe PMC is preferred; NCBI PMC is
-        hedged in when Europe PMC fails, has no body, or is slow. Optional
+        Structured PMC sources run first. NCBI is preferred, its Open Access
+        files before its E-utilities; Europe PMC is hedged in when both fail,
+        have no body, or are slow. Optional
         link/PDF sources then run only while the overall deadline allows, and
         every source's fate (completed, failed with a typed reason, superseded,
         skipped at the deadline) is recorded for the agent.
@@ -629,6 +640,8 @@ class FulltextService:
         if await self._has_foreign_record(request, known, metadata_outcomes, parts, deadline):
             return await self._without_record(given, request.pmid, progress, log)
         self._merge_parts(result, parts)
+        if not request.doi:
+            result.doi = next((doi for part in parts if (doi := try_normalize_doi(part.declared_doi))), None)
         if doi_check is not None:
             only_shown = result.has_retrieved_text and not (request.include_pdf_links or request.extended_sources)
             own_doi = await (doi_check.own_doi(_DOI_OF_TEXT_SECONDS) if only_shown else doi_check.own_doi())
@@ -1188,8 +1201,8 @@ class FulltextService:
         attempt has failed, had no body or was front matter only -- never
         merely because the XML sources are slow. Another XML attempt may still
         be running then (for example a slow Europe PMC after NCBI answered
-        front matter only); the first usable body wins and the slower attempt
-        is reported as superseded.
+        front matter only, which gets the hedge delay as a head start); the
+        first usable body wins and the slower attempt is reported as superseded.
 
         The patience for sources that show no sign of the article grows to the
         whole deadline once Europe PMC's record says that the text is open:
@@ -1206,8 +1219,16 @@ class FulltextService:
             if source == "europe_pmc":
                 read = partial(self._fetch_europe_pmc_document, pmcid, record, is_open)
                 attempts.append(HedgedAttempt(source, state.follow_xml(read)))
+            elif source == "pmc_open_access" and self._pmc_files_client_factory is not None:
+                read = partial(
+                    self._fetch_ncbi_document, pmcid, self._pmc_files_client_factory(), self._pmc_files_xml_fetcher
+                )
+                attempts.append(HedgedAttempt(source, state.follow_xml(read)))
             elif source == "ncbi_pmc" and self._ncbi_pmc_client_factory is not None:
-                attempts.append(HedgedAttempt(source, state.follow_xml(partial(self._fetch_ncbi_pmc_document, pmcid))))
+                read = partial(
+                    self._fetch_ncbi_document, pmcid, self._ncbi_pmc_client_factory(), self._ncbi_xml_fetcher
+                )
+                attempts.append(HedgedAttempt(source, state.follow_xml(read)))
             elif source == "pmc_html" and request.explicit_article_read and self._article_page_fetcher is not None:
                 attempts.append(
                     HedgedAttempt(
@@ -1225,21 +1246,17 @@ class FulltextService:
             attempts.sort(key=lambda attempt: attempt.source not in cached)
 
         async def on_start(source: str) -> None:
-            if source == "europe_pmc":
-                await self._report_progress(progress, 2, 6, "Trying Europe PMC fulltext...")
-            elif source == "ncbi_pmc":
-                await self._report_progress(progress, 2.5, 6, "Trying NCBI PMC (E-utilities) fulltext...")
-            else:
-                await self._report_progress(progress, 2.75, 6, "Reading the public PMC article page...")
+            step, message = _STRUCTURED_STEPS[source]
+            await self._report_progress(progress, step, 6, message)
 
         outcomes = await run_hedged(
             attempts,
             # Only a body ends the race. NCBI's publisher restriction applies to
             # NCBI's XML copy; Europe PMC licenses and serves its own copy (for
-            # example funder author manuscripts), so an attempt already running
-            # there may still return the body. It keeps running until it
-            # answers, fails, or the request deadline stops it -- and is never
-            # reported as "superseded" by an answer that had no body.
+            # example funder author manuscripts), so it is asked then and may
+            # still return the body. It keeps running until it answers, fails,
+            # or the request deadline stops it -- and is never reported as
+            # "superseded" by an answer that had no body.
             usable=lambda document: document.has_body,
             hedge_after=self._hedge_seconds,
             deadline=patience,
@@ -1353,11 +1370,12 @@ class FulltextService:
             xml=xml,
         )
 
-    async def _fetch_ncbi_pmc_document(self, pmcid: str) -> _StructuredDocument:
-        if self._ncbi_pmc_client_factory is None:
-            return _StructuredDocument(None)
-        client = self._ncbi_pmc_client_factory()
-        xml = await (self._ncbi_xml_fetcher or client.get_article_xml)(pmcid)
+    @staticmethod
+    async def _fetch_ncbi_document(
+        pmcid: str, client: Any, fetcher: Callable[[str], Awaitable[str | None]] | None
+    ) -> _StructuredDocument:
+        """Read one of NCBI's two XML copies: its Open Access file, or the record of E-utilities."""
+        xml = await (fetcher or client.get_article_xml)(pmcid)
         if not xml:
             return _StructuredDocument(None)
         parsed = client.parse_article_xml(xml)
@@ -1464,9 +1482,9 @@ class FulltextService:
         if selection.body_available:
             result.fulltext_source_name = self._registry.label_for(source)
             result.fulltext_canonical_host = "PubMed Central"
-            # NCBI is PMC's canonical host (its E-utilities and article pages);
-            # Europe PMC mirrors the same record.
-            result.fulltext_provenance = "direct" if source in {"ncbi_pmc", "pmc_html"} else "indirect"
+            # NCBI is PMC's canonical host (its open files, E-utilities and
+            # article pages); Europe PMC mirrors the same record.
+            result.fulltext_provenance = "indirect" if source == "europe_pmc" else "direct"
             result.fulltext_origin = "provider"
             license_info = parsed.get("license")
             result.fulltext_license = (

@@ -10,13 +10,12 @@ import asyncio
 import html
 from typing import Any, Literal, cast
 
-from Bio import Entrez
-
 from pubmed_search.application.search.pubmed_query import require_operators_read, reread_query
 from pubmed_search.domain.value_objects.query_diagnostics import PubMedQueryDiagnostics
 
 from .base import (
     DEFAULT_ENTREZ_TOOL,
+    Entrez,
     NCBIProviderSchemaError,
     article_title,
     execute_entrez_operation,

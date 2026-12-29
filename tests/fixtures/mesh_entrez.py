@@ -1,6 +1,6 @@
 """Deterministic NCBI boundary for MeSH-correction tests.
 
-``FakeEntrez`` stands in for Bio.Entrez only (ESearch with WarningList and
+``FakeEntrez`` stands in for ``Entrez`` only (ESearch with WarningList and
 ErrorList, the exact-term MeSH index with ESummary, and MEDLINE-format EFetch),
 so the production gateway, exact MeSH lookup, MEDLINE parsing, transport kernel
 and services run for real.
@@ -324,10 +324,12 @@ class FakeEntrez:
     @contextmanager
     def installed(self) -> Iterator[FakeEntrez]:
         with ExitStack() as stack:
-            stack.enter_context(patch("Bio.Entrez.esearch", side_effect=self.esearch))
-            stack.enter_context(patch("Bio.Entrez.esummary", side_effect=self.esummary))
-            stack.enter_context(patch("Bio.Entrez.efetch", side_effect=self.efetch))
-            stack.enter_context(patch("Bio.Entrez.read", side_effect=lambda handle: handle.payload))
+            stack.enter_context(patch("pubmed_search.infrastructure.ncbi.entrez.esearch", side_effect=self.esearch))
+            stack.enter_context(patch("pubmed_search.infrastructure.ncbi.entrez.esummary", side_effect=self.esummary))
+            stack.enter_context(patch("pubmed_search.infrastructure.ncbi.entrez.efetch", side_effect=self.efetch))
+            stack.enter_context(
+                patch("pubmed_search.infrastructure.ncbi.entrez.read", side_effect=lambda handle: handle.payload)
+            )
             yield self
 
 

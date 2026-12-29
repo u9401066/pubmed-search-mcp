@@ -5,8 +5,8 @@ policy is in [CONTRIBUTING](../CONTRIBUTING.md) and [AGENTS](../AGENTS.md).
 
 | Purpose | Entry points |
 | --- | --- |
-| Required local gates | `check_repo.py pretest` (`full`) before push; `smoke` checks real artifacts/transports; `container --container-image IMAGE` verifies Docker |
-| Documentation generation | `build_docs_site.py`, `build_github_wiki.py`, `count_mcp_tools.py --update-docs` |
+| Required local gates | `check_repo.py module NAME` while working, `push` before a push (the hook; `affected_tests.py` chooses the tests), `full` before a release; `smoke` checks real artifacts/transports; `container --container-image IMAGE` verifies Docker |
+| Documentation generation | `build_docs_site.py`, `build_github_wiki.py`, `count_mcp_tools.py --update-docs`, `build_external_services.py` |
 | File ownership and placement | `check_repository_layout.py --output build/repository-layout.json`; rejects unclassified new files locally |
 | Publication artifacts | `build_publication.py`; validates frozen evidence, builds tables/PDF and an arXiv source bundle under `build/publication/` |
 | Semantic review inventory | `perf/symbol_inventory.py --require-reviewed src/` checks existing authored reviews against current files |

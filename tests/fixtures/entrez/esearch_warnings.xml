@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE eSearchResult PUBLIC "-//NLM//DTD esearch 20060628//EN" "https://eutils.ncbi.nlm.nih.gov/eutils/dtd/20060628/esearch.dtd">
+<eSearchResult><Count>0</Count><RetMax>0</RetMax><RetStart>0</RetStart><IdList/><TranslationSet><Translation>     <From>asthma</From>     <To>"asthma"[MeSH Terms] OR "asthma"[All Fields] OR "asthmas"[All Fields] OR "asthma's"[All Fields]</To>    </Translation></TranslationSet><QueryTranslation>"zzqx qqplum" AND asthma[foofield] AND the</QueryTranslation><ErrorList><FieldNotFound>foofield</FieldNotFound></ErrorList><WarningList><PhraseIgnored>the</PhraseIgnored><QuotedPhraseNotFound>"zzqx qqplum"</QuotedPhraseNotFound><OutputMessage>No items found.</OutputMessage></WarningList></eSearchResult>

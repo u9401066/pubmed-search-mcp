@@ -100,20 +100,43 @@ Primary MCP tools 建議流程：
 
 ## 新增 Source Connector
 
-Source connector 必須待在 infrastructure boundary 後面。Provider-specific concerns 不應流進 MCP tool files。
+軟體會連線的每一項服務，在 `src/pubmed_search/infrastructure/sources/service_catalog.py` 都有一筆資料。
+[外部服務清單](../providers/EXTERNAL_SERVICES.zh-TW.md)、`pubmed-search sources` 與資源 `pubmed://sources`
+都由它產生。從這裡開始，並用一個測試檢查還缺什麼：
 
-建議流程：
+```bash
+uv run pytest -q tests/test_service_catalog.py
+```
 
-1. 在 `infrastructure/sources/` 或對應 infrastructure package 加 provider client 或 adapter。
-2. 任何穩定的跨來源概念，先在 domain/application 建模，再進 presentation。
-3. Commercial 或 credentialed connectors 要用 explicit settings gate。
-4. 依賴 licensed access 的 connector 預設保持 default-off。
-5. CI 使用 mocked tests；live integration tests 必須明確 opt-in：先設定
-   `PUBMED_RUN_LIVE_TESTS=1`（PowerShell 用 `$env:PUBMED_RUN_LIVE_TESTS='1'`），
-   再執行 `uv run pytest -m integration`。
-6. 更新 source contracts 與 user docs，說明 rate limits、rights expectations、optional keys 與 provenance behavior。
+1. **Client：** 在 `infrastructure/sources/` 以 `BaseAPIClient` 撰寫。請求間隔寫在模組最上方的
+   `SECONDS_BETWEEN_REQUESTS`；有金鑰可以更快時，再加 `SECONDS_BETWEEN_REQUESTS_WITH_KEY`。
+   此時測試會列出清單還不認識的主機，以及會送出請求的模組。
+2. **清單資料：** 新增一筆 `ExternalService`：用途、中英文說明、主機、模組、官方文件、憑證，並在 `other_paces` 列出不依模組間隔的請求。
+   新的環境變數要先在 `shared/settings.py` 加欄位。此時測試會列出還不一致的項目：設定、registry、文件連結、每週檢查。
+3. **使用它的地方**（一項或多項）：
+   - *檢索：* 在 `infrastructure/sources/registry.py` 加 `SourceDefinition`，並在 `unified_broker.py` 的
+     `_DEFAULT_SEARCH_ADAPTER_NAMES` 加 adapter；清單以 `search_keys` 對應。兩者一致之前，
+     `tests/test_source_registry.py` 與 `tests/test_unified_broker_correctness.py` 會失敗。
+     前者列出 `all` 會詢問的來源，請確認後再修改那份名單。
+   - *全文連結：* 在 `fulltext_discovery.py` 加方法，並在 `FulltextDownloader._build_link_source_calls`
+     加一行；清單以 `link_keys` 對應。
+   - *`get_fulltext` 的一個步驟：* 修改 `application/fulltext/registry.py` 與 `service.py`；清單以
+     `fulltext_keys` 對應。產生的頁面會依 registry 的順序排列。
+4. **測試：** 以 mock 測試 client：有結果、沒有結果、逾時、429、格式改變。不需合約的服務，另外在
+   `tests/test_provider_contracts_live.py` 加一個連線到真實服務的小測試（服務中斷則略過，格式改變則失敗），
+   把名稱寫在 `live_check`，並以 `PUBMED_RUN_LIVE_TESTS=1` 與 `-m integration` 執行一次。
+5. **頁面：** commit hook `external-services-sync` 檢查第一項，`tests/test_docs_site_sync.py` 檢查兩項。
 
-如果某 provider 沒 credential 會失敗或有授權限制，不要默默加進 `source="all"`。
+   ```bash
+   uv run python scripts/build_external_services.py
+   uv run python scripts/build_docs_site.py
+   ```
+
+6. **權利：** 在[資料來源契約](../architecture/SOURCE_CONTRACTS.md)寫明權利、來源，以及 agent 可以承諾的內容。
+   其餘資料都在產生的頁面。
+
+需要授權的來源，在設定開啟之前一律關閉。沒有憑證就會失敗的 provider，不要加進 `source="all"`。
+多個來源共用的概念，先在 domain 或 application 建模，再進 presentation；provider 的細節不要寫進 MCP tool files。
 
 ## Search 與 Session 行為
 
@@ -308,6 +331,6 @@ Live site 由 GitHub Pages 發布 `docs/` artifact。如果 deployed site 看起
 3. 檢查 `git status --short`，只 stage intentional files。
 4. 確認需要 generation 的 source changes 有對應 generated files。
 5. Push 後檢查 GitHub Actions，docs changed 時尤其要看 Pages workflow。
-6. 發版就是合併一個升版的 PR（pyproject、`__version__`、CHANGELOG）。master 的 CI
-   通過後，`release-tag.yml` 會替那個 commit 建立 tag，並在 tag 上啟動
+6. 發版就是合併一個升版的 PR（pyproject、`__version__`、CHANGELOG）。
+   合併後 `release-tag.yml` 會替那個 commit 建立 tag，並在 tag 上啟動
    `publish.yml`。仍可手動推送 tag，workflow 會跳過已有 tag 的版本。

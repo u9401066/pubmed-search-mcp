@@ -30,6 +30,8 @@ from pubmed_search.infrastructure.sources.base_client import BaseAPIClient, rais
 
 logger = logging.getLogger(__name__)
 
+SECONDS_BETWEEN_REQUESTS = 1.0 / 3.0
+
 # Autocomplete reports which name or synonym it matched, e.g.
 # "Matched on name <m>Propofol</m>" or "Matched on synonyms <m>ICU9</m>".
 # The match is a prefix match: "ICU" hits gene AGO1 through synonym "ICU9"
@@ -98,7 +100,7 @@ class PubTatorClient(BaseAPIClient):
 
     BASE_URL = "https://www.ncbi.nlm.nih.gov/research/pubtator3-api"
     DEFAULT_TIMEOUT = 15.0
-    DEFAULT_RATE_LIMIT = 3.0  # requests per second
+    DEFAULT_RATE_LIMIT = 1.0 / SECONDS_BETWEEN_REQUESTS
     _service_name = "PubTator3"
 
     def __init__(

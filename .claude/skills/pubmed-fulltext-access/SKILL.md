@@ -17,7 +17,7 @@ uvx -q --from pubmed-search-mcp pubmed-search fulltext pmids.txt --grep 'deliriu
 
 多篇時一次列出所有 ID；`-o DIR/` 每篇寫成一個檔案，加 `--images` 一併存下圖檔（例如流程圖）。圖說之下有圖片網址。
 
-`--grep` 的 `columns` 是表格列的欄名。只取結果章節時，stderr 會列出放在其他標題下的表格，照它加 `--table`。補充檔案只列出檔名，沒有讀取：不要說文章沒有報告那項資料。
+`--grep` 的 `columns` 是表格列的欄名。只取結果章節時，stderr 會列出放在其他標題下的表格，照它加 `--table`。補充檔案預設只列出檔名，沒有讀取，所以不要說文章沒有報告那項資料；用 `--supplement 2`、`--supplement all` 或 `--supplement all --grep REGEX` 讀它們（Word、Excel、csv、PDF）。
 
 不截斷；stderr 說某個表格不完整（INCOMPLETE）時，到原文核對該表。讀不到的文章約 15 秒內在 stderr 說明原因（來源標為開放的副本可等到 60 秒）、沒有等到的來源與連結，並印出標為 ABSTRACT ONLY 的摘要（來源有參考文獻時一併印出），結束碼是 3；引用時不要把摘要當全文，需要正文時改用 `get_fulltext`，照它的 `fulltext_plan` 進行。
 
@@ -48,7 +48,7 @@ get_fulltext(source=[{"kind":"pmcid","value":"PMC7096777"}, {"kind":"pmid","valu
 
 - `source`: 必填的 discriminated object；`kind` 明確指定 `pmid`、`pmcid` 或 `doi`，`value` 放對應識別碼；也可給最多 10 篇的清單，平分一次回應的長度上限，請搭配 `find` 或 `sections`；放不下的部分看各篇的 `read_omitted`
 - `find`: 只回傳含這段純文字的句子、表格列與參考文獻，附位置；`|` 分隔不同說法，有大寫字母時區分大小寫；連字號與引號的各種寫法視為相同
-- `sections`: 只抓特定段落，例如 `"introduction,methods,results"`
+- `sections`: 只抓特定段落，例如 `"introduction,methods,results"`；`"supplement 2"`、`"supplement 1, 3"`、`"supplement all"` 或 `"supplement 2, Table S3"` 改讀補充檔案（docx、xlsx、csv、tsv、txt、PDF；只限 PMC 開放取用檔案），可搭配 `find`；指令為 `pubmed-search fulltext PMC... --supplement 2`
 - `include_pdf_links`: 是否回傳 PDF 連結
 - `include_figures`: 是否一起帶 figure metadata
 - `extended_sources`: 是否擴展到更多來源
@@ -58,7 +58,7 @@ get_fulltext(source=[{"kind":"pmcid","value":"PMC7096777"}, {"kind":"pmid","valu
 
 1. 只有 PMID 或 DOI 時先解析 PMCID：Europe PMC metadata（`europe_pmc_metadata`）優先；失敗、過慢或紀錄沒有 PMCID 時再問 NCBI（`ncbi_metadata`）。`not known whether PMC has it` 表示 NCBI 沒有回答，不是 PMC 沒有這篇，請稍後重試。
 0. 這篇若已用 `register_fulltext` 登錄過且有正文，直接回傳該段文字（`registered_fulltext`，`fulltext_provenance: supplied`，標示 `agent_supplied`／`user_supplied` 與 `supplied_not_verified`），不再查 provider。只有摘要、沒有正文的登錄不會擋住 provider：照常查詢，並以 `supplied_no_body` 與 `supplied_fulltext` 註明。
-2. 有 PMCID 時取結構化 JATS：Europe PMC（`europe_pmc`）優先；它失敗、沒有正文或數秒內未回應時，改向 PMC 正式主機 NCBI E-utilities `efetch db=pmc`（`ncbi_pmc`）。先取得正文者勝出，另一路標為 `superseded`。
+2. 有 PMCID 時取結構化 JATS：先讀 PMC 開放取用檔案的最新版本（`pmc_open_access`）；文章不在其中時改向 NCBI E-utilities `efetch db=pmc`（`ncbi_pmc`）；兩者失敗、沒有正文或約 2 秒內未回應時再問 Europe PMC（`europe_pmc`）。`pmc_open_access` 的 `no_body` 只表示這篇不在開放檔案中。先取得正文者勝出，另一路標為 `superseded`。
 3. 有 XML 來源失敗、沒有正文或回報 `front_matter_only` 後，才讀公開的 PMC 文章頁（`pmc_html`）；不會只因 XML 慢而啟動。此時若另一個 XML 來源（例如較慢的 Europe PMC）仍在進行，先取得正文者勝出，另一路標為 `superseded`。只在讀單篇的 `get_fulltext` 進行，清單、搜尋預取與批次流程永遠不會讀；請求以操作者的 `NCBI_EMAIL` 表明身分，未設定時改用本軟體的版本與公開儲存庫網址（絕不送出預設佔位信箱）；每秒 1 次、每程序與每 tenant 每小時有上限（`PUBMED_FULLTEXT_PMC_HTML_HOURLY_LIMIT`、`PUBMED_FULLTEXT_PMC_HTML_TENANT_HOURLY_LIMIT`），用完回報 `rate_limited`；有快取，可用 `PUBMED_FULLTEXT_PMC_HTML=false` 關閉。回應的 `fulltext_retrieval` 記錄網址、`retrieved_at` 與頁面顯示的授權文字。
 4. 之後才是 Unpaywall、institutional、CORE 與 PDF fallback；已取得正文時不再下載 PDF。
 5. 沒有來源顯示有全文時，最多約 15 秒就回覆，沒有等到的來源標為 `deadline_exceeded`，不是「沒有全文」；Europe PMC 紀錄標為開放取用的文章、來源標為開放的 PDF 與正在下載的 PDF 可用到總時限（預設 60 秒）。沒有等到的下載主機列在 `unanswered_hosts`。沒有章節結構的文字只在沒有結構化版本仍在讀取時才採用。時限內未開始的來源列在 `sources_skipped`，不是「上游不可用」。
@@ -76,18 +76,18 @@ get_fulltext(source=[{"kind":"pmcid","value":"PMC7096777"}, {"kind":"pmid","valu
 | `source_notices[].code = not_open_access` | Europe PMC 紀錄沒有標為開放取用，所以不提供文字下載；其網站仍可能看得到 | 看其他來源結果與連結 |
 | `source_notices[].code = no_body` | 該來源完成但沒有正文 | 看其他來源結果 |
 | `source_notices[].code = supplied_not_verified` | 回傳的是 `register_fulltext` 登錄的文字，伺服器沒有比對 provider 版本 | 引用時註明來源與取得方式；要重查 provider 用 `use_registered_fulltext=false` |
-| `source_errors[]` 的 `pmc_html` = `rate_limited` | PMC 網站限速、出現機器人驗證，或每小時頁面額度用完，伺服器已退避 | 不要重試迴圈；照 plan 用 host 端讀單篇頁面 |
+| `source_errors[]` 的 `pmc_html` = `browser_check` 或 `rate_limited` | PMC 要求真人驗證（請用瀏覽器開啟），或網站限速、每小時頁面額度用完，伺服器已退避 | 不要重試迴圈；照 plan 用 host 端讀單篇頁面 |
 | `source_notices[].code = supplied_no_body` | 有登錄但沒有正文（例如只有摘要），所以照常查了 provider | 看 `supplied_fulltext` 的來源；需要時補登逐字正文 |
 | `source_notices[].code = pdf_only` | 這個來源只有 PDF 或頁面影像、沒有正文（例如掃描檔） | 照 plan 的 `download_pdf` 取 PDF，再交 asset-aware-mcp |
 | `source_notices[].code = abstract_page_only` | 出版社頁面只有摘要或預覽，不是全文 | 看 PDF 與其他來源；引用前要有正文 |
 | `source_notices[].code = publisher_page_undecided` | 出版社頁面有文字，但無法判斷是不是整篇（例如沒有參考文獻的短信） | 打開連結確認；完整時用 `register_fulltext` 登錄 |
-| `source_notices[].code = no_pdf_reader` | 找到 PDF，但沒有安裝 PDF 讀取套件 | 請操作者安裝 `pubmed-search-mcp[pdf]`，或照 plan 下載 PDF 交 asset-aware-mcp |
+| `source_notices[].code = no_pdf_reader` | 找到 PDF，但這個系統沒有 pypdfium2 可用（少見） | 照 plan 下載 PDF 交 asset-aware-mcp |
 | `source_notices[].code = pdf_without_text` | PDF 沒有文字（例如掃描檔） | 交 asset-aware-mcp，或請使用者提供文字 |
 | `source_notices[].code = pdf_preview` | PDF 只有文章的前幾頁 | 不要當作全文；看其他來源 |
 | `source_notices[].code = conference_abstract` | PMC 的這筆紀錄是會議摘要，摘要就是全部內容 | 以摘要引用，不要再找章節 |
 | `source_notices[].code = texts_left_out` | 紀錄另附譯文、同儕審查、回覆或病例解答，沒有放進正文 | 需要那些內容時開 PMC 頁面；不要說全文裡沒有 |
 | `source_notices[].code = publication_status` | PubMed 連到撤稿、疑慮或更正公告，附公告的說明或查閱位置 | 引用數字前先看更正內容 |
-| `source_notices[].code = supplements_not_read` | 有補充檔案，伺服器沒有讀 | 不要說全文沒有報告；需要時開 PMC 頁面 |
+| `source_notices[].code = supplements_not_read` | 有補充檔案沒有讀，或只讀到一部分 | 不要說全文沒有報告；用 `sections="supplement all"` 加 `find` 查，讀不到的照訊息中的網址開啟 |
 | `source_notices[].code = image_addresses_missing` | 有圖列出時沒有圖檔網址，附原因與文章頁 | 照訊息過幾分鐘再試，或開文章頁；不要自己拼網址 |
 | `source_notices[].code = tables_elsewhere` | 要求的結果章節引用了放在其他標題下的表格 | 照訊息把表格加進 `sections` |
 | `source_notices[].code = text_from_pdf` | 文字抽取自 PDF，同一頁可能有其他文章的內容 | 引用前確認該段屬於這篇；乾淨的摘要在 `abstract` 章節 |
@@ -102,13 +102,13 @@ get_fulltext(source=[{"kind":"pmcid","value":"PMC7096777"}, {"kind":"pmid","valu
 | `step` | 何時出現 | Agent 用什麼做 |
 | --- | --- | --- |
 | `retry_later` | 有來源逾時、限流或被總時限略過 | 等 `retry_after_seconds` 後只重讀這一篇；不要迴圈或批次重試 |
-| `host_fetch` | 有 PMCID 而伺服器沒讀到 PMC 頁面，或找到公開 OA landing page | host 的 WebFetch 讀該網址，要求**逐字**正文而非摘要；接著 `register_fulltext(... retrieval_method="host_fetch")` |
+| `host_fetch` | 有 PMCID 而伺服器沒讀到 PMC 頁面，或找到公開 OA landing page | host 的 WebFetch 讀該網址，要求**逐字**正文而非摘要；接著 `register_fulltext(..., provenance={"retrieval_method": "host_fetch", ...})` |
 | `download_oa_pdf` | 找到經確認為開放取用的 PDF | 用 host 下載工具存到允許的資料夾；有 asset-aware-mcp 時 `ingest_documents` 取得 citation-ready spans；再 `register_fulltext(file_path=...)` |
 | `download_pdf` | 可免費閱讀（free to read，不一定是開放授權）或屬機構授權的 PDF | 同上，但只限使用者自己的研究，不再散布 |
 | `check_access` | 存取權不明的 PDF 連結（例如 CrossRef 的出版社連結） | 先確認使用者有權使用，再決定是否下載 |
 | `expand_discovery` | 尚未跑擴展來源 | `get_fulltext(..., extended_sources=true)` |
 | `institutional` | 伺服器已設定 OpenURL、EZproxy 或 browser broker | `get_institutional_link` 或 `allow_browser_session=true`；只在使用者自己的登入工作階段 |
-| `zotero_attachment` | 有 DOI 或 PMID 可比對 | Zotero Keeper `check_articles_owned`；有附件就 `register_fulltext(file_path=附件, supplied_by="user", retrieval_method="zotero_attachment")` |
+| `zotero_attachment` | 有 DOI 或 PMID 可比對 | Zotero Keeper `check_articles_owned`；有附件就 `register_fulltext(file_path=附件, supplied_by="user", provenance={"retrieval_method": "zotero_attachment", ...})` |
 | `ask_user_for_pdf` | 永遠最後一步 | 請使用者提供他有權使用的 PDF |
 
 每個建議登錄的步驟都附 `register_with`（已填好 `source` 與 `provenance` 的引數骨架）。
@@ -332,7 +332,7 @@ get_text_mined_terms(source={"kind":"pmcid","value":"PMC7096777"}, semantic_type
 
 ### 文章不是 OA，但你有圖書館帳號
 
-用 `get_institutional_link` 取得已配置的圖書館入口；在使用者自己的瀏覽器工作階段讀到所需段落後，以 `register_fulltext(retrieval_method="host_browser")` 登錄並更新核讀紀錄。
+用 `get_institutional_link` 取得已配置的圖書館入口；在使用者自己的瀏覽器工作階段讀到所需段落後，以 `register_fulltext(..., provenance={"retrieval_method": "host_browser", ...})` 登錄並更新核讀紀錄。
 
 ### `get_fulltext` 沒有正文
 

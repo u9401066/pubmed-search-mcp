@@ -7,6 +7,8 @@ the first sentence and those that name a trial or an analysis. ``tops.json``
 (2026-12-25) is one registration with every field that is asked for, four of its
 references kept, and PubMed records cut the same way; one of them is registered
 in Japan.
+``outcomes.json`` (2026-12-29) holds posted outcomes of nine trials, some with fewer groups, classes and
+analyses than the registry has, and their descriptions cut.
 ``fixtures/mesh/desc2026_clostridium.xml`` holds descriptors of NLM's 2026 file
 without qualifiers and notes, ``esummary_clostridium.json`` replies of
 NCBI's ``db=mesh``.
@@ -61,6 +63,7 @@ if TYPE_CHECKING:
 FIXTURES = Path(__file__).parent / "fixtures"
 STUDIES = json.loads((FIXTURES / "trials" / "registry.json").read_text(encoding="utf-8"))["studies"]
 PAPERS = json.loads((FIXTURES / "trials" / "papers.json").read_text(encoding="utf-8"))
+OUTCOMES = json.loads((FIXTURES / "trials" / "outcomes.json").read_text(encoding="utf-8"))["studies"]
 TOPS = json.loads((FIXTURES / "trials" / "tops.json").read_text(encoding="utf-8"))
 MESH = json.loads((FIXTURES / "mesh" / "esummary_clostridium.json").read_text(encoding="utf-8"))
 CLOSTRIDIUM = FIXTURES / "mesh" / "desc2026_clostridium.xml"
@@ -437,12 +440,146 @@ def test_adverse_events_are_incomplete_when_a_trial_is_not_read(
     assert (code, out) == (3, []) and "ClinicalTrials.gov failed" in err[-1]
 
 
+def _results(shell: Any, *argv: str) -> list[dict[str, Any]]:
+    code, out, err = shell("trials", *argv, "--format", "jsonl")
+    assert code == 0, err
+    return [json.loads(line) for line in out]
+
+
+@pytest.fixture
+def posted(registry: Registry) -> Registry:
+    registry.studies = [*OUTCOMES, _posting(STUDIES[2], {}), _posting(STUDIES[3], None)]
+    return registry
+
+
+def test_posted_outcomes_have_a_row_per_group_and_per_analysis(library: Library, posted: Registry, shell: Any) -> None:
+    code, out, err = shell("trials", "NCT01206062", "--outcomes")
+    assert code == 0, err
+    intensive, standard, compared, *_ = _rows(out)
+    assert (intensive["value"], intensive["participants"], intensive["unit"]) == ("243", "4678", "Participants")
+    assert (standard["group_title"], standard["value"], standard["participants"]) == (
+        "Standard Control of SBP",
+        "319",
+        "4683",
+    )
+    assert compared["kind"] == "analysis" and compared["group"] == "OG000|OG001"
+    assert [compared[name] for name in ("statistic", "value", "lower", "upper", "dispersion", "p_value", "method")] == [
+        *("Hazard Ratio (HR)", "0.75", "0.64", "0.89", "95% TWO_SIDED CI", "<0.001", "Regression, Cox")
+    ]
+    # Nothing is computed, and what is not posted for an analysis is empty.
+    assert compared["participants"] == compared["unit"] == ""
+
+
+def test_denominators_are_those_of_the_class_and_name_other_units(
+    library: Library, posted: Registry, shell: Any
+) -> None:
+    [samples, *_] = _results(shell, "NCT00127608", "--outcomes")
+    # 472 samples in all, 65 of them of this kind.
+    assert (samples["class"], samples["participants"], samples["units_analyzed"]) == (
+        "Vesicle fluid (dry storage)",
+        "35",
+        ["65 samples"],
+    )
+    # The registry names participants as the denominator here though the sponsor counts eyes: both are given.
+    [eyes, *_] = _results(shell, "NCT00369486", "--outcomes")
+    assert (eyes["value"], eyes["unit"], eyes["denominator_unit"]) == ("5", "eyes", "Participants")
+    assert (eyes["participants"], eyes["units_analyzed"]) == ("38", ["38 Eyes"])
+
+
+def test_categories_missing_groups_and_missing_outcomes_are_told_apart(
+    library: Library, posted: Registry, shell: Any
+) -> None:
+    success, partial, _ = _results(shell, "NCT00010374", "--outcomes")
+    assert (success["value"], partial["value"]) == ("52", "1") and success["category"] != partial["category"]
+    reached, nobody = _results(shell, "NCT00049127", "--outcomes")
+    assert (reached["lower"], reached["upper"]) == ("1.7", "NA") and "was not reached" in reached["notes"][0]
+    assert (nobody["kind"], nobody["value"], nobody["participants"]) == ("no_data", None, "0")
+    [without, _] = _results(shell, "NCT00031551", "--outcomes")
+    assert without["kind"] == "no_data" and "terminated before any data collected" in without["notes"][0]
+    [later] = _results(shell, "NCT01272037", "--outcomes")
+    assert (later["kind"], later["notes"], later["group"]) == ("not_posted", ["anticipated 2026-12"], [])
+
+
+def test_analyses_keep_their_groups_sides_and_margin(
+    library: Library, posted: Registry, shell: Any, tmp_path: Path
+) -> None:
+    one_sided = _results(shell, "NCT00045435", "--outcomes")[-1]
+    assert (one_sided["lower"], one_sided["upper"], one_sided["dispersion"]) == (None, "69", "95% ONE_SIDED CI")
+    assert one_sided["group"] == ["OG000"] and one_sided["notes"][0].endswith("survival was <35%.")
+    three = _results(shell, "NCT00369486", "--outcome", "2")[-1]
+    assert (three["group"], three["value"]) == (["OG000", "OG001", "OG002"], "1.2")
+    code, out, err = shell("trials", "NCT00289731", "--outcomes")
+    noninferior = _rows(out)[-1]
+    assert noninferior["test"] == "NON_INFERIORITY"
+    # A table shows the start of every note, so the margin does not go with the end of a long one.
+    assert "|test: Non-inferiority was defined" in noninferior["notes"] and "characters)" in noninferior["notes"]
+    assert any("cut after 150 characters" in line and "--outcome, -o FILE" in line for line in err)
+    for whole in (("--outcomes", "--fields", "+notes"), ("--outcome", "1"), ("--outcomes", "-o", str(tmp_path / "x"))):
+        _, out, err = shell("trials", "NCT00289731", *whole)
+        out = (tmp_path / "x").read_text(encoding="utf-8").splitlines() if "-o" in whole else out
+        assert _rows(out)[-1]["notes"].endswith("being - 10%.") and not any("cut after" in line for line in err)
+
+
+def test_outcomes_are_chosen_by_number_or_title(library: Library, posted: Registry, shell: Any) -> None:
+    assert {row["outcome"] for row in _results(shell, "NCT01206062", "--outcome", "2")} == {2}
+    assert {row["title"] for row in _results(shell, "NCT01206062", "--outcome", "RENAL disease")} == {
+        "Participants Who Developed End Stage Renal Disease"
+    }
+    code, out, err = shell("trials", "NCT01206062", "--outcome", "2,99")
+    assert code == 0 and {row["outcome"] for row in _rows(out)} == {"2"}
+    assert any("have no outcome with these numbers: NCT01206062 99" in line for line in err)
+    # The title of a class finds its outcome too.
+    assert _results(shell, "NCT00127608", "--outcome", "swab")
+    code, out, err = shell("trials", "NCT01206062", "NCT00127608", "--outcome", "log10|dementia", "--format", "jsonl")
+    assert (code, out) == (0, [])
+    assert any("NCT01206062 (has 2), NCT00127608 (has 1)" in line and "--outcomes lists" in line for line in err)
+    assert any("only in description" in line and "NCT00127608 1" in line for line in err)
+
+
+def test_a_long_table_of_outcomes_names_what_it_leaves_out(
+    library: Library, posted: Registry, shell: Any, tmp_path: Path
+) -> None:
+    posted.studies = copy.deepcopy(posted.studies)
+    outcomes = posted.studies[0]["resultsSection"]["outcomeMeasuresModule"]["outcomeMeasures"]
+    outcomes[1]["classes"] *= 40
+    code, out, err = shell("trials", "NCT01206062", "--outcomes", "-q")
+    assert code == 0 and [line.split("\t")[5] for line in out] == ["result", "result", "analysis", "left_out"]
+    assert "80 rows" in out[-1]
+    assert any("1 outcomes of 1 trials, with 80 rows, were left out" in line and "--outcome ." in line for line in err)
+    for whole in (("--outcome", "."), ("--outcomes", "--format", "jsonl")):
+        assert len([line for line in shell("trials", "NCT01206062", *whole)[1] if "NCT01206062" in line]) == 83
+    # With more left out than rows fit, no trial goes without a word, not even one that comes last.
+    outcomes += [copy.deepcopy(outcomes[1]) for _ in range(70)]
+    code, out, err = shell("trials", "NCT01206062", "NCT00127608", "NCT00289731", "--outcomes")
+    rows = _rows(out)
+    assert {row["nct"] for row in rows} == {"NCT01206062", "NCT00127608", "NCT00289731"}
+    [left] = [row for row in rows if (row["nct"], row["kind"]) == ("NCT01206062", "left_out")]
+    assert left["notes"] == "71 outcomes (0 PRIMARY), 5680 rows" and not left["title"]
+    del outcomes[2:]
+    kept = tmp_path / "outcomes.tsv"
+    shell("trials", "NCT01206062", "--outcomes", "-o", str(kept))
+    assert len(kept.read_text(encoding="utf-8").splitlines()) == 84
+
+
+def test_trials_without_posted_outcomes_are_named(library: Library, posted: Registry, shell: Any) -> None:
+    empty, without = map(_nct, posted.studies[-2:])
+    code, out, err = shell("trials", empty, without, "NCT99999999", "--outcomes")
+    assert code == 3 and len(out) == 1
+    assert any("posted results without outcomes" in line and empty in line for line in err)
+    assert any("no posted results" in line and without in line for line in err)
+    posted.studies = posted.studies[:1]
+    posted.status = 503
+    code, out, err = shell("trials", "NCT01206062", "--outcomes")
+    assert (code, out) == (3, []) and "ClinicalTrials.gov failed (HTTP 503)" in err[-1]
+
+
 def test_the_help_of_trials_begins_with_what_it_can_give(shell: Any) -> None:
     first = "\n".join(shell("trials", "-h")[1]).partition("positional arguments")[0]
     examples = re.findall(r"^  pubmed-search .+", first, re.MULTILINE)
     parsed = [build_parser("0").parse_args(shlex.split(line, comments=True)[1:]) for line in examples]
     assert "primary_outcomes" in parsed[0].fields and set(parsed[0].fields.split(",")) <= {*TRIAL_FIELDS}
     assert any(args.adverse for args in parsed) and any(args.papers for args in parsed)
+    assert any(args.outcomes for args in parsed)
     assert any(args.condition for args in parsed)
 
 
@@ -471,6 +608,7 @@ def _many(registry: Registry, count: int) -> None:
         registry.studies.append(study)
 
 
+@pytest.mark.paced
 def test_a_set_of_many_pages_keeps_the_registrys_pace(library: Library, registry: Registry, shell: Any) -> None:
     _many(registry, 60)
     code, out, err = shell("trials", "--term", "x", "--all")
@@ -527,6 +665,9 @@ def test_a_result_is_supported_only_when_its_citation_is_not_older(
         (("trials", "NCT04959253", "--background"), "--background goes with --papers"),
         (("trials", "NCT04959253", "--papers", "--adverse"), "--papers and --adverse are two tables"),
         (("trials", "--condition", "x", "--adverse"), "--results yes --all --fields nct -o nct.tsv"),
+        (("trials", "NCT04959253", "--outcome", "x", "--event", "y"), "--adverse and --outcomes are two tables"),
+        (("trials", "--condition", "x", "--outcomes"), "--results yes --all --fields nct -o nct.tsv"),
+        (("trials", "NCT04959253", "--outcome", "("), "--outcome '(' is not a regular expression"),
         (("trials", "NCT04959253", "--event", "("), "--event '(' is not a regular expression"),
         (("trials", "--term", "x", "--phase", "5"), "--phase: '5' is not one of"),
     ],
@@ -1685,8 +1826,8 @@ def ncbi(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         return reply({"result": {"uids": uids, **{uid: MESH["esummary"][uid] for uid in uids}}})
 
     monkeypatch.setattr(SearchStrategyGenerator, "lookup_mesh_records", exact)
-    monkeypatch.setattr("Bio.Entrez.esearch", esearch)
-    monkeypatch.setattr("Bio.Entrez.esummary", esummary)
+    monkeypatch.setattr("pubmed_search.infrastructure.ncbi.entrez.esearch", esearch)
+    monkeypatch.setattr("pubmed_search.infrastructure.ncbi.entrez.esummary", esummary)
     return asked
 
 
@@ -1843,7 +1984,7 @@ def test_a_mesh_source_that_fails_writes_nothing(
     def broken(**_: Any) -> io.StringIO:
         return io.StringIO("<html>")
 
-    monkeypatch.setattr("Bio.Entrez.esummary", broken)
+    monkeypatch.setattr("pubmed_search.infrastructure.ncbi.entrez.esummary", broken)
     code, out, err = shell("mesh", "Clostridioides difficile Infections")
     assert (code, out) == (3, []) and "nothing written" in err[-1]
 

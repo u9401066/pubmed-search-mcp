@@ -30,6 +30,7 @@ from pubmed_search.infrastructure.sources.base_client import (
     raise_provider_schema_error,
     raise_sanitized_retryable_error,
 )
+from pubmed_search.infrastructure.sources.europe_pmc_files import article_file_policy
 from pubmed_search.infrastructure.sources.jats import parse_jats_article
 from pubmed_search.shared.article_identity import plain_title
 from pubmed_search.shared.async_utils import RetryableOperationError
@@ -37,10 +38,13 @@ from pubmed_search.shared.async_utils import RetryableOperationError
 if TYPE_CHECKING:
     import httpx
 
+    from pubmed_search.shared.async_utils import RequestExecutionPolicy
+
 logger = logging.getLogger(__name__)
 
 # Europe PMC API endpoints
 EPMC_API_BASE = "https://www.ebi.ac.uk/europepmc/webservices/rest"
+SECONDS_BETWEEN_REQUESTS = 0.1
 EPMC_SEARCH_URL = f"{EPMC_API_BASE}/search"
 EPMC_ARTICLE_URL = f"{EPMC_API_BASE}/article"
 EPMC_ANNOTATIONS_URL = "https://www.ebi.ac.uk/europepmc/annotations_api/annotationsByArticleIds"
@@ -119,12 +123,16 @@ class EuropePMCClient(BaseAPIClient):
         self._email = email or DEFAULT_EMAIL
         super().__init__(
             timeout=timeout,
-            min_interval=0.1,
+            min_interval=SECONDS_BETWEEN_REQUESTS,
             headers={
                 "User-Agent": f"pubmed-search-mcp/1.0 (mailto:{self._email})",
                 "Accept": "application/json",
             },
         )
+
+    def _execution_policy_for(self, url: str) -> RequestExecutionPolicy:
+        """Article files have a stricter limit than searches and records."""
+        return article_file_policy(super()._execution_policy_for(url), url)
 
     def _handle_expected_status(self, response: httpx.Response, url: str) -> Any:
         """Treat only a real provider answer as an absent Europe PMC record or full text."""

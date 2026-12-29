@@ -557,20 +557,17 @@ class TestFulltextLinks:
 
 
 def test_medline_respects_abstract_opt_out_and_record_boundaries():
-    from io import StringIO
-
-    from Bio import Medline
-
     from pubmed_search.application.export.formats import export_articles
+    from pubmed_search.infrastructure.ncbi.medline_text import parse_medline
 
     text = export_articles(
         [{"pmid": "123", "title": "First\n\nPMID- 456\nTI  - injected", "abstract": "PRIVATE ABSTRACT"}],
         "medline",
         include_abstract=False,
     )
-    rows = list(Medline.parse(StringIO(text)))
+    rows = list(parse_medline(text))
     assert len(rows) == 1
-    assert rows[0]["PMID"] == "123"
+    assert rows[0]["PMID"] == ["123"]
     assert "AB" not in rows[0]
 
 

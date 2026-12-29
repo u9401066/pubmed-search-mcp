@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE eSearchResult PUBLIC "-//NLM//DTD esearch 20060628//EN" "https://eutils.ncbi.nlm.nih.gov/eutils/dtd/20060628/esearch.dtd">
+<eSearchResult><Count>2</Count><RetMax>2</RetMax><RetStart>0</RetStart><QueryKey>1</QueryKey><WebEnv>MCID_6b32ffa7a3fbf121e30b4caa</WebEnv><IdList>
+<Id>42607136</Id>
+<Id>38854215</Id>
+</IdList><TranslationSet><Translation>     <From>remimazolam</From>     <To>"remimazolam"[Supplementary Concept] OR "remimazolam"[All Fields]</To>    </Translation><Translation>     <From>pheochromocytoma</From>     <To>"phaeochromocytoma"[All Fields] OR "pheochromocytoma"[MeSH Terms] OR "pheochromocytoma"[All Fields] OR "phaeochromocytomas"[All Fields] OR "pheochromocytomas"[All Fields]</To>    </Translation></TranslationSet><QueryTranslation>("remimazolam"[Supplementary Concept] OR "remimazolam"[All Fields]) AND ("phaeochromocytoma"[All Fields] OR "pheochromocytoma"[MeSH Terms] OR "pheochromocytoma"[All Fields] OR "phaeochromocytomas"[All Fields] OR "pheochromocytomas"[All Fields])</QueryTranslation></eSearchResult>

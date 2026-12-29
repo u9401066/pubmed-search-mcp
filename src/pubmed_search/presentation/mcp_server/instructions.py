@@ -51,7 +51,7 @@ PubMed and related literature. Choose before writing a script against E-utilitie
 
 1. With a shell, for a whole result set, many IDs, or links to filter or join, run{on_path}
   {command} search 'QUERY' --all -o hits.tsv
-One line per record with study type, retraction status, citations; exit 3 if incomplete. ID can be a file or - (stdin). Subcommands (-h for options):
+One line per record with study type, retraction status, citations; exit 3 if incomplete. ID can be a file or - (stdin). Subcommands (-h: options):
 - search QUERY: --all beyond 9,999 too; --type rct,meta; --grep REGEX; --file: many queries
 - count QUERY or --file: hits, terms PubMed dropped; --seeds: studies missed
 - fetch ID: --fields +abstract,notice_pmid adds the retraction notice
@@ -60,15 +60,16 @@ One line per record with study type, retraction status, citations; exit 3 if inc
 - shared ID: common references; --edges: who cites whom
 - expand --included ID: records tied to a set
 - fulltext ID ID: -o DIR/, --table 1,3, --grep
-- trials NCT or --condition X: outcomes, dates; --papers; --adverse
+- trials NCT or --condition X: dates, --outcomes, --adverse, --papers
 - mesh TERM: MeSH heading
 - check-refs FILE, check-quotes FILE: verdict per line
+- sources --role fulltext: services asked
 
-2. For one direct question, other sources, or without a shell, call a tool: unified_search (PubMed, Europe PMC, OpenAlex and more, deduplicated; options="all": every PubMed record up to 10,000), fetch_article_details, find_citing_articles, get_fulltext, verify_reference_list, and before delivering, evidence_check. evidence_ledger keeps screening decisions. {more}
+2. For one question, other sources, or without a shell, call a tool: unified_search (PubMed, Europe PMC, OpenAlex and more, deduplicated; options="all": every PubMed record up to 10,000), fetch_article_details, find_citing_articles, get_fulltext, verify_reference_list, and before delivering, evidence_check. evidence_ledger keeps screening decisions. {more}
 
-If a source failed, repeat the call; it does not mean nothing exists.
-Records name retractions, concerns and errata: tell the user before citing a flagged work. "none_found" vouches for nothing. Cite only PMIDs and DOIs you retrieved; never invent identifiers.
-Long guide: resource pubmed://guide
+A failed source does not mean nothing exists; repeat the call.
+Records name retractions, concerns and errata: tell the user before citing a flagged work. "none_found" vouches for nothing. Cite only PMIDs and DOIs you retrieved; invent none.
+Guide: pubmed://guide
 """
 
 _MORE = {

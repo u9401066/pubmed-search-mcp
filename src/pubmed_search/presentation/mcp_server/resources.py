@@ -468,4 +468,25 @@ def register_resources(mcp: MCPServer):
 
         return json.dumps({"policies": effective_policies(load_settings())}, indent=2, ensure_ascii=False)
 
+    @mcp.resource(
+        "pubmed://sources",
+        **cast(
+            "Any",
+            _resource_kwargs(
+                name="pubmed_external_services",
+                title="External Services",
+                description="Every external API this server can contact, what for, and whether it is on here.",
+                category="sources",
+            ),
+        ),
+    )
+    def get_external_services() -> str:
+        """The service catalog with this installation's state; names of settings, never a value."""
+        from pubmed_search.infrastructure.sources.service_status import route_rows, service_rows, with_role
+        from pubmed_search.shared.settings import load_settings
+
+        settings = load_settings()
+        payload = {"services": service_rows(with_role(None), settings), "fulltext_order": route_rows(settings)}
+        return json.dumps(payload, ensure_ascii=False)
+
     logger.info("Registered MCP resources for filters and tools")

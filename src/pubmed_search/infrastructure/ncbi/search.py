@@ -12,8 +12,6 @@ import re
 from io import BytesIO
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-from Bio import Entrez
-
 from pubmed_search.application.records import citation_count, most_cited_first, read_metrics
 from pubmed_search.application.search.pubmed_query import (
     pubmed_query,
@@ -30,6 +28,7 @@ from pubmed_search.shared.exceptions import PublicRequestError
 
 from .base import (
     DEFAULT_ENTREZ_TOOL,
+    Entrez,
     NCBIProviderSchemaError,
     SearchStrategy,
     article_title,

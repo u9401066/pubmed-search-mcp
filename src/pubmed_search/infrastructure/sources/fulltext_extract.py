@@ -13,13 +13,8 @@ Maintenance:
 
 from __future__ import annotations
 
-import asyncio
-import json
 import logging
-import math
 import re
-import subprocess
-import sys
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
@@ -31,6 +26,7 @@ from pubmed_search.application.fulltext.coverage import (
 )
 
 from . import pdf_reader
+from .limited_process import read_in_process
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -63,20 +59,6 @@ def is_text_of_article(text: str, *, titles: Iterable[str], doi: str | None) -> 
     return any(len(title & there) >= _TITLE_SHARE * len(title) for title in wanted)
 
 
-def _start_reader(seconds: float) -> subprocess.Popen[bytes]:
-    try:
-        return subprocess.Popen(  # noqa: S603 - this interpreter and a file of this package
-            [sys.executable, "-I", pdf_reader.__file__, json.dumps(sys.path), str(math.ceil(seconds))],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    except OSError as exc:
-        logger.warning("The PDF reader could not be started (%s)", type(exc).__name__)
-        raise PdfTextError(PDF_NOT_READABLE) from None
-
-
 class FulltextExtractPhase:
     """Extract phase for structured XML and PDF text content."""
 
@@ -98,19 +80,16 @@ class FulltextExtractPhase:
         seconds = PDF_READING_SECONDS if timeout is None else min(timeout, PDF_READING_SECONDS)
         if seconds <= 0:
             raise PdfTextError(PDF_TOO_SLOW)
-        process = _start_reader(seconds)
         try:
-            output, _ = await asyncio.wait_for(asyncio.to_thread(process.communicate, pdf_bytes), seconds)
-        except (asyncio.TimeoutError, TimeoutError):
+            status, pages, text = await read_in_process(pdf_reader.__file__, pdf_bytes, seconds=seconds)
+        except TimeoutError:
             raise PdfTextError(PDF_TOO_SLOW) from None
-        finally:
-            # Also when the caller stops waiting: the process must not outlive the request.
-            if process.poll() is None:
-                process.kill()
-        if process.returncode:
-            raise PdfTextError(PDF_READER_MISSING if process.returncode == pdf_reader.NO_READER else PDF_NOT_READABLE)
-        pages, _, text = output.decode("utf-8").partition("\n")
-        return int(pages), text
+        except OSError as exc:
+            logger.warning("The PDF reader could not be started (%s)", type(exc).__name__)
+            raise PdfTextError(PDF_NOT_READABLE) from None
+        if status:
+            raise PdfTextError(PDF_READER_MISSING if status == pdf_reader.NO_READER else PDF_NOT_READABLE)
+        return int(str(pages)), text
 
     async def get_structured_fulltext(self, pmcid: str) -> dict[str, Any] | None:
         try:

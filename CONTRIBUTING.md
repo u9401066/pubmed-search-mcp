@@ -128,6 +128,7 @@ uv run pre-commit run --all-files                  # test all hooks manually
 | **commit** | file-hygiene | — | Blocks forbidden temp files among *newly added* paths (files already at HEAD are not re-judged) |
 | **commit** | commit-size-guard | — | Limits commits to ≤30 files |
 | **commit** | tool-count-sync | ✅ | Syncs MCP tool documentation |
+| **commit** | external-services-sync | — | `docs/providers/EXTERNAL_SERVICES*.md` match the service catalog |
 | **commit** | skills-frontmatter | — | Validates `.claude/skills/*/SKILL.md` YAML frontmatter |
 | **commit** | future-annotations | ✅ | Ensures `from __future__ import annotations` |
 | **commit** | no-print-in-src | — | Bans `print()` in `src/` (use logging) |
@@ -140,30 +141,34 @@ uv run pre-commit run --all-files                  # test all hooks manually
 | **commit** | todo-scanner | — | Scans TODO/FIXME markers (warning only) |
 | **commit** | instruction-drift | — | Warns when tool docstrings change (review agent_guide.py) |
 | **commit** | evolution-cycle | — | Validates instruction/skill/hook consistency |
-| **push** | local-validation | — | Shared full local gate: every commit-stage hook above on all files (except `no-commit-to-branch` and `commit-size-guard`), lint, format, async checks, mypy, all non-live tests, including slow wheel/transport acceptance |
+| **push** | local-validation | — | `check_repo.py push`: every commit-stage hook above on all files (except `no-commit-to-branch` and `commit-size-guard`), lint, format, async checks, mypy, and the tests of the changed modules; all non-live tests when the version or the locked packages change |
 | **manual** | semgrep | — | Network-dependent upstream SAST rules; invoke explicitly when needed |
 
 Run validation **before uploading**:
 
 ```bash
-uv run --frozen python scripts/check_repo.py pretest
-# `full` remains an equivalent command and the installed pre-push entrypoint.
+# While working: the tests of one module or several (scripts/test_modules.yaml)
+uv run --frozen python scripts/check_repo.py module fulltext
+# What the pre-push hook runs: hooks, lint, types, tests of the changed modules
+uv run --frozen python scripts/check_repo.py push
+# Everything; the push check does this by itself when the version changes
+uv run --frozen python scripts/check_repo.py full
 uv run --frozen python scripts/check_repo.py smoke
 # Preview only; does not validate or write successful evidence:
-uv run --frozen python scripts/check_repo.py pretest --dry-run
+uv run --frozen python scripts/check_repo.py push --dry-run
 # Optional upstream security rules; Bandit still runs at commit time:
 uv run pre-commit run semgrep --all-files --hook-stage manual
 ```
 
-The complete pretest first runs every commit-stage pre-commit hook on all files
+The push check first runs every commit-stage pre-commit hook on all files
 (only the commit-time branch and size guards are skipped, and an inherited
 `SKIP` is ignored), so a clone without installed hooks is still checked. It sets
 `PUBMED_HOOK_SCOPE=all`: hooks that read the staged diff themselves
 (`pass_filenames: false`) then judge every tracked file, because
 `--all-files` alone gives them nothing to check on a clean checkout. A new hook
 of that kind selects its files through `scripts/hooks/hook_scope.py`. It then
-runs lint, formatting, async consistency, mypy, all non-live
-regressions and real artifact/transport smoke in one pytest process. It also
+runs lint, formatting, async consistency, mypy and the selected tests, in up to
+four pytest processes depending on memory. It also
 checks [file ownership](docs/repository-layout.json), validates the
 [publication evidence](docs/publication/README.md), regenerates the Python symbol
 inventory and rejects parse gaps. Symbol accounting is not semantic review.
@@ -173,16 +178,17 @@ against current files; JSON reports in `build/validation/` are evidence, never a
 success cache. Hooks are local to each clone and can be bypassed. Package
 installation may access dependency indexes; non-live does not mean air-gapped.
 
-Ordinary PR/master CI runs the shared runtime smoke on **Ubuntu and Windows**.
-Windows also executes 13 real PowerShell hook cases unavailable on Linux clones
-without PowerShell. CI verifies production entrypoints, all-tool MCP contracts, provider HTTP
+CI runs for a pull request only when shipped code changes, and then on
+**Windows**, which a Linux clone cannot stand for, with 13 real PowerShell hook
+cases. A pull request from a fork also runs on Ubuntu, because its author may
+have no hooks installed. Draft pull requests and merges start no CI. It verifies production entrypoints, all-tool MCP contracts, provider HTTP
 workflows and one fresh installation shared across tests. Lint, types, generated
-docs and the full regression suite belong to local pretest. Release-branch pushes
-do not duplicate PR runs; merged master/main revisions still receive CI.
+docs and the regression suite belong to the local check. Gather fixes into one
+push: each push to a pull request that touches shipped code starts a run.
 
 Releases start from a merge. A pull request that bumps the version in
 `pyproject.toml` and `src/pubmed_search/__init__.py`, with its CHANGELOG entry,
-releases that version once it is merged and master CI passes:
+releases that version once it is merged:
 `release-tag.yml` tags the merged commit and starts `publish.yml` on the tag.
 A maintainer can still push `vX.Y.Z` by hand; the workflow then skips that
 version. Require a reviewer on the `pypi` environment to approve each upload.
@@ -468,10 +474,10 @@ uv run pytest --cov=src/pubmed_search --cov-report=term-missing
    git switch -c feature/your-feature upstream/master
    ```
 
-2. Make the change, run the smallest relevant test, then run the complete pre-push check.
+2. Make the change, run the tests of the module you change, then the pre-push check.
 
    ```bash
-   uv run --frozen python scripts/check_repo.py full
+   uv run --frozen python scripts/check_repo.py push
    git push -u origin feature/your-feature
    ```
 

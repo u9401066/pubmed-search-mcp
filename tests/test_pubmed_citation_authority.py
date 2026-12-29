@@ -1,7 +1,7 @@
 """PubMed as the citation authority: merged records, author names, books, queries and PICO.
 
 Provider fixtures are trimmed live responses of 2026-12-23. PubMed XML goes
-through ``Bio.Entrez`` and the real parser.
+through ``Entrez.read`` and the real parser.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from unittest.mock import MagicMock, patch
 from xml.sax.saxutils import escape
 
 import pytest
-from Bio import Entrez
 
 from pubmed_search.application.export.formats import export_bibtex, export_medline, export_ris
 from pubmed_search.application.export.notes import export_csl_json
@@ -39,7 +38,7 @@ from pubmed_search.domain.services.article_mapper import (
 )
 from pubmed_search.domain.services.mesh_phrase_matching import MeshRecord
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
-from pubmed_search.infrastructure.ncbi.base import NCBIInfrastructureError
+from pubmed_search.infrastructure.ncbi.base import Entrez, NCBIInfrastructureError
 from pubmed_search.infrastructure.ncbi.strategy import SearchStrategyGenerator
 
 if TYPE_CHECKING:

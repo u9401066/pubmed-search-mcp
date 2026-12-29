@@ -342,17 +342,28 @@ This lets the tool format once, regardless of how the content was found.
 - `efetch` answering HTTP 200 without an article is a missing record only when
   the articleset carries NCBI's per-ID `<error>` statement; an `<ERROR>`
   envelope, an empty body or an empty articleset is `invalid_response`
-- `structured_first` is `europe_pmc, ncbi_pmc, ...`; `application/fulltext/racing.py`
-  starts NCBI when Europe PMC fails, has no body, or has not answered within the
-  hedge delay (6 s), keeps the first usable body and cancels the other attempt
+- `structured_first` is `pmc_open_access, ncbi_pmc, europe_pmc, ...`. The first
+  reads the JATS of the newest article version from PMC's Open Access bucket
+  (`infrastructure/sources/pmc_oa_storage.py`); it holds the open-access subset and
+  the author manuscripts, not every scan or preprint. An article that is not
+  listed there is `no_body` and goes on to E-utilities; an unreadable listing is a
+  failure. For all 53 of 66 sampled articles in the bucket its JATS and that of
+  `efetch` parsed to the same text (2026-12-29)
+- `application/fulltext/racing.py` starts the next source when one fails, has no
+  body, or has not answered within the
+  hedge delay (2 s), keeps the first usable body and cancels the other attempt
   (`source_notices: superseded`). Only a body ends the race; an attempt that
   ignores cancellation past the 1 s grace is held and reaped when it finishes
 - NCBI's "publisher does not allow downloading of the full text in XML form"
   record is `front_matter_only`: no sections, a PMC landing-page link, and the
   ordinary PDF fallback still runs. The restriction applies to NCBI's XML copy
-  only, so a Europe PMC attempt already running is not cancelled by it (the XML
-  cache bounds a foreground Europe PMC fetch at 45 s). The restriction is
+  only, so Europe PMC is asked then and not cancelled by it (the XML
+  cache bounds a foreground Europe PMC fetch at 45 s); the article page follows
+  after the hedge delay or as soon as Europe PMC has no body either. The restriction is
   detected in the main article's text and comments only
+- Europe PMC allows 3 requests/s and 80/min for `fullTextXML` and
+  `supplementaryFiles` (announced 2026-12-23): `europe_pmc_files.py` gives them one
+  budget of their own, shared by full text, prefetch and figures
 - Europe PMC serves XML of its open-access articles only and answers HTTP 500
   for the others, after 0.5 to 32 s (18 articles checked on 2026-12-24: 14 not
   open access, author manuscripts included, all refused; 4 open ones all
@@ -387,7 +398,7 @@ This lets the tool format once, regardless of how the content was found.
   what is left of the 15 s and of the deadline (minus at most 1 s) as its own
   timeouts, so it returns the links it already found instead of being cancelled
   with none
-- `PUBMED_FULLTEXT_NCBI_PMC_FALLBACK=false` disables the NCBI route
+- `PUBMED_FULLTEXT_NCBI_PMC_FALLBACK=false` disables both NCBI routes
 
 ### Source status contract
 
@@ -430,9 +441,10 @@ because the publisher forbids XML reuse.
   PMID/DOI, the displayed copyright/license text, courtesy note); drops site
   chrome, author pop-ups, table wraps, supplementary boxes and the side panel.
   A page that declares another canonical PMCID, an error page or a redirect off
-  NCBI is `invalid_response`; 404/410 is an absence; 429 or a CAPTCHA
-  interstitial is `rate_limited` with a shared cooldown, and later reads fail
-  fast during the cooldown instead of waiting inside the request deadline.
+  NCBI is `invalid_response`; 404/410 is an absence; 429 is
+  `rate_limited` and a CAPTCHA interstitial `browser_check`, both with a shared
+  cooldown, during which later reads fail fast with the same reason instead of
+  waiting inside the request deadline.
 - **Explicit single-article only.** `FulltextRequest.explicit_article_read`
   defaults to `False`; only the `get_fulltext` tool sets it. The page joins the
   structured race as a `HedgedAttempt(start_on_hedge=False)`: it starts only

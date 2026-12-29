@@ -189,6 +189,25 @@ class BrowserSessionConfig:
             ),
         )
 
+    def by_setting(self) -> dict[str, object]:
+        """What decides whether the broker is asked, by the name of the environment variable."""
+        return {
+            "BROWSER_FETCH_AUTO": self.auto_enabled,
+            "BROWSER_FETCH_ENABLED": self.enabled,
+            "BROWSER_FETCH_BROKER_URL": self.broker_url,
+            "BROWSER_FETCH_TOKEN": self.token,
+            "BROWSER_FETCH_ALLOWED_HOSTS": self.allowed_hosts,
+            "BROWSER_FETCH_CONFIG": "",  # read into the others
+        }
+
+    def refusal(self) -> str:
+        """Why a complete configuration is not used, naming settings and never a value; empty when it is."""
+        if not self.is_configured:
+            return "BROWSER_FETCH_TIMEOUT or BROWSER_FETCH_MAX_BYTES is out of range"
+        if self.require_local_broker and not self.broker_is_local():
+            return "BROWSER_FETCH_BROKER_URL is not on this machine; BROWSER_FETCH_REQUIRE_LOCAL=false allows another"
+        return ""
+
     @property
     def is_configured(self) -> bool:
         """Return True when the feature is explicitly and safely configured."""

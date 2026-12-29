@@ -7,6 +7,7 @@ import pytest
 
 from pubmed_search.infrastructure.ncbi.citation_exporter import NCBICitationExporter, get_exporter
 from pubmed_search.infrastructure.sources.runtime import SourceRuntime, bind_source_runtime
+from pubmed_search.shared.async_utils import RetryableOperationError
 
 
 @pytest.mark.asyncio
@@ -60,6 +61,7 @@ async def test_citation_exporter_client_is_owned_and_closed_by_one_source_runtim
             ),
             "Citation API request failed",
         ),
+        (RetryableOperationError("HTTP 503 /srv/private/export.txt?token=secret"), "Citation API request failed"),
         (RuntimeError("api_key=secret /srv/private/export.txt"), "Citation export failed"),
     ],
 )

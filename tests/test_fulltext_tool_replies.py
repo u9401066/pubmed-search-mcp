@@ -195,7 +195,7 @@ async def test_passages_beyond_the_size_limit_are_counted(get_fulltext: Any, mon
     for output_format in ("markdown", "json"):
         reply = await get_fulltext(source=OPEN, find="word", output_format=output_format)
         assert len(reply) <= 12_000
-        assert "`: 1500" in reply and "size limit" in reply if output_format == "markdown" else '"count": 1500' in reply
+        assert "`: 1500" in reply and "size limit" in reply if output_format == "markdown" else '"count":1500' in reply
 
 
 async def test_an_article_without_text_gets_a_short_reply_with_the_abstract(get_fulltext: Any) -> None:

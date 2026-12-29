@@ -82,7 +82,7 @@ _NUMBER = re.compile(
 )
 #: What may stand around a quote; a point before a digit is a decimal point.
 _AROUND = re.compile(r"^(?:[ ;,\"']|\.(?!\d))+|[ .;,\"']+$")
-_ELLIPSIS = re.compile(r"\[\.\.\.\]|\.\.\.|…")
+_ELLIPSIS = re.compile(r"\[(?:\.\.\.|…)\]|\((?:\.\.\.|…)\)|\.\.\.|…")
 # Inline formatting PubMed keeps in titles and abstracts; never a bare "<" as in "p<0.05".
 _INLINE_TAG = re.compile(r"</?(?:sub|sup|i|b|u|em|strong|sc|span|br)\b[^<>]*>", re.IGNORECASE)
 # Where two numbers of the source run together in a copy without its scripts.

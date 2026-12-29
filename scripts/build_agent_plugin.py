@@ -3,6 +3,9 @@
 Mirrors research skills from .claude/skills into plugins/pubmed-search/skills and
 stamps the pyproject version into plugin.json, mcp.json, server.json and the
 shell command of the skills, so uvx reuses the environment the server runs in.
+Claude Code reads neither plugin.json nor mcp.json, so the same content is written
+to .claude-plugin/plugin.json and .mcp.json; .claude-plugin/marketplace.json at the
+root of the repository makes the plugin installable from there.
 Run after editing a research skill or bumping the version; --check only reports drift.
 """
 
@@ -26,6 +29,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_ROOT = ROOT / "plugins" / "pubmed-search"
 SKILLS_SOURCE = ROOT / ".claude" / "skills"
 SERVER_JSON = ROOT / "server.json"
+MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
+# The two files of the Agent Plugins layout, and where Claude Code looks for them.
+CLAUDE_FILES = {Path("plugin.json"): Path(".claude-plugin/plugin.json"), Path("mcp.json"): Path(".mcp.json")}
 PACKAGE = "pubmed-search-mcp"
 # The unpinned launcher of the shell command, as the source skills write it.
 UVX = re.compile(rf"uvx -q --from {re.escape(PACKAGE)}(?![\w@-])".encode())
@@ -37,6 +43,25 @@ def _load(path: Path) -> Any:
 
 def _dump(data: Any) -> bytes:
     return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _for_claude(data: dict[str, Any]) -> bytes:
+    return _dump({key: value for key, value in data.items() if key != "$schema"})
+
+
+def _marketplace(plugin: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "name": PACKAGE,
+        "description": "Literature research with PubMed Search MCP",
+        "owner": plugin["author"],
+        "plugins": [
+            {
+                "name": plugin["name"],
+                "source": f"./{PLUGIN_ROOT.relative_to(ROOT).as_posix()}",
+                "description": plugin["description"],
+            }
+        ],
+    }
 
 
 def expected_files(run: str | None = None) -> dict[Path, bytes]:
@@ -56,6 +81,9 @@ def expected_files(run: str | None = None) -> dict[Path, bytes]:
     expected = {
         PLUGIN_ROOT / "plugin.json": _dump(plugin),
         PLUGIN_ROOT / "mcp.json": _dump(mcp),
+        PLUGIN_ROOT / CLAUDE_FILES[Path("plugin.json")]: _for_claude(plugin),
+        PLUGIN_ROOT / CLAUDE_FILES[Path("mcp.json")]: _for_claude(mcp),
+        MARKETPLACE: _dump(_marketplace(plugin)),
         SERVER_JSON: _dump(server),
     }
     skills = sorted(
@@ -97,11 +125,12 @@ def build_development_plugin(destination: Path) -> Path:
         raise ValueError("Choose an output directory outside the maintained plugin and source skills")
     launch = ["run", "--project", str(ROOT), "--frozen"]
     expected = expected_files(run=shlex.join(["uv", *launch]))
-    files = {path.relative_to(PLUGIN_ROOT): data for path, data in expected.items() if path != SERVER_JSON}
+    files = {path.relative_to(PLUGIN_ROOT): data for path, data in expected.items() if PLUGIN_ROOT in path.parents}
     mcp = json.loads(files[Path("mcp.json")])
     server = mcp["mcpServers"]["pubmed-search"]
     server.update(command="uv", args=[*launch, PACKAGE])
     files[Path("mcp.json")] = _dump(mcp)
+    files[CLAUDE_FILES[Path("mcp.json")]] = _for_claude(mcp)
     if destination.exists():
         # A client may have added or customized skills after installation.
         if (destination / "mcp.json").is_file():

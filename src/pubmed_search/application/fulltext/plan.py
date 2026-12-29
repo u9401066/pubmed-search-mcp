@@ -223,7 +223,7 @@ def _pmc_page_step(
         return None
     page_errors = [error for error in result.source_errors if error.source == "pmc_html"]
     skipped = {row.reason for row in result.sources_skipped if row.source == "pmc_html"}
-    if ("ncbi_pmc", "front_matter_only") in notices:
+    if notices & {("pmc_open_access", "front_matter_only"), ("ncbi_pmc", "front_matter_only")}:
         why = "The publisher restricts PMC XML reuse (front matter only), but the PMC article page is public."
     else:
         why = "The article is in PMC, but no XML source returned a body; its public article page can be read."

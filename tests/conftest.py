@@ -18,6 +18,7 @@ import pytest
 from scripts.check_repo import GIT_REPOSITORY_ENV
 
 from pubmed_search.application.search.source_models import SourceSearchPage
+from pubmed_search.shared.async_utils import RateLimiter
 from tests.fixtures.release_support import ReleaseInstallation, install_release
 
 # A developer's installed local MeSH vocabulary must not change offline test
@@ -46,6 +47,20 @@ def _no_inherited_claude_project_dir(monkeypatch: pytest.MonkeyPatch) -> None:
 def _no_pmc_article_pages(monkeypatch: pytest.MonkeyPatch) -> None:
     """Read no PMC page unless a test asks for it: behind a local proxy the network guard would let the request out."""
     monkeypatch.setenv("PUBMED_FULLTEXT_PMC_HTML", "false")
+
+
+@pytest.fixture(autouse=True)
+def _no_waiting_for_a_provider_that_is_not_there(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Offline, no provider needs to be spared; ``paced`` tests and live ones keep the real rate limiter."""
+    if request.node.get_closest_marker("paced") or request.node.get_closest_marker("integration"):
+        return
+
+    async def at_once(self: RateLimiter) -> None:
+        """Admit the request."""
+
+    monkeypatch.setattr(RateLimiter, "acquire", at_once)
 
 
 @pytest.fixture

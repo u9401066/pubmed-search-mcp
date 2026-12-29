@@ -22,8 +22,10 @@ import pytest
 from pubmed_search.application.fulltext.images import PAGE_REFUSED
 from pubmed_search.application.search import complete_set
 from pubmed_search.domain.value_objects.linked_pmids import LinkedPmids
+from pubmed_search.infrastructure.sources.service_catalog import EXTERNAL_SERVICES, ROLES
+from pubmed_search.infrastructure.sources.service_status import SERVICE_COLUMNS
 from pubmed_search.presentation import cli
-from pubmed_search.presentation.cli.options import build_parser
+from pubmed_search.presentation.cli.options import SERVICE_ROLES, build_parser
 from pubmed_search.presentation.cli.output import cell
 from pubmed_search.shared.exceptions import RateLimitError, ServiceUnavailableError
 from tests.fixtures.pmc_live_shapes import (
@@ -2018,8 +2020,8 @@ def test_what_unread_articles_of_a_batch_share_is_said_once(
         "1: a PDF was found, not read; https://doi.org/10.1016/1",
         "2: a PDF was found, not read; https://doi.org/10.1016/2",
     ]
-    assert [line for line in err if "[pdf]" in line] == [
-        "a PDF was found, but no PDF reader is installed (pubmed-search-mcp[pdf] adds one): 3 articles"
+    assert [line for line in err if "pypdfium2" in line] == [
+        "a PDF was found, but pypdfium2, which reads PDFs, is missing or has no build for this system: 3 articles"
     ]
 
 
@@ -2349,11 +2351,12 @@ def test_supplementary_files_are_named_with_their_address(
     lookup = AsyncMock(return_value=listing | dict.fromkeys(["s0.pdf"][:missing]))
     monkeypatch.setattr("pubmed_search.infrastructure.sources.figure_client.FigureClient.image_urls", lookup)
 
-    assert f" | {said} | " in shell("fulltext", "PMC123")[1][2]
+    how = 'read with --supplement all, or its number or name (get_fulltext: sections="supplement all")'
+    assert f" | {said}; {how} | " in shell("fulltext", "PMC123")[1][2]
     lookup.assert_awaited_once()
 
     lookup.side_effect = OSError("no answer")
-    assert "; at https://pmc.ncbi.nlm.nih.gov/articles/PMC123/ | " in shell("fulltext", "PMC123")[1][2]
+    assert f"; at https://pmc.ncbi.nlm.nih.gov/articles/PMC123/; {how} | " in shell("fulltext", "PMC123")[1][2]
 
 
 def test_a_figure_caption_comes_with_the_address_of_its_image(
@@ -2620,7 +2623,7 @@ def test_quotes_are_checked_against_pubmed(library: Library, shell: Any) -> None
     assert [line.split("\t")[1] for line in out[1:]] == ["RETRACTED", "RETRACTED"]
     assert "quote is verbatim" in out[1] and "quote is not verbatim" in out[2]
     assert shell("check-quotes", "-", stdin="\n".join([good] * 60))[0] == 0
-    code, out, err = shell("check-quotes", "-", stdin=f"{good}\nno tab here\n")
+    code, out, err = shell("check-quotes", "-", stdin=f"{good}\n12345678 no tab here\n")
     assert (code, out) == (2, []) and "line 2" in err[0]
 
 
@@ -2645,9 +2648,10 @@ def test_the_table_shows_the_start_of_a_reference_and_fields_print_it_whole(refe
     assert (code, out) == (2, []) and "unknown field title" in err[0]
 
 
-def test_a_quote_without_a_pmid_is_answered_with_how_to_find_one(reference_shell: Any) -> None:
-    code, out, err = reference_shell("check-quotes", "-", stdin="lower survival of patients with stroke\n")
-    assert (code, out) == (2, []) and "line 1" in err[0] and "[tiab:~0]" in err[0]
+def test_a_pmid_without_a_tab_is_not_searched_for_as_a_quote(reference_shell: Any) -> None:
+    for line in ("33301246 lower survival of patients with stroke", "33301246", "PMID: 33301246", "33301246\t"):
+        code, out, err = reference_shell("check-quotes", "-", stdin=f"{line}\n")
+        assert (code, out) == (2, []) and "line 1" in err[0] and "a tab and the quote" in err[0]
 
 
 def test_a_line_that_starts_with_a_doi_is_no_numbered_item(reference_shell: Any) -> None:
@@ -2770,9 +2774,10 @@ def test_the_examples_of_fulltext_read_several_articles_and_leave_out_parts(shel
     assert all(option in first for option in ("--images", "--table all", "--grep", "--fields +cites"))
     assert "Row 1 of a table" not in first
     examples = re.findall(r"^  pubmed-search .+", text, re.MULTILINE)
-    every, table, passages, parts = (shlex.split(line, comments=True)[1:] for line in examples)
+    every, table, passages, files, parts = (shlex.split(line, comments=True)[1:] for line in examples)
     assert build_parser("0").parse_args(table).table == ["all"]
     assert build_parser("0").parse_args(passages).fields == "+cites"
+    assert build_parser("0").parse_args(files).supplement == "all"
     read = build_parser("0").parse_args(every)
     assert len(read.ids) > 1 and read.out_is_directory and read.images
     read = build_parser("0").parse_args(parts)
@@ -3027,3 +3032,24 @@ def test_count_says_once_what_pubmed_did_not_search_with(library: Library, shell
     ]
     assert sum("ignored the distance" in line for line in err) == 1
     assert "pubmed-search: PubMed did not find or use these terms: line 1: zzq" in err
+
+
+def test_sources_lists_every_service_without_a_request_or_a_secret(shell: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def no_request(*_: Any, **__: Any) -> httpx.Response:
+        raise AssertionError("sources is offline")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", no_request)
+    monkeypatch.setenv("CORE_API_KEY", "a-secret")
+    code, out, err = shell("sources")
+    assert code == 0
+    assert out[0].split("\t") == list(SERVICE_COLUMNS)
+    assert len(out) - 1 == len(EXTERNAL_SERVICES) and "a-secret" not in "\n".join(out)
+    assert err[-1].startswith(f"pubmed-search: {len(EXTERNAL_SERVICES)} services: ")
+
+    rows = [json.loads(line) for line in shell("sources", "--role", "fulltext", "--format", "jsonl")[1]]
+    assert [row["key"] for row in rows[:3]] == ["pmc_open_data", "ncbi_pmc", "europe_pmc_files"]
+    assert all("fulltext" in row["roles"] for row in rows)
+
+
+def test_the_roles_the_command_takes_are_those_of_the_catalog() -> None:
+    assert tuple(ROLES) == SERVICE_ROLES

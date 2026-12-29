@@ -96,6 +96,8 @@ PAGES = [
         REPO_ROOT / "src" / "pubmed_search" / "presentation" / "mcp_server" / "TOOLS_INDEX.md",
     ),
     ("source-contracts", "Source Contracts", DOCS_ROOT / "architecture/SOURCE_CONTRACTS.md"),
+    ("external-services", "External Services", DOCS_ROOT / "providers/EXTERNAL_SERVICES.md"),
+    ("external-services-zh", "External Services (zh-TW)", DOCS_ROOT / "providers/EXTERNAL_SERVICES.zh-TW.md"),
     ("semantic-scholar-api", "Semantic Scholar Data Plane", DOCS_ROOT / "providers/SEMANTIC_SCHOLAR_API.md"),
     ("openalex-api", "OpenAlex Search And Data Plane", DOCS_ROOT / "providers/OPENALEX_API.md"),
     ("clinicalkey-ai", "ClinicalKey AI Boundary", DOCS_ROOT / "providers/CLINICALKEY_AI_INTEGRATION.md"),

@@ -1,0 +1,476 @@
+# Which tests belong to which part of the package.
+#
+#   uv run --frozen python scripts/check_repo.py module fulltext cli   # one or more parts
+#   uv run --frozen python scripts/check_repo.py push                  # what the pushed changes need
+#
+# Every source file and every test file has exactly one owner here; the longest
+# matching path wins, and tests/test_affected_tests.py fails for one without an owner.
+# `edge` runs for every change of the package: small tests across its boundaries.
+edge:
+  - tests/test_architecture_layers.py
+  - tests/test_e2e_workflows.py
+  - tests/test_import_surface.py
+  - tests/test_package_imports.py
+  - tests/test_public_surface.py
+  - tests/test_service_catalog.py
+  - tests/test_unified_agent_smoke.py
+modules:
+  base:
+    about: Identifiers, entities, shared helpers and settings
+    paths:
+      - src/pubmed_search/__init__.py
+      - src/pubmed_search/api.py
+      - src/pubmed_search/container.py
+      - src/pubmed_search/domain/
+      - src/pubmed_search/shared/
+    tests:
+      - tests/test_article_extended.py
+      - tests/test_article_identity.py
+      - tests/test_async_utils.py
+      - tests/test_cache_substrate.py
+      - tests/test_container.py
+      - tests/test_core_module.py
+      - tests/test_credential_sanitizer.py
+      - tests/test_exceptions.py
+      - tests/test_figure_entity.py
+      - tests/test_proxy_env.py
+      - tests/test_python310_datetime_compat.py
+      - tests/test_safe_http_logging.py
+      - tests/test_settings.py
+      - tests/test_source_contracts.py
+      - tests/test_unified_article.py
+  ncbi:
+    about: PubMed and MeSH through NCBI
+    paths:
+      - src/pubmed_search/infrastructure/__init__.py
+      - src/pubmed_search/infrastructure/ncbi/
+      - src/pubmed_search/infrastructure/mesh/
+      - src/pubmed_search/infrastructure/pubtator/
+    tests:
+      - tests/test_citation_exporter_runtime.py
+      - tests/test_entrez_client.py
+      - tests/test_entrez_modules.py
+      - tests/test_entrez_runtime_isolation.py
+      - tests/test_entrez_utils.py
+      - tests/test_final_push.py
+      - tests/test_mesh_cli.py
+      - tests/test_mesh_concept_agreement.py
+      - tests/test_mesh_concept_mapping.py
+      - tests/test_mesh_correction.py
+      - tests/test_mesh_decision_evaluation.py
+      - tests/test_mesh_local_store.py
+      - tests/test_mesh_phrase_mapping.py
+      - tests/test_mesh_updater.py
+      - tests/test_mesh_vocabulary_router.py
+      - tests/test_ncbi_failure_contract.py
+      - tests/test_ncbi_query_diagnostics.py
+      - tests/test_pdf_and_coverage.py
+      - tests/test_pubmed_citation_authority.py
+      - tests/test_pubmed_filter_vocabulary.py
+      - tests/test_pubmed_live_formats.py
+      - tests/test_pubmed_parser_mapper_contract.py
+      - tests/test_pubmed_plain_records.py
+      - tests/test_pubmed_query.py
+      - tests/test_pubmed_search_page.py
+      - tests/test_pubtator_client.py
+      - tests/test_record_cache.py
+      - tests/test_strategy.py
+      - tests/test_unified_mesh_correction.py
+      - tests/test_unified_mesh_disclosure.py
+  sources:
+    about: Clients of the other services, outbound HTTP, images
+    paths:
+      - src/pubmed_search/infrastructure/sources/
+      - src/pubmed_search/infrastructure/http/
+      - src/pubmed_search/infrastructure/cache/
+      - src/pubmed_search/infrastructure/provider_payload.py
+      - src/pubmed_search/application/image_search/
+    tests:
+      - tests/test_base_client_cooldown.py
+      - tests/test_base_client_response_limits.py
+      - tests/test_clinical_trials_client.py
+      - tests/test_clinicalkey_ai.py
+      - tests/test_core_ncbi_extended.py
+      - tests/test_crossref_client.py
+      - tests/test_europe_pmc_live_shapes.py
+      - tests/test_image_query_advisor.py
+      - tests/test_image_search.py
+      - tests/test_journal_metrics.py
+      - tests/test_ncbi_extended.py
+      - tests/test_ncbi_extended_tools.py
+      - tests/test_ncbi_provider_schema_contracts.py
+      - tests/test_official_generated_clients.py
+      - tests/test_openalex.py
+      - tests/test_phase3_pubtator.py
+      - tests/test_preprints.py
+      - tests/test_preprints_comprehensive.py
+      - tests/test_provider_contracts_live.py
+      - tests/test_provider_failure_contracts.py
+      - tests/test_round5_coverage.py
+      - tests/test_round6_coverage.py
+      - tests/test_safe_outbound_http.py
+      - tests/test_scopus_client.py
+      - tests/test_semantic_scholar.py
+      - tests/test_semantic_scholar_datasets.py
+      - tests/test_service_catalog.py
+      - tests/test_source_adapter_failure_contracts.py
+      - tests/test_source_registry.py
+      - tests/test_source_runtime_isolation.py
+      - tests/test_source_search_pages.py
+      - tests/test_sources_init.py
+      - tests/test_vision_search.py
+      - tests/test_web_of_science_client.py
+  fulltext:
+    about: Finding and reading the text, figures and files of an article
+    paths:
+      - src/pubmed_search/application/fulltext/
+      - src/pubmed_search/infrastructure/sources/fulltext
+      - src/pubmed_search/infrastructure/sources/institutional
+      - src/pubmed_search/infrastructure/sources/pmc_
+      - src/pubmed_search/infrastructure/sources/limited_process.py
+      - src/pubmed_search/infrastructure/sources/pdf_reader.py
+      - src/pubmed_search/infrastructure/sources/jats.py
+      - src/pubmed_search/infrastructure/sources/figure_client.py
+      - src/pubmed_search/infrastructure/sources/browser_session.py
+      - src/pubmed_search/infrastructure/sources/supplement_files.py
+      - src/pubmed_search/infrastructure/sources/supplement_reader.py
+      - src/pubmed_search/infrastructure/sources/table_text.py
+      - src/pubmed_search/infrastructure/sources/openurl.py
+      - src/pubmed_search/infrastructure/sources/unpaywall.py
+      - src/pubmed_search/infrastructure/sources/ncbi_pmc.py
+      - src/pubmed_search/presentation/browser_fetch_broker.py
+    tests:
+      - tests/test_browser_fetch_broker_security.py
+      - tests/test_browser_session.py
+      - tests/test_europe_pmc.py
+      - tests/test_europe_pmc_tools.py
+      - tests/test_europe_pmc_tools_extended.py
+      - tests/test_figure_client.py
+      - tests/test_figure_tools.py
+      - tests/test_fulltext_citations.py
+      - tests/test_fulltext_cited_items.py
+      - tests/test_fulltext_doi_check.py
+      - tests/test_fulltext_download.py
+      - tests/test_fulltext_explain.py
+      - tests/test_fulltext_figure_groups.py
+      - tests/test_fulltext_figure_tool_schemas.py
+      - tests/test_fulltext_intake.py
+      - tests/test_fulltext_intake_safety.py
+      - tests/test_fulltext_notices.py
+      - tests/test_fulltext_phases.py
+      - tests/test_fulltext_plan.py
+      - tests/test_fulltext_pmc_fallback.py
+      - tests/test_fulltext_pmc_html.py
+      - tests/test_fulltext_pmc_html_safety.py
+      - tests/test_fulltext_pmc_open_access.py
+      - tests/test_fulltext_prefetch.py
+      - tests/test_fulltext_refusal_time.py
+      - tests/test_fulltext_registry.py
+      - tests/test_fulltext_sections.py
+      - tests/test_fulltext_service.py
+      - tests/test_fulltext_tables.py
+      - tests/test_fulltext_tool_replies.py
+      - tests/test_fulltext_urls.py
+      - tests/test_institutional_fetch.py
+      - tests/test_jats_live_shapes.py
+      - tests/test_openurl.py
+      - tests/test_openurl_tools.py
+      - tests/test_pdf_reader.py
+      - tests/test_supplements.py
+      - tests/test_round6_part2.py
+      - tests/test_unpaywall.py
+  references:
+    about: Checking references and citations
+    paths:
+      - src/pubmed_search/application/reference_verification/
+    tests:
+      - tests/test_evidence_check.py
+      - tests/test_publication_integrity.py
+      - tests/test_reference_alike_records.py
+      - tests/test_reference_anchoring.py
+      - tests/test_reference_cited_forms.py
+      - tests/test_reference_corpus.py
+      - tests/test_reference_crossref_evidence.py
+      - tests/test_reference_forms.py
+      - tests/test_reference_misreadings.py
+      - tests/test_reference_names_and_versions.py
+      - tests/test_reference_styles.py
+      - tests/test_reference_verification.py
+      - tests/test_reference_verification_corrections.py
+      - tests/test_reference_verification_report.py
+      - tests/test_reference_wider_search.py
+      - tests/test_research_reliability.py
+      - tests/test_script_marks.py
+      - tests/test_sici_doi.py
+  search:
+    about: Search planning, brokering, merging, ranking and trials
+    paths:
+      - src/pubmed_search/application/
+      - src/pubmed_search/infrastructure/sources/unified_
+      - src/pubmed_search/infrastructure/evaluation/
+      - src/pubmed_search/infrastructure/decision_model.py
+      - src/pubmed_search/infrastructure/event_log.py
+    tests:
+      - tests/test_advanced_filters.py
+      - tests/test_auto_relaxation.py
+      - tests/test_citation_ranking.py
+      - tests/test_client.py
+      - tests/test_composite_params.py
+      - tests/test_deep_precision_first.py
+      - tests/test_deferred_enhancement.py
+      - tests/test_hybrid_search.py
+      - tests/test_icd_conversion.py
+      - tests/test_integration.py
+      - tests/test_library_source.py
+      - tests/test_pico_plan.py
+      - tests/test_preprints_unified_integration.py
+      - tests/test_public_api_facade.py
+      - tests/test_query_comparison.py
+      - tests/test_query_validator.py
+      - tests/test_question_wording.py
+      - tests/test_ranking_algorithms.py
+      - tests/test_reproducibility.py
+      - tests/test_response_budget.py
+      - tests/test_result_aggregator.py
+      - tests/test_retrieval_metrics.py
+      - tests/test_search_and_discovery.py
+      - tests/test_search_query_provenance.py
+      - tests/test_transient_source_failures.py
+      - tests/test_unified_agent_handoff.py
+      - tests/test_unified_agent_smoke.py
+      - tests/test_unified_broker_correctness.py
+      - tests/test_unified_clinical_trials_contract.py
+      - tests/test_unified_comprehensive.py
+      - tests/test_unified_deep_execution.py
+      - tests/test_unified_enrichment_quality.py
+      - tests/test_unified_input_validation.py
+      - tests/test_unified_json_record_detail.py
+      - tests/test_unified_logging_privacy.py
+      - tests/test_unified_plan_decisions.py
+      - tests/test_unified_provider_modes.py
+      - tests/test_unified_purpose.py
+      - tests/test_unified_search.py
+      - tests/test_unified_tools.py
+      - tests/test_untagged_designs.py
+      - tests/test_workspace_handoff_export.py
+      - tests/test_workspace_source_handoffs.py
+  research:
+    about: Chronicle, timeline, ledger, screening and citation networks
+    paths:
+      - src/pubmed_search/application/chronicle/
+      - src/pubmed_search/application/timeline/
+      - src/pubmed_search/application/evidence_ledger/
+      - src/pubmed_search/application/deciders/
+      - src/pubmed_search/application/citation_network/
+      - src/pubmed_search/application/visualization/
+      - src/pubmed_search/infrastructure/evidence_ledger.py
+      - src/pubmed_search/infrastructure/research_workspace.py
+    tests:
+      - tests/test_chronicle.py
+      - tests/test_chronicle_claims.py
+      - tests/test_chronicle_cross_projection_integrity.py
+      - tests/test_chronicle_evidence_quality.py
+      - tests/test_chronicle_flow_branches.py
+      - tests/test_chronicle_gaps.py
+      - tests/test_chronicle_knowledge_flow.py
+      - tests/test_chronicle_mermaid.py
+      - tests/test_chronicle_mermaid_repairs_extra.py
+      - tests/test_chronicle_projection_robustness.py
+      - tests/test_chronicle_review_regressions.py
+      - tests/test_chronicle_revision_integrity.py
+      - tests/test_chronicle_scientific_ranking.py
+      - tests/test_chronicle_semantic_hardening.py
+      - tests/test_citation_network_service.py
+      - tests/test_citation_tree.py
+      - tests/test_citation_tree_tools.py
+      - tests/test_decision_model.py
+      - tests/test_design_classifier.py
+      - tests/test_event_log.py
+      - tests/test_evidence_ledger.py
+      - tests/test_landmark_scorer.py
+      - tests/test_mermaid_kernel.py
+      - tests/test_milestone_detector.py
+      - tests/test_recall_completion.py
+      - tests/test_research_tree.py
+      - tests/test_research_workspace.py
+      - tests/test_logistic_regression.py
+      - tests/test_screening_deciders.py
+      - tests/test_screening_stopping.py
+      - tests/test_timeline_builder.py
+  pipeline:
+    about: Saved, scheduled and reported searches
+    paths:
+      - src/pubmed_search/application/pipeline/
+      - src/pubmed_search/infrastructure/scheduling/
+      - src/pubmed_search/infrastructure/pipeline_screening.py
+    tests:
+      - tests/test_complete_set_records.py
+      - tests/test_full_set_handoff.py
+      - tests/test_interprocess_lock.py
+      - tests/test_performance_optimizations.py
+      - tests/test_pipeline.py
+      - tests/test_pipeline_action_contracts.py
+      - tests/test_pipeline_block_analysis.py
+      - tests/test_pipeline_canonical_runners.py
+      - tests/test_pipeline_exhaustive.py
+      - tests/test_pipeline_integrity.py
+      - tests/test_pipeline_mesh_suggestions.py
+      - tests/test_pipeline_prisma_s.py
+      - tests/test_pipeline_report.py
+      - tests/test_pipeline_report_save.py
+      - tests/test_pipeline_runner.py
+      - tests/test_pipeline_scheduler.py
+      - tests/test_pipeline_schema.py
+      - tests/test_pipeline_screening.py
+      - tests/test_pipeline_source_seam.py
+      - tests/test_pipeline_store.py
+      - tests/test_pipeline_tools.py
+      - tests/test_pipeline_validator.py
+      - tests/test_retrieval_quality_regressions.py
+      - tests/test_search_scheduling.py
+      - tests/test_unified_pipeline_recovery.py
+  export:
+    about: Citation files, notes, sessions and search history
+    paths:
+      - src/pubmed_search/application/export/
+      - src/pubmed_search/application/session/
+    tests:
+      - tests/benchmarks/test_benchmarks.py
+      - tests/test_90_percent.py
+      - tests/test_comprehensive_coverage.py
+      - tests/test_export_tools.py
+      - tests/test_exports.py
+      - tests/test_final_90.py
+      - tests/test_final_coverage.py
+      - tests/test_markdown_safety.py
+      - tests/test_push_to_90.py
+      - tests/test_reach_90.py
+      - tests/test_research_artifact_envelope.py
+      - tests/test_search_run_history.py
+      - tests/test_search_run_journal.py
+      - tests/test_session.py
+      - tests/test_session_artifacts.py
+      - tests/test_target_90_coverage.py
+      - tests/test_utils_and_coverage.py
+  server:
+    about: MCP server, its tools, transports and access
+    paths:
+      - src/pubmed_search/presentation/
+      - src/pubmed_search/infrastructure/auth/
+    tests:
+      - tests/test_agent_input_contract.py
+      - tests/test_all_tools_mcp_acceptance.py
+      - tests/test_article_field_projection.py
+      - tests/test_citation_lists.py
+      - tests/test_container_smoke.py
+      - tests/test_copilot_tools.py
+      - tests/test_discovery_tools_extended.py
+      - tests/test_e2e_workflows.py
+      - tests/test_http_compat.py
+      - tests/test_icd_application_boundary.py
+      - tests/test_image_search_application_boundary.py
+      - tests/test_input_normalizer.py
+      - tests/test_mcp_protocol_in_memory.py
+      - tests/test_mcp_server.py
+      - tests/test_mcp_tools.py
+      - tests/test_mcp_tools_extended.py
+      - tests/test_mcp_v2_pipeline_concurrency.py
+      - tests/test_multi_tenant_deployment.py
+      - tests/test_package_entrypoints.py
+      - tests/test_public_mcp_facades.py
+      - tests/test_public_surface.py
+      - tests/test_release_transport_smoke.py
+      - tests/test_server_init.py
+      - tests/test_server_modes_and_exports.py
+      - tests/test_session_start_cost.py
+      - tests/test_session_tools.py
+      - tests/test_strategy_tools.py
+      - tests/test_suggested_calls_parse.py
+      - tests/test_tool_profiles.py
+      - tests/test_tool_registry.py
+      - tests/test_tool_runtime.py
+      - tests/test_tool_schema_hardening.py
+      - tests/test_ultra_targeted.py
+  cli:
+    about: The pubmed-search shell command
+    paths:
+      - src/pubmed_search/presentation/cli/
+      - src/pubmed_search/presentation/mesh_cli.py
+    tests:
+      - tests/test_query_reading.py
+      - tests/test_record_columns.py
+      - tests/test_shell_command.py
+      - tests/test_shell_mesh_spelling.py
+      - tests/test_shell_output.py
+      - tests/test_shell_quote_sources.py
+      - tests/test_shell_search.py
+      - tests/test_shell_trials_and_mesh.py
+  docs:
+    about: Documentation, site, wiki, skills and the plugin package
+    paths:
+      - docs/
+      - plugins/
+      - .claude/
+      - README.md
+      - README.zh-TW.md
+      - ARCHITECTURE.md
+      - CHANGELOG.md
+      - ROADMAP.md
+      - DEPLOYMENT.md
+      - CONTRIBUTING.md
+      - AGENTS.md
+      - server.json
+      - CITATION.cff
+      - .github/copilot-instructions.md
+      - .clinerules/
+      - scripts/build_
+    tests:
+      - tests/test_agent_docs_alignment.py
+      - tests/test_agent_plugin_package.py
+      - tests/test_check_skills_frontmatter.py
+      - tests/test_docs_site_sync.py
+      - tests/test_documentation_integrity.py
+      - tests/test_documented_tool_calls.py
+      - tests/test_github_wiki_build.py
+      - tests/test_install_research_skills.py
+      - tests/test_mermaid_ci_contract.py
+      - tests/test_mermaid_smoke_fixtures.py
+      - tests/test_tool_quality_audit_docs.py
+      - tests/test_unified_search_architecture_docs.py
+  tooling:
+    about: Repository scripts, hooks, benchmarks and structure rules
+    paths:
+      - scripts/
+      - .github/
+      - .pre-commit-config.yaml
+      - pyproject.toml
+      - scripts/test_modules.yaml
+      - Dockerfile
+    tests:
+      - tests/test_affected_tests.py
+      - tests/test_agent_benchmark.py
+      - tests/test_architecture_layers.py
+      - tests/test_benchmark_claude_code_harness.py
+      - tests/test_benchmark_hybrid_search.py
+      - tests/test_benchmark_noninferiority.py
+      - tests/test_benchmark_r2_hub.py
+      - tests/test_benchmark_retrieval.py
+      - tests/test_benchmark_tool_profile.py
+      - tests/test_check_repo.py
+      - tests/test_complexity_scan.py
+      - tests/test_copilot_hook_integration.py
+      - tests/test_copilot_hook_policy.py
+      - tests/test_evaluate_mesh_vocabulary.py
+      - tests/test_evolution_cycle_policy.py
+      - tests/test_file_hygiene.py
+      - tests/test_hook_scope.py
+      - tests/test_import_surface.py
+      - tests/test_live_integration_gate.py
+      - tests/test_maintenance_artifact_contracts.py
+      - tests/test_package_imports.py
+      - tests/test_perf.py
+      - tests/test_performance.py
+      - tests/test_product_benchmark.py
+      - tests/test_product_benchmark_checkpointing.py
+      - tests/test_symbol_inventory.py
+      - tests/test_unicode_mojibake_hook.py

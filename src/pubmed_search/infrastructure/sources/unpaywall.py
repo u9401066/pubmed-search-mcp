@@ -47,6 +47,11 @@ logger = logging.getLogger(__name__)
 
 # Unpaywall API endpoint
 UNPAYWALL_API_BASE = "https://api.unpaywall.org/v2"
+#: Unpaywall publishes a daily cap (100,000 calls), not a per-second
+#: rate or concurrency limit. unified_search sends at most 10 DOI
+#: lookups per search: at 10/s with two in flight they took ~1 s
+#: live and ~2.5 s at 0.5 s round trips.
+SECONDS_BETWEEN_REQUESTS = 0.05
 
 # Stands for "no contact configured". Unpaywall refuses it, so it is never sent.
 DEFAULT_EMAIL = "pubmed-search-mcp@example.com"
@@ -132,11 +137,7 @@ class UnpaywallClient(BaseAPIClient):
         )
         super().__init__(
             timeout=timeout,
-            # Unpaywall publishes a daily cap (100,000 calls), not a per-second
-            # rate or concurrency limit. unified_search sends at most 10 DOI
-            # lookups per search: at 10/s with two in flight they took ~1 s
-            # live and ~2.5 s at 0.5 s round trips.
-            min_interval=0.05,
+            min_interval=SECONDS_BETWEEN_REQUESTS,
             concurrency_limit=5,
             headers={
                 "User-Agent": f"pubmed-search-mcp/1.0 (mailto:{self._email})",

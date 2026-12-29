@@ -1,6 +1,8 @@
-"""Run complete local pretests, portable runtime smoke, or opt-in container smoke.
+"""Run the local checks: what a push needs, one module, everything, or a smoke test.
 
-Every invocation checks current files. Reports are evidence, never a cache or
+`push` is the pre-push hook: hooks, lint, types and the tests of the changed modules.
+`full` runs every offline test and belongs before a release; `push` does so by itself
+when the version changes. Every invocation checks current files. Reports are evidence, never a cache or
 permission to skip validation. Literature-provider network calls stay opt-in.
 """
 
@@ -19,6 +21,10 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from scripts import affected_tests  # noqa: E402  (a script outside the package)
+
 # Git hooks export paths for the invoking checkout. Validation also works in
 # other repositories, whose indexes, object stores and refs must stay separate.
 GIT_REPOSITORY_ENV = (
@@ -46,14 +52,33 @@ SMOKE_TESTS = (
 )
 
 
-def commands(profile: str) -> list[tuple[str, ...]]:
-    """Own the local/CI split in one place; each profile uses one pytest process."""
+def workers() -> str:
+    """Test processes: at most four, and one for each 3 GB, because every process loads the package."""
+    try:
+        gigabytes = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+    except (AttributeError, OSError, ValueError):
+        gigabytes = 8.0  # Windows has no sysconf
+    return str(max(1, min(4, os.cpu_count() or 1, int(gigabytes // 3))))
+
+
+def offline_tests(selection: affected_tests.Selection) -> tuple[str, ...]:
+    return ("pytest", "-q", "-n", workers(), *selection.tests, "-m", "not integration and not container")
+
+
+def commands(profile: str, modules: list[str] | None = None) -> list[tuple[str, ...]]:
+    """Own the local/CI split in one place."""
+    if profile == "module":
+        return [offline_tests(affected_tests.module_tests(modules or []))]
     if profile == "container":
         return [("pytest", "-q", "tests/test_container_smoke.py")]
     if profile == "smoke":
         return [("pytest", "-q", *SMOKE_TESTS, "-m", "not integration")]
-    if profile not in {"full", "pretest"}:
+    if profile not in {"full", "push"}:
         raise ValueError(f"Unknown validation profile: {profile}")
+    selection = affected_tests.Selection(("tests/",), "asked for") if profile == "full" else affected_tests.for_push()
+    print(f"Tests: {'all' if selection.everything else len(selection.tests)} files ({selection.reason})", flush=True)
+    if not selection.changed:
+        return []
     return [
         # The pre-commit hooks first: they are fast and catch what CI never
         # checks. A fresh clone or cloud container has no installed git hooks.
@@ -65,7 +90,7 @@ def commands(profile: str) -> list[tuple[str, ...]]:
         ("python", "scripts/build_publication.py", "--prepare-only", "--output", "build/publication-preflight"),
         ("python", "scripts/perf/symbol_inventory.py"),
         ("mypy", "src/", "tests/"),
-        ("pytest", "-q", "tests/", "-m", "not integration and not container"),
+        *([offline_tests(selection)] if selection.tests else []),
     ]
 
 
@@ -88,7 +113,8 @@ def _git_output(*args: str, env: dict[str, str]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("profile", choices=("full", "pretest", "smoke", "container"), nargs="?", default="full")
+    parser.add_argument("profile", choices=("push", "module", "full", "smoke", "container"), nargs="?", default="push")
+    parser.add_argument("modules", nargs="*", help="With the module profile: names from scripts/test_modules.yaml")
     parser.add_argument("--dry-run", action="store_true", help="Print commands without executing or writing a report")
     parser.add_argument(
         "--release-dist", type=Path, help="Test the supplied wheel/sdist pair instead of building again"
@@ -102,7 +128,9 @@ def main() -> int:
         parser.error("--container-image requires the container profile")
     if args.profile == "container" and args.release_dist:
         parser.error("--release-dist does not apply to the container profile")
-    checks = commands(args.profile)
+    if bool(args.modules) != (args.profile == "module"):
+        parser.error("name one or more modules of scripts/test_modules.yaml with the module profile, and only there")
+    checks = commands(args.profile, args.modules)
     pytest_args = ("--release-dist", str(args.release_dist.resolve())) if args.release_dist else ()
     if args.container_image:
         pytest_args += ("--container-image", args.container_image)

@@ -77,14 +77,13 @@ workflow. Do not tag a commit that has not passed the branch/PR checks.
 <command>gh pr checks --watch --fail-fast</command>
 </execute_command>
 
-Merge after the PR checks pass. Verify that the push CI run for the exact
-`origin/master` commit succeeded before tagging it. Tag verification checks
-this run by SHA and event type.
+Merge after the PR checks pass. The merge starts no CI; `publish.yml` tests the
+exact distributions and the container before it uploads anything.
 
 ## Step 7: Tag and publish
 
-`release-tag.yml` does this step automatically: when the push CI run for the
-merged version bump succeeds, it tags that commit and starts `publish.yml` on
+`release-tag.yml` does this step automatically: when a merge changes the
+version in `pyproject.toml`, it tags that commit and starts `publish.yml` on
 the tag. Wait for it, or approve the `pypi` environment if it asks. Tag by
 hand only when the automatic run failed or is disabled; the workflow then
 skips that version.

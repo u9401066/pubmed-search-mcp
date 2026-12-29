@@ -456,7 +456,7 @@ def _format_citation_response(
 ---
 
 """
-    return summary + json.dumps(result, indent=2, ensure_ascii=False)
+    return summary + json.dumps(result, separators=(",", ":"), ensure_ascii=False)
 
 
 # ============================================================================

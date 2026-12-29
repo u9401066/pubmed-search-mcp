@@ -49,6 +49,7 @@ class ToolSessionRuntime:
     citation_tasks: CitationTaskSupervisor = field(default_factory=CitationTaskSupervisor)
     fulltext_cache: FulltextCache = field(default_factory=FulltextCache)
     ncbi_pmc_cache: FulltextCache = field(default_factory=FulltextCache)
+    pmc_files_cache: FulltextCache = field(default_factory=FulltextCache)
     # Parsed PMC article pages (explicit single-article reads only); small and short-lived.
     article_page_cache: FulltextCache = field(
         default_factory=lambda: FulltextCache(

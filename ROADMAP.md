@@ -19,9 +19,13 @@
 
 S12 已在有 shell 的對照組下重做（[R9](docs/reports/screening_shell_2026-12-28.md)）：照指引的 F2 只高 0.031（−0.026 到 +0.088），所以**大量篩選不再列為放大「有 shell 的 agent」的證據**。第 1 項的前半（先只給標題）已經出貨；第 1、2、4 項若要再測，對象改為沒有 shell 的 agent。R7（研究缺口的前瞻查核）的結果要靠時間累積，和上表並行。方法與論證見[論文工作稿](docs/publication/README.md)。
 
+## Available in v0.27.0
+
+NCBI-first full text (median of 66 articles 1.9 s instead of 7.6 s), PDFs in the default install, supplementary files, posted trial outcomes, the source of a quote without a PMID, one tested [list of every external service](docs/providers/EXTERNAL_SERVICES.md), and a Claude Code plugin that starts its MCP server. The default install is 56 MB instead of 119 MB, because `biopython` and `numpy` are replaced by our own code. Not yet tested with agents: whether they now choose the MCP tools unprompted, which the earlier plugin never offered them in Claude Code, and whether their rating of 85 rises.
+
 ## Available in v0.26.1
 
-Fewer and safer dependencies: 14 direct runtime packages instead of 17, raised minimum versions for known vulnerabilities, no change in results. `biopython` and `numpy` make up two thirds of the default install and serve only NCBI replies and one small classifier; replacing them is possible but would make this project maintain a parser of its own.
+Fewer and safer dependencies: 14 direct runtime packages instead of 17, raised minimum versions for known vulnerabilities, no change in results.
 
 ## Available in v0.26.0
 

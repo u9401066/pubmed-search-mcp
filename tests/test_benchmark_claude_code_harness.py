@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import httpx
 from scripts.benchmark_claude_code_harness import (
@@ -15,6 +16,9 @@ from scripts.benchmark_claude_code_harness import (
     grade_t2,
     summarize_transcript,
 )
+
+if TYPE_CHECKING:
+    import pytest
 
 
 def _stream(*events: dict) -> list[str]:
@@ -400,8 +404,12 @@ def test_analysis_regrades_stored_answers_with_the_current_grader(tmp_path: Path
     assert "grade_at_run" not in as_run
 
 
-def test_analysis_counts_a_recall_run_without_an_answer_as_zero(tmp_path: Path) -> None:
+def test_analysis_counts_a_recall_run_without_an_answer_as_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from scripts import analyze_claude_code_harness as analysis
+
+    monkeypatch.setattr(analysis, "clef_gold", lambda _topic: {"1"})  # a fresh clone would download it
 
     for index, grade in enumerate(({"score": 0.0, "hallucinated_items": 0, "reason": "no structured answer"}, None)):
         run_dir = tmp_path / "claude-haiku-5-5" / f"S2a-P-{index}"

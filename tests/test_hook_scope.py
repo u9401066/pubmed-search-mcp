@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -73,3 +74,23 @@ def test_committed_violation_passes_at_commit_time_and_fails_in_the_push_gate(
     assert at_commit.returncode == 0, at_commit.stdout + at_commit.stderr
     assert in_gate.returncode == 1, in_gate.stdout + in_gate.stderr
     assert finding in in_gate.stdout
+
+
+def test_no_hook_stages_a_file() -> None:
+    """What a hook stages, pre-commit cannot put back when it also has unstaged edits: it then drops them all."""
+    staging = re.compile(r"""["']git["'],\s*["'](add|stash|checkout|restore|reset)["']""")
+    assert [path.name for path in sorted(HOOKS.rglob("*.py")) if staging.search(path.read_text(encoding="utf-8"))] == []
+
+
+def test_the_drift_hook_names_changed_tools_and_writes_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from scripts.hooks import check_instruction_drift as hook
+
+    now = hook.sources_on_disk()
+    assert hook.sources_at_head().keys() & now.keys()
+    before = dict(now) | {"old.py": '@mcp.tool()\nasync def gone(a):\n    """Say."""\n'}
+    monkeypatch.setattr(hook, "sources_at_head", lambda: before)
+    monkeypatch.setattr(hook.Path, "write_text", lambda *_, **__: pytest.fail("the hook wrote a file"))
+    assert hook.main() == 0
+    assert "changed: gone\n" in capsys.readouterr().out

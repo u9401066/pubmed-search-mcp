@@ -1,4 +1,16 @@
-# Progress (Updated: 2026-12-28)
+# Progress (Updated: 2026-12-29)
+
+## 2026-12-29 — v0.27.0 faster reading, own NCBI client, service catalog
+
+- Done: PMC full text from NCBI first, PDFs and supplementary files in the
+  default install, posted trial outcomes, the source of a quote, one tested list
+  of external services, a Claude Code plugin that starts its server.
+- Done: `biopython` and `numpy` replaced by our own code; install 56 MB, was 119.
+- Done: pushes test the changed modules, a merge starts no CI, the whole suite
+  runs before a release.
+- Open: test with agents whether they choose the MCP tools unprompted now, after
+  the user approves the cost; whether `options="all"` of `unified_search` should
+  stop saving a pipeline, so that the tool can be marked read-only.
 
 ## 2026-12-28 — R9 large screening with a shell
 
@@ -7,8 +19,6 @@
 - Done: audit of third-party dependencies; v0.26.1 drops four direct runtime
   packages and declares one, and raises minimum versions for known
   vulnerabilities.
-- Open, for the user to decide: replace `biopython` and `numpy` (70 of 107 MB)
-  by about 300 lines of our own.
 
 ## 2026-12-27 — v0.26.0 comparison of two arms and its deductions
 

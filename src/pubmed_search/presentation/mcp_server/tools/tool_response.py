@@ -33,10 +33,18 @@ _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u
 _MAX_PUBLIC_ERROR_CHARS = 600
 
 
+#: Their paths are public identifiers and file names, and a reader needs them to open what a tool could not read.
+_PUBLIC_ARTICLE_HOSTS = frozenset(
+    {"doi.org", "pmc.ncbi.nlm.nih.gov", "pubmed.ncbi.nlm.nih.gov", "pmc-oa-opendata.s3.amazonaws.com"}
+)
+
+
 def _redact_url(url: str) -> str:
     """Keep only network origin for URL diagnostics; paths may contain secrets."""
     try:
         parsed = urlsplit(url)
+        if parsed.scheme == "https" and parsed.netloc in _PUBLIC_ARTICLE_HOSTS and not parsed.query:
+            return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
         host = parsed.hostname or ""
         if ":" in host and not host.startswith("["):
             host = f"[{host}]"

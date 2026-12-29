@@ -163,6 +163,8 @@ docs/guides/USER_GUIDE.md,user-guides,current,docs/guides/USER_GUIDE.md
 docs/guides/USER_GUIDE.zh-TW.md,user-guides,current,docs/guides/USER_GUIDE.zh-TW.md
 docs/paper-draft.md,legacy-navigation-pointers,compatibility-pointer,docs/publication/README.md
 docs/providers/CLINICALKEY_AI_INTEGRATION.md,provider-contracts,current,docs/providers/CLINICALKEY_AI_INTEGRATION.md
+docs/providers/EXTERNAL_SERVICES.md,provider-contracts,generated,src/pubmed_search/infrastructure/sources/service_catalog.py
+docs/providers/EXTERNAL_SERVICES.zh-TW.md,provider-contracts,generated,src/pubmed_search/infrastructure/sources/service_catalog.py
 docs/providers/IMAGE_SEARCH_API.md,provider-contracts,current,docs/providers/IMAGE_SEARCH_API.md
 docs/providers/OPENALEX_API.md,provider-contracts,current,docs/providers/OPENALEX_API.md
 docs/providers/SEMANTIC_SCHOLAR_API.md,provider-contracts,current,docs/providers/SEMANTIC_SCHOLAR_API.md
@@ -246,6 +248,8 @@ docs/site-content/deployment.md,generated-website-pages,generated,DEPLOYMENT.md
 docs/site-content/developer-guide-zh.md,generated-website-pages,generated,docs/development/DEVELOPER_GUIDE.zh-TW.md
 docs/site-content/developer-guide.md,generated-website-pages,generated,docs/development/DEVELOPER_GUIDE.md
 docs/site-content/documentation-map.md,generated-website-pages,generated,docs/README.md
+docs/site-content/external-services-zh.md,generated-website-pages,generated,src/pubmed_search/infrastructure/sources/service_catalog.py
+docs/site-content/external-services.md,generated-website-pages,generated,src/pubmed_search/infrastructure/sources/service_catalog.py
 docs/site-content/mesh-preflight.md,generated-website-pages,generated,docs/reports/mesh-preflight-2017/README.md
 docs/site-content/openalex-api.md,generated-website-pages,generated,docs/providers/OPENALEX_API.md
 docs/site-content/overview-zh.md,generated-website-pages,generated,README.zh-TW.md

@@ -9,7 +9,6 @@ import io
 from typing import Any
 
 import pytest
-from Bio import Entrez
 
 from pubmed_search.application.reference_verification import ReferenceVerificationService
 from pubmed_search.application.reference_verification import service as service_module
@@ -18,6 +17,7 @@ from pubmed_search.application.reference_verification.findings import reference_
 from pubmed_search.application.reference_verification.parsing import parse_reference_text
 from pubmed_search.application.reference_verification.queries import author_title_query, metadata_query
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
+from pubmed_search.infrastructure.ncbi.base import Entrez
 from tests.fixtures.reference_printers import references
 from tests.test_reference_corpus import CORPUS, OnePubMed
 

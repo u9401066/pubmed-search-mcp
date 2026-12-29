@@ -1,0 +1,15 @@
+{
+  "name": "pubmed-search-mcp",
+  "description": "Literature research with PubMed Search MCP",
+  "owner": {
+    "name": "u9401066",
+    "url": "https://github.com/u9401066"
+  },
+  "plugins": [
+    {
+      "name": "pubmed-search",
+      "source": "./plugins/pubmed-search",
+      "description": "Biomedical research workspaces with agent skills and MCP tools to explore questions, expand searches, examine evidence, and explain findings."
+    }
+  ]
+}

@@ -118,7 +118,7 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
                     "count": len(results),
                     "genes": results,
                 },
-                indent=2,
+                separators=(",", ":"),
                 ensure_ascii=False,
             )
 
@@ -166,7 +166,7 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
             if result:
                 return json.dumps(
                     {"status": "success", "source": "ncbi_gene", "gene": result},
-                    indent=2,
+                    separators=(",", ":"),
                     ensure_ascii=False,
                 )
             return ResponseFormatter.no_results(
@@ -235,7 +235,7 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
                     "pmids": pmids,
                     "note": "Use fetch_article_details with these PMIDs to get article info",
                 },
-                indent=2,
+                separators=(",", ":"),
             )
 
         except Exception as exc:
@@ -310,7 +310,7 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
                     "count": len(results),
                     "compounds": results,
                 },
-                indent=2,
+                separators=(",", ":"),
                 ensure_ascii=False,
             )
 
@@ -351,7 +351,7 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
             if result:
                 return json.dumps(
                     {"status": "success", "source": "pubchem", "compound": result},
-                    indent=2,
+                    separators=(",", ":"),
                     ensure_ascii=False,
                 )
             return ResponseFormatter.no_results(
@@ -420,7 +420,7 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
                     "pmids": pmids,
                     "note": "Use fetch_article_details with these PMIDs to get article info",
                 },
-                indent=2,
+                separators=(",", ":"),
             )
 
         except Exception as exc:
@@ -514,7 +514,7 @@ def register_ncbi_extended_tools(mcp: MCPServer) -> None:
                     **({"left_out": {"count": len(others), "rsids": rsids}} if others else {}),
                     "variants": results,
                 },
-                indent=2,
+                separators=(",", ":"),
                 ensure_ascii=False,
             )
 

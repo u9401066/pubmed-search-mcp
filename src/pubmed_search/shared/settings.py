@@ -54,7 +54,8 @@ class AppSettings(BaseSettings):
         ge=10,
         le=600,
     )
-    # NCBI E-utilities (efetch db=pmc / esummary) fallback when Europe PMC cannot supply a body.
+    # NCBI's copies of PMC full text (Open Access files, efetch db=pmc), read before Europe PMC's, and its
+    # esummary identifier lookup. Off means Europe PMC only; the name is from when NCBI was asked second.
     fulltext_ncbi_pmc_fallback: bool = Field(default=True, alias="PUBMED_FULLTEXT_NCBI_PMC_FALLBACK")
     # Public PMC article page, read only for explicit single-article get_fulltext requests
     # (never by search prefetch or batch paths) when the XML sources yield no body.

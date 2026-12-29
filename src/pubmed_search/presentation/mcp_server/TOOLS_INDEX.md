@@ -156,7 +156,7 @@ Reference verification, pre-delivery evidence checks and the shared evidence led
 
 | Tool | Description |
 | --- | --- |
-| `search_biomedical_images` | Search biomedical images from NLM Open-i. |
+| `search_biomedical_images` | Search biomedical images from NLM Open-i: X-ray, CT, microscopy, clinical photographs. |
 
 ## Pipeline 管理
 

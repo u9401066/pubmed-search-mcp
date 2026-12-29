@@ -157,135 +157,43 @@ def register_image_search_tools(
         hmp_type: ImageHmpType | None = None,
     ) -> str:
         """
-        🖼️ Search biomedical images from NLM Open-i.
+        Search biomedical images from NLM Open-i: X-ray, CT, microscopy, clinical photographs.
 
-        Searches medical/scientific images from Open-i and returns
-        image URLs with metadata (caption, article info, MeSH terms).
+        Returns image URLs with caption, article and MeSH terms. Open-i reads English only:
+        translate the query to English medical terms first ("喉頭水腫" -> "laryngeal edema").
+        Hints for common CJK terms are built in, but check the translation yourself.
 
-        ═══════════════════════════════════════════════════════════════        ⚠️ CRITICAL - LANGUAGE REQUIREMENT:
-        ═══════════════════════════════════════════════════════════
-        Open-i ONLY supports English queries. If the user queries in
-        non-English (Chinese, Japanese, Korean, etc.), you MUST:
-        1. Translate the query to English medical terminology first
-        2. Then call this tool with the English query
-        Example: "喉頭水腫" → "laryngeal edema"
-                 "胸部X光肺炎" → "chest X-ray pneumonia"
-        The tool has built-in translation hints for common CJK medical
-        terms, but YOU should always verify the translation is correct.
-
-        ═══════════════════════════════════════════════════════════        SOURCES:
-        ═══════════════════════════════════════════════════════════════
-        - Open-i (NLM): X-ray, microscopy, clinical images
-
-        ═══════════════════════════════════════════════════════════════
-        EXAMPLES:
-        ═══════════════════════════════════════════════════════════════
-
-        General image search:
+        Examples:
             search_biomedical_images("chest pneumonia CT scan")
-
-        X-ray only:
             search_biomedical_images("fracture", image_type="x")
-
-        Microscopy images:
-            search_biomedical_images("histology liver", image_type="mc")
-
-        Clinical teaching images (MedPix):
             search_biomedical_images("pneumothorax", collection="mpx")
-
-        Case reports with CC-BY license:
-            search_biomedical_images(
-                "lung cancer",
-                article_type="cr",
-                license_type="by"
-            )
-
-        Cardiology specialty images:
+            search_biomedical_images("lung cancer", article_type="cr", license_type="by")
             search_biomedical_images("echocardiogram", specialty="ca")
 
-        Video content only:
-            search_biomedical_images("surgery technique", video_only=True)
-
-        ═══════════════════════════════════════════════════════════════
-
         Args:
-            query: Search query (e.g., "chest X-ray pneumonia")
-            image_type: Filter by image type (Open-i only):
-                Positive filters:
-                - "c": CT scan images
-                - "g": Graphics / line art / diagrams
-                - "m": MRI images
-                - "mc": Microscopy / histology images
-                - "p": PET scan images
-                - "ph": Photographs / clinical photos
-                - "u": Ultrasound images
-                - "x": X-ray images
-                Exclusion filters:
-                - "xg": Exclude Graphics (removes graphic images from results)
-                - "xm": Exclude Multipanel (removes multipanel images)
-                - None: All types (default)
-            collection: Filter by collection (Open-i only):
-                - "pmc": PubMed Central articles
-                - "mpx": MedPix clinical teaching images (high quality)
-                - "cxr": Chest X-ray collection
-                - "hmd": History of Medicine
-                - "usc": USC collection
-                - None: All collections (default)
-            limit: Maximum number of images to return (default 10, max 50)
-            sort_by: Has no effect. Open-i accepts a rank code but currently
-                returns its default order for every value.
-            article_type: Filter by article type (Open-i only):
-                - "cr": Case Report
-                - "ra": Research Article (use this for original research)
-                - "rw": Review Article
-                - "sr": Systematic Review
-                - "ed": Editorial
-                - "lt": Letter
-                - "re": Reply (not a review)
-                - and more... (see API docs)
-            specialty: Filter by medical specialty (Open-i only):
-                - "ca": Cardiology
-                - "c": Cancer
-                - "ne": Neurology
-                - "pu": Pulmonary Diseases
-                - "de": Dermatology
-                - "d": Dentistry
-                - "e": Emergency Medicine
-                - "en": Endocrinology
-                - "ot": Otolaryngology
-                - "r": Rheumatology
-                - "g": Gastroenterology
-                - "or": Orthopedics
-                - "o": Ophthalmology
-                - "s": Surgery
-                - "p": Pediatrics
-                - "id": Infectious Diseases
-                - "i": Immunology
-                - and more... (see API docs)
-                There is no radiology code; use image_type for X-ray, CT or MRI.
-            license_type: Filter by Creative Commons license (Open-i only):
-                - "by": CC-BY (Attribution)
-                - "bync": CC-BY-NC (Attribution-NonCommercial)
-                - "byncnd": CC-BY-NC-ND (Attribution-NonCommercial-NoDerivs)
-                - "byncsa": CC-BY-NC-SA (Attribution-NonCommercial-ShareAlike)
-            subset: Filter by subject subset (Open-i only):
-                - "b": Basic Science
-                - "c": Clinical Journals
-                - "e": Ethics
-                - "s": Systematic Reviews
-                - "x": Chest X-rays
-            search_fields: Search in specific fields (Open-i only):
-                - "t": Title only
-                - "m": Mentions only (article text that refers to the figure)
-                - "ab": Abstract only
-                - "msh": MeSH terms only
-                - "c": Caption only
-                - "a": Author only
-            video_only: If True, only return video content (default False)
+            query: Search query in English.
+            image_type: c (CT), g (graphics, line art, diagrams), m (MRI), mc (microscopy,
+                histology), p (PET), ph (photographs), u (ultrasound), x (X-ray); or leave out:
+                xg (no graphics), xm (no multipanel images). Default: all.
+            collection: pmc (PubMed Central), mpx (MedPix clinical teaching images), cxr (chest
+                X-rays), hmd (History of Medicine), usc. Default: all.
+            limit: Maximum number of images (default 10, max 50).
+            sort_by: Has no effect. Open-i accepts a rank code but currently returns its default
+                order for every value.
+            article_type: cr (case report), ra (research article), rw (review), sr (systematic
+                review), ed (editorial), lt (letter), re (reply, not a review), and others.
+            specialty: ca (cardiology), c (cancer), ne (neurology), pu (pulmonary), de
+                (dermatology), d (dentistry), e (emergency), en (endocrinology), ot
+                (otolaryngology), r (rheumatology), g (gastroenterology), or (orthopedics), o
+                (ophthalmology), s (surgery), p (pediatrics), id (infectious diseases), i
+                (immunology), and others. There is no radiology code; use image_type.
+            license_type: by (CC-BY), bync (CC-BY-NC), byncnd (CC-BY-NC-ND), byncsa (CC-BY-NC-SA).
+            subset: b (basic science), c (clinical journals), e (ethics), s (systematic reviews),
+                x (chest X-rays).
+            search_fields: t (title), m (text that refers to the figure), ab (abstract), msh
+                (MeSH), c (caption), a (author).
+            video_only: Return only videos (default False).
             hmp_type: History of Medicine publication type. Requires collection="hmd".
-
-        Returns:
-            Formatted image results with URLs, captions, and article metadata
         """
         # 1. Input normalization
         query = InputNormalizer.normalize_query(query)

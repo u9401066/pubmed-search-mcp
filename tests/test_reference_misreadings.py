@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from Bio import Entrez
 
 from pubmed_search.application.reference_verification import ReferenceVerificationService
 from pubmed_search.application.reference_verification.authors import check_co_authors
@@ -24,6 +23,7 @@ from pubmed_search.application.reference_verification.reference_list import hold
 from pubmed_search.application.reference_verification.unresolved import cited_place
 from pubmed_search.application.search.source_models import SourceSearchPage
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
+from pubmed_search.infrastructure.ncbi.base import Entrez
 from tests.test_reference_verification_corrections import FakePubMed
 
 if TYPE_CHECKING:

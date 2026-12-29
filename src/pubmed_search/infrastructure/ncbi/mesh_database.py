@@ -12,8 +12,6 @@ import asyncio
 import json
 from typing import TYPE_CHECKING, Any
 
-from Bio import Entrez
-
 from pubmed_search.application.search.mesh_lookup import MeshNeighbours, introduced_year
 from pubmed_search.domain.services.mesh_phrase_matching import (
     MIN_TRUNCATED_CHARS,
@@ -24,6 +22,7 @@ from pubmed_search.domain.services.mesh_phrase_matching import (
 
 from .base import (
     DEFAULT_ENTREZ_TOOL,
+    Entrez,
     execute_entrez_operation,
     raise_ncbi_infrastructure_error,
     run_entrez_callable,

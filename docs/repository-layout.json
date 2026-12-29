@@ -11,7 +11,6 @@
         ".env.service.example",
         ".gitattributes",
         ".gitignore",
-        ".instruction_drift_fingerprint",
         ".ngrok.env",
         ".pre-commit-config.yaml",
         "AGENTS.md",
@@ -218,6 +217,7 @@
       "name": "agent-plugin-package",
       "status": "shipped-client-assets",
       "prefixes": [
+        ".claude-plugin/",
         "plugins/"
       ],
       "files": []

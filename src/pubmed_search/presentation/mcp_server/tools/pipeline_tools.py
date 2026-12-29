@@ -577,7 +577,7 @@ def _render_run_detail(run: PipelineRun) -> str:
         payload[f"{key}_preview"] = values[:20]
     payload["strategy_fingerprint"] = strategy_fingerprint(run)
     payload["type"] = "pipeline_run"
-    return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
 def _render_prisma_s(name: str, runs: list[PipelineRun], *, truncated: bool) -> str:
@@ -644,7 +644,7 @@ def render_run_records(page: dict[str, Any], output_format: str = "json") -> str
     """Serialize a page within the response budget; ``next_offset`` starts after what was shown."""
     budget = load_settings().response_budget_chars or None
     if "pmids" in page:
-        return serialize_structured_payload(fit_pmids(page, budget), output_format, compact=output_format == "json")
+        return serialize_structured_payload(fit_pmids(page, budget), output_format)
     offset, count = int(page["offset"]), len(page["records"])
 
     def shown_page(candidate: dict[str, Any], shown: int) -> dict[str, Any]:

@@ -38,7 +38,8 @@ from pubmed_search.infrastructure.sources.fulltext_download import (
     PDFSource,
 )
 from pubmed_search.infrastructure.sources.jats import parse_jats_article
-from pubmed_search.infrastructure.sources.ncbi_pmc import NCBI_EUTILS_RATE_LIMIT, NCBIPMCClient
+from pubmed_search.infrastructure.sources.ncbi_extended import NCBI_EUTILS_RATE_LIMIT
+from pubmed_search.infrastructure.sources.ncbi_pmc import NCBIPMCClient
 from pubmed_search.presentation.mcp_server.tools.article_source import PMCIDSource
 from pubmed_search.presentation.mcp_server.tools.europe_pmc import register_europe_pmc_tools
 from pubmed_search.presentation.mcp_server.tools.fulltext_runtime import (
@@ -113,6 +114,7 @@ def _service(
     *,
     europe_pmc: Any,
     ncbi: NCBIPMCClient | None,
+    files: Any = None,
     structured_xml_fetcher: Callable[[str], Any] | None = None,
     ncbi_xml_fetcher: Callable[[str], Any] | None = None,
     cached_structured_sources: Callable[[str], frozenset[str]] | None = None,
@@ -132,19 +134,20 @@ def _service(
         ncbi_xml_fetcher=ncbi_xml_fetcher,
         cached_structured_sources=cached_structured_sources,
         ncbi_pmc_client_factory=(lambda: ncbi) if ncbi is not None else None,
+        pmc_files_client_factory=(lambda: files) if files is not None else None,
         deadline_seconds=deadline_seconds,
         structured_hedge_seconds=hedge_seconds,
     )
 
 
 # ----------------------------------------------------------------------------
-# Europe PMC failure -> NCBI PMC body
+# NCBI PMC body, and Europe PMC when NCBI has none
 # ----------------------------------------------------------------------------
 
 
-async def test_europe_pmc_retry_exhaustion_falls_back_to_ncbi_pmc_body_with_sections() -> None:
+async def test_ncbi_pmc_body_with_sections_is_read_without_asking_europe_pmc() -> None:
     cache = FulltextCache()
-    upstream = AsyncMock(side_effect=RetryableOperationError("Europe PMC request failed", status_code=503))
+    upstream = AsyncMock(side_effect=AssertionError("Europe PMC is asked only when NCBI has no text"))
     fixture = _NCBIFixture()
     ncbi = await _ncbi_client(fixture)
     try:
@@ -158,14 +161,9 @@ async def test_europe_pmc_retry_exhaustion_falls_back_to_ncbi_pmc_body_with_sect
         await ncbi.close()
         await cache.aclose()
 
-    assert result.sources_tried == ["europe_pmc", "ncbi_pmc"]
-    assert result.sources_completed == ["ncbi_pmc"]
-    [epmc_error] = [error.to_dict() for error in result.source_errors]
-    # Root-cause regression: the cache used to rewrite this as FulltextCacheError.
-    assert epmc_error["source"] == "europe_pmc"
-    assert epmc_error["code"] == "upstream_retries_exhausted"
-    assert epmc_error["status_code"] == 503
-    assert result.coverage_status == "partial"
+    assert result.sources_tried == result.sources_completed == ["ncbi_pmc"]
+    assert result.source_errors == []
+    assert result.coverage_status == "complete"
     titles = [section["title"] for section in result.content_sections]
     # A heading with only nested subsections has no text of its own and is not a section.
     assert titles == [
@@ -195,24 +193,55 @@ async def test_europe_pmc_retry_exhaustion_falls_back_to_ncbi_pmc_body_with_sect
     assert params["tool"] == ["pubmed-search-mcp"]
     assert params["email"] == ["fixture@example.org"]
     assert "api_key" not in params
+    upstream.assert_not_awaited()
+
+
+async def test_an_exhausted_source_keeps_its_cause_when_the_next_one_has_the_body() -> None:
+    cache = FulltextCache()
+    upstream = AsyncMock(side_effect=RetryableOperationError("NCBI request failed", status_code=503))
+    ncbi = await _ncbi_client(_NCBIFixture())
+    try:
+        service = _service(
+            europe_pmc=_europe_pmc(PMC_EFETCH_FULL_BODY),
+            ncbi=ncbi,
+            ncbi_xml_fetcher=lambda pmcid: cache.get(pmcid, tenant="t", fetch=upstream),
+        )
+        result = await service.retrieve(FulltextRequest(pmcid=PMCID, include_pdf_links=False))
+    finally:
+        await ncbi.close()
+        await cache.aclose()
+
+    assert result.sources_tried == ["ncbi_pmc", "europe_pmc"]
+    assert (result.fulltext_source_name, result.fulltext_provenance) == ("Europe PMC", "indirect")
+    [error] = [error.to_dict() for error in result.source_errors]
+    # Root-cause regression: the cache used to rewrite this as FulltextCacheError.
+    assert (error["source"], error["code"], error["status_code"]) == ("ncbi_pmc", "upstream_retries_exhausted", 503)
+    assert result.coverage_status == "partial"
     upstream.assert_awaited_once_with(PMCID)
 
 
-async def test_europe_pmc_without_body_uses_ncbi_immediately_and_reports_no_body() -> None:
+def _europe_pmc(xml: str | None) -> Any:
     provider = MagicMock()
-    provider.get_fulltext_xml = AsyncMock(return_value=None)
+    provider.get_fulltext_xml = AsyncMock(return_value=xml)
+    provider.parse_fulltext_xml = lambda text: parse_jats_article(text, source="Europe PMC")
+    return provider
+
+
+async def test_a_source_without_body_hands_over_immediately_and_reports_no_body() -> None:
     fixture = _NCBIFixture()
     ncbi = await _ncbi_client(fixture)
+    files = MagicMock(get_article_xml=AsyncMock(return_value=None))
     try:
-        result = await _service(europe_pmc=provider, ncbi=ncbi, hedge_seconds=60).retrieve(
+        result = await _service(europe_pmc=_europe_pmc(None), ncbi=ncbi, files=files, hedge_seconds=60).retrieve(
             FulltextRequest(pmcid=PMCID, sections="results", include_pdf_links=False)
         )
     finally:
         await ncbi.close()
 
+    assert result.sources_tried == ["pmc_open_access", "ncbi_pmc"]
     assert result.coverage_status == "complete"
     assert [notice.to_dict()["code"] for notice in result.source_notices] == ["no_body"]
-    assert result.source_notices[0].source == "europe_pmc"
+    assert result.source_notices[0].source == "pmc_open_access"
     assert [section["title"] for section in result.content_sections] == ["Results", "Results > Table 1"]
     assert result.section_selection is not None and result.section_selection.status == "matched"
 
@@ -254,11 +283,11 @@ async def test_a_follow_up_request_is_answered_from_the_copy_already_read() -> N
     assert len(fixture.requests) == 1
 
 
-async def test_slow_europe_pmc_is_hedged_and_abandoned_when_ncbi_answers_first() -> None:
+async def test_a_slow_source_is_hedged_and_abandoned_when_the_next_answers_first() -> None:
     cache = FulltextCache()
     started, cancelled = asyncio.Event(), asyncio.Event()
 
-    async def hanging_epmc(_: str) -> str:
+    async def hanging(_: str) -> str:
         started.set()
         try:
             await asyncio.Event().wait()
@@ -267,13 +296,12 @@ async def test_slow_europe_pmc_is_hedged_and_abandoned_when_ncbi_answers_first()
             raise
         return "<article/>"
 
-    fixture = _NCBIFixture()
-    ncbi = await _ncbi_client(fixture)
+    ncbi = await _ncbi_client(_NCBIFixture())
     try:
         service = _service(
-            europe_pmc=MagicMock(),
+            europe_pmc=_europe_pmc(PMC_EFETCH_FULL_BODY),
             ncbi=ncbi,
-            structured_xml_fetcher=lambda pmcid: cache.get(pmcid, tenant="t", fetch=hanging_epmc),
+            ncbi_xml_fetcher=lambda pmcid: cache.get(pmcid, tenant="t", fetch=hanging),
             hedge_seconds=0.01,
         )
         result = await asyncio.wait_for(
@@ -286,10 +314,10 @@ async def test_slow_europe_pmc_is_hedged_and_abandoned_when_ncbi_answers_first()
         await cache.aclose()
 
     assert started.is_set()
-    assert result.sources_tried == ["europe_pmc", "ncbi_pmc"]
-    assert result.sources_completed == ["ncbi_pmc"]
+    assert result.sources_tried == ["ncbi_pmc", "europe_pmc"]
+    assert result.sources_completed == ["europe_pmc"]
     assert result.source_errors == []
-    assert [(notice.source, notice.code) for notice in result.source_notices] == [("europe_pmc", "superseded")]
+    assert [(notice.source, notice.code) for notice in result.source_notices] == [("ncbi_pmc", "superseded")]
     assert result.coverage_status == "complete"
     assert result.has_retrieved_text
 
@@ -349,10 +377,9 @@ async def test_europe_pmc_metadata_outage_resolves_pmcid_and_doi_through_ncbi() 
         await ncbi.close()
 
     assert (result.pmcid, result.doi) == (PMCID, "10.1000/smoke")
-    assert result.sources_tried[:4] == ["europe_pmc_metadata", "ncbi_metadata", "europe_pmc", "ncbi_pmc"]
+    assert result.sources_tried[:3] == ["europe_pmc_metadata", "ncbi_metadata", "ncbi_pmc"]
     assert {error.source: error.code for error in result.source_errors} == {
         "europe_pmc_metadata": "upstream_connection_error",
-        "europe_pmc": "upstream_connection_error",
     }
     assert "ncbi_metadata" in result.sources_completed
     assert result.fulltext_source_name == "NCBI PMC (E-utilities)"
@@ -387,8 +414,8 @@ async def test_publisher_restricted_pmc_record_is_reported_not_presented_as_full
     assert result.fulltext_source_name is None
     assert result.title == "Synthetic EEG-guided anesthesia trial – a fixture"
     assert [(notice.source, notice.code) for notice in result.source_notices] == [
-        ("europe_pmc", "no_body"),
         ("ncbi_pmc", "front_matter_only"),
+        ("europe_pmc", "no_body"),
     ]
     assert result.pdf_links == [
         {
@@ -400,7 +427,7 @@ async def test_publisher_restricted_pmc_record_is_reported_not_presented_as_full
     ]
     # Absent text keeps the ordinary PDF fallback; nothing was rendered from front matter.
     assert downloader.get_fulltext.await_args.kwargs["strategy"] == "extract_text"
-    assert result.sources_tried == ["europe_pmc", "ncbi_pmc", "pdf_retrieval_fallback"]
+    assert result.sources_tried == ["ncbi_pmc", "europe_pmc", "pdf_retrieval_fallback"]
 
 
 async def _race_slow_mirror_against_ncbi_restriction(
@@ -453,7 +480,7 @@ async def test_pmc_publisher_restriction_does_not_cancel_a_mirror_that_still_ret
     assert result.has_retrieved_text
     assert result.fulltext_source_name == "Europe PMC"
     assert "11/100 patients versus 9/101" in (result.fulltext_content or "")
-    assert result.sources_completed == ["europe_pmc", "ncbi_pmc"]
+    assert result.sources_completed == ["ncbi_pmc", "europe_pmc"]
     assert result.source_errors == []
     assert [(notice.source, notice.code) for notice in result.source_notices] == [("ncbi_pmc", "front_matter_only")]
     assert result.coverage_status == "complete"
@@ -467,8 +494,8 @@ async def test_pmc_publisher_restriction_is_kept_when_the_mirror_has_no_body() -
 
     assert not result.has_retrieved_text
     assert [(notice.source, notice.code) for notice in result.source_notices] == [
-        ("europe_pmc", "no_body"),
         ("ncbi_pmc", "front_matter_only"),
+        ("europe_pmc", "no_body"),
     ]
     # The restricted record decides the link: free to read on PMC, not an open-access PDF.
     assert [link["type"] for link in result.pdf_links if "PubMed Central" in link["source"]] == ["landing_page"]
@@ -586,8 +613,8 @@ async def test_restricted_main_article_is_not_replaced_by_a_sub_article_body() -
     assert not result.has_retrieved_text
     assert "author response" not in (result.fulltext_content or "").lower()
     assert [(notice.source, notice.code) for notice in result.source_notices] == [
-        ("europe_pmc", "no_body"),
         ("ncbi_pmc", "front_matter_only"),
+        ("europe_pmc", "no_body"),
     ]
     assert result.fulltext_source_name is None
 
@@ -708,14 +735,14 @@ async def test_cache_propagates_upstream_failures_and_reserves_cache_error_for_l
     ncbi = await _ncbi_client(_NCBIFixture())
     try:
         result = await _service(
-            europe_pmc=MagicMock(),
+            europe_pmc=_europe_pmc(PMC_EFETCH_FULL_BODY),
             ncbi=ncbi,
-            structured_xml_fetcher=lambda pmcid: cache.get(pmcid, tenant="t", fetch=upstream),
+            ncbi_xml_fetcher=lambda pmcid: cache.get(pmcid, tenant="t", fetch=upstream),
         ).retrieve(FulltextRequest(pmcid=PMCID, include_pdf_links=False))
     finally:
         await ncbi.close()
 
-    assert [(error.source, error.code) for error in result.source_errors] == [("europe_pmc", "cache_error")]
+    assert [(error.source, error.code) for error in result.source_errors] == [("ncbi_pmc", "cache_error")]
     assert result.has_retrieved_text
     assert upstream.await_count == 2
 
@@ -778,7 +805,7 @@ async def test_deadline_inside_structured_stage_is_reported_as_deadline_not_outa
             _service(
                 europe_pmc=MagicMock(),
                 ncbi=ncbi,
-                structured_xml_fetcher=never,
+                ncbi_xml_fetcher=never,
                 deadline_seconds=0.1,
                 hedge_seconds=60,
             ).retrieve(FulltextRequest(pmcid=PMCID)),
@@ -787,8 +814,8 @@ async def test_deadline_inside_structured_stage_is_reported_as_deadline_not_outa
     finally:
         await ncbi.close()
 
-    assert [(error.source, error.code) for error in result.source_errors] == [("europe_pmc", "deadline_exceeded")]
-    assert [skipped.source for skipped in result.sources_skipped] == ["ncbi_pmc", "pdf_retrieval_fallback"]
+    assert [(error.source, error.code) for error in result.source_errors] == [("ncbi_pmc", "deadline_exceeded")]
+    assert [skipped.source for skipped in result.sources_skipped] == ["europe_pmc", "pdf_retrieval_fallback"]
     assert all(error.code != "source_unavailable" for error in result.source_errors)
     assert result.coverage_status == "unavailable"
 
@@ -943,17 +970,16 @@ async def test_get_fulltext_reports_typed_statuses_and_ncbi_body(
 ) -> None:
     monkeypatch.setenv("PUBMED_FULLTEXT_NCBI_PMC_FALLBACK", "true")
     monkeypatch.setenv("INSTITUTIONAL_DIRECT_FETCH", "false")
-    provider = MagicMock()
-    provider.get_fulltext_xml = AsyncMock(
-        side_effect=RetryableOperationError("Europe PMC request failed", status_code=503)
+    files = MagicMock(
+        get_article_xml=AsyncMock(
+            side_effect=RetryableOperationError("PMC Open Access files request failed", status_code=503)
+        )
     )
     ncbi = await _ncbi_client(_NCBIFixture())
     tools = _capture_tools()
     try:
         with (
-            patch(
-                "pubmed_search.presentation.mcp_server.tools.europe_pmc.get_europe_pmc_client", return_value=provider
-            ),
+            patch("pubmed_search.infrastructure.sources.pmc_oa_storage.get_pmc_open_access_client", return_value=files),
             patch("pubmed_search.infrastructure.sources.ncbi_pmc.get_ncbi_pmc_client", return_value=ncbi),
         ):
             response = await tools["get_fulltext"](
@@ -973,7 +999,7 @@ async def test_get_fulltext_reports_typed_statuses_and_ncbi_body(
         assert content_provenance["provenance"] == "direct"
         assert payload["source_errors"] == [
             {
-                "source": "europe_pmc",
+                "source": "pmc_open_access",
                 "code": "upstream_retries_exhausted",
                 "message": "The upstream source kept failing after retries (HTTP 503).",
                 "status_code": 503,
@@ -985,6 +1011,6 @@ async def test_get_fulltext_reports_typed_statuses_and_ncbi_body(
         assert payload["deadline_seconds"] == 60.0
         assert [row["title"] for row in payload["content_sections"][:2]] == ["Abstract", "Introduction"]
     else:
-        assert "Not checked or failed: europe_pmc (upstream_retries_exhausted)" in response.replace("\\", "")
+        assert "Not checked or failed: pmc_open_access (upstream_retries_exhausted)" in response.replace("\\", "")
         assert "Licence: open-access" in response
         assert "Synthetic introduction" in response

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from collections import Counter
@@ -10,6 +11,8 @@ from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.evidence_check import MAX_CHECK_ITEMS, EvidenceCheckService, EvidenceItem
 from pubmed_search.application.integrity_report import integrity_text
+from pubmed_search.application.quote_sources import MIN_WORDS, QuoteSourceService
+from pubmed_search.application.records import failure_reason
 from pubmed_search.application.reference_verification import ReferenceVerificationService
 from pubmed_search.application.reference_verification.findings import (
     reference_findings,
@@ -18,7 +21,10 @@ from pubmed_search.application.reference_verification.findings import (
     summary_remarks,
     wrong_fields,
 )
+from pubmed_search.infrastructure.sources import get_europe_pmc_client
 from pubmed_search.infrastructure.sources.crossref import CrossrefTitles
+from pubmed_search.infrastructure.sources.jats import parse_jats_article
+from pubmed_search.infrastructure.sources.ncbi_pmc import get_ncbi_pmc_client
 from pubmed_search.shared.exceptions import PublicRequestError
 
 from .inputs import read_text
@@ -29,6 +35,7 @@ if TYPE_CHECKING:
     import argparse
 
     from pubmed_search.application.evidence_check import ItemResult
+    from pubmed_search.application.quote_sources import QuoteSource
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
 
 #: References verified together; each batch has a time limit of its own.
@@ -124,15 +131,18 @@ def _printed(row: dict[str, Any], *, whole: bool) -> dict[str, Any]:
 
 
 def _quotes(text: str) -> list[EvidenceItem]:
+    """One quote per line; its PMID is empty when the line has none."""
     items: list[EvidenceItem] = []
     for number, line in enumerate(text.splitlines(), start=1):
-        pmid, _, quote = map(str.strip, line.partition("\t"))
-        if not line.strip() or (not items and pmid.lower() == "pmid"):
+        tabbed = "\t" in line
+        pmid, quote = map(str.strip, line.split("\t", 1) if tabbed else ("", line))
+        if not line.strip() or (not items and (pmid.lower() == "pmid" or quote.lower() in {"pmid", "quote"})):
             continue
-        if not quote:
+        # A number and a blank are more likely a PMID than the start of a sentence.
+        if not quote or (not tabbed and re.match(r"(?:PMID:?\s*)?\d{5,8}(?:\s|$)", quote, re.IGNORECASE)):
             raise PublicRequestError(
-                f"line {number}: expected a PMID, a tab and the quote; to find the PMID of a quote, search a few "
-                "words of it that stand together: pubmed-search search '\"four words of it\"[tiab:~0]'"
+                f"line {number}: expected a PMID, a tab and the quote, or the quote alone to find its source; a quote "
+                "that begins with a long number needs the tab before it"
             )
         items.append(EvidenceItem(pmid, quote))
     return items
@@ -154,36 +164,121 @@ def _quote_verdict(item: ItemResult) -> str:
     return "FAIL" if item.problems else "OK"
 
 
+def _source_row(source: QuoteSource) -> dict[str, Any]:
+    """Verdict, PMID and detail for a quote that came without a PMID."""
+    many = source.records > source.compared
+    compared = f"{source.records} records have words of it, {source.compared} compared" if many else ""
+    if source.verbatim:
+        best, *others = source.verbatim
+        verdict = _quote_verdict(best)
+        flagged = [f"{item.pmid} is {said}" for item in others if (said := _quote_verdict(item)) != "OK"]
+        return {
+            "verdict": "SEVERAL" if others else "FOUND" if verdict == "OK" else verdict,
+            "pmid": "|".join(item.pmid for item in source.verbatim),
+            "detail": " | ".join(filter(None, (_quote_detail(best), *flagged, compared))) or None,
+        }
+    if found := source.elsewhere:
+        named = found.get("doi") or f"{found['source']} {found['_epmc_id']}"
+        return {
+            "verdict": "FOUND",
+            "pmid": None,
+            "detail": f"verbatim in a record that is not in PubMed, retractions not checked: {named} {found['title']}",
+        }
+    if source.close:
+        detail = " | ".join(filter(None, (_quote_detail(source.close), compared)))
+        return {"verdict": "CLOSE", "pmid": source.close.pmid, "detail": detail}
+    if source.failure is not None:
+        return {
+            "verdict": "NOT_CHECKED",
+            "pmid": None,
+            "detail": f"Europe PMC failed ({failure_reason(source.failure)}), so nothing is known: try again",
+        }
+    if source.too_short:
+        return {"verdict": "TOO_SHORT", "pmid": None, "detail": f"needs {MIN_WORDS} plain words to search for"}
+    if lead := source.lead:
+        name = lead["pmc_id"] or lead["doi"] or f"{lead['source']} {lead['_epmc_id']}"
+        text = f"the full text of {name}{f' (PMID {pmid})' if (pmid := lead['pmid']) else ''}"
+        if source.lead_verbatim:
+            said = f"but word for word in {text}"
+        elif source.lead_text:
+            said = f'and {text} has only something like it: "{source.lead_text}"'
+        elif source.lead_read:
+            said = f"and {text} has its words, but no passage like it was found there (tables and captions not read)"
+        else:
+            said = f'but {text}, which could not be read here, may have it: a search that ignores words like "not" finds it'
+        detail = " | ".join(filter(None, (f"not found in a title or abstract, {said}", compared)))
+        return {"verdict": "LEAD", "pmid": None, "detail": detail}
+    detail = " | ".join(filter(None, ("not found in titles, abstracts or open full texts", compared)))
+    return {"verdict": "NO_SOURCE", "pmid": None, "detail": detail}
+
+
+async def _article_text(pmcid: str) -> str | None:
+    """The sections of an open article in PMC as one text."""
+    xml = await get_ncbi_pmc_client().get_article_xml(pmcid)
+    return (
+        " ".join(section["content"] for section in parse_jats_article(xml, source="NCBI PMC")["sections"])
+        if xml
+        else None
+    )
+
+
+async def _sources(quotes: list[str], service: EvidenceCheckService) -> list[dict[str, Any]]:
+    if not quotes:
+        return []
+    found = await QuoteSourceService(get_europe_pmc_client(), service, _article_text).find(quotes)
+    return [_source_row(source) for source in found]
+
+
 async def check_quotes(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
     items = _quotes(read_text(args.file))
     if not items:
         raise PublicRequestError(f"{args.file}: no quotes found")
     started = time.monotonic()
     service = EvidenceCheckService(searcher)
-    rows: list[dict[str, Any]] = []
-    passed = True
-    for start in range(0, len(items), MAX_CHECK_ITEMS):
-        batch = items[start : start + MAX_CHECK_ITEMS]
-        report = await service.check(batch)
-        passed = passed and report.passed
-        rows += [
-            {
-                "n": start + result.index,
-                "verdict": _quote_verdict(result),
-                "pmid": result.pmid,
-                "detail": _quote_detail(result),
-                "quote": item.quote,
-            }
-            for item, result in zip(batch, report.items, strict=True)
-        ]
+    cited = [item for item in items if item.pmid]
+    results: list[ItemResult] = []
+    for start in range(0, len(cited), MAX_CHECK_ITEMS):
+        results += (await service.check(cited[start : start + MAX_CHECK_ITEMS])).items
+    checked = iter(results)
+    found = iter(await _sources([item.quote or "" for item in items if not item.pmid], service))
+    rows = [
+        {
+            "n": number,
+            "quote": item.quote,
+            **(
+                {"verdict": _quote_verdict(result), "pmid": result.pmid, "detail": _quote_detail(result)}
+                if item.pmid and (result := next(checked))
+                else next(found)
+            ),
+        }
+        for number, item in enumerate(items, start=1)
+    ]
     verdicts = Counter(row["verdict"] for row in rows)
+    problems = []
+    if verdicts["CLOSE"]:
+        problems.append(
+            f"{verdicts['CLOSE']} are only CLOSE: pmid has the most similar text among the records compared, which can "
+            "be another study: do not cite it before you have looked"
+        )
+    if verdicts["NO_SOURCE"]:
+        problems.append(
+            f"no source was found for {verdicts['NO_SOURCE']}, which does not mean that they are invented: the text may "
+            "be reworded, or stand in a full text that is not open or a source that Europe PMC does not have"
+        )
+    if verdicts["NOT_CHECKED"]:
+        problems.append(f"{verdicts['NOT_CHECKED']} were not looked for, because Europe PMC failed")
     return Output(
         table(["n", "verdict", "pmid", "detail", "quote"], rows, args.format),
         f"{len(rows)} quotes checked against PubMed titles and abstracts | "
         + ", ".join(f"{count} {verdict}" for verdict, count in verdicts.most_common())
         + f" | {_elapsed(started)}",
         summary=[tsv_line(("verdict", verdict, count)) for verdict, count in verdicts.most_common()],
-        code=EXIT_OK if passed else EXIT_FOUND,
+        problems=problems,
+        code=EXIT_INCOMPLETE
+        if verdicts["NOT_CHECKED"]
+        else EXIT_OK
+        if verdicts.keys() <= {"OK", "FOUND"}
+        else EXIT_FOUND,
     )
 
 

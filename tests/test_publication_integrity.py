@@ -1,7 +1,7 @@
 """Retraction, expression-of-concern, erratum and update detection.
 
 The PubMed path parses a real EFetch-shaped XML document through
-``Bio.Entrez`` (the bundled DTD, no network), so a regression in how
+``Entrez.read`` (no network), so a regression in how
 ``CommentsCorrections`` attributes are read fails here rather than in
 production. The Wakefield 1998 Lancet record (PMID 9500320) and its
 retraction notice (PMID 20137807) are real; the erratum link is illustrative.
@@ -13,7 +13,6 @@ import io
 from typing import Any
 
 import pytest
-from Bio import Entrez
 
 from pubmed_search.application.integrity_report import integrity_text, pubmed_integrity
 from pubmed_search.application.reference_verification import ReferenceVerificationService
@@ -27,6 +26,7 @@ from pubmed_search.domain.services.publication_integrity import (
     STATUS_UPDATED,
     assess_integrity,
 )
+from pubmed_search.infrastructure.ncbi.base import Entrez
 from pubmed_search.infrastructure.ncbi.search import SearchMixin
 from pubmed_search.presentation.mcp_server.tools.tool_response import format_search_results
 from pubmed_search.presentation.mcp_server.tools.unified_formatting import _summary_article_payload

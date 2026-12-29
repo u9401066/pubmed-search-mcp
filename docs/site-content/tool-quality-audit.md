@@ -282,7 +282,7 @@ above.
 
 | Tool | Role | Main dependencies and relationships | Side effects and contract |
 | --- | --- | --- | --- |
-| `unified_search` | Canonical multi-source literature search and optional pipeline execution. | Unified request planner, query intelligence, source registry and adapters, result aggregator, search-run journal, artifact envelope; Research Chronicle alone owns persistent research lineage. | write; strict; non-idempotent, open-world; journals runs and may persist result artifacts. Preprint exclusion is explicitly heuristic (`exclude_detected_preprints`), result-order metadata is `rank_percentile`, recall/precision values are labelled unvalidated proxies, and PubMed does not advertise systematic traversal. |
+| `unified_search` | Canonical multi-source literature search and optional pipeline execution. | Unified request planner, query intelligence, source registry and adapters, result aggregator, search-run journal, artifact envelope; Research Chronicle alone owns persistent research lineage. | write; strict; idempotent, open-world; journals runs and may persist result artifacts. Preprint exclusion is explicitly heuristic (`exclude_detected_preprints`), result-order metadata is `rank_percentile`, recall/precision values are labelled unvalidated proxies, and PubMed does not advertise systematic traversal. |
 
 ### 2. `query_intelligence` — query planning and validation
 
@@ -290,7 +290,7 @@ above.
 | --- | --- | --- | --- |
 | `validate_pico_plan` | Validate an agent-authored PICO plan and produce an executable search handoff. | PICO plan models and validator; output is intended for `unified_search`, not a second search engine. | none; strict tagged plan; read-only, idempotent, local-only. |
 | `generate_search_queries` | Generate PubMed-ready query variants, MeSH expansions, and spell-aware suggestions. | Strategy generator plus NCBI translation, MeSH, and spelling services; complements `validate_pico_plan`. | none; strict bounded topic; read-only, idempotent, open-world. |
-| `analyze_search_query` | Inspect intent locally or measure which records each adjustable block excludes. | `QueryAnalyzer` supports planning. Explicit comparisons use PubMed ESearch and tenant session artifacts. | write, bounded clauses, writes artifact on comparison, non-idempotent, open-world. |
+| `analyze_search_query` | Inspect intent locally or measure which records each adjustable block excludes. | `QueryAnalyzer` supports planning. Explicit comparisons use PubMed ESearch and tenant session artifacts. | none; read-only, bounded clauses, keeps the evidence of a comparison, idempotent, open-world. |
 
 ### 3. `discovery` — article and citation exploration
 
@@ -314,7 +314,7 @@ above.
 
 | Tool | Role | Main dependencies and relationships | Side effects and contract |
 | --- | --- | --- | --- |
-| `get_fulltext` | Resolve and retrieve full text under an explicit source and access policy. | Fulltext service and registry, registered (supplied) text, PMC, Europe PMC, the single-article PMC article page, Unpaywall, CORE, institutional adapters, and immutable typed link discovery; partial source coverage flows into artifact persistence. | write; discriminated `source`; non-idempotent, open-world; may persist a large full-text artifact; returns exact coverage status, completed/attempted source keys, sanitized source errors, retrieval provenance and an ordered `fulltext_plan` when no usable body exists. |
+| `get_fulltext` | Resolve and retrieve full text under an explicit source and access policy. | Fulltext service and registry, registered (supplied) text, PMC, Europe PMC, the single-article PMC article page, Unpaywall, CORE, institutional adapters, and immutable typed link discovery; partial source coverage flows into artifact persistence. | none; read-only, discriminated `source`; idempotent, open-world; may cache a large full-text artifact; returns exact coverage status, completed/attempted source keys, sanitized source errors, retrieval provenance and an ordered `fulltext_plan` when no usable body exists. |
 | `register_fulltext` | Store article text obtained by the host agent or user, with mandatory provenance, for later reuse. | Application intake service and tenant supplied-fulltext store; JATS/HTML/PDF adapters shared with provider routes; read back by `get_fulltext`, note export and Chronicle evidence lookups. | destructive (replaces the text served for the article); discriminated `source`, closed provenance object, bounded content or allow-listed local file; non-idempotent, local-only; persists an artifact; never marks text as provider-verified. |
 | `get_text_mined_terms` | Retrieve provider text-mined annotations for one explicit article source. | Europe PMC annotations client and shared article-source normalization. | none; discriminated `source`; read-only, idempotent, open-world. |
 

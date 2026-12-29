@@ -77,7 +77,7 @@ from pubmed_search.domain.value_objects.domain_events import (
 from pubmed_search.shared.exceptions import PublicRequestError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Collection, Sequence
     from contextlib import AbstractContextManager
 
     from pubmed_search.application.event_log import EventLog
@@ -105,6 +105,8 @@ _MODEL_ABSTRACT_CHARS = 4_000
 SCREENING_RANK_LIMIT = 4_000
 #: Decided records the learner trains on (every include, then excludes in queue order).
 SCREENING_TRAIN_LIMIT = 4_000
+#: The learner's word statistics cover the queue from its start in blocks of this many records.
+SCREENING_TEXT_BLOCK = 1_000
 #: Leading PMIDs of a ranking kept in its decision.policy_applied event.
 _RANKING_EVENT_HEAD = 50
 _INCLUDE_KEY = "include"
@@ -267,6 +269,24 @@ def _training_labels(state: LedgerState) -> dict[str, int]:
     includes = includes[: SCREENING_TRAIN_LIMIT // 2]
     excludes = excludes[: SCREENING_TRAIN_LIMIT - len(includes)]
     return {**dict.fromkeys(includes, 1), **dict.fromkeys(excludes, 0)}
+
+
+def _learner_records(state: LedgerState, needed: Collection[str]) -> list[str]:
+    """Records whose texts the learner counts words over: *needed* and their neighbours in the queue.
+
+    Preparing the texts is half the work of a batch and is reused while they
+    stay the same. *needed* changes with every batch: a colleague's leased
+    records are not open to this agent, and a long queue is ranked in a window
+    that moves as records are decided. The queue from its start to the last
+    needed record, in whole blocks, changes rarely. Where that is much more than
+    can be ranked and trained on, only *needed* is used.
+    """
+    wanted = set(needed)
+    last = max(index for index, row in enumerate(state.records) if row["pmid"] in wanted)
+    end = (last // SCREENING_TEXT_BLOCK + 1) * SCREENING_TEXT_BLOCK
+    if end > SCREENING_RANK_LIMIT + SCREENING_TRAIN_LIMIT + SCREENING_TEXT_BLOCK:
+        return list(dict.fromkeys(needed))
+    return [row["pmid"] for row in state.records[:end]]
 
 
 def _ranking_text(pmid: str, rows: dict[str, dict[str, Any]], state: LedgerState) -> str:
@@ -1083,7 +1103,7 @@ class EvidenceLedgerService:
         ranked = open_items[:SCREENING_RANK_LIMIT]
         texts: dict[str, str] = {}
         if deciders.lexical or deciders.learned:
-            needed = [*ranked, *(labels if learner_ready else [])]
+            needed = _learner_records(state, [*ranked, *labels]) if learner_ready else ranked
             rows = await self.fetch(needed)
             texts = {pmid: _ranking_text(pmid, rows, state) for pmid in needed}
         question = str(state.ledger["question"])

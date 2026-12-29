@@ -226,6 +226,7 @@ def _make_lifespan(
                 if isinstance(tool_runtime, ToolSessionRuntime):
                     await tool_runtime.fulltext_cache.aclose()
                     await tool_runtime.ncbi_pmc_cache.aclose()
+                    await tool_runtime.pmc_files_cache.aclose()
                     await tool_runtime.article_page_cache.aclose()
                     await tool_runtime.host_callbacks.aclose()
                     await tool_runtime.citation_tasks.aclose()

@@ -121,8 +121,8 @@ def _use_ncbi(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
     monkeypatch.setattr(SearchStrategyGenerator, "lookup_mesh_records", exact)
-    monkeypatch.setattr("Bio.Entrez.esearch", esearch)
-    monkeypatch.setattr("Bio.Entrez.esummary", esummary)
+    monkeypatch.setattr("pubmed_search.infrastructure.ncbi.entrez.esearch", esearch)
+    monkeypatch.setattr("pubmed_search.infrastructure.ncbi.entrez.esummary", esummary)
 
 
 @pytest.fixture(params=["local", "ncbi"])
@@ -230,7 +230,7 @@ def test_records_ncbi_did_not_hand_over_are_not_called_candidates(
     reset_mesh_runtimes()
     _use_ncbi(monkeypatch)
     monkeypatch.setattr(
-        "Bio.Entrez.esearch",
+        "pubmed_search.infrastructure.ncbi.entrez.esearch",
         lambda **_: io.StringIO(json.dumps({"esearchresult": {"count": "1200", "idlist": ["1"]}})),
     )
     _, out, err = shell("mesh", "Insul", "--format", "jsonl")

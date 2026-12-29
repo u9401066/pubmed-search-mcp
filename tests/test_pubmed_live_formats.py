@@ -1,6 +1,6 @@
 """PubMed and NCBI payloads in the shape the live services sent on 2026-12-23.
 
-Each fixture is a trimmed live response. XML goes through ``Bio.Entrez`` and
+Each fixture is a trimmed live response. XML goes through ``Entrez.read`` and
 the real parser, so a provider format change that breaks a mapping fails here
 without network access.
 """
@@ -14,7 +14,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
-from Bio import Entrez
 
 from pubmed_search.application.evidence_ledger.purposes import recipe
 from pubmed_search.application.records import record_values
@@ -26,6 +25,7 @@ from pubmed_search.domain.services.article_mapper import article_from_europe_pmc
 from pubmed_search.domain.services.publication_integrity import assess_integrity
 from pubmed_search.domain.services.study_design import classify_study_design
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
+from pubmed_search.infrastructure.ncbi.base import Entrez
 from pubmed_search.infrastructure.ncbi.citation_exporter import NCBICitationExporter
 from pubmed_search.infrastructure.ncbi.strategy import SearchStrategyGenerator
 from pubmed_search.presentation.mcp_server.tools.tool_response import format_search_results

@@ -28,14 +28,15 @@ MCP 工具的回應一定會進入 context，所以有長度上限，也就一�
 | `count QUERY…` | 每個查詢的筆數、解讀與漏掉的已知文獻；`--file` 讀整份檢索策略 | `analyze_search_query` |
 | `fetch ID…` | 指定紀錄，可選欄位與完整摘要 | `fetch_article_details` |
 | `fields` | 每個欄位的意思 | 無 |
+| `sources` | 會連線的外部服務，以及在這台電腦上是否啟用；`--role fulltext` 依詢問順序列出全文服務。不發出請求 | 資源 `pubmed://sources` |
 | `citing` / `refs` / `similar PMID…` | 引用、參考文獻、相似文章 | `find_citing_articles` 等 |
 | `shared PMID…` | 一組論文共同引用的文獻，以及彼此的引用關係 | `get_article_references` |
 | `expand --included ID…` | 找出查詢式漏掉的研究；`--min-links K` 列出與 K 篇以上有引用關係的紀錄，不分方向 | `evidence_ledger` 的 `expand` |
 | `fulltext ID` | 全文；`--toc`、`--section`、`--table`、`--grep`；`-o DIR/` 每篇一個檔案，`--images` 加存圖檔 | `get_fulltext` |
-| `trials` / `trials NCT…` | 搜尋 ClinicalTrials.gov 或讀取指定的註冊紀錄；`--papers` 列出每個試驗的論文與連結來源；`--adverse` 與 `--event REGEX` 列出指定編號已公布的不良事件，註冊庫沒寫的值留空，不寫成 0 | `unified_search` 的相關試驗（同一個 client） |
+| `trials` / `trials NCT…` | 搜尋 ClinicalTrials.gov 或讀取指定的註冊紀錄；`--papers` 列出每個試驗的論文與連結來源；`--adverse` 與 `--event REGEX` 列出指定編號已公布的不良事件，註冊庫沒寫的值留空，不寫成 0；`--outcomes` 與 `--outcome REGEX` 列出已公布的結果，各組附分母，不做計算 | `unified_search` 的相關試驗（同一個 client） |
 | `mesh TERM…` | 詞的 MeSH 標題、同義詞、上下位標題，或部分相符的候選 | `generate_search_queries` 的 MeSH 查詢（同一份詞彙庫） |
 | `check-refs FILE` | 書目查核，每筆一行；全部是 `OK` 或 `CORRECTED` 才算通過；讀不出標題、期刊或年份，或一筆裡看似有兩篇的引用是 `UNSURE`，不是 `NOT_FOUND` | `verify_reference_list` |
-| `check-quotes FILE` | 引文逐字比對 PubMed 標題與摘要，每段一行；全部是 `OK` 才算通過 | `evidence_check` |
+| `check-quotes FILE` | 引文逐字比對 PubMed 標題與摘要，每段一行；沒有 PMID 時先從 Europe PMC 找候選，再逐字比對；全部是 `OK` 或 `FOUND` 才算通過 | `evidence_check` |
 
 結束碼：`0` 完成；`1` 查核發現問題；`2` 參數錯誤；`3` 結果不完整或來源失敗。
 

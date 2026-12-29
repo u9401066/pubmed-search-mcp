@@ -31,6 +31,19 @@ def test_plugin_and_registry_metadata_match_skills_and_release_version() -> None
     assert FIND_DRIFT() == []
 
 
+def test_claude_code_finds_the_server_and_not_only_the_skills() -> None:
+    """Claude Code installed the package without a warning and started no server: it reads other file names."""
+    package = ROOT / "plugins/pubmed-search"
+    manifest = json.loads((package / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+    assert (manifest["name"], manifest["version"]) == ("pubmed-search", __version__)
+    portable = json.loads((package / "mcp.json").read_text(encoding="utf-8"))
+    assert json.loads((package / ".mcp.json").read_text(encoding="utf-8")) == {"mcpServers": portable["mcpServers"]}
+    marketplace = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
+    assert [(plugin["name"], ROOT / plugin["source"]) for plugin in marketplace["plugins"]] == [
+        ("pubmed-search", package)
+    ]
+
+
 def test_skill_descriptions_which_every_session_pays_for_are_short() -> None:
     sizes = {}
     for path in SKILLS:
@@ -68,6 +81,7 @@ def test_development_plugin_runs_checkout_and_preserves_customized_skills(tmp_pa
     launcher = json.loads((target / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]["pubmed-search"]
     assert launcher["command"] == "uv"
     assert launcher["args"] == ["run", "--project", str(ROOT), "--frozen", "pubmed-search-mcp"]
+    assert json.loads((target / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["pubmed-search"] == launcher
     assert not (target / "server.json").exists()
     skills = "\n".join(path.read_text(encoding="utf-8") for path in target.glob("skills/*/SKILL.md"))
     assert "uvx -q --from pubmed-search-mcp" not in skills  # a release may lack this checkout's subcommands

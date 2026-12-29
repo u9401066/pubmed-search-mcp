@@ -31,14 +31,21 @@ _JOINT = " > "
 NO_HEADING_ROW = "(the source marks no heading row)"
 #: A longer label is cut here; the table has the whole one.
 _LABEL_CHARS = 100
+#: So much of the first row is shown for the headings that are missing.
+_FIRST_ROW_CHARS = 500
+#: In a long sheet the place of a row is looked for no further up than this.
+_ROWS_ABOVE = 200
 
 
 class TableContext:
     """The headings of a table and the order of its rows, to describe one row at a time."""
 
-    def __init__(self, rows: Sequence[Sequence[str]], levels: Sequence[float]) -> None:
+    def __init__(self, rows: Sequence[Sequence[str]], levels: Sequence[float], *, is_from_file: bool = False) -> None:
+        """With *is_from_file*, the table is a supplementary file: hardly ever marked, and up to a million rows long."""
         self._rows = rows
+        self._is_from_file = is_from_file
         self._levels = levels if len(levels) == len(rows) else [0] * len(rows)
+        self._has_headings = HEADING_ROW in self._levels
         self._columns: list[tuple[str, ...] | None] = []
         """The headings above each row; ``None`` for a row that is one of them."""
         headings: list[Sequence[str]] = []
@@ -85,17 +92,31 @@ class TableContext:
         """The heading of each cell; of several heading rows all, joined with ``_JOINT``.
 
         When a row has more or fewer cells than there are headings, which belongs to which is not known. Only
-        that is said then: headings listed beside the values would be read as theirs.
+        that is said then: headings listed beside the values would be read as theirs. In a supplementary file
+        every cell stands in its column, and only empty cells are missing at the end of a row.
         """
         cells = len(self._rows[index])
         if cells == 1:
             return ()
-        if HEADING_ROW not in self._levels:
-            return (NO_HEADING_ROW,)
+        if not self._has_headings:
+            return (self._first_row(index),)
         columns = self._columns[index] or ()
+        if columns and self._is_from_file:
+            return columns + ("",) * (cells - len(columns))
         if len(columns) in {0, cells}:
             return columns
         return (f"{len(columns)} headings for {cells} cells: not aligned in the source",)
+
+    def _first_row(self, index: int) -> str:
+        """What a reader of an unmarked table looks at: its first row with several values, called nothing else."""
+        if not self._is_from_file:
+            return NO_HEADING_ROW
+        first = next((number for number, row in enumerate(self._rows) if sum(map(bool, row)) > 1), index)
+        if first >= index:
+            return NO_HEADING_ROW
+        cells = " | ".join(self._rows[first])
+        cells = cells if len(cells) <= _FIRST_ROW_CHARS else f"{cells[:_FIRST_ROW_CHARS].rstrip()}..."
+        return f"{NO_HEADING_ROW[:-1]}; row {first + 1}: {cells})"
 
     def place(self, index: int) -> str:
         """Where the source shows the row to stand, such as ``indented under Infections``; empty when it does not.
@@ -107,7 +128,8 @@ class TableContext:
         row, level = self._rows[index], self._levels[index]
         gap = ""
         below_headings = False
-        for above in range(index - 1, -1, -1) if self._columns[index] is not None else ():
+        last = max(index - _ROWS_ABOVE, 0) if self._is_from_file else 0
+        for above in range(index - 1, last - 1, -1) if self._columns[index] is not None else ():
             other = self._rows[above]
             if self._columns[above] is None:
                 below_headings = True

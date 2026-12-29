@@ -177,8 +177,8 @@ Use `search_biomedical_images` when the visual finding is already text and the
 goal is image evidence from Open-i.
 
 ```python
-search_biomedical_images("chest X-ray pneumonia", sources="openi", image_type="x", limit=10)
-search_biomedical_images("histology liver fibrosis", sources="openi", image_type="mc", license_type="by")
+search_biomedical_images("chest X-ray pneumonia", image_type="x", limit=10)
+search_biomedical_images("histology liver fibrosis", image_type="mc", license_type="by")
 ```
 
 Open-i expects English medical terminology. For non-English prompts, the agent

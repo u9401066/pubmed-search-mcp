@@ -40,6 +40,8 @@ class TestURLFormats:
                 resp = await client.head(url)
             except httpx.HTTPError as exc:
                 pytest.skip(f"Europe PMC endpoint unreachable in current environment: {exc}")
+            if resp.status_code == 403 and resp.headers.get("cf-mitigated") == "challenge":
+                pytest.skip("Europe PMC gives automated clients a browser check instead of its PDFs")
             assert resp.status_code == 200, f"Europe PMC PDF returned {resp.status_code}"
             content_type = resp.headers.get("content-type", "")
             assert "pdf" in content_type.lower(), f"Expected PDF, got {content_type}"

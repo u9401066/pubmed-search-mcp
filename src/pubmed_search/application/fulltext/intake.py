@@ -46,7 +46,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from .coverage import PDF_EXTRA, PDF_READER_MISSING, PdfTextError
+from .coverage import NO_PDF_READER, PDF_READER_MISSING, PdfTextError
 from .supplied import (
     MAX_SUPPLIED_TEXT_CHARS,
     ContentFormat,
@@ -580,7 +580,7 @@ class FulltextIntakeService:
                 missing = str(exc) == PDF_READER_MISSING
                 raise SuppliedFulltextError(
                     "extraction_failed",
-                    f"No PDF reader is installed; {PDF_EXTRA} adds one. Or send the text as content."
+                    f"The PDF was not read: {NO_PDF_READER}. Send the text as content."
                     if missing
                     else f"No text could be extracted: {exc}. Send the text as content.",
                 ) from None

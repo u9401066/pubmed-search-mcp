@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from pubmed_search.application.fulltext.coverage import PDF_EXTRA
 from pubmed_search.shared.markdown import escape_markdown_block, escape_markdown_text
 from pubmed_search.shared.settings import load_settings
 from pubmed_search.shared.tenancy import current_tenant
@@ -65,10 +64,7 @@ _SUGGESTIONS = {
     "file_not_found": "Check the path; relative paths resolve against the workspace directory.",
     "unsupported_file_type": "Use .pdf, .txt, .md, .html/.htm or .xml/.nxml (JATS).",
     "file_too_large": "Split the document or register only the needed sections as content.",
-    "extraction_failed": (
-        f"Without a PDF reader, install {PDF_EXTRA}. Otherwise use asset-aware-mcp to ingest/OCR the PDF, "
-        "or send the extracted text as content."
-    ),
+    "extraction_failed": ("Use asset-aware-mcp to ingest/OCR the PDF, or send the extracted text as content."),
     "empty_content": "Send the verbatim article text, not an empty page or a summary.",
     "invalid_content": "Check that content_format matches the content (text, markdown, jats or html).",
     "invalid_identifier": "Use one strict PMID, PMC-prefixed PMCID or DOI source object.",

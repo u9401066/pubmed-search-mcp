@@ -374,6 +374,7 @@ async def test_plan_keeps_host_fetch_after_drift_and_offers_the_pdf_for_a_pdf_on
 # ----------------------------------------------------------------------------
 
 
+@pytest.mark.paced
 async def test_a_cooldown_applied_while_waiting_fails_fast_as_rate_limited() -> None:
     client, http = _client(lambda request: _html_response())
     limiter = get_rate_limiter(pmc_html.PMC_HTML_RATE_LIMIT, rate=1.0, per=1.0, conservative=True)

@@ -437,7 +437,7 @@ def test_summary_parser_classifies_records_and_skips_qualifiers_and_actions():
 
 
 def test_summary_parser_keeps_a_descriptors_allowable_qualifiers():
-    # Live Bio.Entrez key and spelling (ESummary 2026-11-25): "DS_Subheading", "and" for "&".
+    # Live key and spelling (ESummary 2026-11-25): "DS_Subheading", "and" for "&".
     descriptor = _mesh_record_from_summary(
         _doc("68020927", "Dexmedetomidine", DS_Subheading=["administration and dosage", "adverse effects"])
     )

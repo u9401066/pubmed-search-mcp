@@ -54,6 +54,7 @@ _COMMANDS = {
     "check-refs": ("references", "check_refs"),
     "check-quotes": ("references", "check_quotes"),
     "fields": ("fields", "fields"),
+    "sources": ("sources", "sources"),
 }
 
 

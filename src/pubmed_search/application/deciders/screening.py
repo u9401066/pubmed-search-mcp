@@ -21,13 +21,14 @@ decisions, so the same ledger state gives the same order.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.deciders.text_models import (
     bm25_scores,
     fit_logistic,
+    logistic_margins,
     mean_rank,
-    predict_logistic,
     tfidf_matrix,
     tokenize,
 )
@@ -35,14 +36,20 @@ from pubmed_search.application.deciders.text_models import (
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from pubmed_search.application.deciders.logistic import SparseRows
+
 LEXICAL = "lexical"
 LEARNED = "learned"
 MODEL = "model"
 LOCAL_DECIDERS = (LEXICAL, LEARNED)
 #: Version of the ranking rules; changes when a decider or the combination changes.
-POLICY_VERSION = "screening-priority/1"
+POLICY_VERSION = "screening-priority/2"
 #: The learner needs at least this many decided records of each class.
 MIN_LABELS_PER_CLASS = 1
+#: Learned scores equal to this many decimals are a tie, which queue order
+#: decides: the fit is not more exact than that, and the last bits of a float
+#: may differ between machines.
+SCORE_DECIMALS = 6
 
 
 @dataclass(frozen=True)
@@ -113,8 +120,10 @@ def rank_screening(
 ) -> ScreeningRanking | None:
     """Order *open_items*; ``None`` when no decider applies.
 
-    *texts* maps PMIDs (open and decided) to title plus abstract; *labels* maps
-    decided PMIDs to 1 (include) or 0 (exclude). *model_scores* are external
+    *texts* maps PMIDs to title plus abstract: the open and decided records, and
+    any others whose words should count when the learner weighs a word by how
+    rare it is. The work on the texts is reused while they stay the same.
+    *labels* maps decided PMIDs to 1 (include) or 0 (exclude). *model_scores* are external
     decision-model scores for some open records; records it did not score rank
     after those it did within that prior.
     """
@@ -127,12 +136,13 @@ def rank_screening(
     }
     if deciders.learned and min(counts.values()) >= MIN_LABELS_PER_CLASS:
         decided = [pmid for pmid in labels if pmid in texts]
-        tokens = [tokenize(texts.get(pmid, "")) for pmid in [*decided, *open_list]]
-        matrix = tfidf_matrix(tokens)
+        # Sorted, so that a decision moves no row: the same texts give the same matrix.
+        row_of = {pmid: row for row, pmid in enumerate(sorted({*texts, *open_list}))}
+        matrix = _text_matrix(tuple(texts.get(pmid, "") for pmid in row_of))
         if matrix.n_features:
-            model = fit_logistic(matrix.take(range(len(decided))), [labels[pmid] for pmid in decided])
-            scores = predict_logistic(matrix.take(range(len(decided), len(decided) + len(open_list))), model)
-            keyed = [-float(score) for score in scores]
+            model = fit_logistic(matrix.take(row_of[pmid] for pmid in decided), [labels[pmid] for pmid in decided])
+            scores = logistic_margins(matrix.take(row_of[pmid] for pmid in open_list), model)
+            keyed = [-round(score, SCORE_DECIMALS) for score in scores]
             return ScreeningRanking(_order(open_list, keyed), LEARNED, [LEARNED], counts)
     priors: list[list[float]] = []
     used: list[str] = []
@@ -148,6 +158,12 @@ def rank_screening(
     if not priors:
         return None
     return ScreeningRanking(_order(open_list, mean_rank(*priors)), "priors", used, counts)
+
+
+@lru_cache(maxsize=1)
+def _text_matrix(texts: tuple[str, ...]) -> SparseRows:
+    """The TF-IDF rows of *texts*; the last ones are kept for the next batch."""
+    return tfidf_matrix([tokenize(text) for text in texts])
 
 
 def _order(items: list[str], keys: Sequence[float]) -> list[str]:

@@ -42,6 +42,10 @@ logger = logging.getLogger(__name__)
 DEFAULT_CROSSREF_MAILTO = "pubmed-search@example.com"
 # Identifier resolvers lead to a landing page, never straight to a PDF
 RESOLVER_HOSTS = frozenset({"doi.org", "dx.doi.org", "www.doi.org", "hdl.handle.net"})
+_PREPRINT_CONTENT = {
+    "biorxiv": "https://www.biorxiv.org/content",
+    "medrxiv": "https://www.medrxiv.org/content",
+}
 # Seconds before a rate-limited source is asked again when it names none, and the longest wait that is worth it.
 _RATE_LIMIT_PAUSE = 2.0
 _LONGEST_PAUSE = 6.0
@@ -316,14 +320,14 @@ class FulltextDiscoveryPhase:
     async def get_preprint_link(self, doi: str) -> PDFLink | None:
         doi_clean = doi.replace("https://doi.org/", "").replace("http://doi.org/", "")
         detected = preprint_server_for_doi(doi_clean)
-        named = next((server for server in ("biorxiv", "medrxiv") if server in doi.lower()), None)
+        named = next((server for server in _PREPRINT_CONTENT if server in doi.lower()), None)
         server = named or detected
         if server is None:
             return None
 
         # No version suffix: pinning v1 would offer a superseded manuscript.
         return PDFLink(
-            url=f"https://www.{server}.org/content/{doi_clean}.full.pdf",
+            url=f"{_PREPRINT_CONTENT[server]}/{doi_clean}.full.pdf",
             source=PDFSource.BIORXIV if server == "biorxiv" else PDFSource.MEDRXIV,
             access_type="open_access",
             version="submitted",

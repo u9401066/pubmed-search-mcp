@@ -1,5 +1,14 @@
 # Active Context
 
+## Release record — v0.27.0 (2026-12-29)
+
+Each part had an author, a reviewer with other records, and a repair; every
+review found real errors. Where NCBI and Europe PMC hold the same article their
+XML differs: formulas, keywords, book editors. The service catalog test found an
+unregistered module at the first merge after it was written. Plugins up to
+0.26.1 never started the MCP server in Claude Code, so earlier findings on
+unprompted use there concern the command and the skills only.
+
 ## Working record — R9 large screening with a shell (2026-12-28)
 
 The R5 advantage was not detectable for an agent with a shell: guided F2 +0.031 (-0.026

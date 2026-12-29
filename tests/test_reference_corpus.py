@@ -6,8 +6,8 @@ the record. ``reference_printers.py`` prints the same records in the styles of p
 additions that real lists carry. The wrong references are the same texts held against a record that differs in one
 field, texts with an invented co-author, and texts in which a second reference follows the first.
 
-Two numbers count. No wrong reference may be called OK. The correct ones that are flagged are listed by the test
-below; their number is a ceiling that a change may lower and must not raise.
+No wrong reference may be called OK. The correct ones that are flagged all the same are named in ``FLAGGED``; a
+change may take one away and must not add one.
 
 ``uv run python -m tests.test_reference_corpus`` prints every case that is not as it should be.
 """
@@ -36,8 +36,13 @@ if TYPE_CHECKING:
 
 STYLES = ("nlm", "ama", "apa", "mla")
 PASSED = frozenset({"OK", "CORRECTED"})
-#: Correct references that are flagged all the same: a title that ends in a range of years, with two comments behind it.
-CEILING = 1
+#: Correct references that are flagged all the same, by record and kind.
+FLAGGED = {
+    # A title that ends in a range of years, with two comments behind it.
+    ("36628280", "Comment in: Smith J. Nat Rev Urol. 2010;7(3):120. Jones B. J Urol. 2011;185:12-3. behind mla"),
+}
+#: The two largest sets of cases are read in parts, which separate processes can share.
+PARTS = 4
 
 # Behind the pages, as databases, publishers and the authors of lists write it.
 ADDITIONS = (
@@ -309,14 +314,17 @@ def _is_flagged(case: Case, verdict: str, findings: str) -> bool:
     return verdict not in PASSED | {"RETRACTED", "CONCERN"}
 
 
-async def flagged_although_correct() -> list[tuple[Case, str, str]]:
-    checked = [(case, *await _verdict(case)) for case in correct_references()]
+async def flagged_although_correct(part: slice = slice(None)) -> list[tuple[Case, str, str]]:
+    checked = [(case, *await _verdict(case)) for case in list(correct_references())[part]]
     return [result for result in checked if _is_flagged(*result)]
 
 
 WRONG: dict[str, Callable[[], Iterator[Case]]] = {
     **{f"wrong field, {style}": partial(wrong_references, (style,)) for style in STYLES},
-    "publishers' styles": invented_references,
+    **{
+        f"publishers' styles, part {part + 1}": lambda part=part: islice(invented_references(), part, None, PARTS)
+        for part in range(PARTS)
+    },
     "two references": glued_references,
 }
 
@@ -354,9 +362,11 @@ async def test_no_wrong_reference_is_called_ok(kind: str) -> None:
     assert [(case.kind, case.text) for case, _, _ in await passed_although_wrong((kind,))] == []
 
 
-async def test_the_number_of_correct_references_that_are_flagged() -> None:
-    flagged = await flagged_although_correct()
-    assert len(flagged) <= CEILING, "\n".join(f"{case.kind}: {verdict} {why}" for case, verdict, why in flagged)
+@pytest.mark.parametrize("part", range(PARTS))
+async def test_no_other_correct_reference_is_flagged(part: int) -> None:
+    flagged = await flagged_although_correct(slice(part, None, PARTS))
+    added = [result for result in flagged if (result[0].record["pmid"], result[0].kind) not in FLAGGED]
+    assert added == [], "\n".join(f"{case.kind}: {verdict} {why}" for case, verdict, why in added)
 
 
 def test_a_line_of_its_own_is_a_row_when_it_is_a_reference() -> None:

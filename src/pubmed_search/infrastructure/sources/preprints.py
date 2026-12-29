@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 
 # API endpoints
 ARXIV_API_URL = "http://export.arxiv.org/api/query"
+SECONDS_BETWEEN_REQUESTS = 3.0
 
 # arXiv category prefixes relevant to medicine/biology
 ARXIV_MEDICAL_CATEGORIES = [
@@ -226,7 +227,7 @@ class ArXivClient(BaseAPIClient):
     def __init__(self, timeout: float = 30.0):
         super().__init__(
             timeout=timeout,
-            min_interval=3.0,
+            min_interval=SECONDS_BETWEEN_REQUESTS,
             concurrency_limit=1,
             concurrency_name="source:preprints:arxiv",
             headers={

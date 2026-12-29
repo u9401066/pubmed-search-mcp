@@ -77,7 +77,8 @@ def write_document_catalog(root: Path, output: Path, records: list[dict[str, str
             else:
                 with (root / source).open(encoding="utf-8") as doc:
                     origin = re.match(
-                        r"<!-- (?:Generated|Synced) from (.+?) by scripts/build_docs_site.py -->", doc.readline()
+                        r"<!-- (?:Generated|Synced) from (.+?) by scripts/build_(?:docs_site|external_services)\.py -->",
+                        doc.readline(),
                     )
                 if origin:
                     source, status = origin[1], "generated"

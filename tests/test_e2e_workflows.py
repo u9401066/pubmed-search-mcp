@@ -16,10 +16,10 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from Bio import Entrez
 from mcp.client import Client
 
-from pubmed_search.infrastructure.sources import europe_pmc, ncbi_pmc
+from pubmed_search.infrastructure.ncbi.base import Entrez
+from pubmed_search.infrastructure.sources import europe_pmc, ncbi_pmc, pmc_oa_storage
 from pubmed_search.presentation.mcp_server import create_server
 from tests.fixtures.pmc_jats import PMC_EFETCH_FULL_BODY
 from tests.fixtures.release_support import smoke_env
@@ -66,6 +66,10 @@ PUBMED_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
 <ArticleId IdType="pmc">PMC7096777</ArticleId></ArticleIdList></PubmedData></PubmedArticle></PubmedArticleSet>"""
 
 
+PMC_LISTING = b"""<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>false</IsTruncated>
+<Contents><Key>PMC7096777.1/PMC7096777.1.xml</Key></Contents></ListBucketResult>"""
+
+
 @pytest.fixture
 def provider_http(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     state: dict[str, Any] = {
@@ -84,7 +88,13 @@ def provider_http(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
             state["requests"].append((parsed.path, parse_qs(parsed.query)))
             if parsed.path == "/search":
                 body, status, content_type = json.dumps(state["search"]).encode(), state["status"], "application/json"
-            elif parsed.path == "/PMC7096777/fullTextXML":
+            elif parsed.path == "/pmc-open-access-files" and state["fulltext_status"] == 200:
+                body, status, content_type = PMC_LISTING, 200, "application/xml"
+            elif parsed.path in {
+                "/PMC7096777/fullTextXML",
+                "/pmc-open-access-files",
+                "/PMC7096777.1/PMC7096777.1.xml",
+            }:
                 status = state["fulltext_status"]
                 body, content_type = (XML, "application/xml") if status == 200 else (b"busy", "text/plain")
             elif parsed.path == "/efetch.fcgi" and parse_qs(parsed.query).get("db") == ["pmc"]:
@@ -106,11 +116,18 @@ def provider_http(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     monkeypatch.setattr(europe_pmc, "EPMC_SEARCH_URL", f"{base_url}/search")
     monkeypatch.setattr(europe_pmc, "EPMC_API_BASE", base_url)
     monkeypatch.setattr(ncbi_pmc, "EUTILS_BASE", base_url)
+    monkeypatch.setattr(pmc_oa_storage, "pmc_oa_listing_url", lambda _: f"{base_url}/pmc-open-access-files")
+    listed = pmc_oa_storage.pmc_oa_article_xml
+    monkeypatch.setattr(
+        pmc_oa_storage,
+        "pmc_oa_article_xml",
+        lambda files, pmcid: (url := listed(files, pmcid)) and f"{base_url}{urlsplit(url).path}",
+    )
     build_request = Entrez._build_request
 
     def local_request(cgi, *args, **kwargs):
-        # Redirect only the network address; preserve Biopython request encoding,
-        # rate control, XML/DTD parsing and the production article parser.
+        # Redirect only the network address; preserve the request encoding,
+        # rate control, XML parsing and the production article parser.
         return build_request(f"{base_url}/{urlsplit(cgi).path.rsplit('/', 1)[-1]}", *args, **kwargs)
 
     monkeypatch.setattr(Entrez, "_build_request", local_request)
@@ -184,9 +201,13 @@ async def test_search_prefetch_read_export_and_session_over_real_provider_http(
         assert not cached.is_error, _result_text(cached)
         assert ARTICLE["title"] in _result_text(cached)
     counts = Counter(path for path, _ in provider_http["requests"])
-    assert counts == {"/search": 1, "/PMC7096777/fullTextXML": 1, "/efetch.fcgi": 1}, (
-        "Prefetch/read/export duplicated upstream I/O"
-    )
+    # The read joins the prefetch: one listing and one file, and nothing from another service.
+    assert counts == {
+        "/search": 1,
+        "/pmc-open-access-files": 1,
+        "/PMC7096777.1/PMC7096777.1.xml": 1,
+        "/efetch.fcgi": 1,
+    }, "Prefetch/read/export duplicated upstream I/O"
     params = provider_http["requests"][0][1]
     assert params["query"] == ["aspirin stroke"]
     assert params["pageSize"] == ["1"]
@@ -215,11 +236,11 @@ async def test_provider_failure_is_not_reported_as_successful_empty_search(provi
     assert len(provider_http["requests"]) == 1
 
 
-async def test_europe_pmc_outage_falls_back_to_ncbi_pmc_jats_over_real_provider_http(
+async def test_an_outage_of_the_pmc_files_falls_back_to_ncbi_pmc_jats_over_real_provider_http(
     provider_http, production_server, monkeypatch
 ):
     # One upstream 503 is enough; the retry count itself is not under test.
-    monkeypatch.setattr(europe_pmc.EuropePMCClient, "_MAX_RETRIES", 0)
+    monkeypatch.setattr(pmc_oa_storage.PMCOpenAccessClient, "_MAX_RETRIES", 0)
     provider_http["fulltext_status"] = 503
     async with Client(production_server) as client:
         result = await client.call_tool(
@@ -242,7 +263,7 @@ async def test_europe_pmc_outage_falls_back_to_ncbi_pmc_jats_over_real_provider_
     assert "Abstract-only result sentence" not in json.dumps(document["content_sections"][1:])
     assert document["source_errors"] == [
         {
-            "source": "europe_pmc",
+            "source": "pmc_open_access",
             "code": "upstream_retries_exhausted",
             "message": "The upstream source kept failing after retries (HTTP 503).",
             "status_code": 503,
@@ -257,4 +278,6 @@ async def test_europe_pmc_outage_falls_back_to_ncbi_pmc_jats_over_real_provider_
     assert pmc_fetches[0]["id"] == ["7096777"]
     assert pmc_fetches[0]["tool"] == ["pubmed-search-mcp"]
     assert pmc_fetches[0]["email"][0]
-    assert Counter(path for path, _ in provider_http["requests"])["/PMC7096777/fullTextXML"] == 1
+    paths = Counter(path for path, _ in provider_http["requests"])
+    assert paths["/pmc-open-access-files"] == 1
+    assert "/PMC7096777/fullTextXML" not in paths  # NCBI had the text, so Europe PMC is spared

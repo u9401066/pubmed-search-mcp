@@ -182,14 +182,18 @@ def _filled_rows(rows: list[list[TableCell]], grid: list[list[str]] | None) -> l
     return [
         (index, line)
         for index, (row, line) in enumerate(zip(rows, texts, strict=True))
-        if any(cell.text for cell in row) and not (grid is not None and _only_starts_a_label(row, grid[index:]))
+        if any(cell.text for cell in row)
+        and not (grid is not None and _only_starts_a_label(rows[index : index + 2], grid[index : index + 2]))
     ]
 
 
-def _only_starts_a_label(row: list[TableCell], following: list[list[str]]) -> bool:
-    if len(following) < 2 or any(cell.heading or (cell.text and _span(cell.rowspan, 1) == 1) for cell in row):
+def _only_starts_a_label(rows: list[list[TableCell]], lines: list[list[str]]) -> bool:
+    """Whether the first of two *rows* does; *lines* are both expanded."""
+    if len(rows) < 2 or any(cell.heading or (cell.text and _span(cell.rowspan, 1) == 1) for cell in rows[0]):
         return False
-    line, below = following[0], following[1]
+    if not any(cell.text for cell in rows[1]):
+        return False  # The next row is left out itself.
+    line, below = lines
     return len(below) >= len(line) and all(text in ("", there) for text, there in zip(line, below, strict=False))
 
 

@@ -42,11 +42,11 @@ class FulltextPolicyDefinition:
 
 DEFAULT_SOURCES: tuple[FulltextSourceDefinition, ...] = (
     FulltextSourceDefinition(
-        key="europe_pmc",
-        label="Europe PMC",
+        key="pmc_open_access",
+        label="PMC Open Access files",
         priority=1,
         identifier_support=("pmcid",),
-        capabilities=("structured", "pdf"),
+        capabilities=("structured", "official_host"),
     ),
     FulltextSourceDefinition(
         key="ncbi_pmc",
@@ -56,9 +56,16 @@ DEFAULT_SOURCES: tuple[FulltextSourceDefinition, ...] = (
         capabilities=("structured", "official_host"),
     ),
     FulltextSourceDefinition(
+        key="europe_pmc",
+        label="Europe PMC",
+        priority=3,
+        identifier_support=("pmcid",),
+        capabilities=("structured", "pdf"),
+    ),
+    FulltextSourceDefinition(
         key="pmc_html",
         label="PMC article page (HTML)",
-        priority=3,
+        priority=4,
         identifier_support=("pmcid",),
         # Individual reading only: started for explicit single-article requests,
         # never by search prefetch or batch paths (NCBI forbids bulk download).
@@ -67,35 +74,35 @@ DEFAULT_SOURCES: tuple[FulltextSourceDefinition, ...] = (
     FulltextSourceDefinition(
         key="unpaywall",
         label="Unpaywall",
-        priority=4,
+        priority=5,
         identifier_support=("doi",),
         capabilities=("pdf", "landing_page_resolution"),
     ),
     FulltextSourceDefinition(
         key="core",
         label="CORE",
-        priority=5,
+        priority=6,
         identifier_support=("doi",),
         capabilities=("pdf", "landing_page_resolution", "fulltext_text"),
     ),
     FulltextSourceDefinition(
         key="institutional",
         label="Institutional (direct/EZproxy)",
-        priority=6,
+        priority=7,
         identifier_support=("doi",),
         capabilities=("fulltext_text", "landing_page_resolution"),
     ),
     FulltextSourceDefinition(
         key="extended",
         label="Extended sources",
-        priority=7,
+        priority=8,
         identifier_support=("pmid", "pmcid", "doi"),
         capabilities=("pdf", "landing_page_resolution", "fulltext_text"),
     ),
     FulltextSourceDefinition(
         key="pdf_retrieval_fallback",
         label="PDF retrieval fallback",
-        priority=8,
+        priority=9,
         identifier_support=("pmid", "pmcid", "doi"),
         capabilities=("pdf", "landing_page_resolution", "fulltext_text"),
     ),
@@ -105,13 +112,16 @@ DEFAULT_POLICIES: tuple[FulltextPolicyDefinition, ...] = (
     FulltextPolicyDefinition(
         key="structured_first",
         label="Structured first",
-        # Europe PMC is preferred; NCBI PMC is hedged in when it fails, has no
-        # body, or is slow. The PMC article page joins the same race only for
-        # explicit single-article reads, and only after an XML source failed,
-        # had no body or was front matter only (see FulltextService._collect_structured).
+        # NCBI is PMC's own host and answers within a second: its Open Access files
+        # first, then E-utilities for author manuscripts and what else is not among
+        # them. Europe PMC is hedged in when both fail, have no body, or are slow.
+        # The PMC article page joins the same race only for explicit single-article
+        # reads, and only after an XML source failed, had no body or was front
+        # matter only (see FulltextService._collect_structured).
         sources=(
-            "europe_pmc",
+            "pmc_open_access",
             "ncbi_pmc",
+            "europe_pmc",
             "pmc_html",
             "unpaywall",
             "institutional",

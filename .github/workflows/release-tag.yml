@@ -1,8 +1,9 @@
 name: Tag release on merge
 
-# Merging a version bump is the release decision. When CI passes on a master
-# push whose pyproject.toml version has no tag yet, this workflow tags that
-# exact commit and starts publish.yml on the tag.
+# Merging a version bump is the release decision. When a push to master changes
+# pyproject.toml and its version has no tag yet, this workflow tags that exact
+# commit and starts publish.yml on the tag, which tests the files to be uploaded
+# and the container before anything is published.
 #
 # A tag pushed with the workflow token does not start other workflows, but a
 # workflow_dispatch does. publish.yml therefore runs on the tag ref exactly as
@@ -12,10 +13,9 @@ name: Tag release on merge
 # this workflow skip that version.
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
+  push:
     branches: [master]
+    paths: [pyproject.toml]
 
 permissions:
   contents: read
@@ -26,21 +26,17 @@ concurrency:
 
 jobs:
   tag:
-    name: Tag the verified version bump
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    name: Tag the version bump
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
       actions: write
     env:
-      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      HEAD_SHA: ${{ github.sha }}
     steps:
-      - name: Checkout the commit CI verified
+      - name: Checkout the merged commit
         uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          fetch-depth: 0
 
       - name: Decide whether this commit releases a new version
         id: release
@@ -50,11 +46,6 @@ jobs:
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null; then
             echo "${tag} already exists; nothing to release."
-            echo "create=false" >> "$GITHUB_OUTPUT"
-          elif [ "$(git rev-parse origin/master)" != "${HEAD_SHA}" ]; then
-            # A newer master commit has its own CI run, which tags the newest
-            # commit carrying this version.
-            echo "master moved past ${HEAD_SHA}; the newer CI run decides."
             echo "create=false" >> "$GITHUB_OUTPUT"
           else
             echo "create=true" >> "$GITHUB_OUTPUT"

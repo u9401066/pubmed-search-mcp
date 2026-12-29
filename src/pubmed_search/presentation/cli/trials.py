@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.records import METRIC_FIELDS, citation_count, failure_reason, read_metrics, record_values
 from pubmed_search.application.trials.adverse_events import read_adverse_events, term_pattern
+from pubmed_search.application.trials.outcomes import outcome_filter, read_outcomes
 from pubmed_search.application.trials.papers import ReportedResults, reported_results, trial_papers
 from pubmed_search.application.trials.registry import (
     ALLOCATIONS,
@@ -30,13 +31,25 @@ from pubmed_search.shared.exceptions import PublicRequestError
 
 from .inputs import TRIALS, read_identifiers
 from .options import DEFAULT_FIELDS, DEFAULT_PAGE, FIELDS
-from .output import EXIT_INCOMPLETE, EXIT_OK, Output, SourceFailedError, chosen_columns, some, table, tsv_line
+from .output import (
+    EXIT_INCOMPLETE,
+    EXIT_OK,
+    Output,
+    SourceFailedError,
+    chosen_columns,
+    shortened,
+    some,
+    table,
+    tsv_line,
+)
 from .records import unlinked_preprints
 from .trial_options import (
     ADVERSE_DEFAULT_FIELDS,
     ADVERSE_FIELDS,
     EVENT_DEFAULT_FIELDS,
     EVENT_FIELDS,
+    OUTCOME_DEFAULT_FIELDS,
+    OUTCOME_FIELDS,
     PAIR_FIELDS,
     TRIAL_DEFAULT_FIELDS,
     TRIAL_FIELDS,
@@ -46,7 +59,14 @@ if TYPE_CHECKING:
     import argparse
 
     from pubmed_search.application.trials.adverse_events import PostedAdverseEvents
+    from pubmed_search.application.trials.outcomes import PostedOutcomes
     from pubmed_search.infrastructure.ncbi import LiteratureSearcher
+
+
+#: Rows of outcomes that a table on the screen has at most; a file, jsonl and --outcome have all.
+_OUTCOME_ROWS = 60
+#: Characters shown there of a time frame and of each note of the sponsor, unless --fields is given.
+_TEXT_START = 150
 
 
 def _query(args: argparse.Namespace) -> TrialQuery:
@@ -67,6 +87,20 @@ def _query(args: argparse.Namespace) -> TrialQuery:
 
 def _wants_adverse_events(args: argparse.Namespace) -> bool:
     return args.adverse or args.event is not None
+
+
+def _wants_outcomes(args: argparse.Namespace) -> bool:
+    return args.outcomes or args.outcome is not None
+
+
+def _table_options(args: argparse.Namespace) -> list[str]:
+    """The options given that each ask for another table than the one of registrations."""
+    asked = (
+        ("--papers", args.papers),
+        ("--adverse", _wants_adverse_events(args)),
+        ("--outcomes", _wants_outcomes(args)),
+    )
+    return [option for option, given in asked if given]
 
 
 async def _trials(args: argparse.Namespace) -> tuple[TrialSet, list[str], list[str], bool]:
@@ -110,7 +144,7 @@ async def _trials(args: argparse.Namespace) -> tuple[TrialSet, list[str], list[s
             unread = f"{len(named)} belong to registries this command does not read"
             problems.append(
                 f"{unread}, so what they posted is not known here. Their records: {some(named)}"
-                if _wants_adverse_events(args)
+                if _wants_adverse_events(args) or _wants_outcomes(args)
                 else f"{unread}; only their number and papers are known here, so no paper can be called older than its "
                 f"trial. Their records: {some(named)} (--fields nct,url lists every one)"
             )
@@ -167,14 +201,88 @@ def _without_events(posted: PostedAdverseEvents) -> list[str]:
     return said
 
 
+def _without_outcomes(posted: PostedOutcomes) -> list[str]:
+    """One line for each reason why something has no row."""
+    said = []
+    if posted.no_results:
+        said.append(f"{len(posted.no_results)} have no posted results, so no row: {some(posted.no_results)}")
+    if posted.no_outcomes:
+        said.append(
+            f"{len(posted.no_outcomes)} have posted results without outcomes, so no row: {some(posted.no_outcomes)}"
+        )
+    if posted.unmatched:
+        named = [f"{nct} (has {count})" for nct, count in posted.unmatched.items()]
+        said.append(
+            f"{len(named)} have no outcome with that number or with a title, class or category that matches, so no row: "
+            f"{some(named)}; --outcomes lists the outcomes of a trial"
+        )
+    if posted.no_number:
+        named = [f"{nct} {', '.join(map(str, numbers))}" for nct, numbers in posted.no_number.items()]
+        said.append(f"{len(named)} have no outcome with these numbers: {some(named)}")
+    if posted.only_in_text:
+        named = [f"{nct} {number}" for nct, number in posted.only_in_text]
+        said.append(
+            f"{len(named)} outcomes match only in description, population, time frame or statistic, so no row "
+            f"(--outcome NUMBER gives one): {some(named, 20)}"
+        )
+    if posted.left_out:
+        count = sum(posted.left_out.values())
+        said.append(
+            f"{count} outcomes of {len(posted.left_out)} trials, with {posted.rows_left_out} rows, were left out to keep "
+            "the table short; the rows of kind left_out say where. --outcome 2,5 or --outcome REGEX (of titles) gives these in full, --outcome . or -o FILE all"
+        )
+    return said
+
+
+def _long_texts(rows: list[dict[str, Any]]) -> int:
+    return sum(any(len(text or "") > _TEXT_START for text in (row["time_frame"], *row["notes"])) for row in rows)
+
+
+def _outcome_values(row: dict[str, Any], *, whole: bool) -> dict[str, Any]:
+    """The cells of one row, with the start of long texts unless they are wanted *whole*."""
+    row = row | {"group": row["groups"], "group_title": row["group_titles"]}
+    if not whole:
+        row["notes"] = [shortened(note, _TEXT_START) for note in row["notes"]]
+        row["time_frame"] = shortened(row["time_frame"] or "", _TEXT_START)
+    return row
+
+
+async def _outcomes(args: argparse.Namespace, here: list[dict[str, Any]], wanted: Any, columns: list[str]) -> Output:
+    """The posted outcomes of the registrations *here*."""
+    listed = args.format == "jsonl"
+    limit = None if listed or args.out is not None or wanted else _OUTCOME_ROWS
+    posted = await read_outcomes(get_clinical_trials_client(), here, wanted, limit=limit)
+    rows = posted.rows
+    problems = _without_outcomes(posted)
+    whole = limit is None or args.fields is not None
+    if not whole and (count := _long_texts(rows)):
+        problems.append(
+            f"notes or time frames of {count} rows are cut after {_TEXT_START} characters (a non-inferiority margin can "
+            "be behind that): --outcome, -o FILE or --fields +notes gives them in full"
+        )
+    if listed and args.fields is None:
+        columns = list(OUTCOME_FIELDS)
+    return Output(
+        table(columns, (_outcome_values(row, whole=whole) for row in rows), args.format),
+        "",
+        summary=[tsv_line(("rows", len(rows)))],
+        problems=problems,
+        cut=bool(posted.left_out),
+    )
+
+
 async def trials(args: argparse.Namespace, searcher: LiteratureSearcher) -> Output:
-    """One line per registration; with ``--papers`` one per trial and paper, with ``--adverse`` per trial and group."""
-    adverse = _wants_adverse_events(args)
-    if adverse and args.papers:
-        raise PublicRequestError("--papers and --adverse are two tables: ask for one at a time")
-    if adverse and not args.ids:
+    """One line per registration; with ``--papers`` one per trial and paper; with ``--outcomes`` or ``--adverse`` what it
+    posted, by arm."""
+    adverse, outcomes = _wants_adverse_events(args), _wants_outcomes(args)
+    tables = _table_options(args)
+    if len(tables) > 1:
+        count = {2: "two", 3: "three"}[len(tables)]
+        raise PublicRequestError(f"{' and '.join(tables)} are {count} tables: ask for one at a time")
+    if (adverse or outcomes) and not args.ids:
         raise PublicRequestError(
-            "--adverse takes registration numbers: search with --results yes --all --fields nct -o nct.tsv, and give that file"
+            f"{tables[0]} takes registration numbers: search with --results yes --all --fields nct -o nct.tsv, and "
+            "give that file"
         )
     if args.background and not args.papers:
         raise PublicRequestError("--background goes with --papers; the column background_pmids has them per trial")
@@ -186,14 +294,24 @@ async def trials(args: argparse.Namespace, searcher: LiteratureSearcher) -> Outp
         columns = chosen_columns(args.fields, EVENT_DEFAULT_FIELDS, EVENT_FIELDS)
     elif adverse:
         columns = chosen_columns(args.fields, ADVERSE_DEFAULT_FIELDS, ADVERSE_FIELDS)
+    elif outcomes:
+        columns = chosen_columns(args.fields, OUTCOME_DEFAULT_FIELDS, OUTCOME_FIELDS)
     else:
         columns = chosen_columns(args.fields, TRIAL_DEFAULT_FIELDS, TRIAL_FIELDS)
     pattern = None if args.event is None else term_pattern(args.event)
+    wanted = None if args.outcome is None else outcome_filter(args.outcome)
     posted = None
     try:
         found, facts, problems, incomplete = await _trials(args)
+        here = [trial for trial in found.trials if trial["nct"] not in found.elsewhere]
+        if outcomes:
+            output = await _outcomes(args, here, wanted, columns)
+            output.done = " | ".join(facts)
+            output.summary.insert(0, tsv_line(("trials", len(found.trials))))
+            output.problems = [*problems, *output.problems]
+            output.code = EXIT_INCOMPLETE if incomplete else EXIT_OK
+            return output
         if adverse:
-            here = [trial for trial in found.trials if trial["nct"] not in found.elsewhere]
             posted = await read_adverse_events(get_clinical_trials_client(), here, pattern)
     except (APIRequestError, RetryableOperationError) as exc:
         advice = "try again later"

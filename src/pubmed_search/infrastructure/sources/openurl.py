@@ -33,11 +33,14 @@ from __future__ import annotations
 import logging
 import urllib.parse
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pubmed_search.shared.article_identity import doi_resolver_url
 from pubmed_search.shared.exceptions import PublicRequestError
 from pubmed_search.shared.settings import load_settings
+
+if TYPE_CHECKING:
+    from pubmed_search.shared.settings import AppSettings
 
 logger = logging.getLogger(__name__)
 
@@ -294,7 +297,11 @@ class OpenURLConfig:
     @classmethod
     def from_env(cls) -> OpenURLConfig:
         """Load configuration from environment variables."""
-        settings = load_settings()
+        return cls.from_settings(load_settings())
+
+    @classmethod
+    def from_settings(cls, settings: AppSettings) -> OpenURLConfig:
+        """Take the configuration from settings that are loaded already."""
         return cls(
             resolver_base=settings.openurl_resolver,
             preset=settings.openurl_preset,
@@ -303,24 +310,29 @@ class OpenURLConfig:
 
     def get_builder(self) -> OpenURLBuilder | None:
         """Get configured OpenURLBuilder or None if not configured."""
-        if not self.enabled:
+        try:
+            return self._build()
+        except ValueError as e:
+            kind = "preset" if self.preset else "resolver"
+            logger.warning("Invalid OpenURL %s configuration (%s)", kind, type(e).__name__)
             return None
 
+    def refusal(self) -> str:
+        """Why the configured resolver is not used, naming settings and never a value; empty when it is."""
+        try:
+            self._build()
+        except ValueError:
+            if not self.preset:
+                return "OPENURL_RESOLVER is not a usable http(s) address"
+            return "OPENURL_PRESET is unknown, or needs a usable OPENURL_RESOLVER"
+        return ""
+
+    def _build(self) -> OpenURLBuilder | None:
+        if not self.enabled:
+            return None
         if self.preset:
-            try:
-                return OpenURLBuilder.from_preset(self.preset, self.resolver_base)
-            except ValueError as e:
-                logger.warning("Invalid OpenURL preset configuration (%s)", type(e).__name__)
-                return None
-
-        if self.resolver_base:
-            try:
-                return OpenURLBuilder(resolver_base=self.resolver_base)
-            except ValueError as e:
-                logger.warning("Invalid OpenURL resolver configuration (%s)", type(e).__name__)
-                return None
-
-        return None
+            return OpenURLBuilder.from_preset(self.preset, self.resolver_base)
+        return OpenURLBuilder(resolver_base=self.resolver_base) if self.resolver_base else None
 
 
 _OPENURL_CONFIG_KEY = ("openurl_config",)

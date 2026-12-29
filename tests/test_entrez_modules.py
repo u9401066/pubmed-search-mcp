@@ -12,12 +12,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.error import HTTPError
 
 import pytest
-from Bio import Entrez
 
 from pubmed_search.application.citation_network.listing import read_links
 from pubmed_search.application.records import read_articles
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
-from pubmed_search.infrastructure.ncbi.base import EntrezBase, NCBIInfrastructureError
+from pubmed_search.infrastructure.ncbi.base import Entrez, EntrezBase, NCBIInfrastructureError
 from pubmed_search.shared.async_utils import TransportExecutionKernel
 from pubmed_search.shared.exceptions import ServiceUnavailableError
 

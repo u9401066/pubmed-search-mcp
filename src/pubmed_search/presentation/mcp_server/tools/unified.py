@@ -127,18 +127,23 @@ def register_unified_search_tools(
         """
         Search PubMed and other literature sources at once: PubMed, Europe PMC,
         OpenAlex, Semantic Scholar, CrossRef, CORE and optional preprint servers.
-        The query runs exactly as written first; results are deduplicated, ranked and
-        marked with their source, integrity flags and open-access links.
+        The query runs exactly as written first; results are deduplicated and ranked, with
+        source, integrity flags and open-access links.
 
         Examples:
             unified_search("remimazolam ICU sedation")
-            unified_search("sepsis[MeSH] AND lactate[tiab]", sources="pubmed", limit=50)
             unified_search("icu sedation", sources="all,-crossref", ranking="impact")
-            unified_search("diabetes", filters="year:2020-2025,age_group:aged,clinical_query:therapy")
+            unified_search("sepsis[MeSH]", limit=50, filters="year:2020-2025,age_group:aged")
             unified_search("<query>", sources="pubmed", options="all")
                 Every PubMed record of the query, not a ranked sample.
             unified_search("<claim query>", options="purpose:counter")
                 Evidence that contradicts a claim; agents rarely search for it.
+
+        Reading the response:
+            completeness: how much of PubMed's set you are seeing, and the call for all.
+            source_errors with retryable: true are transient; each names its retry.
+            broadening and mesh_correction disclose any query the server changed;
+            broadened records are marked and ranked last.
 
         Args:
             query: Natural language, PubMed syntax or ICD-9/10 codes (expanded to MeSH).
@@ -146,10 +151,9 @@ def register_unified_search_tools(
             limit: Results per source.
             sources: Comma-separated pubmed, openalex, semantic_scholar, europe_pmc,
                 crossref, core; also "auto" (default: chosen from the query) or "all",
-                with exclusions such as "auto,-semantic_scholar". scopus and
-                web_of_science appear when the server has their keys.
+                with exclusions ("auto,-crossref"); scopus and web_of_science with a key.
             ranking: balanced, impact (iCite citations), recency, or quality
-                (publication-type heuristic, not an assessment).
+                (by publication type, not an assessment).
             output_format: markdown, or json/toon for summary records (identifiers,
                 title, year, journal, first author, types, 400-character abstract).
             filters: Comma-separated key:value pairs, exact spelling:
@@ -169,31 +173,23 @@ def register_unified_search_tools(
                 Evidence ledger: purpose:counter, purpose:conflict, purpose:consensus,
                     purpose:evolution (run that purpose's PubMed searches into the
                     ledger named in the response; its records are leads to screen).
-                Breadth: shallow (your query only, faster), no_relax (never broaden),
-                    relax (broaden a query with tags or operators too), no_mesh_correction, native_semantic (OpenAlex, up to
-                    50; not with systematic), hybrid (experimental: also Europe PMC full
-                    text and OpenAlex, with found_by), breadth_quota (with hybrid).
+                Breadth: shallow (your query only, faster), no_relax (never broaden), relax
+                    (broaden tagged queries too), no_mesh_correction, native_semantic
+                    (OpenAlex, up to 50), hybrid (experimental: also Europe PMC full text
+                    and OpenAlex), breadth_quota (with hybrid).
                 Content: preprints (arXiv, medRxiv, bioRxiv), clinical_trials,
                     include_detected_preprints, exclude_seen (skip this session's
                     earlier results), no_oa, no_analysis, no_scores, no_next,
                     no_provenance.
-            pipeline: YAML or JSON plan of several steps, run instead of query; only
-                output_format, dry_run and stop_at then apply. Either a template
-                (pico, comprehensive, exploration, gene_drug, snowball) with
-                template_params, or steps with id, action, inputs and params:
-                {"template": "pico", "template_params": {"P": "ICU adults", "I": "remimazolam"}}
-                Resource pubmed://pipelines/reference lists every action.
-            dry_run: With query, return the plan without searching: each decision, who
-                made it and the argument that overrides it. With pipeline, validate it.
+            pipeline: YAML or JSON plan of several steps, run instead of query (then only
+                output_format, dry_run and stop_at apply), such as
+                {"template": "pico", "template_params": {"P": "adults", "I": "remimazolam"}}
+                Resource pubmed://pipelines/reference lists templates and actions.
+            dry_run: Return the plan without searching: each decision and the argument
+                that overrides it. With pipeline, validate it.
             stop_at: Run a pipeline only through this step id.
             fulltext: prefetch prepares open-access text of the top three results in the
                 background for a later get_fulltext call; not with pipeline.
-
-        Reading the response:
-            completeness: how much of PubMed's set you are seeing, and the call for all.
-            source_errors with retryable: true are transient; each names its retry.
-            broadening and mesh_correction disclose any query the server changed;
-            broadened records are marked and ranked last.
         """
         return await run_unified_search(
             searcher=searcher,

@@ -50,13 +50,14 @@ _RESPONSE_BUDGET_MESSAGE = (
     "or use the tool's artifact/session output when available."
 )
 
+# Writing means leaving something that a later call or a person finds and uses under its own name: a saved plan, a
+# note, a ledger entry, an exported file. Articles in the cache and the evidence files behind one reply do not count:
+# they change no other answer. Hosts run read-only tools side by side, and repeat a lost call of an idempotent one.
 _WRITE_TOOLS = {
-    "analyze_search_query",
     "build_research_chronicle",
     "configure_institutional_access",
     "delete_pipeline",
     "evidence_ledger",
-    "get_fulltext",
     "pipeline_screening",
     "prepare_export",
     "register_fulltext",
@@ -64,7 +65,7 @@ _WRITE_TOOLS = {
     "save_literature_notes",
     "save_pipeline",
     "schedule_pipeline",
-    "unified_search",
+    "unified_search",  # options="all" saves a named pipeline
     "unschedule_pipeline",
 }
 _DESTRUCTIVE_TOOLS = {
@@ -78,15 +79,12 @@ _DESTRUCTIVE_TOOLS = {
     "unschedule_pipeline",
 }
 _NON_IDEMPOTENT_TOOLS = {
-    "analyze_search_query",
     "build_research_chronicle",
-    "get_fulltext",
     "prepare_export",
     "register_fulltext",
     "save_literature_notes",
     "save_pipeline",
     "schedule_pipeline",
-    "unified_search",
 }
 _LOCAL_ONLY_TOOLS = {
     "configure_institutional_access",
@@ -374,7 +372,8 @@ class PubMedMCPServer(MCPServer[Any]):
             registered = super(PubMedMCPServer, self).tool(
                 name=name,
                 title=title,
-                description=description,
+                # Before Python 3.13 a docstring keeps the indentation of its source, on every line.
+                description=description or inspect.getdoc(fn),
                 annotations=annotations or tool_annotations(tool_name),
                 icons=icons,
                 meta=resolved_meta,

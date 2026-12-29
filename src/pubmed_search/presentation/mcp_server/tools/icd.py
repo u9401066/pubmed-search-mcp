@@ -36,7 +36,7 @@ def register_icd_tools(mcp: MCPServer) -> None:
             if direction == "icd_to_mesh"
             else _icd_service.lookup_mesh_to_icd(value)
         )
-        return json.dumps(result, indent=2, ensure_ascii=False)
+        return json.dumps(result, separators=(",", ":"), ensure_ascii=False)
 
     logger.info("Registered ICD conversion tools (1 tool)")
 

@@ -30,6 +30,10 @@ logger = logging.getLogger(__name__)
 
 # NCBI Entrez base URL
 ENTREZ_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+#: The budget of every client of this host (see infrastructure/ncbi/base.py): NCBI counts their requests together.
+NCBI_EUTILS_RATE_LIMIT = "ncbi-entrez"
+SECONDS_BETWEEN_REQUESTS = 0.34
+SECONDS_BETWEEN_REQUESTS_WITH_KEY = 0.1
 
 # Default values
 DEFAULT_EMAIL = "pubmed-search-mcp@example.com"
@@ -313,12 +317,13 @@ class NCBIExtendedClient(BaseAPIClient):
         self._api_key = api_key
         super().__init__(
             timeout=timeout,
-            min_interval=0.34 if not api_key else 0.1,
+            min_interval=SECONDS_BETWEEN_REQUESTS_WITH_KEY if api_key else SECONDS_BETWEEN_REQUESTS,
             headers={
                 "User-Agent": f"pubmed-search-mcp/1.0 (mailto:{self._email})",
                 "Accept": "application/json",
             },
         )
+        self._rate_limiter_name = NCBI_EUTILS_RATE_LIMIT
 
     async def _execute_request(
         self,

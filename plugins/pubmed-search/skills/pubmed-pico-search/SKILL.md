@@ -45,7 +45,7 @@ pico = validate_pico_plan(
     o="delirium, hypotension, sedation efficacy",
     question_type="therapy",
     sources=["pubmed", "europe_pmc"],
-    limit=50,
+    limit=30,
 )
 ```
 
