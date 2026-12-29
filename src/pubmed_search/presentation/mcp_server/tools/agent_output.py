@@ -65,10 +65,8 @@ def is_structured_output_format(value: OutputFormat | str | None) -> bool:
 def serialize_structured_payload(
     payload: Any,
     output_format: OutputFormat | StructuredOutputFormat | str = "json",
-    *,
-    compact: bool = False,
 ) -> str:
-    """Serialize a structured payload as JSON or TOON; ``compact`` drops JSON indentation."""
+    """Serialize a structured payload as JSON or TOON, without indentation: a fifth of the text, and no field."""
     normalized = preferred_structured_output_format(output_format)
     if normalized == "toon":
         try:
@@ -77,9 +75,7 @@ def serialize_structured_payload(
             raise RuntimeError("TOON output requested but the 'toons' package is not installed") from exc
         return toons.dumps(payload)
 
-    if compact:
-        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    return json.dumps(payload, ensure_ascii=False, indent=2)
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
 def fit_record_list_to_budget(
@@ -96,17 +92,12 @@ def fit_record_list_to_budget(
     ``adjust(candidate, shown)`` lets the caller rewrite fields that depend on
     how many records are shown (pagination offsets) before a candidate is sized.
 
-    For tools whose records are the point (full abstracts): drop JSON
-    indentation first, then keep the longest prefix of ``payload[key]`` that
+    For tools whose records are the point (full abstracts): keep the longest prefix of ``payload[key]`` that
     fits and name the call that returns the rest, so the agent reads every
     record inline across a few calls instead of a host-saved file it may not open.
     """
     text = serialize_structured_payload(payload, output_format)
     if not budget_chars or len(text) <= budget_chars:
-        return text
-    compact = preferred_structured_output_format(output_format) == "json"
-    text = serialize_structured_payload(payload, output_format, compact=compact)
-    if len(text) <= budget_chars:
         return text
     records = list(payload.get(key) or [])
     low, high, best = 1, len(records), None
@@ -125,7 +116,7 @@ def fit_record_list_to_budget(
         }
         if adjust is not None:
             candidate = adjust(candidate, middle)
-        rendered = serialize_structured_payload(candidate, output_format, compact=compact)
+        rendered = serialize_structured_payload(candidate, output_format)
         if len(rendered) <= budget_chars or middle == 1:
             best = rendered
             low = middle + 1

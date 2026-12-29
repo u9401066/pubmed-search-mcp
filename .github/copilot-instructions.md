@@ -42,7 +42,7 @@ uv run ruff check .        # Lint 檢查
 uv run ruff check . --fix  # Lint 自動修復
 uv run ruff format .       # 格式化
 uv run mypy src/ tests/    # 型別檢查（含 src 和 tests）
-uv run pytest              # 預設單 process + --timeout=60
+uv run --frozen python scripts/check_repo.py module fulltext  # 只跑一個模組的測試
 uv run pytest --cov        # 單 process + 覆蓋率
 ```
 
@@ -85,6 +85,7 @@ uv run pre-commit autoupdate
 - **file-hygiene** 檔案衛生檢查 (`scripts/hooks/check_file_hygiene.py`)，只審查**新增**路徑；已在 HEAD 的檔案當初已被接受，再擋一次只會跟自動修復型 hook 互鎖
 - **commit-size-guard** 限制每次 commit ≤30 檔案 (`scripts/hooks/check_commit_size.py`)
 - **tool-count-sync** MCP 工具文檔同步 (`scripts/hooks/check_tool_sync.py`, 自動修復)
+- **external-services-sync** 外部服務清單頁與程式碼一致 (`scripts/build_external_services.py --check`)
 - **skills-frontmatter** 驗證 `.claude/skills/*/SKILL.md` 的 YAML frontmatter (`scripts/hooks/check_skills_frontmatter.py`)
 - **evolution-cycle** 一致性驗證 (`scripts/hooks/check_evolution_cycle.py`)
 - **future-annotations** 強制 `from __future__ import annotations` (`scripts/hooks/check_future_annotations.py`, 自動修復)
@@ -99,8 +100,8 @@ uv run pre-commit autoupdate
 - **instruction-drift** 工具 docstring 變更偵測 (警告, 不阻擋) (`scripts/hooks/check_instruction_drift.py`)
 
 **Push 階段自動檢查：**
-- **local-validation**：`uv run --frozen python scripts/check_repo.py full`，先對全部檔案執行所有 commit 階段 hook（只略過 no-commit-to-branch 與 commit-size-guard；`PUBMED_HOOK_SCOPE=all` 讓自行讀取 staged diff 的 hook 檢查所有追蹤檔案），再依序執行 lint、format、async consistency、mypy、完整非 live pytest（含 wheel/transport）。預設單 process，失敗即停止。
-- **semgrep** 改為 `uv run pre-commit run semgrep --all-files --hook-stage manual`。一般 CI 跑共用 smoke profile 與 Windows 實際 PowerShell hook 測試；完整相容性矩陣以手動 extended checks 執行。
+- **local-validation**：`uv run --frozen python scripts/check_repo.py push`，先對全部檔案執行所有 commit 階段 hook（只略過 no-commit-to-branch 與 commit-size-guard；`PUBMED_HOOK_SCOPE=all` 讓自行讀取 staged diff 的 hook 檢查所有追蹤檔案），再依序執行 lint、format、async consistency、mypy，以及受影響模組的測試（`scripts/test_modules.yaml`）；版本或鎖定套件改變時才跑全部非 live pytest。失敗即停止。
+- **semgrep** 改為 `uv run pre-commit run semgrep --all-files --hook-stage manual`。PR 只有在改到出貨程式時才觸發 CI，跑 Windows smoke 與實際 PowerShell hook 測試；完整相容性矩陣以手動 extended checks 執行。
 - 測試價值、harness 安裝保留規則以 `AGENTS.md` 與 `CONTRIBUTING.md` 為準。
 
 ```bash
@@ -608,7 +609,7 @@ unified_search(query="<combined_boolean_query>")
 
 | Tool | Purpose |
 |------|---------|
-| `search_biomedical_images` | Search biomedical images from NLM Open-i. |
+| `search_biomedical_images` | Search biomedical images from NLM Open-i: X-ray, CT, microscopy, clinical photographs. |
 
 
 ### Pipeline 管理
@@ -659,7 +660,7 @@ a returned PMCID with `get_fulltext` when needed. Do not poll the snapshot.
 Keep prefetch off for broad screening; see `docs/guides/TOOLS_USAGE_GUIDE.md` for bounds.
 
 ```python
-# Structured full text from PMC / Europe PMC
+# Structured full text from PMC (NCBI's files first, Europe PMC as the hedge)
 get_fulltext(source={"kind":"pmcid","value":"PMC7096777"}, sections="introduction,results")
 
 # DOI or PMID-based retrieval with broader source fallback

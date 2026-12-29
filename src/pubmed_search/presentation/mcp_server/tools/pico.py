@@ -88,7 +88,7 @@ def register_pico_tools(mcp: MCPServer) -> None:
             )
 
         logger.info("PICO handoff validated: complete=%s", not result["requires_agent_extraction"])
-        return json.dumps(result, indent=2, ensure_ascii=False)
+        return json.dumps(result, separators=(",", ":"), ensure_ascii=False)
 
 
 __all__ = ["register_pico_tools"]

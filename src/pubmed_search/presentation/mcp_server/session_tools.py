@@ -322,7 +322,7 @@ def _read_cached_article_impl(session_manager: SessionManager, *, pmid: str) -> 
     return json.dumps(
         {"success": True, "source": "cache", "article": article},
         ensure_ascii=False,
-        indent=2,
+        separators=(",", ":"),
     )
 
 
@@ -387,7 +387,7 @@ def _read_session_summary_impl(
         ]
         result["hints"].append('Use read_session(request={"action":"pmids","search_index":index}) for one search')
 
-    return json.dumps(result, ensure_ascii=False, indent=2)
+    return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
 
 def _read_session_log_impl(
@@ -432,7 +432,7 @@ def _read_session_log_impl(
             "hint": "Use kind='<event_kind>' to filter debug events by type",
         },
         ensure_ascii=False,
-        indent=2,
+        separators=(",", ":"),
     )
 
 
@@ -470,7 +470,7 @@ def _read_session_artifacts_impl(
             ),
         },
         ensure_ascii=False,
-        indent=2,
+        separators=(",", ":"),
     )
 
 
@@ -507,7 +507,7 @@ def _read_session_artifact_impl(
     return json.dumps(
         result,
         ensure_ascii=False,
-        indent=2,
+        separators=(",", ":"),
     )
 
 
@@ -550,7 +550,7 @@ def _read_search_runs_impl(
             "next_step": ('Use read_session(request={"action":"search_run","run_id":"..."}) for the full envelope.'),
         },
         ensure_ascii=False,
-        indent=2,
+        separators=(",", ":"),
     )
 
 
@@ -583,7 +583,7 @@ def _read_search_run_impl(
             ),
         },
         ensure_ascii=False,
-        indent=2,
+        separators=(",", ":"),
     )
 
 
@@ -614,7 +614,7 @@ def _read_search_replay_impl(
             "hint": "Call unified_search with replay.arguments to create a new, independently journaled run.",
         },
         ensure_ascii=False,
-        indent=2,
+        separators=(",", ":"),
     )
 
 

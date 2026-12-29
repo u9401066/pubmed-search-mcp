@@ -706,18 +706,8 @@ def _format_summary(
 
 
 def _dump_json(payload: Any) -> str:
-    """Serialize a JSON rendering, without indentation when it exceeds the response budget.
-
-    A structure for a topic of a thousand papers is tens of thousands of
-    characters; a host that saves an oversized result to a file makes the
-    agent page through it with file tools. Indentation is the part that can be
-    dropped without losing a field.
-    """
-    text = json.dumps(payload, indent=2, ensure_ascii=False)
-    budget = load_settings().response_budget_chars
-    if budget and len(text) > budget:
-        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    return text
+    """Serialize a JSON rendering without indentation, which adds a fifth of the size and no field."""
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
 def _render_output(snapshot: ChronicleSnapshot, output: str) -> str:
@@ -839,114 +829,59 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
         """
         Trace how a field developed from its citation record: who was first, what built on what, lines, gaps.
 
-        Use it for research history, "what changed since last time" and research
-        gaps: it computes over every record and citation of the topic, which a
-        list of search results cannot show, and saves the result as a
-        versioned, evidence-backed Research Chronicle. A chronicle is the durable record of how a research topic evolved, and
-        the single entry point for research-evolution work (it replaces the older
-        one-shot timeline tools). It is stored with a monotonic revision number,
-        so re-running it later produces revision N+1 and you can diff revisions
-        to see exactly what changed.
+        Use it for research history, "what changed since last time" and research gaps: it
+        computes over every record and citation of the topic, which a list of search results
+        cannot show, and saves the result as a versioned, evidence-backed Research Chronicle.
+        Running it again later stores revision N+1, and two revisions can be compared.
 
-        The primary axis is chronological; research branches are a secondary
-        organizing dimension. Both come from the same stored snapshot, and
-        preserve shared provenance in `output="timeline"` and `output="tree"`.
-        Agreement between projections is not independent evidence verification.
-        Use `output="chronicle_map"` for potential forks, earlier counterexamples,
-        comparative or consensus documents, and annual counts within this revision.
+        Each entry carries a study-design label (from PubMed publication types or MeSH; a text
+        guess is marked [heuristic]), a one-line claim quoted verbatim from the abstract's
+        conclusion, supporting, contradicting and updating articles, a branch and a confidence.
+        Timeline and tree are two views of the same entries, so their agreement verifies nothing.
+        The audit reports coverage of evidence, identifiers and iCite metrics, quote integrity
+        and gaps in the chronology.
 
-        Every entry carries:
-        - a study-design label from PubMed publication types or MeSH design
-          descriptors; text-pattern labels are a marked [heuristic] fallback
-        - a one-line claim quoting the paper's own abstract conclusion sentence
-          (verbatim, with section and character offsets into the stored
-          abstract), or a conservative template when no abstract exists
-        - supporting / contradicting / updating evidence articles
-        - a research branch (lineage) assignment
-        - provenance and a confidence score
-
-        Topic and explicit-PMID builds both apply validated NIH iCite metrics
-        and report their coverage; an explicit PMID set is never re-ranked.
-        Descriptors that restate the topic cannot form branches. The typed
-        provenance graph links Topic → Branch → Entry → EvidenceArticle and is
-        validated against edge invariants. The audit reports evidence,
-        identifier, branch and citation-metric coverage, heuristic labels,
-        quote integrity, graph integrity, and chronology gaps, so you always
-        know how complete the picture is.
-
-        Each revision also records the knowledge-flow structure of the topic's
-        whole PubMed population (not only the ranked entries): the citation
-        main paths of all literature and of primary studies (without PubMed
-        secondary literature), key routes, roots outside the query (a check on
-        its boundary), the research front attached by shared references, the
-        translational trajectory, and retracted papers on a main path. Read it
-        with `output="structure"`.
-
-        The structure also lists research-gap candidates (`gaps`): pairs of
-        lines that share title vocabulary but rarely cite each other, lines
-        whose primary studies slowed to a quarter of their earlier rate while
-        recent papers still cite them, and gap sentences quoted verbatim from
-        recent reviews. Each candidate shows the counts it came from; they are
-        leads to judge, not conclusions. Verify the gap statements you write
-        with `read_research_chronicle` action "check" (`never_cocited`,
-        `no_study_before`).
-
-        `seed_pmids` starts from 1-20 known papers instead of a topic (like a
-        citation map): the population becomes the seeds and their most related
-        papers by co-citation and shared references (iCite), and the same
-        structure, lines and gap candidates are computed on it.
+        output="structure" reads the knowledge flow of the topic's whole PubMed population: main
+        citation paths (all literature, and primary studies), key routes, roots outside the
+        query, the research front, translation, retracted papers on a main path, and `gaps`:
+        lines that share title words but rarely cite each other, lines whose primary studies
+        slowed while recent papers still cite them, and gap sentences quoted from recent
+        reviews. Gaps are leads with their counts, not conclusions; verify what you write with
+        read_research_chronicle action "check" (`never_cocited`, `no_study_before`).
 
         Args:
-            topic: Research topic (drug, gene, disease, intervention).
-                   Required unless `pmids` or a stored `chronicle_id` is supplied.
-            pmids: Delimited PMIDs, a string array or JSON array string, or "last" to chronicle the previous
-                   search results instead of running a new search.
-            max_events: Maximum timeline events to consider (topic mode).
-                        Omit to inherit the continued revision's value, else 30.
-            min_year: Earliest publication year to include (topic mode).
-            max_year: Latest publication year to include (topic mode).
-            chronicle_id: Continue an existing chronicle (creates revision N+1)
-                          instead of deriving the ID from the topic. Passing it
-                          alone re-runs the stored scope. Changes can reflect
-                          revised indexing as well as newly retrieved papers.
-            output: "summary" (default compact Markdown with the chronological
-                    spine), "json", "chronicle_map", "timeline", "tree",
-                    "graph", "evidence", "milestones", "mermaid" (horizontal
-                    time spine with lineage branches), "narrative", or
-                    "structure" (knowledge-flow structure of the population).
-                    "json", "chronicle_map", "timeline", "tree", "graph",
-                    "evidence", "milestones", and "structure" return JSON; the
-                    rest return Markdown.
-            as_of_year: Rebuild the topic as published by the end of this year
-                    (topic mode). Search, population and citation graph stop
-                    there; hindsight signals such as retractions stay labelled.
-                    Stored as a separate chronicle, so a live history and each
-                    historical cut keep their own revisions.
-            seed_pmids: 1-20 seed PMIDs (delimited string or array, or "last").
-                    Expands them to related papers by co-citation and
-                    bibliographic coupling; not combinable with `pmids` or
-                    `as_of_year`. `topic` then only names the chronicle.
-            seed_limit: Related papers kept besides the seeds (default 300,
-                    up to 500). With a seed chronicle's `chronicle_id` alone it
-                    re-expands the stored seeds to this size.
+            topic: Research topic (drug, gene, disease, intervention). Required unless pmids,
+                seed_pmids or a stored chronicle_id is given.
+            pmids: PMIDs (delimited, string array or JSON array string), or "last" for the
+                previous search results. Such a set is never re-ranked.
+            max_events: Most timeline events to consider (topic mode). Omit to keep the
+                continued revision's value, else 30.
+            min_year: Earliest publication year (topic mode).
+            max_year: Latest publication year (topic mode).
+            chronicle_id: Continue a stored chronicle. Alone it re-runs the stored scope;
+                differences can come from revised indexing as well as from new papers.
+            output: Markdown: summary (default), mermaid (time spine with branches), narrative.
+                JSON: json, chronicle_map (forks, earlier counterexamples, comparative and
+                consensus documents, counts per year), timeline, tree, graph, evidence,
+                milestones, structure.
+            as_of_year: Rebuild the topic as published by the end of this year (topic mode),
+                stored as a chronicle of its own. Later facts such as retractions stay labelled.
+            seed_pmids: 1-20 known papers (or "last") instead of a topic, like a citation map:
+                they are expanded by co-citation and shared references. Not with pmids or
+                as_of_year; topic then only names the chronicle.
+            seed_limit: Related papers kept besides the seeds (default 300, up to 500). With a
+                seed chronicle's chronicle_id alone it expands the stored seeds again.
 
         Returns:
-            The requested rendering plus an artifact reference (ID, URI, files
-            and the call that reads the first) when durable artifact
-            persistence is enabled and succeeds. The artifact contains the full
-            snapshot, projections, evidence table, milestone analysis, and
-            audit regardless of `output`. JSON renderings larger than the
-            response budget are sent without indentation. Artifact failure is
-            reported but does not roll back the already saved Chronicle
-            revision.
+            The rendering, and where artifacts are kept a reference to the full snapshot with
+            every view, the evidence table and the audit. A failed artifact is reported and
+            does not undo the saved revision.
 
         Examples:
-            build_research_chronicle(topic="remimazolam")
-            build_research_chronicle(pmids="last", topic="My Reading List")
-            build_research_chronicle(topic="CAR-T therapy", output="mermaid")
             build_research_chronicle(topic="remimazolam", output="structure")
+            build_research_chronicle(pmids="last", topic="My Reading List")
             build_research_chronicle(topic="remimazolam", as_of_year=2019, output="structure")
-            build_research_chronicle(seed_pmids="30292760,32417976", topic="Remimazolam trials", output="structure")
+            build_research_chronicle(seed_pmids="30292760,32417976", topic="Remimazolam trials")
             build_research_chronicle(chronicle_id="remimazolam-9f2b1c4d")
         """
         if not isinstance(output, str):
@@ -1146,7 +1081,7 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
         """
         Check claims about a field's history (who was first, who cited whom) and read stored chronicles.
 
-        Actions: load, list, diff, narrate, analyze, compare, check.
+        Actions: load, list, diff, narrate, milestones, compare, check.
 
         This is the read facade over chronicles created by
         `build_research_chronicle`. Chronicles persist across sessions, so you
@@ -1219,8 +1154,10 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                     limit=request.limit,
                 )
                 if not records:
-                    return json.dumps({"total": 0, "chronicles": []}, indent=2, ensure_ascii=False)
-                return json.dumps({"total": len(records), "chronicles": records}, indent=2, ensure_ascii=False)
+                    return json.dumps({"total": 0, "chronicles": []}, separators=(",", ":"), ensure_ascii=False)
+                return json.dumps(
+                    {"total": len(records), "chronicles": records}, separators=(",", ":"), ensure_ascii=False
+                )
 
             if isinstance(request, ChronicleCompareRequest):
                 requested_topics = (
@@ -1266,7 +1203,7 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                         output_format=response_format,
                     )
                 comparison = await asyncio.to_thread(chronicle_service.compare, requested)
-                return json.dumps(comparison, indent=2, ensure_ascii=False)
+                return json.dumps(comparison, separators=(",", ":"), ensure_ascii=False)
 
             if isinstance(request, ChronicleDiffRequest):
                 delta = await asyncio.to_thread(
@@ -1275,7 +1212,7 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
                     request.from_revision,
                     request.to_revision,
                 )
-                return json.dumps(delta, indent=2, ensure_ascii=False)
+                return json.dumps(delta, separators=(",", ":"), ensure_ascii=False)
 
             chronicle_id = request.chronicle_id
             revision = request.revision
@@ -1321,7 +1258,7 @@ def register_chronicle_tools(mcp: MCPServer, searcher: LiteratureSearcher) -> No
             )
             if isinstance(request, ChronicleCheckRequest):
                 report = await chronicle_service.check(snapshot, [_historical_claim(claim) for claim in request.claims])
-                return json.dumps(report, indent=2, ensure_ascii=False)
+                return json.dumps(report, separators=(",", ":"), ensure_ascii=False)
             if isinstance(request, ChronicleNarrateRequest):
                 return chronicle_service.narrate(snapshot, mode=request.mode)
             if isinstance(request, ChronicleMilestonesRequest):

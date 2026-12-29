@@ -11,7 +11,7 @@ from pubmed_search.domain.value_objects.article_identifiers import (
     try_normalize_pmcid,
     try_normalize_pmid,
 )
-from pubmed_search.infrastructure.sources.fulltext_prefetch import fetch_prefetch_xml
+from pubmed_search.infrastructure.sources.fulltext_prefetch import prefetch_europe_pmc_xml, prefetch_pmc_files_xml
 from pubmed_search.infrastructure.sources.registry import get_source_registry
 from pubmed_search.shared.settings import load_settings
 from pubmed_search.shared.tenancy import current_tenant
@@ -31,22 +31,28 @@ if TYPE_CHECKING:
 
 
 def prefetch_search_fulltext(articles: Sequence[UnifiedArticle]) -> dict[str, Any]:
-    """Bind a cheap prefetch to a stable owner; retain no MCP Context or callbacks."""
+    """Bind a cheap prefetch to a stable owner; retain no MCP Context or callbacks.
+
+    It fills the cache of the source that ``get_fulltext`` asks first, so that a read joins it.
+    """
     tenant = current_tenant()
-    limit = load_settings().fulltext_prefetch_limit
+    settings = load_settings()
+    limit = settings.fulltext_prefetch_limit
+    from_ncbi = settings.fulltext_ncbi_pmc_fallback
     reason = None
     if not tenant.owns_durable_storage:
         reason = "stable_tenant_required"
     elif not limit:
         reason = "operator_disabled"
-    elif not get_source_registry().is_enabled("europe_pmc"):
+    elif not from_ncbi and not get_source_registry().is_enabled("europe_pmc"):
         reason = "source_disabled"
     if reason:
         return {"mode": "prefetch", "status": "disabled", "reason": reason, "articles": []}
-    snapshot = get_tool_session_runtime().fulltext_cache.prefetch(
+    runtime = get_tool_session_runtime()
+    snapshot = (runtime.pmc_files_cache if from_ncbi else runtime.fulltext_cache).prefetch(
         articles,
         tenant=tenant.tenant_id,
-        fetch=fetch_prefetch_xml,
+        fetch=prefetch_pmc_files_xml if from_ncbi else prefetch_europe_pmc_xml,
         limit=limit,
     )
     for article in snapshot["articles"]:
@@ -71,6 +77,11 @@ def bind_cached_ncbi_fetcher(fetch: XMLFetcher) -> XMLFetcher:
     return _bind_cached(fetch, get_tool_session_runtime().ncbi_pmc_cache)
 
 
+def bind_cached_pmc_files_fetcher(fetch: XMLFetcher) -> XMLFetcher:
+    """Share the XML of the PMC Open Access files across explicit reads of one stable tenant."""
+    return _bind_cached(fetch, get_tool_session_runtime().pmc_files_cache)
+
+
 def bind_cached_structured_sources() -> Callable[[str], frozenset[str]] | None:
     """Tell which structured sources can answer for an article from this tenant's caches."""
     tenant = current_tenant()
@@ -81,6 +92,7 @@ def bind_cached_structured_sources() -> Callable[[str], frozenset[str]] | None:
     caches = {
         "europe_pmc": runtime.fulltext_cache,
         "ncbi_pmc": runtime.ncbi_pmc_cache,
+        "pmc_open_access": runtime.pmc_files_cache,
         "pmc_html": runtime.article_page_cache,
     }
     return lambda pmcid: frozenset(source for source, cache in caches.items() if cache.holds(pmcid, tenant=tenant_id))

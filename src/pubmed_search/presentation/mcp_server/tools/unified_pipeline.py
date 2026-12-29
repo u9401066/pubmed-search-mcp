@@ -717,7 +717,7 @@ def _format_exhaustive_pipeline_json(
     ]
     if warnings:
         data["warnings"] = warnings
-    return json.dumps(data, ensure_ascii=False, indent=2, default=str)
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
 def _format_exhaustive_pipeline_markdown(

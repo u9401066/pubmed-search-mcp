@@ -157,7 +157,7 @@ def register_strategy_tools(mcp: MCPServer, searcher: LiteratureSearcher):
                     "note": 'Check pubmed_translation. For counts per block and the effect of dropping one use analyze_search_query(comparison={"blocks": named_clauses}).',
                 }
 
-                return json.dumps(result, indent=2, ensure_ascii=False)
+                return json.dumps(result, separators=(",", ":"), ensure_ascii=False)
 
             except Exception as exc:
                 fallback_reason = "strategy_generator_failed"
@@ -172,4 +172,4 @@ def register_strategy_tools(mcp: MCPServer, searcher: LiteratureSearcher):
             include_suggestions=include_suggestions,
             fallback_reason=fallback_reason,
         )
-        return json.dumps(result, indent=2, ensure_ascii=False)
+        return json.dumps(result, separators=(",", ":"), ensure_ascii=False)

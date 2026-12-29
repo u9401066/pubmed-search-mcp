@@ -4,7 +4,7 @@ Europe PMC Tools - Access Europe PMC for fulltext and search.
 Tools:
 - get_fulltext: 🔥 Enhanced multi-source fulltext retrieval
   - Supports PMID, PMC ID, or DOI input
-  - Auto-tries: Europe PMC (NCBI PMC hedged fallback) → Unpaywall → CORE
+  - Auto-tries: PMC Open Access files → NCBI PMC (Europe PMC as the hedge) → Unpaywall → CORE
   - Extended sources: CrossRef, DOAJ, Zenodo, PubMed LinkOut (15 total)
   - Returns fulltext content + PDF links
 - get_text_mined_terms: Get text-mined annotations (genes, diseases, chemicals)
@@ -32,6 +32,7 @@ import logging
 import math
 import textwrap
 from functools import partial
+from itertools import accumulate, takewhile
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context  # noqa: TC002 - MCPServer needs runtime access for tool context injection
@@ -58,12 +59,14 @@ from pubmed_search.application.fulltext.sections import (
     search_sections,
 )
 from pubmed_search.application.fulltext.service import DEFAULT_STRUCTURED_HEDGE_SECONDS
+from pubmed_search.application.fulltext.supplements import read_supplements, supplement_request
 from pubmed_search.application.fulltext.table_context import column_headings
 from pubmed_search.application.records import read_record
 from pubmed_search.domain.value_objects.article_identifiers import IdentifierValidationError, parse_article_identifier
 from pubmed_search.infrastructure.http.safe_outbound import untrusted_proxy_in_use
 from pubmed_search.infrastructure.sources import get_core_client, get_europe_pmc_client, get_unpaywall_client
 from pubmed_search.infrastructure.sources.fulltext_builder import build_fulltext_service
+from pubmed_search.infrastructure.sources.supplement_files import PMCSupplementFiles
 from pubmed_search.shared.markdown import (
     escape_markdown_block,
     escape_markdown_code,
@@ -98,6 +101,7 @@ from .fulltext_runtime import (
     bind_cached_article_page_fetcher,
     bind_cached_fulltext_fetcher,
     bind_cached_ncbi_fetcher,
+    bind_cached_pmc_files_fetcher,
     bind_cached_structured_sources,
     bind_supplied_fulltext_lookup,
     build_fulltext_access_context,
@@ -143,6 +147,8 @@ _BATCH_FIELDS = (
 _LIST_SHARE = 7
 #: A requested part longer than this is listed with the sizes of its own parts.
 _LONG_SELECTION_CHARS = 10_000
+#: A text of so many times the size limit is not rendered as a whole to see how much too long it is.
+_FAR_TOO_LONG = 10
 SemanticType = Literal["GENE_PROTEIN", "DISEASE", "CHEMICAL", "ORGANISM", "GO_TERM"]
 _SEMANTIC_TYPES: frozenset[str] = frozenset({"GENE_PROTEIN", "DISEASE", "CHEMICAL", "ORGANISM", "GO_TERM"})
 
@@ -395,7 +401,7 @@ def _format_get_fulltext_json(
     if batch_facts is not None:
         kept = {name: payload[name] for name in _BATCH_FIELDS if payload.get(name) not in (None, [])}
         kept["identifiers"] = {name: value for name, value in payload["identifiers"].items() if value}
-        return serialize_structured_payload({**kept, **batch_facts}, "json", compact=True)
+        return serialize_structured_payload({**kept, **batch_facts}, "json")
     return serialize_structured_payload(payload, output_format)
 
 
@@ -489,10 +495,16 @@ def _fit_reply(
     length: Callable[[str], int] = len,
 ) -> str:
     """Render the reply, leaving out whole sections only when its *length* exceeds the budget."""
-    reply = render(sections, ())
-    if not budget or length(reply) <= budget:
-        return reply
-    limit = budget - (length(reply) - sum(map(size, sections)))
+    limit = budget
+    if budget and sum(len(section.content) for section in sections) > _FAR_TOO_LONG * budget:
+        # The sheets of a supplementary file: rendering all of them took 13 s, to leave nearly all of them out.
+        def size(section: FulltextSection) -> int:
+            return len(section.content)
+    else:
+        reply = render(sections, ())
+        if not budget or length(reply) <= budget:
+            return reply
+        limit -= length(reply) - sum(map(size, sections))
     while True:
         kept, omitted = fit_sections(sections, limit, size)
         reply = render(kept, omitted)
@@ -651,6 +663,9 @@ def _fit_passages(
     length: Callable[[str], int] = len,
 ) -> str:
     """Render the passages, leaving out the last ones when the *length* of the reply exceeds the budget."""
+    if budget:
+        room = accumulate(len(passage.text) for passage in passages)
+        passages = passages[: 1 + sum(1 for _ in takewhile(lambda used: used <= budget, room))]
     reply = render(passages)
     while budget and (size := length(reply)) > budget and passages:
         passages = passages[: min(len(passages) - 1, len(passages) * budget // size)]
@@ -916,12 +931,13 @@ async def _read_article(
 
     normalized_source = normalize_article_source(source)
     requested_source = {"kind": normalized_source.kind, "value": normalized_source.value}
+    supplement = supplement_request(sections)
     request = FulltextRequest(
         pmid=normalized_source.value if normalized_source.kind == "pmid" else None,
         pmcid=normalized_source.value if normalized_source.kind == "pmcid" else None,
         doi=normalized_source.value if normalized_source.kind == "doi" else None,
         include_pdf_links=include_pdf_links,
-        sections=sections,
+        sections=None if supplement else sections,
         include_figures=include_figures,
         extended_sources=extended_sources,
         allow_browser_session=allow_browser_session,
@@ -930,7 +946,7 @@ async def _read_article(
         # One explicitly requested article: per-article sources such as the
         # public PMC page may run. Batch and prefetch paths never set this.
         explicit_article_read=batch == 1,
-        figure_images=not (include_figures or find),
+        figure_images=not (include_figures or find or supplement),
         use_registered_fulltext=use_registered_fulltext,
     )
 
@@ -943,6 +959,7 @@ async def _read_article(
         caches={
             "europe_pmc": bind_cached_fulltext_fetcher,
             "ncbi_pmc": bind_cached_ncbi_fetcher,
+            "pmc_open_access": bind_cached_pmc_files_fetcher,
             "pmc_html": bind_cached_article_page_fetcher,
         },
         cached_structured_sources=bind_cached_structured_sources(),
@@ -964,6 +981,23 @@ async def _read_article(
                 if status.checked:
                     retrieval.record_source_completed("pubmed")
                 retrieval.record_source_notice("pubmed", "publication_status", status.notice)
+        if supplement:
+            files = await read_supplements(
+                retrieval,
+                supplement[0],
+                PMCSupplementFiles(),
+                sections=supplement[1],
+                max_section_chars=request.max_section_chars,
+                seconds=settings.fulltext_deadline_seconds,
+            )
+            if not retrieval.has_retrieved_text:
+                reasons = "; ".join([*files.problems, *files.notes])
+                return ResponseFormatter.error(
+                    error=reasons,
+                    suggestion="Omit sections to read the article itself.",
+                    tool_name="get_fulltext",
+                    output_format=error_format,
+                )
     except IdentifierValidationError as exc:
         return ResponseFormatter.error(
             error=exc,
@@ -1150,7 +1184,7 @@ async def _read_article(
                 "fulltext_available": retrieval.has_retrieved_text,
                 "read_omitted": [_alone_call()],
             }
-            return serialize_structured_payload(entry, "json", compact=True)
+            return serialize_structured_payload(entry, "json")
         return (
             f"# {escape_markdown_text(title or 'Fulltext')}\n\n{normalized_source.kind.upper()} "
             f"{escape_markdown_inline(normalized_source.value)}\n\n"
@@ -1164,8 +1198,8 @@ async def _read_article(
     if find:
         searched = [FulltextSection(("Abstract only",), retrieval.abstract)] if retrieval.abstract else sections_found
         references = reference_section(retrieval.references) if not sections else None
-        passages = search_sections(
-            search_pattern(find, literal=True), [*searched, *([references] if references else [])]
+        passages = await asyncio.to_thread(
+            search_sections, search_pattern(find, literal=True), [*searched, *([references] if references else [])]
         )
 
     def _omission(omitted: Sequence[FulltextSection]) -> tuple[list[dict[str, int]], list[str]]:
@@ -1255,22 +1289,25 @@ async def _read_article(
                 + _format_passages_markdown(find, shown, len(passages), where=searched_text)
             )
 
-        return _within_share(_fit_passages(passages, response_budget, _passages_reply, _length))
+        return _within_share(
+            await asyncio.to_thread(_fit_passages, passages, response_budget, _passages_reply, _length)
+        )
     if is_structured_output_format(normalized_output_format):
         if artifact_persistence_enabled():
             try:
                 primary_file = f"fulltext.{normalized_output_format}"
-                artifact = await _persist(
-                    primary_file,
-                    {primary_file: _structured_reply(sections_found, (), reply_format=normalized_output_format)},
+                whole = await asyncio.to_thread(
+                    _structured_reply, sections_found, (), reply_format=normalized_output_format
                 )
+                artifact = await _persist(primary_file, {primary_file: whole})
             except Exception as exc:
                 logger.warning("Failed to prepare get_fulltext artifact payload (%s)", type(exc).__name__)
         return _within_share(
-            _fit_reply(
+            await asyncio.to_thread(
+                _fit_reply,
                 sections_found,
                 response_budget,
-                lambda section: len(json.dumps(section.to_dict(), ensure_ascii=False)),
+                lambda section: len(serialize_structured_payload(section.to_dict())) + 1,
                 partial(_structured_reply, artifact=artifact),
                 _length,
             )
@@ -1319,14 +1356,15 @@ async def _read_article(
             artifact = await _persist(
                 "payload.json",
                 {
-                    "fulltext.md": _markdown_reply(sections_found, ()),
-                    "payload.json": _structured_reply(sections_found, (), reply_format="json"),
+                    "fulltext.md": await asyncio.to_thread(_markdown_reply, sections_found, ()),
+                    "payload.json": await asyncio.to_thread(_structured_reply, sections_found, (), reply_format="json"),
                 },
             )
         except Exception as exc:
             logger.warning("Failed to prepare get_fulltext artifact payload (%s)", type(exc).__name__)
     return _within_share(
-        _fit_reply(
+        await asyncio.to_thread(
+            _fit_reply,
             sections_found,
             response_budget,
             lambda section: len(_section_markdown(section)) + 2,
@@ -1357,7 +1395,7 @@ async def _read_articles(
         "note": "Read one article alone for the answer of every source, the plan and the next tools.",
         "articles": [json.loads(reply) for reply in replies],
     }
-    return serialize_structured_payload(payload, output_format, compact=True)
+    return serialize_structured_payload(payload, output_format)
 
 
 def register_europe_pmc_tools(mcp: MCPServer, searcher: LiteratureSearcher | None = None):
@@ -1389,10 +1427,10 @@ def register_europe_pmc_tools(mcp: MCPServer, searcher: LiteratureSearcher | Non
         Read one article: abstract, body, tables and figure captions as text.
 
         Sources, in order: text registered with register_fulltext (full
-        profile), Europe PMC JATS, NCBI PMC JATS, the public PMC page (this explicit read only),
-        Unpaywall, institutional fetch when enabled, CORE. extended_sources=True
-        adds CrossRef, DOAJ, Zenodo, PubMed LinkOut, Semantic Scholar, OpenAlex,
-        arXiv, bioRxiv and medRxiv.
+        profile), PMC Open Access files, NCBI PMC JATS, Europe PMC JATS when NCBI fails, has no
+        body or is slow, the public PMC page (this explicit read only), Unpaywall, institutional
+        fetch when enabled, CORE. extended_sources=True adds CrossRef, DOAJ, Zenodo, PubMed
+        LinkOut, Semantic Scholar, OpenAlex, arXiv, bioRxiv and medRxiv.
 
         A normal article comes back whole. If it does not fit one reply, the
         first lines name the sections left out and the call that returns them
@@ -1415,6 +1453,9 @@ def register_europe_pmc_tools(mcp: MCPServer, searcher: LiteratureSearcher | Non
                 "tables", "Table 3", "figures", or a title or path such as
                 "Results > Efficacy". Missing ones are reported with the
                 available titles; nothing is substituted for them.
+                "supplement 2", "supplement all" or "supplement mmc1.docx" reads
+                supplementary files instead (Word, Excel, CSV, text, PDF); parts
+                of them may follow: "supplement 2, Table S3".
             find: Return only the sentences, table rows and references that
                 contain this plain text, with their place in the article.
                 Alternatives: "mortality|death". A capital makes it case-sensitive.

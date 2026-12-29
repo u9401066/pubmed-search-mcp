@@ -1261,11 +1261,9 @@ def _lean_scan_response(result: dict[str, Any]) -> None:
     if result.get("source_metadata") == {}:
         result.pop("source_metadata")
     note = result.get("record_detail")
-    if isinstance(note, dict):
-        note["compact_json"] = True
-        if trimmed:
-            note["trimmed"] = trimmed
-            _name_full_sections(note, result)
+    if isinstance(note, dict) and trimmed:
+        note["trimmed"] = trimmed
+        _name_full_sections(note, result)
 
 
 def _fit_structured_to_budget(
@@ -1282,15 +1280,14 @@ def _fit_structured_to_budget(
     A host that cannot show a result inline saves it to a file the agent may
     never read (R1 harness, 2026-12-01: 147-490 KB responses), so a smaller
     response that is read beats a complete one that is not. Every step is
-    disclosed in ``response_budget``; the first step, dropping JSON
-    indentation (about a fifth of the size), loses nothing.
+    disclosed in ``response_budget``.
     """
-    if not budget_chars or len(serialize_structured_payload(result, output_format)) <= budget_chars:
-        return result
-    compact_json = preferred_structured_output_format(output_format) == "json"
 
     def size() -> int:
-        return len(serialize_structured_payload(result, output_format, compact=compact_json))
+        return len(serialize_structured_payload(result, output_format))
+
+    if not budget_chars or size() <= budget_chars:
+        return result
 
     start = _BUDGET_DETAIL_LADDER.index(record_detail) if record_detail in _BUDGET_DETAIL_LADDER else 0
     budget: dict[str, Any] = {
@@ -1301,11 +1298,7 @@ def _fit_structured_to_budget(
         "omitted": 0,
         "more_detail": 'fetch_article_details(pmids="<pmids>") returns the records you need in full',
     }
-    if compact_json:
-        budget["compact_json"] = True
     result["response_budget"] = budget
-    if compact_json and size() <= budget_chars:
-        return result
     trimmed = _trim_overhead_for_budget(result)
     if trimmed:
         budget["trimmed"] = trimmed
@@ -1655,10 +1648,7 @@ def _serialize_with_response_cap(
     max_response_chars: int | None,
     include_next_tools: bool,
 ) -> str:
-    budget = payload.get("response_budget")
-    detail = payload.get("record_detail")
-    compact = any(isinstance(section, dict) and bool(section.get("compact_json")) for section in (budget, detail))
-    serialized = serialize_structured_payload(payload, output_format, compact=compact)
+    serialized = serialize_structured_payload(payload, output_format)
     if max_response_chars is None or len(serialized) <= max_response_chars:
         return serialized
 
