@@ -36,7 +36,7 @@ from pubmed_search.presentation.mcp_server.tools.article_source import PMCIDSour
 from pubmed_search.presentation.mcp_server.tools.europe_pmc import register_europe_pmc_tools
 from pubmed_search.presentation.mcp_server.tools.tool_session import ToolSessionRuntime, bind_tool_session_runtime
 from pubmed_search.shared.async_utils import RetryableOperationError
-from pubmed_search.shared.exceptions import RateLimitError
+from pubmed_search.shared.exceptions import BrowserCheckError, RateLimitError
 from tests.fixtures.pmc_html import (
     FIXTURE_DOI,
     FIXTURE_PMCID,
@@ -413,7 +413,7 @@ async def test_missing_article_page_is_an_absence_not_an_error() -> None:
             None,
         ),
         (httpx.Response(200, text=PMC_ERROR_PAGE, headers={"Content-Type": "text/html"}), "invalid_response", None),
-        (httpx.Response(200, text=PMC_CHALLENGE_PAGE, headers={"Content-Type": "text/html"}), "rate_limited", 300.0),
+        (httpx.Response(200, text=PMC_CHALLENGE_PAGE, headers={"Content-Type": "text/html"}), "browser_check", 300.0),
     ],
     ids=["429", "503", "403", "json", "error-page", "bot-challenge"],
 )
@@ -442,7 +442,7 @@ async def test_a_bot_challenge_backs_off_and_later_reads_fail_fast_without_traff
 
     client, http = _page_client(handler)
     try:
-        with pytest.raises(RateLimitError):
+        with pytest.raises(BrowserCheckError):
             await client.fetch_article_document(FIXTURE_PMCID)
         started = asyncio.get_running_loop().time()
         with pytest.raises(RateLimitError) as cooling:
@@ -454,7 +454,8 @@ async def test_a_bot_challenge_backs_off_and_later_reads_fail_fast_without_traff
     assert len(requests) == 1
     assert elapsed < 1.0
     failure = classify_source_failure("pmc_html", cooling.value)
-    assert failure.code == "rate_limited"
+    # Still the same reason, so that nobody is told to wait for what needs a browser.
+    assert failure.code == "browser_check"
     assert failure.retry_after is not None
     assert 0 < failure.retry_after <= 300
 
@@ -502,7 +503,7 @@ async def test_front_matter_only_record_is_read_from_the_public_pmc_page() -> No
         await ncbi.close()
 
     page_fetcher.assert_awaited_once_with(FIXTURE_PMCID)
-    assert result.sources_tried[:3] == ["europe_pmc", "ncbi_pmc", "pmc_html"]
+    assert result.sources_tried[:3] == ["ncbi_pmc", "europe_pmc", "pmc_html"]
     assert {"ncbi_pmc", "pmc_html"} <= set(result.sources_completed)
     assert [(notice.source, notice.code) for notice in result.source_notices] == [
         ("ncbi_pmc", "front_matter_only"),
@@ -585,7 +586,7 @@ async def test_search_prefetch_never_reads_article_pages() -> None:
     articles = [UnifiedArticle(title="Fixture", pmc=f"PMC70000{index}", primary_source="pubmed") for index in range(3)]
     with (
         bind_tool_session_runtime(runtime),
-        patch.object(fulltext_runtime, "fetch_prefetch_xml", xml_only),
+        patch.object(fulltext_runtime, "prefetch_pmc_files_xml", xml_only),
         patch.object(PMCArticlePageClient, "fetch_article_document", page_reads),
     ):
         snapshot = fulltext_runtime.prefetch_search_fulltext(articles)
@@ -593,7 +594,7 @@ async def test_search_prefetch_never_reads_article_pages() -> None:
             if len(prefetched) == 3:
                 break
             await asyncio.sleep(0.01)
-        await runtime.fulltext_cache.aclose()
+        await runtime.pmc_files_cache.aclose()
         await runtime.article_page_cache.aclose()
 
     assert [row["status"] for row in snapshot["articles"]] == ["scheduled"] * 3
@@ -771,10 +772,11 @@ async def test_operator_can_disable_the_article_page(hermetic_tool_env) -> None:
 
 @pytest.mark.integration
 @pytest.mark.timeout(180)
-async def test_live_engages_trial_body_is_read_from_the_pmc_article_page() -> None:
+async def test_live_engages_trial_body_is_read_from_the_pmc_article_page(monkeypatch: pytest.MonkeyPatch) -> None:
     """Opt-in: PMID 30721296 (ENGAGES, PMC6439616); NCBI XML is front matter only."""
     if not os.environ.get("NCBI_EMAIL"):
         pytest.skip("Set NCBI_EMAIL to the operator's NCBI contact address for live NCBI requests")
+    monkeypatch.setenv("PUBMED_FULLTEXT_PMC_HTML", "true")  # conftest.py turns the pages off for every other test
     tools = _capture_tools()
     with bind_tool_session_runtime(ToolSessionRuntime()):
         payload = json.loads(
@@ -798,6 +800,8 @@ async def test_live_engages_trial_body_is_read_from_the_pmc_article_page() -> No
             "retrieval": payload["fulltext_retrieval"],
         },
     )
+    if any((row["source"], row["code"]) == ("pmc_html", "browser_check") for row in payload["source_errors"]):
+        pytest.skip("PMC asks this network for a browser check")
     assert payload["fulltext_available"] is True, payload["source_errors"]
     assert "157 of 604" in text
     assert "140 of 609" in text

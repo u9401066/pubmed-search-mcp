@@ -579,6 +579,16 @@ def test_runtime_tool_hints_use_concrete_schema_valid_examples() -> None:
         assert canonical_hint in runtime_hints
 
 
+def test_external_service_pages_match_the_catalog() -> None:
+    from scripts.build_external_services import PAGES as SERVICE_PAGES
+    from scripts.build_external_services import Page
+
+    for language, path in SERVICE_PAGES.items():
+        assert path.read_text(encoding="utf-8") == Page(language).render(), (
+            "run: uv run python scripts/build_external_services.py && uv run python scripts/build_docs_site.py"
+        )
+
+
 def test_generated_tool_index_tree_matches_current_tool_modules() -> None:
     index_path = REPO_ROOT / "src/pubmed_search/presentation/mcp_server/TOOLS_INDEX.md"
     index_text = index_path.read_text(encoding="utf-8")

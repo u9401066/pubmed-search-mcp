@@ -30,7 +30,7 @@ class TestFulltextRegistry:
         )
 
         assert policy.key == "structured_first"
-        assert policy.sources[0] == "europe_pmc"
+        assert policy.sources[:3] == ("pmc_open_access", "ncbi_pmc", "europe_pmc")
 
     def test_expanded_policy_for_extended_sources(self):
         registry = FulltextRegistry()

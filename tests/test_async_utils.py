@@ -32,6 +32,7 @@ from pubmed_search.shared.transient_errors import RETRYABLE_HTTP_STATUS_CODES, T
 # ============================================================
 
 
+@pytest.mark.paced
 class TestRateLimiter:
     async def test_cooldown_interrupts_queued_token_waits_without_a_release_burst(self, monkeypatch):
         from pubmed_search.shared import async_utils
@@ -594,6 +595,7 @@ async def _resolve_limiter(name: str) -> RateLimiter:
     return get_rate_limiter(name, rate=1.0, per=1.0)
 
 
+@pytest.mark.paced
 class TestRateLimiterBoundaries:
     """A zero or negative budget used to divide by zero deep inside acquire()."""
 

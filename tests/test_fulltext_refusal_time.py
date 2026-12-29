@@ -361,7 +361,7 @@ def test_an_article_that_can_be_read_costs_no_further_requests(loop: VirtualCloc
     )
     result, seconds = world.read(pmcid="PMC1")
     assert result.has_retrieved_text and seconds < 2.5
-    assert world.asked == ["europe_pmc", "ncbi_pmc", "page"]
+    assert world.asked == ["ncbi_pmc", "europe_pmc", "page"]
 
 
 def test_the_first_text_ends_the_wait_for_slower_sources(loop: VirtualClockLoop) -> None:
@@ -433,7 +433,7 @@ def test_a_page_with_only_the_abstract_is_no_article_and_the_pdfs_are_still_trie
     assert {notice.code for notice in result.source_notices} == {"abstract_page_only", "no_pdf_reader"}
     reasons = " | ".join(why_no_text(result))
     assert "only an abstract or a preview: https://doi.org/10.1234/x" in reasons
-    assert "pubmed-search-mcp[pdf]" in reasons
+    assert "pypdfium2, which reads PDFs, is missing" in reasons
 
 
 async def test_the_tool_names_the_links_it_did_not_wait_for(monkeypatch: pytest.MonkeyPatch) -> None:

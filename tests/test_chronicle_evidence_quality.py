@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from Bio.Entrez.Parser import StringElement
 
 from pubmed_search.application.chronicle import (
     ChronicleService,
@@ -42,6 +41,7 @@ from pubmed_search.domain.services.study_design import (
     classify_study_design,
 )
 from pubmed_search.infrastructure.ncbi import LiteratureSearcher
+from pubmed_search.infrastructure.ncbi.entrez_xml import StringElement
 from pubmed_search.presentation.mcp_server.tools.chronicle import _format_summary
 
 FIXTURE = json.loads(
@@ -552,8 +552,8 @@ def test_marginal_coverage_selection_skips_signals_that_add_one_paper() -> None:
 
 def test_pubmed_parser_reports_structured_abstract_section_offsets() -> None:
     parts = [
-        StringElement("Background text.", "AbstractText", {"Label": "BACKGROUND", "NlmCategory": "BACKGROUND"}, None),
-        StringElement("Main finding. Second sentence.", "AbstractText", {"Label": "CONCLUSIONS AND RELEVANCE"}, None),
+        StringElement("Background text.", {"Label": "BACKGROUND", "NlmCategory": "BACKGROUND"}),
+        StringElement("Main finding. Second sentence.", {"Label": "CONCLUSIONS AND RELEVANCE"}),
     ]
     article = {
         "MedlineCitation": {

@@ -20,6 +20,7 @@ from pubmed_search.application.fulltext.coverage import (
 from pubmed_search.application.fulltext.explain import (
     best_links,
     main_reason,
+    needs_a_browser,
     temporary_failures,
     version_note,
     why_no_text,
@@ -98,7 +99,7 @@ def test_an_abstract_page_and_an_unread_pdf_are_named_with_what_to_do() -> None:
     )
     assert why_no_text(result) == [
         "the publisher's page shows only an abstract or a preview: https://doi.org/10.1234/x",
-        "a PDF was found, but no PDF reader is installed (pubmed-search-mcp[pdf] adds one): a.example",
+        "a PDF was found, but pypdfium2, which reads PDFs, is missing or has no build for this system: a.example",
         "the PDF has no text, as a scan has none: b.example",
     ]
     result.source_notices = [make_notice("institutional", "publisher_page_undecided")]
@@ -131,8 +132,8 @@ def test_a_failure_of_the_moment_comes_first_unless_pmc_has_decided() -> None:
         )
 
     first, second = why_no_text(result())
-    assert first == "temporary failure, ask again: europe_pmc did not answer in time, ncbi_pmc rate limited"
-    assert "no PDF reader" in second
+    assert first == "temporary failure, ask again: ncbi_pmc rate limited, europe_pmc did not answer in time"
+    assert "pypdfium2" in second
     # Asking again does not end an embargo.
     embargo = result(pmc_embargo_until="2027-01-01")
     assert temporary_failures(embargo) == {}
@@ -146,7 +147,9 @@ def test_a_failure_of_the_moment_comes_first_unless_pmc_has_decided() -> None:
     assert temporary_failures(refused) == {}
 
 
-@pytest.mark.parametrize(("code", "how"), [("rate_limited", "browser check"), ("timeout", "did not answer in time")])
+@pytest.mark.parametrize(
+    ("code", "how"), [("rate_limited", "wait a few minutes"), ("timeout", "did not answer in time")]
+)
 def test_a_page_of_pmc_that_was_not_shown_is_no_refusal_of_the_publisher(code: Any, how: str) -> None:
     """PMC6530900: the XML is withheld, the page gave a browser check, and half a minute later the whole article."""
 
@@ -166,6 +169,29 @@ def test_a_page_of_pmc_that_was_not_shown_is_no_refusal_of_the_publisher(code: A
     assert not any("the publisher does not allow" in reason or "PROXY" in reason for reason in others)
     # What PMC has only as a PDF is not on its page either.
     assert temporary_failures(result("front_matter_only", "pdf_only")) == {}
+
+
+def test_a_browser_check_sends_the_reader_to_a_browser_and_not_to_the_same_command() -> None:
+    """In some networks PMC asks every script for a check, for days: running the command again never helps there."""
+    check = FulltextSourceError("pmc_html", "browser_check", retry_after=300)
+    tried = ["ncbi_pmc", "pmc_html"]
+
+    refused = FulltextServiceResult(
+        pmcid="PMC1",
+        sources_tried=tried,
+        source_notices=[make_notice("ncbi_pmc", "front_matter_only")],
+        source_errors=[check],
+    )
+
+    assert needs_a_browser(refused)
+    first = why_no_text(refused)[0]
+    assert "browser check" in first and "temporary failure" not in first
+    # While PMC's own XML failed for the moment as well, asking again is the better step.
+    xml_failed = FulltextServiceResult(
+        pmcid="PMC1", sources_tried=tried, source_errors=[check, FulltextSourceError("ncbi_pmc", "timeout")]
+    )
+    assert not needs_a_browser(xml_failed)
+    assert "ask again" in why_no_text(xml_failed)[0]
 
 
 async def test_a_second_attempt_waits_as_long_as_asked_and_not_for_ever(monkeypatch: pytest.MonkeyPatch) -> None:

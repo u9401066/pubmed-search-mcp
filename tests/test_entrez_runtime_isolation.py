@@ -1,4 +1,4 @@
-"""Concurrent tests for Bio.Entrez runtime metadata isolation."""
+"""Concurrent tests for Entrez runtime metadata isolation."""
 
 from __future__ import annotations
 

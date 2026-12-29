@@ -103,3 +103,19 @@ def test_authorization_headers_redact_the_scheme_and_credential_together(text: s
 )
 def test_unlabelled_biomedical_key_terms_are_not_credentials(query: str) -> None:
     assert not contains_credential_material(query)
+
+
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("https://doi.org/10.1016/j.bja.2024.02.005", "https://doi.org/10.1016/j.bja.2024.02.005"),
+        ("https://doi.org/10.1000/x?key=1", "https://doi.org?[REDACTED]"),
+        ("https://user:secret@doi.org/10.1000/x", "https://doi.org?[REDACTED]"),
+        ("https://doi.org.example.net/10.1000/x", "https://doi.org.example.net?[REDACTED]"),
+        ("http://doi.org/10.1000/x", "http://doi.org?[REDACTED]"),
+    ],
+)
+def test_an_error_keeps_the_address_of_a_public_article_and_no_other(url: str, shown: str) -> None:
+    from pubmed_search.presentation.mcp_server.tools.tool_response import _safe_public_message
+
+    assert _safe_public_message(f"not read; it is at {url} now") == f"not read; it is at {shown} now"

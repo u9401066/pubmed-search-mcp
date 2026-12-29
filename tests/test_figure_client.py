@@ -6,6 +6,7 @@ import asyncio
 import functools
 import logging
 import re
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -30,6 +31,18 @@ from tests.fixtures.pmc_live_shapes import (
     EUROPE_PMC_PDF_ONLY,
     pmc_oa_listing,
 )
+
+
+@pytest.fixture(autouse=True)
+def ncbi_xml(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """What NCBI's own client gives for an article: nothing, unless a test says otherwise."""
+    get_article_xml = AsyncMock(return_value=None)
+    monkeypatch.setattr(figure_client, "get_ncbi_pmc_client", lambda: SimpleNamespace(get_article_xml=get_article_xml))
+    return get_article_xml
+
+
+async def _no_answer(*_args: object, **_kwargs: object) -> None:
+    await asyncio.Event().wait()
 
 
 def _file(content: bytes, kind: str = "image/jpeg") -> httpx.Response:
@@ -359,22 +372,16 @@ class TestFigureClient:
             assert result.figures[1].image_url.endswith(".gif")
             mock_resolve.assert_awaited_once()
 
-    async def test_get_article_figures_fallback_to_efetch(self, client):
-        """Test fallback to PMC efetch when Europe PMC fails."""
-        call_count = 0
+    async def test_get_article_figures_fallback_to_efetch(self, client, ncbi_xml):
+        """NCBI is asked through its own client, which has the key and the budget of that host."""
+        ncbi_xml.return_value = SAMPLE_JATS_XML
 
-        async def side_effect(url, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            if "europepmc" in url:
-                raise ConnectionError("EPMC down")
-            return SAMPLE_JATS_XML
-
-        with patch.object(client, "_make_request", side_effect=side_effect):
+        with patch.object(client, "_make_request", side_effect=ConnectionError("EPMC down")):
             result = await client.get_article_figures("PMC123")
 
-            assert result.source == "pmc_efetch"
-            assert result.total_figures == 2
+        ncbi_xml.assert_awaited_once_with("PMC123")
+        assert result.source == "pmc_efetch"
+        assert result.total_figures == 2
 
     async def test_get_article_figures_fallback_to_bioc(self, client):
         """Test fallback to BioC JSON when both XML sources fail."""
@@ -406,14 +413,14 @@ class TestFigureClient:
             assert result.error == "source_unavailable"
             assert result.error_detail is not None
 
-    async def test_a_slow_source_is_not_waited_for_and_is_named(self, client, monkeypatch):
+    async def test_a_slow_source_is_not_waited_for_and_is_named(self, client, monkeypatch, ncbi_xml):
         """Europe PMC took over 60 s for PMC11146180, while NCBI had the same figures at once."""
         monkeypatch.setattr(figure_client, "_HEDGE_SECONDS", 0.01)
+        ncbi_xml.return_value = SAMPLE_JATS_XML
 
         async def answer(url, **kwargs):
             if "europepmc" in url:
                 await asyncio.Event().wait()
-            return SAMPLE_JATS_XML if "efetch" in url else None
 
         with patch.object(client, "_make_request", side_effect=answer):
             result = await client.get_article_figures("PMC123")
@@ -454,16 +461,16 @@ class TestFigureClient:
             "or see https://pmc.ncbi.nlm.nih.gov/articles/PMC123/",
         ]
 
-    async def test_a_host_that_does_not_answer_holds_back_no_other(self, monkeypatch):
+    async def test_a_host_that_does_not_answer_holds_back_no_other(self, monkeypatch, ncbi_xml):
         """Three lists of figures at once took over 30 s while Europe PMC stalled: it held every slot."""
         monkeypatch.setattr(figure_client, "_HEDGE_SECONDS", 0.05)
         client = FigureClient(deadline_seconds=20)
+        ncbi_xml.return_value = SAMPLE_JATS_XML
 
         async def execute(url, **kwargs):
             if "europepmc" in url:
                 await asyncio.Event().wait()
-            text = SAMPLE_JATS_XML if "efetch" in url else "<ListBucketResult/>"
-            return httpx.Response(200, text=text, request=httpx.Request("GET", url))
+            return httpx.Response(200, text="<ListBucketResult/>", request=httpx.Request("GET", url))
 
         monkeypatch.setattr(client, "_execute_request", execute)
         results = await asyncio.wait_for(
@@ -477,14 +484,12 @@ class TestFigureClient:
         assert (result.source, result.total_figures) == ("article_xml", 2)
         assert not [call for call in request.await_args_list if "XML" in call.args[0] or "efetch" in call.args[0]]
 
-    async def test_nothing_known_at_the_deadline_names_every_slow_source(self, monkeypatch):
+    async def test_nothing_known_at_the_deadline_names_every_slow_source(self, monkeypatch, ncbi_xml):
         monkeypatch.setattr(figure_client, "_HEDGE_SECONDS", 0.01)
         client = FigureClient(deadline_seconds=0.3)
+        ncbi_xml.side_effect = _no_answer
 
-        async def answer(url, **kwargs):
-            await asyncio.Event().wait()
-
-        with patch.object(client, "_make_request", side_effect=answer):
+        with patch.object(client, "_make_request", side_effect=_no_answer):
             result = await client.get_article_figures("PMC123")
 
         assert result.error == "source_unavailable"

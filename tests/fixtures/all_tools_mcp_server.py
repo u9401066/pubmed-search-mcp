@@ -336,25 +336,30 @@ class DeterministicStrategyGenerator:
         }
 
 
-class DeterministicEuropePMCClient:
+class DeterministicPMCFiles:
+    """The one download that a prefetch and the reads after it share; any other request meets the blocked network."""
+
     def __init__(self) -> None:
-        self.fulltext_downloads = 0
+        self.downloads = 0
 
-    async def get_fulltext_xml(self, pmcid: str) -> str:
+    async def __call__(self, pmcid: str) -> str:
         _require_fixture(pmcid == "PMC7096777", f"unexpected fulltext PMCID {pmcid!r}")
-        self.fulltext_downloads += 1
-        _require_fixture(self.fulltext_downloads == 1, "prefetched XML was downloaded again")
-        return "<article/>"
+        self.downloads += 1
+        _require_fixture(self.downloads == 1, "prefetched XML was downloaded again")
+        return (
+            "<article><front><article-meta>"
+            f'<article-id pub-id-type="pmid">{PRIMARY_PMID}</article-id>'
+            "<title-group><article-title>Offline Fulltext</article-title></title-group>"
+            "<abstract><p>Offline abstract</p></abstract></article-meta></front>"
+            "<body><sec><title>Introduction</title><p>Deterministic content.</p></sec></body>"
+            '<back><ref-list><ref id="r1"><mixed-citation><article-title>Acceptance reference</article-title>'
+            "</mixed-citation></ref></ref-list></back></article>"
+        )
 
-    def parse_fulltext_xml(self, xml: str) -> dict[str, Any]:
-        _require_fixture(xml == "<article/>", "fulltext parser received unexpected XML")
-        return {
-            "title": "Offline Fulltext",
-            "abstract": "Offline abstract",
-            "sections": [{"title": "Introduction", "content": "Deterministic content."}],
-            "article_ids": {"pmid": PRIMARY_PMID},
-            "references": [{"title": "Acceptance reference"}],
-        }
+
+class DeterministicEuropePMCClient:
+    async def get_fulltext_xml(self, pmcid: str) -> str:
+        raise AssertionError(f"Europe PMC was asked for {pmcid!r} although the prefetched text has a body")
 
     async def get_text_mined_terms(
         self,
@@ -581,7 +586,7 @@ def _install_deterministic_dependencies() -> None:
     container_module._create_strategy_generator = lambda email, api_key: strategy_generator
     unified_broker._search_pubmed_adapter = _deterministic_pubmed_search
     europe_pmc_module.get_europe_pmc_client = lambda api_key=None: europe_pmc_client
-    fulltext_runtime_module.fetch_prefetch_xml = europe_pmc_client.get_fulltext_xml
+    fulltext_runtime_module.prefetch_pmc_files_xml = DeterministicPMCFiles()
     figure_client_module.get_figure_client = lambda: figure_provider
     source_package_module.get_ncbi_extended_client = lambda email=None, api_key=None: extended_client
     openi_client_type._make_request = _deterministic_openi_request

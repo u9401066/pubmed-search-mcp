@@ -18,7 +18,7 @@ class TestClientRemainingMethods:
 
         searcher = LiteratureSearcher(email="test@example.com", api_key="key")
 
-        # Constructor must NOT set Biopython globals (per-call isolation via
+        # Constructor must NOT set Entrez globals (per-call isolation via
         # run_entrez_callable is the correct pattern after fix 1).
         # Verify that instance attributes are stored correctly instead.
         assert searcher._email == "test@example.com"

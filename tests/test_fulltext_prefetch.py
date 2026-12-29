@@ -14,6 +14,7 @@ from pubmed_search.application.unified.request import normalize_unified_search_r
 from pubmed_search.domain.entities.article import UnifiedArticle
 from pubmed_search.presentation.mcp_server.tools.fulltext_runtime import (
     bind_cached_fulltext_fetcher,
+    bind_cached_pmc_files_fetcher,
     prefetch_search_fulltext,
 )
 from pubmed_search.presentation.mcp_server.tools.tool_session import ToolSessionRuntime, bind_tool_session_runtime
@@ -132,10 +133,10 @@ async def test_read_handoff_uses_actual_operator_limit_and_native_tool_arguments
         with (
             bind_tool_session_runtime(runtime),
             bind_tenant(TenantIdentity()),
-            patch("pubmed_search.presentation.mcp_server.tools.fulltext_runtime.fetch_prefetch_xml", fetch),
+            patch("pubmed_search.presentation.mcp_server.tools.fulltext_runtime.prefetch_pmc_files_xml", fetch),
             patch(
                 "pubmed_search.presentation.mcp_server.tools.fulltext_runtime.load_settings",
-                return_value=SimpleNamespace(fulltext_prefetch_limit=1),
+                return_value=SimpleNamespace(fulltext_prefetch_limit=1, fulltext_ncbi_pmc_fallback=True),
             ),
         ):
             snapshot = prefetch_search_fulltext([_article("PMC1"), _article("PMC2")])
@@ -300,10 +301,12 @@ async def test_prefetch_respects_identity_and_operator_source_switches(reason: s
     with (
         bind_tool_session_runtime(runtime),
         bind_tenant(tenant),
-        patch("pubmed_search.presentation.mcp_server.tools.fulltext_runtime.fetch_prefetch_xml", fetch),
+        patch("pubmed_search.presentation.mcp_server.tools.fulltext_runtime.prefetch_pmc_files_xml", fetch),
         patch(
             "pubmed_search.presentation.mcp_server.tools.fulltext_runtime.load_settings",
-            return_value=SimpleNamespace(fulltext_prefetch_limit=0 if reason == "operator" else 3),
+            return_value=SimpleNamespace(
+                fulltext_prefetch_limit=0 if reason == "operator" else 3, fulltext_ncbi_pmc_fallback=reason != "source"
+            ),
         ),
         patch(
             "pubmed_search.presentation.mcp_server.tools.fulltext_runtime.get_source_registry",
@@ -417,19 +420,67 @@ async def test_cached_xml_preserves_section_selection_and_skips_unrequested_link
         await cache.aclose()
 
 
+async def test_a_read_joins_the_running_prefetch_at_the_source_it_asks_first() -> None:
+    from pubmed_search.application.fulltext.registry import DEFAULT_POLICIES
+
+    assert all(
+        policy.sources[0] == "pmc_open_access" for policy in DEFAULT_POLICIES if policy.key == "structured_first"
+    )
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def download(_: str) -> str:
+        started.set()
+        await release.wait()
+        return "xml"
+
+    demand = AsyncMock(side_effect=AssertionError("duplicate upstream download"))
+    runtime = ToolSessionRuntime()
+    with (
+        bind_tool_session_runtime(runtime),
+        bind_tenant(TenantIdentity()),
+        patch("pubmed_search.presentation.mcp_server.tools.fulltext_runtime.prefetch_pmc_files_xml", download),
+    ):
+        prefetch_search_fulltext([_article()])
+        await started.wait()
+        read = asyncio.create_task(bind_cached_pmc_files_fetcher(demand)("PMC123"))
+        await _settle()
+        release.set()
+        assert await read == "xml"
+    demand.assert_not_awaited()
+    await runtime.pmc_files_cache.aclose()
+
+
+async def test_prefetch_asks_europe_pmc_where_ncbi_is_switched_off() -> None:
+    runtime = ToolSessionRuntime()
+    fetch = AsyncMock(return_value="xml")
+    with (
+        bind_tool_session_runtime(runtime),
+        bind_tenant(TenantIdentity()),
+        patch("pubmed_search.presentation.mcp_server.tools.fulltext_runtime.prefetch_europe_pmc_xml", fetch),
+        patch(
+            "pubmed_search.presentation.mcp_server.tools.fulltext_runtime.load_settings",
+            return_value=SimpleNamespace(fulltext_prefetch_limit=1, fulltext_ncbi_pmc_fallback=False),
+        ),
+    ):
+        prefetch_search_fulltext([_article()])
+        await _settle()
+        assert await bind_cached_fulltext_fetcher(AsyncMock(side_effect=AssertionError))("PMC123") == "xml"
+    await runtime.fulltext_cache.aclose()
+
+
 @pytest.mark.parametrize("status", [429, 503])
 async def test_prefetch_transport_never_retries_and_shares_provider_budget(status: int) -> None:
     import httpx
 
-    from pubmed_search.infrastructure.sources.europe_pmc import EuropePMCClient
-    from pubmed_search.infrastructure.sources.fulltext_prefetch import _PrefetchClient
+    from pubmed_search.infrastructure.sources.fulltext_prefetch import PrefetchFilesClient
+    from pubmed_search.infrastructure.sources.pmc_oa_storage import PMCOpenAccessClient
     from pubmed_search.infrastructure.sources.runtime import SourceRuntime
     from pubmed_search.shared.async_utils import RetryableOperationError
 
     runtime = SourceRuntime()
     with bind_tool_session_runtime(ToolSessionRuntime(source_runtime=runtime)):
-        speculative = _PrefetchClient()
-        demand = EuropePMCClient()
+        speculative = PrefetchFilesClient()
+        demand = PMCOpenAccessClient()
         try:
             assert speculative._rate_limiter_name == demand._rate_limiter_name
             assert speculative._concurrency_name == demand._concurrency_name
@@ -438,7 +489,7 @@ async def test_prefetch_transport_never_retries_and_shares_provider_budget(statu
             )
             with patch.object(speculative, "_execute_request", new=AsyncMock(return_value=response)) as request:
                 with pytest.raises(RetryableOperationError):
-                    await speculative.get_fulltext_xml("PMC123")
+                    await speculative.get_article_xml("PMC123")
             request.assert_awaited_once()
         finally:
             await speculative.close()
@@ -451,14 +502,14 @@ async def test_prefetch_transport_rejects_large_xml_body() -> None:
 
     from pubmed_search.application.fulltext.cache import MAX_XML_CACHE_ITEM_BYTES
     from pubmed_search.infrastructure.sources.base_client import APIResponseTooLargeError
-    from pubmed_search.infrastructure.sources.fulltext_prefetch import _PrefetchClient
+    from pubmed_search.infrastructure.sources.fulltext_prefetch import PrefetchFilesClient
 
-    client = _PrefetchClient()
+    client = PrefetchFilesClient()
     await client.close()
     body = b"x" * (MAX_XML_CACHE_ITEM_BYTES + 1)
     client._client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, content=body)))
     try:
         with pytest.raises(APIResponseTooLargeError):
-            await client.get_fulltext_xml("PMC123")
+            await client.get_article_xml("PMC123")
     finally:
         await client.close()
