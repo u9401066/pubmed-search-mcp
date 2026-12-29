@@ -95,6 +95,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   back every later one.
 - During an outage of NLM the local MeSH files stay at the current year instead
   of going back to the year before.
+- For contributors: a commit that changes a tool no longer drops the unstaged edits
+  of other files from the working tree. A hook staged a file of its own, which
+  `pre-commit` could not reconcile.
 - A browser check of PMC is reported with the address to open in a browser, not
   as a failure to repeat.
 

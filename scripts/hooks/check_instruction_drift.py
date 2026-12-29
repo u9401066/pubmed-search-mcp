@@ -3,18 +3,14 @@
 Pre-commit hook: Detect potential instruction drift.
 
 When MCP tool docstrings or parameters change, the hand-written sections
-of agent_guide.py (resource pubmed://guide) may become stale. This hook computes a fingerprint
-of tool signatures and compares it against a stored baseline. If the
-fingerprint changes, it emits a **warning** reminding the developer to
-review agent_guide.py. The short instructions.py is checked by
-tests/test_session_start_cost.py.
+of agent_guide.py (resource pubmed://guide) may become stale. This hook compares
+the signature and docstring of every @mcp.tool() function in tools/*.py with those
+of the last commit, and prints a **warning** that names the changed tools. The
+short instructions.py is checked by tests/test_session_start_cost.py.
 
-Workflow:
-1. Scan all @mcp.tool() functions in tools/*.py for signature + docstring.
-2. Hash the collected signatures into a single fingerprint.
-3. Compare against .instruction_drift_fingerprint (auto-created).
-4. If different → warn (non-blocking).
-5. Auto-update the fingerprint file and stage it.
+It writes and stages nothing. It used to stage a fingerprint file; pre-commit could
+then not put back unstaged edits of that file, and dropped every unstaged edit from
+the working tree with it.
 
 Exit codes:
     0 - Always (warning-only hook, never blocks).
@@ -23,11 +19,11 @@ Exit codes:
 from __future__ import annotations
 
 import ast
-import hashlib
 import io
 import re
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 # Force UTF-8 output on Windows
@@ -38,20 +34,37 @@ if sys.stdout.encoding and sys.stdout.encoding.lower().startswith("cp"):
 ROOT = Path(__file__).resolve().parent.parent.parent
 TOOLS_DIR = ROOT / "src" / "pubmed_search" / "presentation" / "mcp_server" / "tools"
 GUIDE_FILE = ROOT / "src" / "pubmed_search" / "presentation" / "mcp_server" / "agent_guide.py"
-FINGERPRINT_FILE = ROOT / ".instruction_drift_fingerprint"
 
 
-def extract_tool_signatures(tools_dir: Path) -> list[str]:
-    """Extract function name + parameters + first 200 chars of docstring from @tool functions."""
-    signatures: list[str] = []
+def sources_on_disk() -> dict[str, str]:
+    """The tool modules as they are about to be committed."""
+    return {path.name: path.read_text(encoding="utf-8") for path in TOOLS_DIR.glob("*.py")}
 
-    for py_file in sorted(tools_dir.glob("*.py")):
-        if py_file.name.startswith("_"):
+
+def sources_at_head() -> dict[str, str]:
+    """The tool modules of the last commit; empty when there is none."""
+    command = ["git", "archive", "--format=tar", "HEAD", TOOLS_DIR.relative_to(ROOT).as_posix()]
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, check=False)
+    if result.returncode != 0:
+        return {}
+    with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
+        return {
+            Path(member.name).name: file.read().decode("utf-8")
+            for member in archive
+            if member.name.endswith(".py") and (file := archive.extractfile(member)) is not None
+        }
+
+
+def extract_tool_signatures(sources: dict[str, str]) -> dict[str, str]:
+    """Name each @tool function with its parameters and the first 200 characters of its docstring."""
+    signatures: dict[str, str] = {}
+
+    for file_name, source in sorted(sources.items()):
+        if file_name.startswith("_"):
             continue
         try:
-            source = py_file.read_text(encoding="utf-8")
             tree = ast.parse(source)
-        except (SyntaxError, UnicodeDecodeError):
+        except SyntaxError:
             continue
 
         for node in ast.walk(tree):
@@ -72,66 +85,26 @@ def extract_tool_signatures(tools_dir: Path) -> list[str]:
             # Build signature: function_name(param1, param2, ...)
             args = node.args
             param_names = [a.arg for a in args.args if a.arg != "self"]
-            sig = f"{py_file.name}::{node.name}({', '.join(param_names)})"
+            sig = f"{file_name}::{node.name}({', '.join(param_names)})"
 
             # Extract docstring (first 200 chars)
             docstring = ast.get_docstring(node) or ""
             # Normalize whitespace for stable hashing
             docstring_normalized = re.sub(r"\s+", " ", docstring[:200]).strip()
 
-            signatures.append(f"{sig}|{docstring_normalized}")
+            signatures[node.name] = f"{sig}|{docstring_normalized}"
 
     return signatures
 
 
-def compute_fingerprint(signatures: list[str]) -> str:
-    """Compute SHA-256 fingerprint of all tool signatures."""
-    combined = "\n".join(sorted(signatures))
-    return hashlib.sha256(combined.encode("utf-8")).hexdigest()[:16]
-
-
-def read_stored_fingerprint() -> str | None:
-    """Read the stored fingerprint, if it exists."""
-    if not FINGERPRINT_FILE.exists():
-        return None
-    return FINGERPRINT_FILE.read_text(encoding="utf-8").strip()
-
-
-def write_fingerprint(fingerprint: str) -> None:
-    """Write the fingerprint and stage it."""
-    FINGERPRINT_FILE.write_text(fingerprint + "\n", encoding="utf-8")
-    subprocess.run(
-        ["git", "add", str(FINGERPRINT_FILE)],
-        capture_output=True,
-        text=True,
-    )
-
-
 def main() -> int:
-    if not TOOLS_DIR.exists():
+    before = extract_tool_signatures(sources_at_head())
+    now = extract_tool_signatures(sources_on_disk())
+    changed = sorted(name for name in before.keys() | now.keys() if before.get(name) != now.get(name))
+    if not before or not changed:
         return 0
 
-    signatures = extract_tool_signatures(TOOLS_DIR)
-    if not signatures:
-        return 0
-
-    current_fp = compute_fingerprint(signatures)
-    stored_fp = read_stored_fingerprint()
-
-    if stored_fp is None:
-        # First run — create baseline
-        print(f"📝 instruction-drift: Creating initial fingerprint ({current_fp})")
-        write_fingerprint(current_fp)
-        return 0
-
-    if current_fp == stored_fp:
-        # No change
-        return 0
-
-    # Fingerprint changed — tool signatures/docstrings were modified
-    print("⚠️  instruction-drift: MCP tool signatures or docstrings have changed!")
-    print(f"   Previous fingerprint: {stored_fp}")
-    print(f"   Current  fingerprint: {current_fp}")
+    print(f"⚠️  instruction-drift: tool signatures or docstrings have changed: {', '.join(changed)}")
     print()
     print("   👉 Please review and update the hand-written sections of:")
     print(f"      {GUIDE_FILE.relative_to(ROOT)}")
@@ -141,11 +114,6 @@ def main() -> int:
     print("   in agent_guide.py must be updated manually.")
     print()
     print("   Also consider updating .github/copilot-instructions.md")
-    print()
-
-    # Auto-update fingerprint (so warning appears only once per change)
-    write_fingerprint(current_fp)
-    print(f"   ✅ Fingerprint auto-updated to {current_fp}")
 
     # Always return 0 — this is a warning-only hook
     return 0
