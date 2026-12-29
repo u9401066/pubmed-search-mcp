@@ -1,0 +1,20 @@
+{
+  "name": "pubmed-search",
+  "version": "0.27.0",
+  "description": "Biomedical research workspaces with agent skills and MCP tools to explore questions, expand searches, examine evidence, and explain findings.",
+  "author": {
+    "name": "u9401066",
+    "url": "https://github.com/u9401066"
+  },
+  "homepage": "https://u9401066.github.io/pubmed-search-mcp/",
+  "repository": "https://github.com/u9401066/pubmed-search-mcp",
+  "license": "Apache-2.0",
+  "keywords": [
+    "pubmed",
+    "biomedical",
+    "literature-search",
+    "systematic-review",
+    "europe-pmc",
+    "mcp"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "pubmed-search": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": [
+        "pubmed-search-mcp@0.27.0"
+      ],
+      "env": {
+        "PUBMED_TOOL_PROFILE": "full"
+      }
+    }
+  }
+}
