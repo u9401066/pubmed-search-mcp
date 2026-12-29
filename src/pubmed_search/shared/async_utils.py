@@ -780,7 +780,7 @@ class TransportExecutionKernel:
             if retry_policy.retry_on_transport_errors and isinstance(error, httpx.RequestError):
                 return True
 
-        # Bio.Entrez runs with max_tries=1 so this kernel owns NCBI retries. Its
+        # The E-utilities client does not retry, so this kernel owns NCBI retries. Its
         # stdlib failures (URLError, ConnectionResetError, RemoteDisconnected,
         # IncompleteRead, socket timeouts) must be retried like httpx ones.
         transient = classify_transient_error(error)

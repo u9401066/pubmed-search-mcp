@@ -3,7 +3,7 @@
 A transient failure is one where repeating the *identical* request later can
 succeed: a dropped or refused connection, a DNS hiccup, a socket or request
 timeout, HTTP 408/425/429/5xx, or an upstream that reports itself temporarily
-unavailable. Bio.Entrez surfaces most of these as ``urllib.error.URLError``
+unavailable. The E-utilities client surfaces most of these as ``urllib.error.URLError``
 (or bare ``http.client``/``socket`` errors while reading a response); httpx
 clients raise their own transport classes.
 
@@ -116,7 +116,7 @@ def classify_transient_error(error: BaseException) -> TransientFailure | None:
         return None
     message = str(error).lower()
     if any(marker in message for marker in TRANSIENT_MESSAGE_MARKERS):
-        # e.g. Bio.Entrez RuntimeError for NCBI "Search Backend failed".
+        # e.g. the RuntimeError for NCBI's "Search Backend failed".
         return TransientFailure("retryable", upstream_type, status_code)
     return None
 

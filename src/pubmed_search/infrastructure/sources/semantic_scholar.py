@@ -128,6 +128,11 @@ def compile_semantic_scholar_bulk_query(query: str) -> str:
 
 _ANONYMOUS_MAX_RETRIES = 1
 
+#: New API keys start at one request per second across endpoints.
+#: Higher grants should be introduced through explicit configuration,
+#: never inferred merely from the presence of a key.
+SECONDS_BETWEEN_REQUESTS = 1.0
+
 
 class SemanticScholarClient(BaseAPIClient):
     """
@@ -156,10 +161,7 @@ class SemanticScholarClient(BaseAPIClient):
             self._MAX_RETRIES = _ANONYMOUS_MAX_RETRIES
         super().__init__(
             timeout=timeout,
-            # New API keys start at one request per second across endpoints.
-            # Higher grants should be introduced through explicit configuration,
-            # never inferred merely from the presence of a key.
-            min_interval=1.0,
+            min_interval=SECONDS_BETWEEN_REQUESTS,
             headers={
                 "User-Agent": "pubmed-search-mcp/1.0",
                 "Accept": "application/json",

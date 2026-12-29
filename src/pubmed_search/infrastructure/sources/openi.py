@@ -43,22 +43,27 @@ import math
 import re
 import urllib.parse
 from pathlib import PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pubmed_search.application.image_search.source_adapters import (
     ImageProviderIssue,
     ImageProviderResponseError,
     ImageProviderSearchResult,
+    ImageProviderUnavailableError,
 )
 from pubmed_search.domain.entities.image import ImageResult, ImageSource
 from pubmed_search.domain.value_objects import try_normalize_pmcid
 from pubmed_search.infrastructure.sources.base_client import BaseAPIClient
+
+if TYPE_CHECKING:
+    import httpx
 
 logger = logging.getLogger(__name__)
 
 # API endpoints
 OPENI_BASE_URL = "https://openi.nlm.nih.gov"
 OPENI_API_URL = f"{OPENI_BASE_URL}/api/search"
+SECONDS_BETWEEN_REQUESTS = 1.0
 
 # Open-i wraps each matched query word in this tag. Other "<" are article text.
 _HIGHLIGHT_TAG = re.compile(r"</?b>", re.IGNORECASE)
@@ -331,7 +336,7 @@ class OpenIClient(BaseAPIClient):
         """
         super().__init__(
             timeout=timeout,
-            min_interval=1.0,
+            min_interval=SECONDS_BETWEEN_REQUESTS,
             headers={
                 "User-Agent": "PubMedSearchMCP/0.3.0",
                 "Accept": "application/json",
@@ -488,6 +493,11 @@ class OpenIClient(BaseAPIClient):
             logger.debug("Executing bounded Open-i search page %s", page + 1)
 
             data = await self._make_request(url)
+            if isinstance(data, str) and not all_images:
+                logger.warning("Open-i answered with a web page")
+                raise ImageProviderUnavailableError(
+                    "Open-i is not available: it answers with a web page in place of data, as during maintenance"
+                )
             try:
                 page_total, items = self._validate_search_page(data, expected_total=total_count)
             except _OpenIResponseSchemaError:
@@ -548,6 +558,11 @@ class OpenIClient(BaseAPIClient):
             pages_fetched=pages_fetched,
             issues=tuple(issues),
         )
+
+    def _parse_response(self, response: httpx.Response, expect_json: bool) -> dict[str, Any] | str:
+        """Hand over a web page as text: under maintenance Open-i sends one with HTTP 200."""
+        is_page = b"<html" in response.content[:1_000].lower()
+        return super()._parse_response(response, expect_json and not is_page)
 
     @staticmethod
     def _validate_search_page(

@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 SCOPUS_API_BASE = "https://api.elsevier.com"
 SCOPUS_SEARCH_PATH = "/content/search/scopus"
+SECONDS_BETWEEN_REQUESTS = 0.2
 
 
 class ScopusClient(BaseAPIClient):
@@ -50,7 +51,7 @@ class ScopusClient(BaseAPIClient):
         super().__init__(
             base_url=SCOPUS_API_BASE,
             timeout=timeout,
-            min_interval=0.2,
+            min_interval=SECONDS_BETWEEN_REQUESTS,
             headers={
                 "User-Agent": "pubmed-search-mcp/1.0",
                 "Accept": "application/json",

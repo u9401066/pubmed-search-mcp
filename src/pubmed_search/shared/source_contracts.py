@@ -209,7 +209,7 @@ def normalize_source_adapter_error(
 ) -> SourceAdapterError:
     """Map raw exceptions into a consistent adapter error contract.
 
-    Transient failures (timeouts, dropped/refused connections incl. Bio.Entrez
+    Transient failures (timeouts, dropped/refused connections incl. urllib's
     ``URLError``, HTTP 408/425/429/5xx, upstream "temporarily unavailable")
     are ``retryable``; the message names the failure class and the upstream
     exception *class* only. A refused request keeps its own message

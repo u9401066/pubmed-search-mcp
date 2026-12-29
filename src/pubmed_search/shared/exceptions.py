@@ -10,6 +10,7 @@ Exception Hierarchy:
     PubMedSearchError (base)
     ├── APIError
     │   ├── RateLimitError
+    │   │   └── BrowserCheckError
     │   ├── NetworkError
     │   └── ServiceUnavailableError
     ├── ValidationError
@@ -189,6 +190,10 @@ class RateLimitError(APIError):
         )
         super().__init__(message, context=ctx, retryable=True)
         self.severity = ErrorSeverity.TRANSIENT
+
+
+class BrowserCheckError(RateLimitError):
+    """Raised when a site asks for a person in a browser instead of giving the page."""
 
 
 class NetworkError(APIError):

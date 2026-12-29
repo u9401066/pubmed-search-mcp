@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pubmed_search.infrastructure.sources.base_client import BaseAPIClient
 
 S2_DATASETS_API_BASE = "https://api.semanticscholar.org/datasets/v1"
+SECONDS_BETWEEN_REQUESTS = 1.0
 DatasetModelT = TypeVar("DatasetModelT", bound=BaseModel)
 
 
@@ -75,7 +76,7 @@ class SemanticScholarDatasetsClient(BaseAPIClient):
         self._api_key = api_key.strip() if isinstance(api_key, str) and api_key.strip() else None
         super().__init__(
             timeout=timeout,
-            min_interval=1.0,
+            min_interval=SECONDS_BETWEEN_REQUESTS,
             headers={
                 "User-Agent": "pubmed-search-mcp/1.0",
                 "Accept": "application/json",
