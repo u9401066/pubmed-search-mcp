@@ -121,6 +121,8 @@ class MeshUpdater:
             # Provider and file errors carry safe static messages; anything else is named only.
             known = (MeshDownloadError, MeshSourceError, MeshStoreError)
             message = f"{type(exc).__name__}: {exc}" if isinstance(exc, known) else type(exc).__name__
+            if isinstance(exc, httpx.HTTPStatusError):
+                message += f": NLM answered HTTP {exc.response.status_code}"
             logger.warning("Local MeSH update failed (%s)", message)
             state = self.installation.read_state()
             state.update(last_check=utc_now(), last_result="failed", last_error=message)
@@ -188,8 +190,13 @@ class MeshUpdater:
         for candidate in years:
             for pattern in self._directories:
                 directory = pattern.format(year=candidate)
-                if client.head(directory + _SOURCE_NAMES["descriptor"].format(year=candidate)).status_code == 200:
+                response = client.head(directory + _SOURCE_NAMES["descriptor"].format(year=candidate))
+                if response.status_code == 200:
                     return candidate, directory
+                if (
+                    response.status_code == 429 or response.status_code >= 500
+                ):  # no word on the file: do not go back a year
+                    response.raise_for_status()
         raise MeshDownloadError(f"NLM publishes no MeSH descriptor file for {' or '.join(map(str, years))}")
 
     def _fetch(self, client: httpx.Client, directory: str, name: str, validators: dict[str, Any] | None) -> _Fetched:

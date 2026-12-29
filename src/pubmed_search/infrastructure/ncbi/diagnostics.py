@@ -1,7 +1,7 @@
-"""Translate Biopython ESearch payloads into :class:`PubMedQueryDiagnostics`.
+"""Translate ESearch payloads into :class:`PubMedQueryDiagnostics`.
 
-Biopython parses ``<WarningList>`` and ``<ErrorList>`` into dictionaries of
-string lists and ``<TranslationSet>`` into a list of ``{"From", "To"}`` items.
+``Entrez.read`` gives ``<WarningList>`` and ``<ErrorList>`` as dictionaries of
+string lists and ``<TranslationSet>`` as a list of ``{"From", "To"}`` items.
 Diagnostics are advisory: a malformed part is dropped, never raised, so a
 schema drift in NCBI's warnings cannot turn a successful search into a
 failure. What PubMed names from the query is kept whole, because callers

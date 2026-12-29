@@ -44,6 +44,8 @@ if TYPE_CHECKING:
 OA_API_BASE = "https://api.openalex.org"
 OA_WORKS_URL = f"{OA_API_BASE}/works"
 OA_AUTHORS_URL = f"{OA_API_BASE}/authors"
+SECONDS_BETWEEN_REQUESTS = 0.1
+SECONDS_BETWEEN_SEMANTIC_SEARCHES = 1.0
 
 DEFAULT_EMAIL = "pubmed-search-mcp@example.com"
 
@@ -150,7 +152,7 @@ class OpenAlexClient(BaseAPIClient):
             request_headers["Authorization"] = f"Bearer {self._api_key}"
         super().__init__(
             timeout=timeout,
-            min_interval=0.1,
+            min_interval=SECONDS_BETWEEN_REQUESTS,
             headers=request_headers,
             follow_redirects=False,
         )
@@ -217,7 +219,7 @@ class OpenAlexClient(BaseAPIClient):
         semantic_limiter = get_rate_limiter(
             "source:openalex:semantic",
             rate=1.0,
-            per=1.0,
+            per=SECONDS_BETWEEN_SEMANTIC_SEARCHES,
             conservative=True,
         )
         await semantic_limiter.acquire()

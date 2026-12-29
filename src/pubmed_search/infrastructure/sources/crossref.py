@@ -52,6 +52,10 @@ _KEPT_SECONDS = 3600.0
 
 # CrossRef API endpoint
 CROSSREF_API_BASE = "https://api.crossref.org"
+#: Crossref gives ten works a second to a client that names a contact, and three searches.
+#: At exactly a tenth of a second any delay puts eleven into one.
+SECONDS_BETWEEN_REQUESTS = 0.12
+SECONDS_BETWEEN_SEARCHES = 0.35
 
 # Default contact email (required for polite pool)
 DEFAULT_EMAIL = "pubmed-search-mcp@example.com"
@@ -95,9 +99,7 @@ class CrossRefClient(BaseAPIClient):
         self._email = first_contact_email(email, get_source_contact_email(), DEFAULT_EMAIL) or DEFAULT_EMAIL
         super().__init__(
             timeout=timeout,
-            # Crossref gives ten works a second to a client that names a contact, and three searches.
-            # At exactly a tenth of a second any delay puts eleven into one.
-            min_interval=0.12,
+            min_interval=SECONDS_BETWEEN_REQUESTS,
             headers={
                 "User-Agent": f"pubmed-search-mcp/1.0 (mailto:{self._email})",
                 "Accept": "application/json",
@@ -139,7 +141,9 @@ class CrossRefClient(BaseAPIClient):
 
     async def _search_request(self, url: str) -> Any:
         """Request a search, for which Crossref has a narrower limit than for the work of a DOI."""
-        await get_rate_limiter(f"{self._rate_limiter_name}:search", rate=1.0, per=0.35, conservative=True).acquire()
+        await get_rate_limiter(
+            f"{self._rate_limiter_name}:search", rate=1.0, per=SECONDS_BETWEEN_SEARCHES, conservative=True
+        ).acquire()
         return await self._make_request(url)
 
     async def get_work(self, doi: str) -> dict[str, Any] | None:

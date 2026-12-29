@@ -200,6 +200,124 @@ def _posted_adverse_events(study: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+#: The sponsor's comments on an analysis, each with the name it is shown by.
+_ANALYSIS_NOTES = (
+    ("groups", "groupDescription"),
+    ("test", "nonInferiorityComment"),
+    ("p-value", "pValueComment"),
+    ("method", "statisticalComment"),
+    ("estimate", "estimateComment"),
+    ("lower limit", "ciLowerLimitComment"),
+    ("upper limit", "ciUpperLimitComment"),
+    ("analysis", "otherAnalysisDescription"),
+)
+
+
+def _analyzed(denoms: list[dict[str, Any]], group: str) -> dict[str, Any]:
+    """How many participants of *group* were analyzed, and how many of any other unit, such as eyes."""
+    counts = {
+        denom.get("units"): next((item.get("value") for item in denom["counts"] if item["groupId"] == group), None)
+        for denom in denoms
+    }
+    units = [f"{count} {unit}" for unit, count in counts.items() if unit != "Participants" and count is not None]
+    return {"participants": counts.get("Participants"), "units_analyzed": units}
+
+
+def _measured_rows(outcome: dict[str, Any]) -> list[dict[str, Any]]:
+    """One row per class, category and group; a group without a value there has one that says so."""
+    groups = [group["id"] for group in outcome.get("groups") or []]
+    overall = outcome.get("denoms") or []
+    # Where nothing was measured, the reason stands with the population.
+    reason = _shown(outcome.get("populationDescription")) if not outcome.get("classes") else None
+    rows = []
+    for measured in outcome.get("classes") or [{}]:
+        for category in measured.get("categories") or [{}]:
+            measurements = {item["groupId"]: item for item in category.get("measurements") or []}
+            for group in dict.fromkeys((*groups, *measurements)):
+                found = measurements.get(group, {})
+                rows.append(
+                    {
+                        "kind": "result" if found else "no_data",
+                        "groups": [group],
+                        "class": measured.get("title"),
+                        "category": category.get("title"),
+                        # The numbers of a class, when it has its own, take the place of those of the whole outcome.
+                        **_analyzed(measured.get("denoms") or overall, group),
+                        "outcome_participants": _analyzed(overall, group)["participants"],
+                        "statistic": outcome.get("paramType"),
+                        "unit": outcome.get("unitOfMeasure"),
+                        "dispersion": outcome.get("dispersionType"),
+                        "value": found.get("value"),
+                        "spread": found.get("spread"),
+                        "lower": found.get("lowerLimit"),
+                        "upper": found.get("upperLimit"),
+                        "notes": [note] if (note := _shown(found.get("comment")) or reason) else [],
+                    }
+                )
+    return rows
+
+
+def _analysis_row(analysis: dict[str, Any]) -> dict[str, Any]:
+    level, sides = analysis.get("ciPctValue"), analysis.get("ciNumSides")
+    limits = {"lower": analysis.get("ciLowerLimit"), "upper": analysis.get("ciUpperLimit")}
+    interval = " ".join(filter(None, (level and f"{level}%", sides, "CI"))) if any(limits.values()) else None
+    return {
+        "kind": "analysis",
+        "groups": analysis.get("groupIds") or [],
+        "statistic": analysis.get("paramType"),
+        "value": analysis.get("paramValue"),
+        "spread": analysis.get("dispersionValue"),
+        **limits,
+        "dispersion": ", ".join(filter(None, (interval, analysis.get("dispersionType")))) or None,
+        "ci_percent": level,
+        "ci_sides": sides,
+        "p_value": analysis.get("pValue"),
+        "method": analysis.get("statisticalMethod"),
+        "test": analysis.get("nonInferiorityType"),
+        "tested_noninferiority": analysis.get("testedNonInferiority"),
+        "notes": [f"{name}: {_shown(analysis[key])}" for name, key in _ANALYSIS_NOTES if analysis.get(key)],
+    }
+
+
+def _posted_outcomes(study: dict[str, Any]) -> dict[str, Any]:
+    """The outcomes of one trial's posted results, numbered as on the registry's page, each with its rows.
+
+    Nothing is computed; a value the registry leaves out is ``None``.
+    """
+    nct, _protocol = _identified(study)
+    outcomes = []
+    posted = (study.get("resultsSection") or {}).get("outcomeMeasuresModule") or {}
+    for number, outcome in enumerate(posted.get("outcomeMeasures") or [], start=1):
+        due = outcome.get("anticipatedPostingDate")
+        if outcome.get("reportingStatus") == "NOT_POSTED":
+            rows = [{"kind": "not_posted", "groups": [], "notes": [f"anticipated {due}"] if due else []}]
+        else:
+            rows = [*_measured_rows(outcome), *map(_analysis_row, outcome.get("analyses") or [])]
+        titles = {group["id"]: group.get("title") for group in outcome.get("groups") or []}
+        descriptions = {group["id"]: _shown(group.get("description")) for group in outcome.get("groups") or []}
+        outcomes.append(
+            {
+                "outcome": number,
+                "type": outcome.get("type"),
+                "title": outcome.get("title"),
+                "time_frame": outcome.get("timeFrame"),
+                "description": _shown(outcome.get("description")),
+                "population": _shown(outcome.get("populationDescription")),
+                "denominator_unit": outcome.get("denomUnitsSelected"),
+                "anticipated_posting": due,
+                "rows": [
+                    row
+                    | {
+                        "group_titles": [titles.get(group) for group in row["groups"]],
+                        "group_descriptions": [text for group in row["groups"] if (text := descriptions.get(group))],
+                    }
+                    for row in rows
+                ],
+            }
+        )
+    return {"nct": nct, "outcomes": outcomes}
+
+
 def _registered_study(study: dict[str, Any]) -> dict[str, Any]:
     """One registration in the registry's own words; what it does not state is ``None``.
 
@@ -474,12 +592,18 @@ class ClinicalTrialsClient:
             nct_ids: Numbers the registry has.
             terms: Also read every term, which can be a thousand for one trial.
         """
-        params = {
-            "filter.ids": ",".join(nct_ids),
-            "pageSize": len(nct_ids),
-            "fields": "NCTId,AdverseEventsModule" if terms else _ADVERSE_GROUP_FIELDS,
-        }
-        page = await self._studies_page(params, _posted_adverse_events, whole_set=True)
+        fields = "NCTId,AdverseEventsModule" if terms else _ADVERSE_GROUP_FIELDS
+        return await self._posted(nct_ids, fields, _posted_adverse_events)
+
+    async def outcomes(self, nct_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """The posted outcomes of the trials with these current numbers."""
+        return await self._posted(nct_ids, "NCTId,OutcomeMeasuresModule", _posted_outcomes)
+
+    async def _posted(
+        self, nct_ids: Sequence[str], fields: str, normalize: Callable[[dict[str, Any]], dict[str, Any]]
+    ) -> dict[str, dict[str, Any]]:
+        params = {"filter.ids": ",".join(nct_ids), "pageSize": len(nct_ids), "fields": fields}
+        page = await self._studies_page(params, normalize, whole_set=True)
         found = {posted["nct"]: posted for posted in page.items}
         if not found.keys() >= {*nct_ids}:
             raise_provider_schema_error("ClinicalTrials.gov")

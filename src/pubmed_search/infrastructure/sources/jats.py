@@ -121,6 +121,10 @@ _BLOCK_TAGS = frozenset(
         "title",
     }
 )
+# Kinds of <kwd-group> that belong to the text of the article; the others are subjects of the journal.
+_KEYWORD_TYPE_RE = re.compile(r"$|.*(?:abbrev|author|keyword)", re.IGNORECASE)
+# A group that is not what the authors call their keywords says so in its heading.
+_OTHER_KEYWORDS_RE = re.compile(r"abbrev|abr[eé]v|abk[uü]rz|\bmesh\b", re.IGNORECASE)
 _TABLE_ROW_PARENTS = frozenset({"table", "tbody", "tfoot", "thead"})
 # Blocks whose label belongs on the same line as their text.
 _LABELLED_BLOCK_TAGS = frozenset({"def-item", "disp-formula", "fn", "list-item"})
@@ -138,6 +142,7 @@ _TABLE_IMAGE_NOTICE = "[The source has this table only as an image; its cells ar
 # Machine copies of a formula that is already rendered, and file identifiers.
 _SILENT_TAGS = frozenset({"annotation", "annotation-xml", "object-id"})
 _PERSON_TAGS = frozenset({"anonymous", "collab", "etal", "name", "string-name"})
+_PEOPLE_TAGS = _PERSON_TAGS | {"person-group"}
 _TITLE_TAGS = ("article-title", "chapter-title", "part-title", "data-title")
 
 # Direct children of <body>, <sec> and <boxed-text> that carry article content.
@@ -202,6 +207,7 @@ _BACK_MATTER_TITLES = {
     "supplementary-materials": "Supplementary material",
 }
 # Short companions of the abstract; used only when no full abstract exists.
+_NAMES_SUPPORT_RE = re.compile(r"financ|\bfund|\bgrant|sponsor|support", re.IGNORECASE)
 _SHORT_ABSTRACT_TYPES = frozenset(
     {
         "editor",
@@ -461,6 +467,8 @@ def _parse_article(article: Element, *, withheld: bool = False) -> dict[str, Any
     title_elem = _first_in_main(front_scope, "article-title")
     link_citations(_iter_main(article), _listed_works(article))
     abstract, abstract_citations = read_marks(_parse_abstract(front_scope))
+    if abstract and (keywords := _keywords(front_scope)) and "\nKeywords:" not in abstract:
+        abstract = f"{abstract}\n{keywords}"
     result: dict[str, Any] = {
         "title": inline_text(title_elem) if title_elem is not None else "",
         "abstract": abstract,
@@ -782,8 +790,8 @@ def _alternatives_text(elem: Element) -> str:
     tables = [text for table in elem.findall("table") if (text := _marked_text(table))]
     if tables:
         return "\n" + "\n".join(tables) + "\n"
-    # An image comes last: all it adds is a mark that there is one.
-    preference = {"tex-math": 0, "math": 1, **dict.fromkeys(_IMAGE_TAGS, 3)}
+    # MathML gives the symbols themselves, "≥" and not "\\ge". An image comes last: all it adds is a mark.
+    preference = {"math": 0, "tex-math": 1, **dict.fromkeys(_IMAGE_TAGS, 3)}
     candidates = [child for child in elem if isinstance(child.tag, str)]
     for child in sorted(candidates, key=lambda node: preference.get(node.tag, 2)):
         parts: list[str] = []
@@ -929,6 +937,21 @@ def _parse_abstract(scope: Element) -> str:
     if title is not None and inline_text(title).lower() == "abstract":
         text = text.partition("\n")[2]
     return text
+
+
+def _keywords(scope: Element) -> str:
+    """The keywords of the authors, as Europe PMC's dialect ends the abstract with them.
+
+    One line, in the first language given; a list of abbreviations or MeSH terms has its own, below its own heading.
+    """
+    found: dict[str, str] = {}
+    for group in (node for node in _iter_main(scope) if node.tag == "kwd-group"):
+        kind, title = (group.get("kwd-group-type") or "").strip(), _section_title(group).rstrip(": ")
+        words = [text for word in group.iter("kwd") if (text := inline_text(word))]
+        if words and _KEYWORD_TYPE_RE.match(kind):
+            name = next((name for name in (title, kind.capitalize()) if _OTHER_KEYWORDS_RE.search(name)), "Keywords")
+            found.setdefault(name, ("; " if any("," in word for word in words) else ", ").join(words))
+    return "\n".join(f"{name}: {words}" for name, words in found.items())
 
 
 def _iter_body_sections(body: Element) -> Iterator[tuple[Element, tuple[str, ...], tuple[str, ...]]]:
@@ -1144,12 +1167,13 @@ def _parse_back_matter(article: Element, body: Element | None, floating: dict[st
     back = article.find("back")
     repeated = body.iter("sec") if body is not None else ()
     copies = (sec for sec in repeated if (sec.get("sec-type") or "").strip().lower() in _BACK_MATTER_TITLES)
-    stack: list[tuple[Element, tuple[str, ...]]] = [
-        (node, ()) for node in reversed([*(back if back is not None else ()), *copies])
+    stack: list[tuple[Element, tuple[str, ...], bool]] = [
+        *((node, (), True) for node in reversed([*copies])),
+        *((node, (), False) for node in reversed([*(back if back is not None else ())])),
     ]
-    sections: dict[str, dict[str, Any]] = {}
+    sections: dict[tuple[str, str], dict[str, Any]] = {}
     while stack:
-        node, path = stack.pop()
+        node, path, is_copy = stack.pop()
         if node.tag not in _BACK_MATTER_TITLES:
             continue
         label = node.find("label")
@@ -1160,13 +1184,20 @@ def _parse_back_matter(article: Element, body: Element | None, floating: dict[st
             path = tuple(parents)
         if blocks:
             section = _section(title, blocks, path=path)
-            sections.setdefault(section["content"], section)
-        stack.extend((child, (*path, title) if title else path) for child in reversed(node))
+            # Two statements can both read "Not applicable."; only the converted dialect says one thing twice.
+            if not (is_copy and any(content == section["content"] for _, content in sections)):
+                sections.setdefault((title, section["content"]), section)
+        stack.extend((child, (*path, title) if title else path, is_copy) for child in reversed(node))
     funding = _first_in_main(article, "funding-statement")
     text = element_text(funding) if funding is not None else ""
     if text and not any("funding" in section["title"].lower() for section in sections.values()):
-        # Many publishers state it in the front matter only.
-        sections[text] = {"title": "Funding", "content": text}
+        # Many publishers state it in the front matter only. Where a note has the same words, it is that statement,
+        # unless they do not name the support: "None." can be about anything.
+        if _NAMES_SUPPORT_RE.search(text):
+            sections = {key: section for key, section in sections.items() if section["content"] != text}
+            if any(text in section["content"] for section in sections.values()):
+                return list(sections.values())
+        sections["Funding", text] = {"title": "Funding", "content": text}
     return list(sections.values())
 
 
@@ -1285,23 +1316,44 @@ def _citation_id(citation: Element, kind: str, normalize: Callable[[object], str
     return next((value for value in linked if value), "")
 
 
+def _contributor_role(people: Element) -> str:
+    """What the people named in a reference did when they are not its authors, such as "editors" of the book."""
+    role = (people.get("person-group-type") or "").strip().lower()
+    if role in {"", "author", "allauthors"}:
+        return ""
+    many = sum(node.tag in _PERSON_TAGS for node in people) > 1
+    return f"{role}s" if many else role
+
+
 def _citation_text(citation: Element) -> str:
-    """One readable line; ``<element-citation>`` has fields but no punctuation."""
-    if citation.tag != "element-citation":
+    """One readable line; ``<element-citation>`` has fields but no punctuation, as some ``<mixed-citation>`` have."""
+    has_fields = any(node.tag in {"article-title", "source", "year"} for node in citation)
+    is_written_out = any((text or "").strip() for text in (citation.text, *(node.tail for node in citation)))
+    if citation.tag != "element-citation" and (is_written_out or not has_fields):
         return inline_text(citation)
 
     def field(tag: str) -> str:
         return " ".join(filter(None, map(inline_text, citation.findall(tag))))
 
-    people = [inline_text(node) for node in citation if node.tag == "person-group" or node.tag in _PERSON_TAGS]
+    named = [(_contributor_role(node), inline_text(node)) for node in citation if node.tag in _PEOPLE_TAGS]
+    authors = [text for role, text in named if not role and text]
+    # Some lists end in the word itself.
+    others_named = [
+        text if role.rstrip("s") in text.lower() else f"{text}, {role}" for role, text in named if role and text
+    ]
+    titles = [field(tag) for tag in _TITLE_TAGS]
+    # A book in a series can have its title there only.
+    container = "source" if field("source") else "series"
+    if others_named and any(titles) and field(container):
+        others_named[0] = f"In: {others_named[0]}"
     issue = field("issue")
     volume = field("volume") + (f"({issue})" if issue else "")
     pages = "-".join(filter(None, (field("fpage"), field("lpage")))) or field("elocation-id")
     imprint = ";".join(filter(None, (field("year"), volume)))
     used = {
-        *_PERSON_TAGS,
+        *_PEOPLE_TAGS,
         *_TITLE_TAGS,
-        *("person-group", "source", "year", "volume", "issue", "fpage", "lpage", "elocation-id"),
+        *(container, "year", "volume", "issue", "fpage", "lpage", "elocation-id"),
     }
     # The PMID and DOI are returned as their own fields.
     others = [
@@ -1310,9 +1362,10 @@ def _citation_text(citation: Element) -> str:
         if node.tag not in used and node.get("pub-id-type") not in {"pmid", "doi"}
     ]
     pieces = [
-        ", ".join(filter(None, people)),
-        *(field(tag) for tag in _TITLE_TAGS),
-        field("source"),
+        ", ".join(authors),
+        *titles,
+        *others_named,
+        field(container),
         ":".join(filter(None, (imprint, pages))),
         *others,
     ]
@@ -1361,7 +1414,8 @@ def _parse_license(scope: Element) -> dict[str, str] | None:
     declared = {
         "type": (license_elem.get("license-type") or "").strip(),
         "url": url.strip(),
-        "text": inline_text(license_elem)[:500],
+        # The address that NCBI puts before the statement is the url above.
+        "text": (" ".join(map(inline_text, license_elem.findall("license-p"))) or inline_text(license_elem))[:500],
     }
     cleaned = {key: value for key, value in declared.items() if value}
     return cleaned or None

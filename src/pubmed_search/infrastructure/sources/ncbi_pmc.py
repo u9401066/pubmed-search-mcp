@@ -1,14 +1,14 @@
 """NCBI PubMed Central adapter for structured fulltext and identifier lookup.
 
-NCBI is the canonical host of PMC. This adapter is the official-channel
-fallback used when Europe PMC cannot supply a JATS body:
+NCBI is the canonical host of PMC. This adapter is the official channel for
+articles that are not among PMC's Open Access files, and for identifiers:
 
 - ``efetch db=pmc`` returns the PMC JATS record (one article per request).
 - ``esummary db=pubmed`` resolves a PMID to its PMCID and DOI; ``esearch``
   finds the PMID of a DOI first.
 
 All calls carry the configured NCBI ``tool``/``email``/``api_key`` and draw
-from the same process-wide ``ncbi-entrez`` rate budget as Bio.Entrez, because
+from the same process-wide ``ncbi-entrez`` rate budget as ``infrastructure.ncbi``, because
 NCBI meters E-utilities per key/IP rather than per database or client.
 
 Publishers may forbid XML redistribution of articles deposited in PMC. NCBI
@@ -49,7 +49,7 @@ from pubmed_search.infrastructure.sources.base_client import (
     raise_sanitized_retryable_error,
 )
 from pubmed_search.infrastructure.sources.jats import parse_jats_article
-from pubmed_search.infrastructure.sources.ncbi_extended import _require_summary_item
+from pubmed_search.infrastructure.sources.ncbi_extended import NCBI_EUTILS_RATE_LIMIT, _require_summary_item
 from pubmed_search.shared.async_utils import RetryableOperationError
 
 from .contact import first_contact_email, get_source_contact_email
@@ -63,8 +63,9 @@ logger = logging.getLogger(__name__)
 EUTILS_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 PMC_ARTICLE_PAGE = "https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/"
 DEFAULT_EMAIL = "pubmed-search-mcp@example.com"
-# Shared with every Bio.Entrez operation (see infrastructure/ncbi/base.py).
-NCBI_EUTILS_RATE_LIMIT = "ncbi-entrez"
+#: Identical budget to build_ncbi_execution_policy().
+SECONDS_BETWEEN_REQUESTS = 1.0 / 3.0
+SECONDS_BETWEEN_REQUESTS_WITH_KEY = 1.0 / 10.0
 
 _ARTICLE_ELEMENT_RE = re.compile(r"<(?:[A-Za-z_][\w.-]*:)?article[\s>/]")
 _RESTRICTED_XML_RE = re.compile(
@@ -72,6 +73,11 @@ _RESTRICTED_XML_RE = re.compile(
     re.IGNORECASE,
 )
 _XML_PROLOG_RE = re.compile(r"<\?xml[^>]*\?>|<!DOCTYPE[^>]*>")
+
+
+def contains_article(xml_content: str) -> bool:
+    """Whether the answer has an article at all, and not only an error or nothing."""
+    return _ARTICLE_ELEMENT_RE.search(xml_content) is not None
 
 
 def parse_pmc_article(xml_content: str, *, source: str) -> dict[str, Any]:
@@ -155,8 +161,7 @@ class NCBIPMCClient(BaseAPIClient):
         self._api_key = api_key
         super().__init__(
             timeout=timeout,
-            # Identical budget to build_ncbi_execution_policy(): 3 req/s, or 10 with a key.
-            min_interval=1.0 / (10.0 if api_key else 3.0),
+            min_interval=SECONDS_BETWEEN_REQUESTS_WITH_KEY if api_key else SECONDS_BETWEEN_REQUESTS,
             headers={
                 "User-Agent": f"pubmed-search-mcp/1.0 (mailto:{self._email})",
                 "Accept": "application/xml",
@@ -199,7 +204,7 @@ class NCBIPMCClient(BaseAPIClient):
                 return None
             if not isinstance(result, str):
                 raise_provider_schema_error(self._service_name)
-            if _ARTICLE_ELEMENT_RE.search(result) is not None:
+            if contains_article(result):
                 return result
             if _states_missing_record(result):
                 return None

@@ -251,7 +251,7 @@ class NCBICitationExporter:
                 pmid_count=len(pmids),
                 error=f"Citation API request failed with HTTP {exc.response.status_code}",
             )
-        except httpx.RequestError as exc:
+        except (httpx.RequestError, RetryableOperationError) as exc:
             logger.warning("Citation API request failed (%s)", type(exc).__name__)
             return CitationResult(
                 success=False,

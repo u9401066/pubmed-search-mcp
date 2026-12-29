@@ -40,7 +40,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
@@ -56,6 +56,9 @@ from pubmed_search.shared.article_identity import doi_resolver_url
 from pubmed_search.shared.settings import load_settings
 
 from .institutional_extract import PROBE_BYTES, read_page
+
+if TYPE_CHECKING:
+    from pubmed_search.shared.settings import AppSettings
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +114,11 @@ class EZProxyConfig:
     @classmethod
     def from_env(cls) -> EZProxyConfig:
         """Load EZproxy configuration from app settings (env vars)."""
-        settings = load_settings()
+        return cls.from_settings(load_settings())
+
+    @classmethod
+    def from_settings(cls, settings: AppSettings) -> EZProxyConfig:
+        """Take the configuration from settings that are loaded already."""
         proxy_host = (settings.ezproxy_host or "").strip()
         cookie_file = (settings.ezproxy_cookie_file or "").strip()
         cookie_string = (settings.ezproxy_cookie or "").strip()
@@ -126,6 +133,14 @@ class EZProxyConfig:
     @property
     def is_configured(self) -> bool:
         return self.enabled and bool(self.proxy_host) and bool(self.cookie_file or self.cookie_string)
+
+    def refusal(self) -> str:
+        """Why the configured proxy cannot be asked, naming settings and never a value; empty when it can."""
+        if rewrite_to_ezproxy("https://example.org/", self.proxy_host) is None:
+            return "EZPROXY_HOST is not a host name"
+        if not load_cookies(self.cookie_file, self.cookie_string):
+            return "EZPROXY_COOKIE_FILE or EZPROXY_COOKIE has no cookie that can be read"
+        return ""
 
 
 def rewrite_to_ezproxy(publisher_url: str, proxy_host: str) -> str | None:

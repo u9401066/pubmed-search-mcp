@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 
 # CORE API endpoints
 CORE_API_BASE = "https://api.core.ac.uk/v3"
+SECONDS_BETWEEN_REQUESTS = 6.0
+SECONDS_BETWEEN_REQUESTS_WITH_KEY = 2.5
 
 # Default values
 DEFAULT_EMAIL = "pubmed-search-mcp@example.com"
@@ -146,7 +148,7 @@ class COREClient(BaseAPIClient):
         self._email = email or DEFAULT_EMAIL
         super().__init__(
             timeout=timeout,
-            min_interval=6.0 if not api_key else 2.5,
+            min_interval=SECONDS_BETWEEN_REQUESTS_WITH_KEY if api_key else SECONDS_BETWEEN_REQUESTS,
             headers={
                 "User-Agent": f"pubmed-search-mcp/1.0 (mailto:{self._email})",
                 "Accept": "application/json",

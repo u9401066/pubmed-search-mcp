@@ -1081,6 +1081,9 @@ class FulltextDownloader:
         )
 
 
+#: The pace of the file downloads with default settings; the link sources are asked once per article.
+SECONDS_BETWEEN_REQUESTS = 1.0 / FulltextDownloader.MAX_CONCURRENT_REQUESTS
+
 __all__ = [
     "AccessType",
     "DownloadResult",

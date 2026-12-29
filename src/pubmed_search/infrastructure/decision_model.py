@@ -209,21 +209,44 @@ class LayaDecisionModel:
         return DecisionModelInfo(provider="laya", model=self._model, revision=revision), results
 
 
+def decision_url_refusal(settings: AppSettings) -> str:
+    """Why the configured address is not used, naming settings and never a value; empty when it is."""
+    url = (settings.decision_model_url or "").strip()
+    try:
+        usable = urlsplit(url).scheme in {"http", "https"} and bool(urlsplit(url).hostname)
+    except ValueError:
+        usable = False
+    if not usable:
+        return "PUBMED_DECISION_MODEL_URL must be an http(s) URL"
+    if not settings.decision_model_allow_remote and not is_loopback_url(url):
+        return (
+            "PUBMED_DECISION_MODEL_URL is not a loopback address; "
+            "set PUBMED_DECISION_MODEL_ALLOW_REMOTE=true to send record text to it"
+        )
+    return ""
+
+
+def decision_model_refusal(settings: AppSettings) -> str:
+    """Why a configured decision model is never asked; empty when it is."""
+    if not set(_named_points(settings)) & set(DECISION_MODEL_POINTS):
+        return decision_url_refusal(settings) or "PUBMED_DECISION_MODEL_POINTS names no known point"
+    return decision_url_refusal(settings)
+
+
+def _named_points(settings: AppSettings) -> list[str]:
+    return [point.strip() for point in settings.decision_model_points.split(",") if point.strip()]
+
+
 def decision_model_from_settings(settings: AppSettings) -> DecisionModelPort:
     """Build the configured decision model, or the abstaining default."""
     url = (settings.decision_model_url or "").strip()
     if not url:
         return NullDecisionModel()
-    if urlsplit(url).scheme not in {"http", "https"}:
-        logger.warning("PUBMED_DECISION_MODEL_URL must be an http(s) URL; decision model disabled")
+    refusal = decision_url_refusal(settings)
+    if refusal:
+        logger.warning("Decision model disabled: %s", refusal)
         return NullDecisionModel()
-    if not settings.decision_model_allow_remote and not is_loopback_url(url):
-        logger.warning(
-            "PUBMED_DECISION_MODEL_URL is not a loopback address; decision model disabled "
-            "(set PUBMED_DECISION_MODEL_ALLOW_REMOTE=true to send record text to it)"
-        )
-        return NullDecisionModel()
-    points = [point.strip() for point in settings.decision_model_points.split(",") if point.strip()]
+    points = _named_points(settings)
     unknown = sorted(set(points) - set(DECISION_MODEL_POINTS))
     if unknown:
         logger.warning("Unknown decision model point(s) ignored: %s", ", ".join(unknown))
@@ -243,6 +266,8 @@ __all__ = [
     "DecisionModelResponseError",
     "LayaDecisionModel",
     "decision_model_from_settings",
+    "decision_model_refusal",
+    "decision_url_refusal",
     "is_loopback_url",
     "parse_answer",
 ]

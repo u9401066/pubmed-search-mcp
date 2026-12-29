@@ -10,7 +10,7 @@ nothing, so a single misspelled MeSH heading can silently zero an AND query.
 
 This value object keeps those signals in a provider-neutral, JSON-safe shape
 so search results, query correction and agents can see them instead of a log
-line. Parsing of the Biopython payload lives in the NCBI infrastructure layer.
+line. Parsing of the payload lives in the NCBI infrastructure layer.
 """
 
 from __future__ import annotations
