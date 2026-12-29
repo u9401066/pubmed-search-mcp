@@ -16,7 +16,8 @@ PubMed 搜尋程式可追溯至 2025 年 11 月 25 日的 `med-paper-assistant`�
 
 | 使用情境 | 安裝方式 |
 | --- | --- |
-| 正式版 v0.26.1 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.26.1`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| 正式版 v0.27.0 | 在 client 設定 stdio 指令 `uvx`、引數 `pubmed-search-mcp@0.27.0`，並用 `NCBI_EMAIL` 設定學術聯絡信箱。stdio 指令預設提供 14 個核心研究工具；設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 **46 個 MCP 工具**，包含持久研究工作區與 `register_fulltext`。第一次啟動會在背景下載 NLM 的 MeSH（約 65 MB），供本地 MeSH 查詢使用。 |
+| Claude Code plugin | 先執行 `/plugin marketplace add u9401066/pubmed-search-mcp`，再執行 `/plugin install pubmed-search@pubmed-search-mcp`，一次裝好 13 個 skills 與全部 46 個工具。 |
 | 開發工作區 | 在 checkout 執行下方指令，以安裝可測試本機變更的 plugin。 |
 
 ```sh
@@ -27,23 +28,18 @@ uv run --frozen python scripts/build_agent_plugin.py --dev-output build/pubmed-r
 
 四個回顧主題的盲測記錄了 agent 看過 MeSH 預查後的選擇、找回的已知納入篇目與新增待篩筆數。[方法與逐題結果](#/mesh-preflight)
 
-## v0.26.1 更新
+## v0.27.0 更新
 
-維護版：改的是會安裝哪些套件，工具回傳的內容不變。
+- **更快讀到全文：** PMC 的文章先向 NCBI 取得，Europe PMC 改為備援。66 篇的中位數由 7.6 秒降到 1.9 秒。
+- **讀 PDF 不必加裝套件：** 預設安裝就能讀，會接回斷字，並維持分欄順序。
+- **補充檔案：** `fulltext PMC... --supplement` 可列出並讀取開放取用文章的 Word、Excel、csv、文字與 PDF 檔；`get_fulltext` 用 `sections="supplement 2"`。
+- **試驗已公布的結果指標：** `trials NCT... --outcomes` 列出各組數據與統計分析。
+- **查引文出處：** `check-quotes` 可以只給引文、不給 PMID，由它找出原文在哪一篇。
+- **Claude Code 外掛現在會啟動 MCP 伺服器。** 到 v0.26.1 為止只載入了技能。
+- **所有對外連線的服務** 都列在同一份[清單](#/external-services-zh)，也可用 `pubmed-search sources` 查詢；漏列時測試會失敗。
+- **安裝變小：** 由 119 MB 降到 56 MB，`biopython` 與 `numpy` 改用自己的程式。
 
-- **已知漏洞：** 最低版本提高到 `mcp` 2.2、`biopython` 1.87、`starlette` 1.3.1，container 映像檔安裝的鎖定版本也一併更新。
-- **套件變少：** 直接相依的執行期套件由 17 個減為 14 個，不再安裝 `fastapi` 和只有它需要的套件。
-- **量不到的優勢：** 單獨作業的 agent 也有 shell 時，照指引篩選 2,074 筆紀錄已量不到外掛的增益。[報告](reports/screening_shell_2026-12-28.md)
-
-## v0.26.0 更新
-
-兩組有 shell 的 agent 做了 39 題新題目，一組裝 v0.25.0 的外掛，一組沒裝。裁決後，有外掛的那組不輸（滿分 1，1.000 對 0.998），但沒有證明更好，因為題目已經分不出高下。它的作答費用低 8.5%，可是沒用到我們工具的題目也一樣便宜，所以不能算是工具的功勞。沒有提示時，它在 39 題中的 29 題用指令取得資料，給指令 85 分，沒有達到 99 分的目標。[報告](reports/noninferiority_duel_2026-12-27.md)
-
-- **已公布的不良事件：** `trials NCT... --adverse` 列出各組數據，`--event REGEX` 只列指定的事件。
-- **排除已讀的紀錄：** `search`、`citing`、`refs`、`similar` 都有 `--screened`；`expand` 可用 `--match` 與 `--type` 篩選。
-- **物質與概念：** 新增 `substances` 欄，以及補充概念對應到的 MeSH 標題。
-- **如實說明失敗：** PMC 要求瀏覽器驗證是暫時失敗，不再寫成出版社拒絕；一次連線失敗不再讓整批引用查詢中斷。
-- **試驗的次級分析** 辨識得更多，包括 PubMed 還沒標類型的。
+這些改動以文章、試驗與引文實測過，還沒有用 agent 測試，所以不知道 agent 的評分會不會提高。
 
 v0.20.0 新增 shell 指令，並把 stdio 預設改為 14 個核心工具（設定 `PUBMED_TOOL_PROFILE=full` 可使用全部 46 個）。各版本的完整變更見 [CHANGELOG](https://github.com/u9401066/pubmed-search-mcp/blob/master/CHANGELOG.md)。
 
@@ -71,7 +67,7 @@ uvx -q --from pubmed-search-mcp pubmed-search search 'remimazolam AND delirium' 
 cut -f1 hits.tsv | uvx -q --from pubmed-search-mcp pubmed-search fetch - --fields pmid,title,abstract --format jsonl
 ```
 
-其他指令：`count`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`trials`、`mesh`、`check-refs`、`check-quotes`。[指令說明](#/tools-usage-guide-zh#shell-%E6%8C%87%E4%BB%A4-pubmed-search)
+其他指令：`count`、`citing`、`refs`、`similar`、`shared`、`expand`、`fulltext`、`trials`、`mesh`、`check-refs`、`check-quotes`、`sources`。[指令說明](#/tools-usage-guide-zh#shell-%E6%8C%87%E4%BB%A4-pubmed-search)
 
 ## 搜尋邊界與可回復的 search runs
 

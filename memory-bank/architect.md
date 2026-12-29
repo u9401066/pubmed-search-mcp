@@ -320,11 +320,15 @@ Use MCP as the main agent protocol. The original SSE transport was later
 superseded by stdio plus Streamable HTTP; the Python SDK facade is a separate
 supported contract.
 
-### ADR-002: Biopython Entrez Behind Infrastructure (2025-01)
+### ADR-002: Own E-utilities Client Behind Infrastructure (2025-01, replaced 2026-12)
 
-Use Biopython Entrez for NCBI access, isolated behind infrastructure adapters.
-Because Entrez is synchronous, async callers use `asyncio.to_thread` and share
-the project rate-limiting policy.
+NCBI access is isolated behind infrastructure adapters. Biopython's Entrez was
+used until 0.26; only its request functions and XML reader were needed, for
+70 MB installed, so `infrastructure/ncbi/entrez.py` (requests) and
+`entrez_xml.py` (replies) replace it. Which elements are lists is one table
+from NCBI's DTDs, checked against them weekly. Requests are synchronous:
+async callers use `asyncio.to_thread` and share the project rate-limiting
+policy.
 
 ### ADR-003: PubMed-Primary Multi-Source Evidence (2025-01 onward)
 
