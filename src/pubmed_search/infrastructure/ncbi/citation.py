@@ -12,14 +12,13 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any
 
-from Bio import Entrez
-
 from pubmed_search.domain.value_objects.article_identifiers import normalize_pmid, try_normalize_pmid
 from pubmed_search.domain.value_objects.linked_pmids import LINK_SOURCES, LinkedPmids, LinkRelation
 from pubmed_search.shared.async_utils import RetryableOperationError
 from pubmed_search.shared.exceptions import PubMedSearchError
 
 from .base import (
+    Entrez,
     NCBIInfrastructureError,
     NCBIProviderSchemaError,
     asked_again_when_refused,

@@ -21,13 +21,14 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
+from operator import itemgetter
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
 #: Version of the classifier rules; changes when the features, model or thresholds change.
-POLICY_VERSION = "study-design-learned/1"
+POLICY_VERSION = "study-design-learned/2"
 #: Fewer indexed records than this and the classifier abstains: with 40 it filled
 #: 0.5% of records, with 80 it filled 6% at 91% accuracy.
 MIN_TRAINING_RECORDS = 100
@@ -91,10 +92,7 @@ def predict_designs(
             else f"fewer than two design families have {MIN_PER_FAMILY} indexed records"
         )
         return DesignPredictions(trained_on=len(training), families=dict(counts), asked=len(targets), abstained=reason)
-    # Imported here: the chronicle package must stay importable without numpy
-    # (the Mermaid CI contract renders fixtures with the standard library only).
-    import numpy as np
-
+    # Imported here: a chronicle without unclassified records never needs the models.
     from pubmed_search.application.deciders.text_models import fit_logistic, predict_logistic, tfidf_matrix, tokenize
 
     target_ids = list(targets)
@@ -106,18 +104,19 @@ def predict_designs(
         )
     train_rows = matrix.take(range(len(training)))
     target_rows = matrix.take(range(len(training), len(training) + len(target_ids)))
-    scores = np.vstack(
-        [
+    scores = zip(
+        *(
             predict_logistic(target_rows, fit_logistic(train_rows, [int(label == family) for _, label in training]))
             for family in families
-        ]
-    ).T
+        ),
+        strict=True,
+    )
     predictions: dict[str, LearnedDesign] = {}
-    for row, key in enumerate(target_ids):
-        order = np.argsort(-scores[row], kind="stable")
-        margin = float(scores[row][order[0]] - scores[row][order[1]])
-        if margin >= min_margin:
-            predictions[key] = LearnedDesign(families[int(order[0])], round(margin, 4))
+    for key, by_family in zip(target_ids, scores, strict=True):
+        # Families are in name order, which decides an exact tie.
+        (top, family), (second, _) = sorted(zip(by_family, families, strict=True), key=itemgetter(0), reverse=True)[:2]
+        if top - second >= min_margin:
+            predictions[key] = LearnedDesign(family, round(top - second, 4))
     return DesignPredictions(
         predictions=predictions,
         trained_on=len(training),

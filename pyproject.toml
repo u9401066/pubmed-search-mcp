@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pubmed-search-mcp"
-version = "0.26.1"
+version = "0.27.0"
 description = "MCP SDK v2 server for PubMed and multi-source biomedical literature research"
 readme = "README.md"
 license = "Apache-2.0"
@@ -39,7 +39,6 @@ classifiers = [
 
 dependencies = [
     "apscheduler>=3.10.4,<4",
-    "biopython>=1.87,<2",  # 1.87 fixes an XML entity attack in Bio.Entrez (CVE-2025-68463)
     "pylatexenc>=2.10",  # Unicode to LaTeX conversion for BibTeX export
     "mcp>=2.2,<3",  # MCPServer, 2026-07-28 protocol era; 2.2 fixes five advisories
     "httpx>=0.28.1",
@@ -50,8 +49,11 @@ dependencies = [
     "cachetools>=5.0.0",
     "defusedxml>=0.7.1",
     "pyyaml>=6.0",
-    "toons>=0.5.4",
-    "numpy>=1.26",  # local screening ranker and study-design classifier (already required by biopython)
+    "toons>=0.5.4,<1",
+    # Reads PDFs. A native library that gets files from any host: keep new releases allowed for their security fixes.
+    # Other systems have no build of it; there PDFs are named as not read. Among them is macOS before 13, which the
+    # list of their kernels names: with ">= 22" an installation on Linux fails, because its releases are no versions.
+    "pypdfium2>=5.16,<6; sys_platform == 'linux' or sys_platform == 'win32' or (sys_platform == 'darwin' and (platform_release == '' or platform_release not in '19.0.0 19.2.0 19.3.0 19.4.0 19.5.0 19.6.0 20.1.0 20.2.0 20.3.0 20.4.0 20.5.0 20.6.0 21.0.1 21.1.0 21.2.0 21.3.0 21.4.0 21.5.0 21.6.0'))",
 ]
 
 [project.scripts]
@@ -76,12 +78,8 @@ institutional = [
     # feature has a stdlib fallback.
     "trafilatura>=1.12",
 ]
-pdf = [
-    # Reads the text of downloaded or supplied PDFs. Optional to keep the default
-    # install small. PyMuPDF is used instead when the user has it, but is not
-    # offered here because of its AGPL licence.
-    "pdfplumber>=0.11.8",
-]
+# PDFs are read without an extra since 0.27.0; the name stays so that older install commands still work.
+pdf = []
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pubmed_search"]
@@ -105,6 +103,7 @@ markers = [
     "integration: marks tests as integration tests (may make real API calls)",
     "slow: marks tests as slow running",
     "container: opt-in tests of a locally built Docker image",
+    "paced: keeps the real rate limiter; every other offline test runs without its waits",
 ]
 filterwarnings = [
     "ignore::DeprecationWarning",
@@ -128,7 +127,6 @@ warmup_iterations = 1
 dev = [
     "deptry>=0.24.0",
     "mypy>=1.15",
-    "numpy<2.5",  # NumPy 2.5 stubs require Python 3.12 syntax; mypy targets supported Python 3.10
     "pytest>=9.0",
     "pytest-asyncio>=0.26",
     "pytest-cov>=7.0",
@@ -136,7 +134,6 @@ dev = [
     "pytest-benchmark>=5.1.0",
     "bandit>=1.8.0",
     "pytest-timeout>=2.3.1",
-    "pdfplumber>=0.11.8",  # the pdf extra, so that its tests run
     "vulture>=2.14",
     "types-cachetools>=6.2.0",
     "types-pyyaml>=6.0",
@@ -357,9 +354,6 @@ exclude_dirs = ["tests", "scripts/_tmp", "docs/reports/decision-model-2026/scrip
 [tool.deptry]
 extend_exclude = ["scripts", "tests", "docs"]
 
-[tool.deptry.per_rule_ignores]
-# DEP001 (missing): lazy optional imports — installed separately when needed
-DEP001 = ["fitz", "pymupdf"]
 
 # ─────────────────────────────────────────────────────────────
 # Vulture — dead code detection (config reference; run via pre-commit)

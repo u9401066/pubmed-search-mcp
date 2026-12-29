@@ -16,7 +16,6 @@ from difflib import SequenceMatcher, get_close_matches
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
-from Bio import Entrez
 from cachetools import TTLCache
 
 from pubmed_search.application.search.query_materials import all_terms_query, topic_terms
@@ -35,6 +34,7 @@ from pubmed_search.domain.services.mesh_phrase_matching import (
 
 from .base import (
     DEFAULT_ENTREZ_TOOL,
+    Entrez,
     NCBIInfrastructureError,
     execute_entrez_operation,
     raise_ncbi_infrastructure_error,

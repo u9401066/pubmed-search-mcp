@@ -11,11 +11,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from Bio import Entrez
-
 from pubmed_search.domain.value_objects.article_identifiers import try_normalize_pmcid
 
-from .base import DEFAULT_ENTREZ_TOOL, execute_entrez_operation, run_entrez_callable
+from .base import DEFAULT_ENTREZ_TOOL, Entrez, execute_entrez_operation, run_entrez_callable
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +47,7 @@ class PDFMixin:
         )
 
     def _entrez_runtime_kwargs(self) -> dict[str, Any]:
-        """Return consistent Bio.Entrez runtime metadata for PDF lookups."""
+        """Return consistent Entrez runtime metadata for PDF lookups."""
         return {
             "email": getattr(self, "_email", None),
             "api_key": getattr(self, "_api_key", None),

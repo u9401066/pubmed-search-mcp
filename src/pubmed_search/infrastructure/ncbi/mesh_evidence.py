@@ -22,11 +22,9 @@ and circuit-breaker policy.
 from __future__ import annotations
 
 import asyncio
-import io
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Protocol
 
-from Bio import Entrez, Medline
 from cachetools import TTLCache
 
 from pubmed_search.domain.services.mesh_correction import EvidenceSample
@@ -34,11 +32,13 @@ from pubmed_search.domain.value_objects.query_diagnostics import QueryProbe
 
 from .base import (
     DEFAULT_ENTREZ_TOOL,
+    Entrez,
     execute_entrez_operation,
     raise_ncbi_infrastructure_error,
     run_entrez_callable,
 )
 from .diagnostics import parse_esearch_diagnostics
+from .medline_text import parse_medline
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -82,14 +82,11 @@ def parse_medline_headings(text: str, expected: Sequence[str]) -> dict[str, tupl
     """``MH`` values per PMID from MEDLINE text; PMIDs outside ``expected`` are a schema error."""
     allowed = set(expected)
     headings: dict[str, tuple[str, ...]] = {}
-    for record in Medline.parse(io.StringIO(text)):
-        pmid = str(record.get("PMID", "")).strip()
+    for record in parse_medline(text):
+        pmid = "".join(record.get("PMID", ()))
         if pmid not in allowed:
             raise ValueError("MEDLINE record outside the requested PMIDs")
-        values = record.get("MH", [])
-        if isinstance(values, str):
-            values = [values]
-        headings[pmid] = tuple(str(value).strip() for value in values if str(value).strip())
+        headings[pmid] = tuple(value for value in record.get("MH", ()) if value)
     return headings
 
 
