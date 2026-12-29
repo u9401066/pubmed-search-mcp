@@ -10,7 +10,8 @@
 # Usage:
 #   git commit                     # hooks run automatically
 #   uv run pre-commit run --all-files  # run on all files manually
-#   uv run python scripts/check_repo.py full  # full validation before push
+#   uv run python scripts/check_repo.py push  # what the pre-push hook runs
+#   uv run python scripts/check_repo.py module fulltext  # the tests of one module
 #
 # Auto-evolution (update hook versions):
 #   uv run pre-commit autoupdate   # bump all hooks to latest version
@@ -185,6 +186,16 @@ repos:
         files: ^src/pubmed_search/presentation/mcp_server/
         # Only runs when MCP server files are modified
         # Auto-updates docs and stages them
+
+      # ── External service pages ─────────────────────────────
+      - id: external-services-sync
+        name: external service pages match the code
+        entry: uv run python scripts/build_external_services.py --check
+        language: system
+        pass_filenames: false
+        files: ^(src/pubmed_search/(infrastructure|application/fulltext|shared)/|scripts/build_external_services\.py|docs/providers/EXTERNAL_SERVICES)
+        # Writes them: uv run python scripts/build_external_services.py
+
       # ── Repo skills frontmatter validation ──────────────────
       - id: skills-frontmatter
         name: repo skills frontmatter valid
@@ -302,7 +313,7 @@ repos:
         #   Instructions → Skills → Hooks → Validate → Feedback
         # Only runs when relevant config/doc files are modified
   # ─────────────────────────────────────────────────────────────
-  # 5. Local validation — complete pre-push gate and opt-in network scan
+  # 5. Local validation — pre-push gate and opt-in network scan
   #    These are too memory-intensive for pre-commit (~1-2GB total)
   #    but essential before pushing to remote.
   # ─────────────────────────────────────────────────────────────
@@ -319,12 +330,13 @@ repos:
   - repo: local
     hooks:
       - id: local-validation
-        name: complete local validation (lint, format, async, types, tests)
-        entry: uv run --frozen python scripts/check_repo.py full
+        name: local validation (hooks, lint, types, tests of the changed modules)
+        entry: uv run --frozen python scripts/check_repo.py push
         language: system
         pass_filenames: false
         always_run: true
         stages: [pre-push]
-        # Single process by default: no forced four-worker memory multiplier.
-        # `pretest` is an alias. Includes shared wheel/sdist and real transport smoke.
+        # Tests: the changed modules and the edge tests (scripts/test_modules.yaml); all
+        # of them when the version or the locked packages change. Nothing to test
+        # when the remote already has the same files.
         # Reports are evidence, never a skip cache. External API probes stay opt-in.

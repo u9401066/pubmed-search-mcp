@@ -1,0 +1,1627 @@
+column check-refs corrections
+column check-refs detail
+column check-refs differences
+column check-refs n
+column check-refs notices
+column check-refs number
+column check-refs pmid
+column check-refs record
+column check-refs reference
+column check-refs verdict
+column check-refs wrong_fields
+column grep columns
+column grep id
+column grep text
+column grep where
+column mesh all_narrower
+column mesh broader
+column mesh candidates
+column mesh entry_terms
+column mesh heading
+column mesh id
+column mesh kind
+column mesh mapped_to
+column mesh match
+column mesh matched_term
+column mesh narrower
+column mesh pharmacological_actions
+column mesh previous_indexing
+column mesh search
+column mesh term
+column mesh tree_numbers
+column mesh year_introduced
+column records abstract
+column records accepted
+column records author_details
+column records authors
+column records citations
+column records cited_by
+column records cited_in_set
+column records cites
+column records co_published
+column records crdt
+column records doi
+column records edat
+column records epub_date
+column records epub_year
+column records first_author
+column records grants
+column records hits
+column records integrity
+column records issue
+column records issue_date
+column records journal
+column records keywords
+column records language
+column records last_author
+column records linked_to
+column records links
+column records listed_by
+column records marks
+column records match
+column records merged_on
+column records mesh
+column records mesh_full
+column records near_identical
+column records notice_dates
+column records notice_pmid
+column records notice_titles
+column records notices
+column records orcids
+column records pages
+column records pmcid
+column records pmid
+column records pubtypes
+column records query
+column records rcr
+column records received
+column records refers_to
+column records registry
+column records score
+column records similar_to
+column records substances
+column records title
+column records type
+column records versions
+column records volume
+column records year
+column trials --adverse deaths_affected
+column trials --adverse deaths_at_risk
+column trials --adverse group
+column trials --adverse group_description
+column trials --adverse group_title
+column trials --adverse nct
+column trials --adverse other_affected
+column trials --adverse other_at_risk
+column trials --adverse other_threshold
+column trials --adverse reporting_description
+column trials --adverse serious_affected
+column trials --adverse serious_at_risk
+column trials --adverse time_frame
+column trials --event affected
+column trials --event assessment
+column trials --event at_risk
+column trials --event events
+column trials --event group
+column trials --event group_description
+column trials --event group_title
+column trials --event kind
+column trials --event nct
+column trials --event notes
+column trials --event organ_system
+column trials --event other_threshold
+column trials --event reporting_description
+column trials --event term
+column trials --event time_frame
+column trials --event vocabulary
+column trials --outcomes anticipated_posting
+column trials --outcomes category
+column trials --outcomes ci_percent
+column trials --outcomes ci_sides
+column trials --outcomes class
+column trials --outcomes denominator_unit
+column trials --outcomes description
+column trials --outcomes dispersion
+column trials --outcomes group
+column trials --outcomes group_descriptions
+column trials --outcomes group_title
+column trials --outcomes kind
+column trials --outcomes lower
+column trials --outcomes method
+column trials --outcomes nct
+column trials --outcomes notes
+column trials --outcomes outcome
+column trials --outcomes outcome_participants
+column trials --outcomes p_value
+column trials --outcomes participants
+column trials --outcomes population
+column trials --outcomes spread
+column trials --outcomes statistic
+column trials --outcomes test
+column trials --outcomes tested_noninferiority
+column trials --outcomes time_frame
+column trials --outcomes title
+column trials --outcomes type
+column trials --outcomes unit
+column trials --outcomes units_analyzed
+column trials --outcomes upper
+column trials --outcomes value
+column trials --papers link
+column trials --papers nct
+column trials --papers pmid
+column trials --papers primary_completion
+column trials --papers registrations
+column trials --papers role
+column trials acronym
+column trials aliases
+column trials allocation
+column trials arm_descriptions
+column trials arms
+column trials background_pmids
+column trials collaborators
+column trials completion_date
+column trials completion_date_type
+column trials completion_year
+column trials conditions
+column trials countries
+column trials derived_pmids
+column trials doubtful_pmids
+column trials enrollment
+column trials enrollment_type
+column trials intervention_descriptions
+column trials intervention_model
+column trials interventions
+column trials keywords
+column trials masking
+column trials nct
+column trials official_title
+column trials org_study_id
+column trials phase
+column trials primary_completion_date
+column trials primary_completion_date_type
+column trials primary_outcome_descriptions
+column trials primary_outcomes
+column trials registered_date
+column trials result_pmids
+column trials result_sources
+column trials results_date
+column trials results_posted
+column trials secondary_ids
+column trials secondary_outcome_descriptions
+column trials secondary_outcomes
+column trials sponsor
+column trials start_date
+column trials start_date_type
+column trials start_year
+column trials status
+column trials study_type
+column trials submitted_date
+column trials title
+column trials url
+extra browser-broker
+extra institutional
+extra pdf
+extra scripts
+program pubmed-browser-fetch-broker
+program pubmed-search
+program pubmed-search-mcp
+program pubmed-search-mcp-http
+program pubmed-search-mcp-mesh
+prompt explore_paper
+prompt export_results
+prompt find_open_access
+prompt gene_drug_research
+prompt literature_review
+prompt pico_search
+prompt quick_search
+prompt systematic_search
+prompt text_mining_workflow
+resource pubmed://decisions/policies
+resource pubmed://filters/age_group
+resource pubmed://filters/all
+resource pubmed://filters/article_type
+resource pubmed://filters/clinical_query
+resource pubmed://filters/language
+resource pubmed://filters/sex
+resource pubmed://filters/species
+resource pubmed://guide
+resource pubmed://icd/mapping
+resource pubmed://pipelines/reference
+resource pubmed://sources
+resource pubmed://tools/reference
+resource session://activity
+resource session://context
+resource session://last-search
+resource session://last-search/pmids
+resource session://last-search/results
+setting BROWSER_FETCH_ALLOWED_HOSTS
+setting BROWSER_FETCH_AUTO
+setting BROWSER_FETCH_BROKER_HEADLESS
+setting BROWSER_FETCH_BROKER_HOST
+setting BROWSER_FETCH_BROKER_PORT
+setting BROWSER_FETCH_BROKER_TOKEN
+setting BROWSER_FETCH_BROKER_URL
+setting BROWSER_FETCH_CONFIG
+setting BROWSER_FETCH_ENABLED
+setting BROWSER_FETCH_MAX_BYTES
+setting BROWSER_FETCH_REQUIRE_LOCAL
+setting BROWSER_FETCH_TIMEOUT
+setting BROWSER_FETCH_TOKEN
+setting BROWSER_FETCH_VERIFY_TLS
+setting CLAUDE_PROJECT_DIR
+setting CLINICALKEY_AI_CLIENT_ID
+setting CLINICALKEY_AI_CLIENT_SECRET
+setting CLINICALKEY_AI_CONTRACT_ACKNOWLEDGED
+setting CLINICALKEY_AI_ENABLED
+setting CLINICALKEY_AI_ENTITLEMENT_CONFIRMED
+setting CORE_API_KEY
+setting CROSSREF_EMAIL
+setting EZPROXY_COOKIE
+setting EZPROXY_COOKIE_FILE
+setting EZPROXY_ENABLED
+setting EZPROXY_HOST
+setting INSTITUTIONAL_DIRECT_FETCH
+setting MCP_COPILOT_COMPATIBLE
+setting MCP_HOST
+setting MCP_PORT
+setting MCP_TRANSPORT
+setting NCBI_API_KEY
+setting NCBI_EMAIL
+setting OPENALEX_API_KEY
+setting OPENURL_ENABLED
+setting OPENURL_PRESET
+setting OPENURL_RESOLVER
+setting PORT
+setting PUBMED_ALLOWED_HOSTS
+setting PUBMED_ALLOWED_ORIGINS
+setting PUBMED_ARTIFACT_INCLUDE_LOCAL_PATHS
+setting PUBMED_AUTH_ISSUER_URL
+setting PUBMED_AUTH_REQUIRED
+setting PUBMED_AUTH_RESOURCE_SERVER_URL
+setting PUBMED_AUTH_TOKENS
+setting PUBMED_DATA_DIR
+setting PUBMED_DECISION_MODEL_ALLOW_REMOTE
+setting PUBMED_DECISION_MODEL_API_KEY
+setting PUBMED_DECISION_MODEL_DESIGN_MIN_PROBABILITY
+setting PUBMED_DECISION_MODEL_NAME
+setting PUBMED_DECISION_MODEL_POINTS
+setting PUBMED_DECISION_MODEL_TIMEOUT_SECONDS
+setting PUBMED_DECISION_MODEL_URL
+setting PUBMED_DESIGN_CLASSIFIER
+setting PUBMED_FULLTEXT_DEADLINE_SECONDS
+setting PUBMED_FULLTEXT_INLINE_MAX_CHARS
+setting PUBMED_FULLTEXT_INTAKE_ROOTS
+setting PUBMED_FULLTEXT_NCBI_PMC_FALLBACK
+setting PUBMED_FULLTEXT_PMC_HTML
+setting PUBMED_FULLTEXT_PMC_HTML_HOURLY_LIMIT
+setting PUBMED_FULLTEXT_PMC_HTML_TENANT_HOURLY_LIMIT
+setting PUBMED_FULLTEXT_PREFETCH_LIMIT
+setting PUBMED_HTTP_API_PORT
+setting PUBMED_LOCAL_ALLOW_CONTAINER_BIND
+setting PUBMED_MESH_AUTO_UPDATE
+setting PUBMED_MESH_DIR
+setting PUBMED_MESH_MAX_AGE_DAYS
+setting PUBMED_MESH_RESOLVER
+setting PUBMED_MESH_UPDATE_INTERVAL_HOURS
+setting PUBMED_MESH_YEAR
+setting PUBMED_NOTES_DIR
+setting PUBMED_PIPELINE_MAX_EXTERNAL_CALLS
+setting PUBMED_PIPELINE_RUN_TIMEOUT_SECONDS
+setting PUBMED_PROFILING
+setting PUBMED_RECORD_CACHE
+setting PUBMED_RECORD_CACHE_TTL_HOURS
+setting PUBMED_RESPONSE_BUDGET_CHARS
+setting PUBMED_SCHEDULER_COALESCE
+setting PUBMED_SCHEDULER_ENABLED
+setting PUBMED_SCHEDULER_MAX_INSTANCES
+setting PUBMED_SCHEDULER_MISFIRE_GRACE_SECONDS
+setting PUBMED_SCHEDULER_TIMEZONE
+setting PUBMED_SCREENING_DECIDERS
+setting PUBMED_SEARCH_DISABLED_SOURCES
+setting PUBMED_SERVER_MODE
+setting PUBMED_STDIO_AUX_HTTP
+setting PUBMED_TENANT_ISOLATION
+setting PUBMED_TENANT_MAX_CONCURRENCY
+setting PUBMED_TOOL_PROFILE
+setting PUBMED_TRUSTED_PROXY_IPS
+setting PUBMED_TRUST_OUTBOUND_PROXY
+setting PUBMED_WORKSPACE_DIR
+setting SCOPUS_API_KEY
+setting SCOPUS_ENABLED
+setting SCOPUS_INSTTOKEN
+setting SEMANTIC_SCHOLAR_API_KEY
+setting UNPAYWALL_EMAIL
+setting WEB_OF_SCIENCE_API_KEY
+setting WEB_OF_SCIENCE_ENABLED
+shell check-quotes
+shell check-quotes --format
+shell check-quotes --format=jsonl
+shell check-quotes --format=tsv
+shell check-quotes --help
+shell check-quotes --out
+shell check-quotes --quiet
+shell check-quotes -h
+shell check-quotes -o
+shell check-quotes -q
+shell check-refs
+shell check-refs --fields
+shell check-refs --format
+shell check-refs --format=jsonl
+shell check-refs --format=tsv
+shell check-refs --help
+shell check-refs --out
+shell check-refs --quiet
+shell check-refs -h
+shell check-refs -o
+shell check-refs -q
+shell citing
+shell citing --all
+shell citing --fields
+shell citing --format
+shell citing --format=jsonl
+shell citing --format=text
+shell citing --format=tsv
+shell citing --help
+shell citing --limit
+shell citing --match
+shell citing --out
+shell citing --quiet
+shell citing --screened
+shell citing --since
+shell citing --sort
+shell citing --sort=citations
+shell citing --sort=date
+shell citing --sort=listed
+shell citing --type
+shell citing --untagged
+shell citing --until
+shell citing -h
+shell citing -n
+shell citing -o
+shell citing -q
+shell count
+shell count --compare
+shell count --fields
+shell count --file
+shell count --format
+shell count --format=jsonl
+shell count --format=tsv
+shell count --help
+shell count --out
+shell count --quiet
+shell count --seeds
+shell count --since
+shell count --until
+shell count -h
+shell count -o
+shell count -q
+shell expand
+shell expand --all
+shell expand --fields
+shell expand --format
+shell expand --format=jsonl
+shell expand --format=text
+shell expand --format=tsv
+shell expand --help
+shell expand --included
+shell expand --limit
+shell expand --match
+shell expand --min-links
+shell expand --no-similar
+shell expand --out
+shell expand --quiet
+shell expand --screened
+shell expand --since
+shell expand --type
+shell expand --untagged
+shell expand --until
+shell expand -h
+shell expand -n
+shell expand -o
+shell expand -q
+shell fetch
+shell fetch --fields
+shell fetch --format
+shell fetch --format=jsonl
+shell fetch --format=text
+shell fetch --format=tsv
+shell fetch --grep
+shell fetch --help
+shell fetch --out
+shell fetch --quiet
+shell fetch -h
+shell fetch -o
+shell fetch -q
+shell fields
+shell fields --format
+shell fields --format=jsonl
+shell fields --format=tsv
+shell fields --help
+shell fields --out
+shell fields --quiet
+shell fields -h
+shell fields -o
+shell fields -q
+shell fulltext
+shell fulltext --fields
+shell fulltext --format
+shell fulltext --format=jsonl
+shell fulltext --format=text
+shell fulltext --format=tsv
+shell fulltext --grep
+shell fulltext --help
+shell fulltext --images
+shell fulltext --out
+shell fulltext --quiet
+shell fulltext --section
+shell fulltext --skip
+shell fulltext --supplement
+shell fulltext --table
+shell fulltext --toc
+shell fulltext -h
+shell fulltext -o
+shell fulltext -q
+shell mesh
+shell mesh --candidates
+shell mesh --fields
+shell mesh --file
+shell mesh --format
+shell mesh --format=jsonl
+shell mesh --format=tsv
+shell mesh --help
+shell mesh --out
+shell mesh --quiet
+shell mesh -h
+shell mesh -o
+shell mesh -q
+shell refs
+shell refs --all
+shell refs --fields
+shell refs --format
+shell refs --format=jsonl
+shell refs --format=text
+shell refs --format=tsv
+shell refs --help
+shell refs --limit
+shell refs --match
+shell refs --out
+shell refs --quiet
+shell refs --screened
+shell refs --since
+shell refs --sort
+shell refs --sort=citations
+shell refs --sort=date
+shell refs --sort=listed
+shell refs --type
+shell refs --untagged
+shell refs --until
+shell refs -h
+shell refs -n
+shell refs -o
+shell refs -q
+shell search
+shell search --all
+shell search --date
+shell search --date=any
+shell search --date=issue
+shell search --fields
+shell search --file
+shell search --format
+shell search --format=jsonl
+shell search --format=text
+shell search --format=tsv
+shell search --grep
+shell search --help
+shell search --limit
+shell search --out
+shell search --quiet
+shell search --screened
+shell search --since
+shell search --sort
+shell search --sort=citations
+shell search --sort=date
+shell search --sort=relevance
+shell search --type
+shell search --untagged
+shell search --until
+shell search -h
+shell search -n
+shell search -o
+shell search -q
+shell shared
+shell shared --by-pmid
+shell shared --edges
+shell shared --fields
+shell shared --format
+shell shared --format=jsonl
+shell shared --format=text
+shell shared --format=tsv
+shell shared --help
+shell shared --limit
+shell shared --merge
+shell shared --min
+shell shared --out
+shell shared --quiet
+shell shared -h
+shell shared -n
+shell shared -o
+shell shared -q
+shell similar
+shell similar --all
+shell similar --fields
+shell similar --format
+shell similar --format=jsonl
+shell similar --format=text
+shell similar --format=tsv
+shell similar --help
+shell similar --limit
+shell similar --match
+shell similar --out
+shell similar --quiet
+shell similar --screened
+shell similar --since
+shell similar --sort
+shell similar --sort=citations
+shell similar --sort=date
+shell similar --sort=listed
+shell similar --type
+shell similar --untagged
+shell similar --until
+shell similar -h
+shell similar -n
+shell similar -o
+shell similar -q
+shell sources
+shell sources --format
+shell sources --format=jsonl
+shell sources --format=tsv
+shell sources --help
+shell sources --out
+shell sources --quiet
+shell sources --role
+shell sources --role=citations
+shell sources --role=figures
+shell sources --role=fulltext
+shell sources --role=identifiers
+shell sources --role=institutional
+shell sources --role=ranking
+shell sources --role=search
+shell sources --role=structured_data
+shell sources --role=trials
+shell sources --role=vocabulary
+shell sources -h
+shell sources -o
+shell sources -q
+shell trials
+shell trials --adverse
+shell trials --all
+shell trials --allocation
+shell trials --background
+shell trials --condition
+shell trials --date
+shell trials --date=completion
+shell trials --date=primary-completion
+shell trials --date=registered
+shell trials --date=results
+shell trials --date=start
+shell trials --event
+shell trials --fields
+shell trials --format
+shell trials --format=jsonl
+shell trials --format=tsv
+shell trials --help
+shell trials --intervention
+shell trials --limit
+shell trials --out
+shell trials --outcome
+shell trials --outcomes
+shell trials --papers
+shell trials --phase
+shell trials --quiet
+shell trials --results
+shell trials --results=no
+shell trials --results=yes
+shell trials --since
+shell trials --sponsor
+shell trials --status
+shell trials --term
+shell trials --until
+shell trials -h
+shell trials -n
+shell trials -o
+shell trials -q
+tool analyze_figure_for_search
+tool analyze_figure_for_search context
+tool analyze_figure_for_search image
+tool analyze_figure_for_search search_type
+tool analyze_figure_for_search url
+tool analyze_search_query
+tool analyze_search_query comparison
+tool analyze_search_query comparison.blocks
+tool analyze_search_query comparison.seed_pmids
+tool analyze_search_query query
+tool analyze_timeline_milestones
+tool analyze_timeline_milestones max_results
+tool analyze_timeline_milestones topic
+tool build_citation_tree
+tool build_citation_tree depth
+tool build_citation_tree direction
+tool build_citation_tree direction=backward
+tool build_citation_tree direction=both
+tool build_citation_tree direction=forward
+tool build_citation_tree include_details
+tool build_citation_tree limit_per_level
+tool build_citation_tree output_format
+tool build_citation_tree output_format=cytoscape
+tool build_citation_tree output_format=d3
+tool build_citation_tree output_format=g6
+tool build_citation_tree output_format=graphml
+tool build_citation_tree output_format=mermaid
+tool build_citation_tree output_format=vis
+tool build_citation_tree pmid
+tool build_research_chronicle
+tool build_research_chronicle as_of_year
+tool build_research_chronicle chronicle_id
+tool build_research_chronicle max_events
+tool build_research_chronicle max_year
+tool build_research_chronicle min_year
+tool build_research_chronicle output
+tool build_research_chronicle output=chronicle_map
+tool build_research_chronicle output=evidence
+tool build_research_chronicle output=graph
+tool build_research_chronicle output=json
+tool build_research_chronicle output=mermaid
+tool build_research_chronicle output=milestones
+tool build_research_chronicle output=mindmap
+tool build_research_chronicle output=narrative
+tool build_research_chronicle output=structure
+tool build_research_chronicle output=summary
+tool build_research_chronicle output=timeline
+tool build_research_chronicle output=timeline_mermaid
+tool build_research_chronicle output=tree
+tool build_research_chronicle pmids
+tool build_research_chronicle seed_limit
+tool build_research_chronicle seed_pmids
+tool build_research_chronicle topic
+tool build_research_timeline
+tool build_research_timeline highlight_landmarks
+tool build_research_timeline include_all
+tool build_research_timeline max_events
+tool build_research_timeline max_year
+tool build_research_timeline min_year
+tool build_research_timeline output_format
+tool build_research_timeline pmids
+tool build_research_timeline topic
+tool compare_timelines
+tool compare_timelines max_events_per_topic
+tool compare_timelines topics
+tool configure_institutional_access
+tool configure_institutional_access enable
+tool configure_institutional_access enable=false
+tool configure_institutional_access enable=true
+tool configure_institutional_access preset
+tool configure_institutional_access preset=360link
+tool configure_institutional_access preset=cambridge
+tool configure_institutional_access preset=harvard
+tool configure_institutional_access preset=mit
+tool configure_institutional_access preset=ncku
+tool configure_institutional_access preset=nthu
+tool configure_institutional_access preset=ntu
+tool configure_institutional_access preset=nycu
+tool configure_institutional_access preset=oxford
+tool configure_institutional_access preset=primo
+tool configure_institutional_access preset=sfx
+tool configure_institutional_access preset=stanford
+tool configure_institutional_access preset=test_free
+tool configure_institutional_access preset=yale
+tool configure_institutional_access resolver_url
+tool configure_institutional_access test
+tool convert_icd_mesh
+tool convert_icd_mesh code
+tool convert_icd_mesh direction
+tool convert_icd_mesh direction=icd_to_mesh
+tool convert_icd_mesh direction=mesh_to_icd
+tool convert_icd_mesh mesh_term
+tool convert_icd_mesh value
+tool delete_pipeline
+tool delete_pipeline delete_screening_log
+tool delete_pipeline delete_screening_log=false
+tool delete_pipeline delete_screening_log=true
+tool delete_pipeline name
+tool diagnose_institutional_access
+tool diagnose_institutional_access doi
+tool diagnose_institutional_access pmid
+tool diagnose_institutional_access source
+tool diagnose_institutional_access source.kind
+tool diagnose_institutional_access source.kind=doi
+tool diagnose_institutional_access source.kind=pmid
+tool diagnose_institutional_access source.value
+tool diagnose_institutional_access try_direct
+tool diagnose_institutional_access try_direct=false
+tool diagnose_institutional_access try_direct=true
+tool diagnose_institutional_access try_ezproxy
+tool diagnose_institutional_access try_ezproxy=false
+tool diagnose_institutional_access try_ezproxy=true
+tool evidence_check
+tool evidence_check expected_pmids
+tool evidence_check items
+tool evidence_check items.label
+tool evidence_check items.number
+tool evidence_check items.pmid
+tool evidence_check items.quote
+tool evidence_check output_format
+tool evidence_check output_format=json
+tool evidence_check output_format=markdown
+tool evidence_ledger
+tool evidence_ledger request
+tool evidence_ledger request.action
+tool evidence_ledger request.action=adjudicate
+tool evidence_ledger request.action=check
+tool evidence_ledger request.action=close
+tool evidence_ledger request.action=create
+tool evidence_ledger request.action=expand
+tool evidence_ledger request.action=link
+tool evidence_ledger request.action=list
+tool evidence_ledger request.action=next_batch
+tool evidence_ledger request.action=read
+tool evidence_ledger request.action=record
+tool evidence_ledger request.action=seed
+tool evidence_ledger request.action=summary
+tool evidence_ledger request.agent
+tool evidence_ledger request.claims
+tool evidence_ledger request.claims.claim_id
+tool evidence_ledger request.claims.comparator
+tool evidence_ledger request.claims.intervention
+tool evidence_ledger request.claims.outcome
+tool evidence_ledger request.claims.population
+tool evidence_ledger request.claims.text
+tool evidence_ledger request.columns
+tool evidence_ledger request.decision
+tool evidence_ledger request.decision=exclude
+tool evidence_ledger request.decision=include
+tool evidence_ledger request.dispositions
+tool evidence_ledger request.dispositions.decision
+tool evidence_ledger request.dispositions.decision=exclude
+tool evidence_ledger request.dispositions.decision=include
+tool evidence_ledger request.dispositions.pmid
+tool evidence_ledger request.dispositions.reason
+tool evidence_ledger request.dispositions.submission_id
+tool evidence_ledger request.exclude
+tool evidence_ledger request.findings
+tool evidence_ledger request.findings.claim_id
+tool evidence_ledger request.findings.direction
+tool evidence_ledger request.findings.direction=mixed
+tool evidence_ledger request.findings.direction=no_difference
+tool evidence_ledger request.findings.direction=not_addressed
+tool evidence_ledger request.findings.direction=refutes
+tool evidence_ledger request.findings.direction=supports
+tool evidence_ledger request.findings.effect
+tool evidence_ledger request.findings.pmid
+tool evidence_ledger request.findings.quote
+tool evidence_ledger request.findings.quote_field
+tool evidence_ledger request.findings.quote_field=abstract
+tool evidence_ledger request.findings.quote_field=full_text
+tool evidence_ledger request.findings.quote_field=title
+tool evidence_ledger request.findings.submission_id
+tool evidence_ledger request.force
+tool evidence_ledger request.force=false
+tool evidence_ledger request.force=true
+tool evidence_ledger request.kind
+tool evidence_ledger request.kind=adjudicate
+tool evidence_ledger request.kind=auto
+tool evidence_ledger request.kind=extract
+tool evidence_ledger request.kind=screen
+tool evidence_ledger request.lease_seconds
+tool evidence_ledger request.ledger
+tool evidence_ledger request.limit
+tool evidence_ledger request.max_year
+tool evidence_ledger request.min_year
+tool evidence_ledger request.next_limit
+tool evidence_ledger request.note
+tool evidence_ledger request.offset
+tool evidence_ledger request.per_direction
+tool evidence_ledger request.pipeline
+tool evidence_ledger request.pmids
+tool evidence_ledger request.purpose
+tool evidence_ledger request.purpose=conflict
+tool evidence_ledger request.purpose=consensus
+tool evidence_ledger request.purpose=counter
+tool evidence_ledger request.purpose=evolution
+tool evidence_ledger request.purpose=gap
+tool evidence_ledger request.purpose=related
+tool evidence_ledger request.query
+tool evidence_ledger request.question
+tool evidence_ledger request.reason
+tool evidence_ledger request.reports
+tool evidence_ledger request.resolutions
+tool evidence_ledger request.resolutions.conflict
+tool evidence_ledger request.resolutions.note
+tool evidence_ledger request.resolutions.resolution
+tool evidence_ledger request.resolutions.resolution=exclude
+tool evidence_ledger request.resolutions.resolution=include
+tool evidence_ledger request.resolutions.resolution=mixed
+tool evidence_ledger request.resolutions.resolution=no_difference
+tool evidence_ledger request.resolutions.resolution=not_addressed
+tool evidence_ledger request.resolutions.resolution=refutes
+tool evidence_ledger request.resolutions.resolution=supports
+tool evidence_ledger request.reviews_per_record
+tool evidence_ledger request.reviews_per_record=1
+tool evidence_ledger request.reviews_per_record=2
+tool evidence_ledger request.rows
+tool evidence_ledger request.seed_pmids
+tool evidence_ledger request.study
+tool evidence_ledger request.titles_only
+tool evidence_ledger request.titles_only=false
+tool evidence_ledger request.titles_only=true
+tool fetch_article_details
+tool fetch_article_details fields
+tool fetch_article_details output_format
+tool fetch_article_details output_format=json
+tool fetch_article_details output_format=markdown
+tool fetch_article_details output_format=toon
+tool fetch_article_details pmids
+tool find_citing_articles
+tool find_citing_articles limit
+tool find_citing_articles max_year
+tool find_citing_articles min_year
+tool find_citing_articles offset
+tool find_citing_articles output_format
+tool find_citing_articles output_format=abstracts
+tool find_citing_articles output_format=json
+tool find_citing_articles output_format=lines
+tool find_citing_articles output_format=pmids
+tool find_citing_articles pmid
+tool find_citing_articles publication_type
+tool find_citing_articles sort
+tool find_citing_articles sort=most_cited
+tool find_citing_articles sort=newest
+tool find_related_articles
+tool find_related_articles limit
+tool find_related_articles offset
+tool find_related_articles output_format
+tool find_related_articles output_format=abstracts
+tool find_related_articles output_format=json
+tool find_related_articles output_format=lines
+tool find_related_articles output_format=pmids
+tool find_related_articles pmid
+tool generate_search_queries
+tool generate_search_queries check_spelling
+tool generate_search_queries check_spelling=false
+tool generate_search_queries check_spelling=true
+tool generate_search_queries include_suggestions
+tool generate_search_queries include_suggestions=false
+tool generate_search_queries include_suggestions=true
+tool generate_search_queries strategy
+tool generate_search_queries strategy=comprehensive
+tool generate_search_queries strategy=exploratory
+tool generate_search_queries strategy=focused
+tool generate_search_queries topic
+tool get_article_figures
+tool get_article_figures identifier
+tool get_article_figures include_subfigures
+tool get_article_figures include_subfigures=false
+tool get_article_figures include_subfigures=true
+tool get_article_figures include_tables
+tool get_article_figures include_tables=false
+tool get_article_figures include_tables=true
+tool get_article_figures output_format
+tool get_article_figures output_format=json
+tool get_article_figures output_format=markdown
+tool get_article_figures output_format=toon
+tool get_article_figures pmcid
+tool get_article_figures pmid
+tool get_article_figures source
+tool get_article_figures source.kind
+tool get_article_figures source.kind=pmcid
+tool get_article_figures source.kind=pmid
+tool get_article_figures source.value
+tool get_article_references
+tool get_article_references limit
+tool get_article_references offset
+tool get_article_references output_format
+tool get_article_references output_format=abstracts
+tool get_article_references output_format=json
+tool get_article_references output_format=lines
+tool get_article_references output_format=pmids
+tool get_article_references pmid
+tool get_article_references pmids
+tool get_article_references query
+tool get_cached_article
+tool get_cached_article pmid
+tool get_citation_metrics
+tool get_citation_metrics min_citations
+tool get_citation_metrics min_percentile
+tool get_citation_metrics min_rcr
+tool get_citation_metrics offset
+tool get_citation_metrics output_format
+tool get_citation_metrics output_format=json
+tool get_citation_metrics output_format=markdown
+tool get_citation_metrics output_format=toon
+tool get_citation_metrics pmids
+tool get_citation_metrics sort_by
+tool get_citation_metrics sort_by=citation_count
+tool get_citation_metrics sort_by=citations_per_year
+tool get_citation_metrics sort_by=nih_percentile
+tool get_citation_metrics sort_by=relative_citation_ratio
+tool get_citation_metrics top
+tool get_compound_details
+tool get_compound_details cid
+tool get_compound_literature
+tool get_compound_literature cid
+tool get_compound_literature limit
+tool get_fulltext
+tool get_fulltext allow_browser_session
+tool get_fulltext allow_browser_session=false
+tool get_fulltext allow_browser_session=true
+tool get_fulltext doi
+tool get_fulltext extended_sources
+tool get_fulltext extended_sources=false
+tool get_fulltext extended_sources=true
+tool get_fulltext find
+tool get_fulltext identifier
+tool get_fulltext include_figures
+tool get_fulltext include_figures=false
+tool get_fulltext include_figures=true
+tool get_fulltext include_pdf_links
+tool get_fulltext include_pdf_links=false
+tool get_fulltext include_pdf_links=true
+tool get_fulltext output_format
+tool get_fulltext output_format=json
+tool get_fulltext output_format=markdown
+tool get_fulltext output_format=toon
+tool get_fulltext pmcid
+tool get_fulltext pmid
+tool get_fulltext sections
+tool get_fulltext source
+tool get_fulltext source.kind
+tool get_fulltext source.kind=doi
+tool get_fulltext source.kind=pmcid
+tool get_fulltext source.kind=pmid
+tool get_fulltext source.value
+tool get_fulltext use_registered_fulltext
+tool get_fulltext use_registered_fulltext=false
+tool get_fulltext use_registered_fulltext=true
+tool get_gene_details
+tool get_gene_details gene_id
+tool get_gene_literature
+tool get_gene_literature gene_id
+tool get_gene_literature limit
+tool get_institutional_link
+tool get_institutional_link doi
+tool get_institutional_link issue
+tool get_institutional_link journal
+tool get_institutional_link pages
+tool get_institutional_link pmid
+tool get_institutional_link source
+tool get_institutional_link source.issue
+tool get_institutional_link source.journal
+tool get_institutional_link source.kind
+tool get_institutional_link source.kind=doi
+tool get_institutional_link source.kind=metadata
+tool get_institutional_link source.kind=pmid
+tool get_institutional_link source.pages
+tool get_institutional_link source.title
+tool get_institutional_link source.value
+tool get_institutional_link source.volume
+tool get_institutional_link source.year
+tool get_institutional_link title
+tool get_institutional_link volume
+tool get_institutional_link year
+tool get_pipeline_history
+tool get_pipeline_history limit
+tool get_pipeline_history name
+tool get_pipeline_history offset
+tool get_pipeline_history run_id
+tool get_pipeline_history view
+tool get_pipeline_history view=pmids
+tool get_pipeline_history view=prisma_s
+tool get_pipeline_history view=records
+tool get_pipeline_history view=run
+tool get_pipeline_history view=runs
+tool get_session_log
+tool get_session_log event_limit
+tool get_session_log history_limit
+tool get_session_log include_history
+tool get_session_log kind
+tool get_session_pmids
+tool get_session_pmids query_filter
+tool get_session_pmids search_index
+tool get_session_summary
+tool get_session_summary history_limit
+tool get_session_summary include_history
+tool get_text_mined_terms
+tool get_text_mined_terms output_format
+tool get_text_mined_terms output_format=json
+tool get_text_mined_terms output_format=markdown
+tool get_text_mined_terms output_format=toon
+tool get_text_mined_terms pmcid
+tool get_text_mined_terms pmid
+tool get_text_mined_terms semantic_type
+tool get_text_mined_terms semantic_type=CHEMICAL
+tool get_text_mined_terms semantic_type=DISEASE
+tool get_text_mined_terms semantic_type=EFO
+tool get_text_mined_terms semantic_type=GENE_PROTEIN
+tool get_text_mined_terms semantic_type=GO_TERM
+tool get_text_mined_terms semantic_type=ORGANISM
+tool get_text_mined_terms source
+tool get_text_mined_terms source.kind
+tool get_text_mined_terms source.kind=pmcid
+tool get_text_mined_terms source.kind=pmid
+tool get_text_mined_terms source.value
+tool list_pipelines
+tool list_pipelines scope
+tool list_pipelines scope=
+tool list_pipelines scope=global
+tool list_pipelines scope=workspace
+tool list_pipelines tag
+tool list_resolver_presets
+tool load_pipeline
+tool load_pipeline source
+tool manage_pipeline
+tool manage_pipeline action
+tool manage_pipeline config
+tool manage_pipeline cron
+tool manage_pipeline description
+tool manage_pipeline diff_mode
+tool manage_pipeline limit
+tool manage_pipeline name
+tool manage_pipeline notify
+tool manage_pipeline scope
+tool manage_pipeline source
+tool manage_pipeline tag
+tool manage_pipeline tags
+tool parse_pico
+tool parse_pico c
+tool parse_pico c_query
+tool parse_pico description
+tool parse_pico i
+tool parse_pico i_query
+tool parse_pico limit
+tool parse_pico o
+tool parse_pico o_query
+tool parse_pico p
+tool parse_pico p_query
+tool parse_pico profile
+tool parse_pico question_type
+tool parse_pico sources
+tool pipeline_screening
+tool pipeline_screening request
+tool pipeline_screening request.action
+tool pipeline_screening request.action=flow
+tool pipeline_screening request.action=log
+tool pipeline_screening request.action=queue
+tool pipeline_screening request.action=record
+tool pipeline_screening request.action=register_run
+tool pipeline_screening request.decisions
+tool pipeline_screening request.decisions.decision
+tool pipeline_screening request.decisions.decision=exclude
+tool pipeline_screening request.decisions.decision=include
+tool pipeline_screening request.decisions.decision=maybe
+tool pipeline_screening request.decisions.decision_id
+tool pipeline_screening request.decisions.note
+tool pipeline_screening request.decisions.pmid
+tool pipeline_screening request.decisions.reason
+tool pipeline_screening request.decisions.reviewer
+tool pipeline_screening request.decisions.stage
+tool pipeline_screening request.decisions.stage=full_text
+tool pipeline_screening request.decisions.stage=title_abstract
+tool pipeline_screening request.format
+tool pipeline_screening request.format=json
+tool pipeline_screening request.format=markdown
+tool pipeline_screening request.include_abstract
+tool pipeline_screening request.include_abstract=false
+tool pipeline_screening request.include_abstract=true
+tool pipeline_screening request.limit
+tool pipeline_screening request.offset
+tool pipeline_screening request.pipeline
+tool pipeline_screening request.pmid
+tool pipeline_screening request.run_id
+tool pipeline_screening request.stage
+tool pipeline_screening request.stage=full_text
+tool pipeline_screening request.stage=title_abstract
+tool prepare_export
+tool prepare_export format
+tool prepare_export format=bibtex
+tool prepare_export format=csl
+tool prepare_export format=csv
+tool prepare_export format=json
+tool prepare_export format=medline
+tool prepare_export format=ris
+tool prepare_export include_abstract
+tool prepare_export include_abstract=false
+tool prepare_export include_abstract=true
+tool prepare_export pipeline_run
+tool prepare_export pmids
+tool prepare_export source
+tool prepare_export source=local
+tool prepare_export source=official
+tool prepare_figure_search
+tool prepare_figure_search context
+tool prepare_figure_search search_type
+tool prepare_figure_search search_type=comprehensive
+tool prepare_figure_search search_type=medical
+tool prepare_figure_search search_type=methodology
+tool prepare_figure_search search_type=results
+tool prepare_figure_search search_type=structure
+tool prepare_figure_search source
+tool prepare_figure_search source.data
+tool prepare_figure_search source.kind
+tool prepare_figure_search source.kind=base64
+tool prepare_figure_search source.kind=url
+tool prepare_figure_search source.url
+tool read_research_chronicle
+tool read_research_chronicle action
+tool read_research_chronicle action=compare
+tool read_research_chronicle action=diff
+tool read_research_chronicle action=list
+tool read_research_chronicle action=load
+tool read_research_chronicle action=milestones
+tool read_research_chronicle action=narrate
+tool read_research_chronicle chronicle_id
+tool read_research_chronicle chronicle_ids
+tool read_research_chronicle from_revision
+tool read_research_chronicle limit
+tool read_research_chronicle mode
+tool read_research_chronicle mode=brief
+tool read_research_chronicle mode=full
+tool read_research_chronicle output
+tool read_research_chronicle output=chronicle_map
+tool read_research_chronicle output=evidence
+tool read_research_chronicle output=graph
+tool read_research_chronicle output=json
+tool read_research_chronicle output=mermaid
+tool read_research_chronicle output=milestones
+tool read_research_chronicle output=mindmap
+tool read_research_chronicle output=narrative
+tool read_research_chronicle output=summary
+tool read_research_chronicle output=timeline
+tool read_research_chronicle output=timeline_mermaid
+tool read_research_chronicle output=tree
+tool read_research_chronicle request
+tool read_research_chronicle request.action
+tool read_research_chronicle request.action=check
+tool read_research_chronicle request.action=compare
+tool read_research_chronicle request.action=diff
+tool read_research_chronicle request.action=list
+tool read_research_chronicle request.action=load
+tool read_research_chronicle request.action=milestones
+tool read_research_chronicle request.action=narrate
+tool read_research_chronicle request.chronicle_id
+tool read_research_chronicle request.claims
+tool read_research_chronicle request.claims.design
+tool read_research_chronicle request.claims.design=any
+tool read_research_chronicle request.claims.design=primary
+tool read_research_chronicle request.claims.design=rct
+tool read_research_chronicle request.claims.design=secondary
+tool read_research_chronicle request.claims.earlier
+tool read_research_chronicle request.claims.kind
+tool read_research_chronicle request.claims.kind=builds_on
+tool read_research_chronicle request.claims.kind=earliest_in_population
+tool read_research_chronicle request.claims.kind=never_cocited
+tool read_research_chronicle request.claims.kind=no_study_before
+tool read_research_chronicle request.claims.kind=on_main_path
+tool read_research_chronicle request.claims.kind=precedes
+tool read_research_chronicle request.claims.kind=published_by
+tool read_research_chronicle request.claims.kind=root
+tool read_research_chronicle request.claims.later
+tool read_research_chronicle request.claims.on
+tool read_research_chronicle request.claims.other
+tool read_research_chronicle request.claims.path
+tool read_research_chronicle request.claims.path=all_literature
+tool read_research_chronicle request.claims.path=primary_studies
+tool read_research_chronicle request.claims.pmid
+tool read_research_chronicle request.claims.terms
+tool read_research_chronicle request.claims.year
+tool read_research_chronicle request.from_revision
+tool read_research_chronicle request.limit
+tool read_research_chronicle request.mode
+tool read_research_chronicle request.mode=brief
+tool read_research_chronicle request.mode=full
+tool read_research_chronicle request.output
+tool read_research_chronicle request.output=chronicle_map
+tool read_research_chronicle request.output=evidence
+tool read_research_chronicle request.output=graph
+tool read_research_chronicle request.output=json
+tool read_research_chronicle request.output=mermaid
+tool read_research_chronicle request.output=milestones
+tool read_research_chronicle request.output=narrative
+tool read_research_chronicle request.output=structure
+tool read_research_chronicle request.output=summary
+tool read_research_chronicle request.output=timeline
+tool read_research_chronicle request.output=tree
+tool read_research_chronicle request.recorded_on
+tool read_research_chronicle request.revision
+tool read_research_chronicle request.selection
+tool read_research_chronicle request.selection.kind
+tool read_research_chronicle request.selection.kind=chronicle_ids
+tool read_research_chronicle request.selection.kind=topics
+tool read_research_chronicle request.selection.values
+tool read_research_chronicle request.to_revision
+tool read_research_chronicle request.topic
+tool read_research_chronicle revision
+tool read_research_chronicle to_revision
+tool read_research_chronicle topic
+tool read_research_chronicle topics
+tool read_session
+tool read_session action
+tool read_session artifact_file
+tool read_session artifact_id
+tool read_session artifact_kind
+tool read_session artifact_tool
+tool read_session artifact_uri
+tool read_session event_limit
+tool read_session history_limit
+tool read_session include_history
+tool read_session include_local_paths
+tool read_session max_chars
+tool read_session offset
+tool read_session pmid
+tool read_session query_filter
+tool read_session request
+tool read_session request.action
+tool read_session request.action=article
+tool read_session request.action=artifact
+tool read_session request.action=list_artifacts
+tool read_session request.action=log
+tool read_session request.action=pmids
+tool read_session request.action=replay_search
+tool read_session request.action=search_run
+tool read_session request.action=search_runs
+tool read_session request.action=summary
+tool read_session request.artifact_file
+tool read_session request.event_limit
+tool read_session request.history_limit
+tool read_session request.include_history
+tool read_session request.include_history=false
+tool read_session request.include_history=true
+tool read_session request.include_local_paths
+tool read_session request.include_local_paths=false
+tool read_session request.include_local_paths=true
+tool read_session request.kind
+tool read_session request.limit
+tool read_session request.locator
+tool read_session request.locator.kind
+tool read_session request.locator.kind=artifact_id
+tool read_session request.locator.kind=artifact_uri
+tool read_session request.locator.session_id
+tool read_session request.locator.value
+tool read_session request.max_chars
+tool read_session request.offset
+tool read_session request.pmid
+tool read_session request.query_filter
+tool read_session request.run_id
+tool read_session request.search_index
+tool read_session request.session_id
+tool read_session request.status
+tool read_session request.status=cancelled
+tool read_session request.status=completed
+tool read_session request.status=failed
+tool read_session request.status=interrupted
+tool read_session request.status=partial
+tool read_session request.status=planned
+tool read_session request.status=running
+tool read_session request.status=started
+tool read_session request.tool
+tool read_session run_id
+tool read_session run_status
+tool read_session search_index
+tool read_session session_id
+tool register_fulltext
+tool register_fulltext content
+tool register_fulltext content_format
+tool register_fulltext content_format=html
+tool register_fulltext content_format=jats
+tool register_fulltext content_format=markdown
+tool register_fulltext content_format=text
+tool register_fulltext file_path
+tool register_fulltext output_format
+tool register_fulltext output_format=json
+tool register_fulltext output_format=markdown
+tool register_fulltext output_format=toon
+tool register_fulltext provenance
+tool register_fulltext provenance.license
+tool register_fulltext provenance.note
+tool register_fulltext provenance.retrieval_method
+tool register_fulltext provenance.retrieval_method=asset_aware_ingest
+tool register_fulltext provenance.retrieval_method=host_browser
+tool register_fulltext provenance.retrieval_method=host_fetch
+tool register_fulltext provenance.retrieval_method=manual_entry
+tool register_fulltext provenance.retrieval_method=other
+tool register_fulltext provenance.retrieval_method=user_upload
+tool register_fulltext provenance.retrieval_method=zotero_attachment
+tool register_fulltext provenance.retrieved_at
+tool register_fulltext provenance.source_file
+tool register_fulltext provenance.source_url
+tool register_fulltext source
+tool register_fulltext source.kind
+tool register_fulltext source.kind=doi
+tool register_fulltext source.kind=pmcid
+tool register_fulltext source.kind=pmid
+tool register_fulltext source.value
+tool register_fulltext supplied_by
+tool register_fulltext supplied_by=agent
+tool register_fulltext supplied_by=user
+tool register_fulltext title
+tool research_workspace
+tool research_workspace request
+tool research_workspace request.action
+tool research_workspace request.action=create
+tool research_workspace request.action=list
+tool research_workspace request.action=read
+tool research_workspace request.action=record
+tool research_workspace request.activity
+tool research_workspace request.activity=examine
+tool research_workspace request.activity=expand
+tool research_workspace request.activity=explain
+tool research_workspace request.activity=explore
+tool research_workspace request.actor
+tool research_workspace request.actor=agent
+tool research_workspace request.actor=human
+tool research_workspace request.after
+tool research_workspace request.evidence_scope
+tool research_workspace request.evidence_scope=abstract
+tool research_workspace request.evidence_scope=fulltext
+tool research_workspace request.evidence_scope=metadata
+tool research_workspace request.evidence_scope=none
+tool research_workspace request.limit
+tool research_workspace request.locator
+tool research_workspace request.next_action
+tool research_workspace request.note
+tool research_workspace request.offset
+tool research_workspace request.open_offset
+tool research_workspace request.parent_ids
+tool research_workspace request.question
+tool research_workspace request.record_id
+tool research_workspace request.resolves
+tool research_workspace request.source_refs
+tool research_workspace request.workspace_id
+tool save_literature_notes
+tool save_literature_notes collection_name
+tool save_literature_notes create_index
+tool save_literature_notes create_index=false
+tool save_literature_notes create_index=true
+tool save_literature_notes include_abstract
+tool save_literature_notes include_abstract=false
+tool save_literature_notes include_abstract=true
+tool save_literature_notes include_csl_json
+tool save_literature_notes include_csl_json=false
+tool save_literature_notes include_csl_json=true
+tool save_literature_notes note_format
+tool save_literature_notes note_format=foam
+tool save_literature_notes note_format=markdown
+tool save_literature_notes note_format=medpaper
+tool save_literature_notes note_format=wiki
+tool save_literature_notes output_dir
+tool save_literature_notes overwrite
+tool save_literature_notes overwrite=false
+tool save_literature_notes overwrite=true
+tool save_literature_notes pmids
+tool save_literature_notes template_file
+tool save_pipeline
+tool save_pipeline config
+tool save_pipeline description
+tool save_pipeline name
+tool save_pipeline scope
+tool save_pipeline scope=auto
+tool save_pipeline scope=global
+tool save_pipeline scope=workspace
+tool save_pipeline tags
+tool schedule_pipeline
+tool schedule_pipeline cron
+tool schedule_pipeline diff_mode
+tool schedule_pipeline diff_mode=false
+tool schedule_pipeline diff_mode=true
+tool schedule_pipeline name
+tool schedule_pipeline notify
+tool schedule_pipeline notify=false
+tool schedule_pipeline notify=true
+tool search_biomedical_images
+tool search_biomedical_images article_type
+tool search_biomedical_images article_type=ab
+tool search_biomedical_images article_type=bf
+tool search_biomedical_images article_type=bk
+tool search_biomedical_images article_type=cr
+tool search_biomedical_images article_type=di
+tool search_biomedical_images article_type=dp
+tool search_biomedical_images article_type=ed
+tool search_biomedical_images article_type=hs
+tool search_biomedical_images article_type=ib
+tool search_biomedical_images article_type=in
+tool search_biomedical_images article_type=lt
+tool search_biomedical_images article_type=ma
+tool search_biomedical_images article_type=mr
+tool search_biomedical_images article_type=ne
+tool search_biomedical_images article_type=ob
+tool search_biomedical_images article_type=or
+tool search_biomedical_images article_type=os
+tool search_biomedical_images article_type=ot
+tool search_biomedical_images article_type=pr
+tool search_biomedical_images article_type=ra
+tool search_biomedical_images article_type=re
+tool search_biomedical_images article_type=rr
+tool search_biomedical_images article_type=rw
+tool search_biomedical_images article_type=sr
+tool search_biomedical_images collection
+tool search_biomedical_images collection=cxr
+tool search_biomedical_images collection=hmd
+tool search_biomedical_images collection=mpx
+tool search_biomedical_images collection=pmc
+tool search_biomedical_images collection=usc
+tool search_biomedical_images hmp_type
+tool search_biomedical_images hmp_type=ad
+tool search_biomedical_images hmp_type=ar
+tool search_biomedical_images hmp_type=at
+tool search_biomedical_images hmp_type=bi
+tool search_biomedical_images hmp_type=br
+tool search_biomedical_images hmp_type=ca
+tool search_biomedical_images hmp_type=cd
+tool search_biomedical_images hmp_type=cg
+tool search_biomedical_images hmp_type=ch
+tool search_biomedical_images hmp_type=cr
+tool search_biomedical_images hmp_type=dr
+tool search_biomedical_images hmp_type=ep
+tool search_biomedical_images hmp_type=ex
+tool search_biomedical_images hmp_type=hr
+tool search_biomedical_images hmp_type=hu
+tool search_biomedical_images hmp_type=lt
+tool search_biomedical_images hmp_type=mp
+tool search_biomedical_images hmp_type=nw
+tool search_biomedical_images hmp_type=pc
+tool search_biomedical_images hmp_type=ph
+tool search_biomedical_images hmp_type=pi
+tool search_biomedical_images hmp_type=pn
+tool search_biomedical_images hmp_type=po
+tool search_biomedical_images hmp_type=ps
+tool search_biomedical_images hmp_type=pt
+tool search_biomedical_images image_type
+tool search_biomedical_images image_type=c
+tool search_biomedical_images image_type=g
+tool search_biomedical_images image_type=m
+tool search_biomedical_images image_type=mc
+tool search_biomedical_images image_type=p
+tool search_biomedical_images image_type=ph
+tool search_biomedical_images image_type=u
+tool search_biomedical_images image_type=x
+tool search_biomedical_images image_type=xg
+tool search_biomedical_images image_type=xm
+tool search_biomedical_images license_type
+tool search_biomedical_images license_type=by
+tool search_biomedical_images license_type=bync
+tool search_biomedical_images license_type=byncnd
+tool search_biomedical_images license_type=byncsa
+tool search_biomedical_images limit
+tool search_biomedical_images open_access_only
+tool search_biomedical_images query
+tool search_biomedical_images search_fields
+tool search_biomedical_images search_fields=a
+tool search_biomedical_images search_fields=ab
+tool search_biomedical_images search_fields=c
+tool search_biomedical_images search_fields=m
+tool search_biomedical_images search_fields=msh
+tool search_biomedical_images search_fields=t
+tool search_biomedical_images sort_by
+tool search_biomedical_images sort_by=d
+tool search_biomedical_images sort_by=e
+tool search_biomedical_images sort_by=g
+tool search_biomedical_images sort_by=o
+tool search_biomedical_images sort_by=oc
+tool search_biomedical_images sort_by=pg
+tool search_biomedical_images sort_by=pr
+tool search_biomedical_images sort_by=r
+tool search_biomedical_images sort_by=t
+tool search_biomedical_images sources
+tool search_biomedical_images specialty
+tool search_biomedical_images specialty=b
+tool search_biomedical_images specialty=bc
+tool search_biomedical_images specialty=c
+tool search_biomedical_images specialty=ca
+tool search_biomedical_images specialty=cc
+tool search_biomedical_images specialty=d
+tool search_biomedical_images specialty=de
+tool search_biomedical_images specialty=dt
+tool search_biomedical_images specialty=e
+tool search_biomedical_images specialty=eh
+tool search_biomedical_images specialty=en
+tool search_biomedical_images specialty=f
+tool search_biomedical_images specialty=g
+tool search_biomedical_images specialty=ge
+tool search_biomedical_images specialty=gr
+tool search_biomedical_images specialty=gy
+tool search_biomedical_images specialty=h
+tool search_biomedical_images specialty=i
+tool search_biomedical_images specialty=id
+tool search_biomedical_images specialty=im
+tool search_biomedical_images specialty=n
+tool search_biomedical_images specialty=ne
+tool search_biomedical_images specialty=nu
+tool search_biomedical_images specialty=o
+tool search_biomedical_images specialty=or
+tool search_biomedical_images specialty=ot
+tool search_biomedical_images specialty=p
+tool search_biomedical_images specialty=pu
+tool search_biomedical_images specialty=py
+tool search_biomedical_images specialty=r
+tool search_biomedical_images specialty=s
+tool search_biomedical_images specialty=t
+tool search_biomedical_images specialty=u
+tool search_biomedical_images specialty=v
+tool search_biomedical_images specialty=vi
+tool search_biomedical_images subset
+tool search_biomedical_images subset=b
+tool search_biomedical_images subset=c
+tool search_biomedical_images subset=e
+tool search_biomedical_images subset=s
+tool search_biomedical_images subset=x
+tool search_biomedical_images video_only
+tool search_biomedical_images video_only=false
+tool search_biomedical_images video_only=true
+tool search_clinvar
+tool search_clinvar limit
+tool search_clinvar query
+tool search_compound
+tool search_compound limit
+tool search_compound query
+tool search_gene
+tool search_gene limit
+tool search_gene organism
+tool search_gene query
+tool test_institutional_access
+tool test_institutional_access pmid
+tool unified_search
+tool unified_search dry_run
+tool unified_search dry_run=false
+tool unified_search dry_run=true
+tool unified_search filters
+tool unified_search fulltext
+tool unified_search fulltext=off
+tool unified_search fulltext=prefetch
+tool unified_search limit
+tool unified_search options
+tool unified_search output_format
+tool unified_search output_format=json
+tool unified_search output_format=markdown
+tool unified_search output_format=toon
+tool unified_search pipeline
+tool unified_search query
+tool unified_search ranking
+tool unified_search ranking=balanced
+tool unified_search ranking=impact
+tool unified_search ranking=quality
+tool unified_search ranking=recency
+tool unified_search sources
+tool unified_search stop_at
+tool unschedule_pipeline
+tool unschedule_pipeline name
+tool validate_pico_plan
+tool validate_pico_plan c
+tool validate_pico_plan c_query
+tool validate_pico_plan description
+tool validate_pico_plan i
+tool validate_pico_plan i_query
+tool validate_pico_plan limit
+tool validate_pico_plan o
+tool validate_pico_plan o_query
+tool validate_pico_plan p
+tool validate_pico_plan p_query
+tool validate_pico_plan profile
+tool validate_pico_plan profile=balanced
+tool validate_pico_plan profile=precision
+tool validate_pico_plan profile=recall
+tool validate_pico_plan question_type
+tool validate_pico_plan question_type=diagnosis
+tool validate_pico_plan question_type=etiology
+tool validate_pico_plan question_type=prognosis
+tool validate_pico_plan question_type=therapy
+tool validate_pico_plan sources
+tool validate_pico_plan sources=core
+tool validate_pico_plan sources=europe_pmc
+tool validate_pico_plan sources=openalex
+tool validate_pico_plan sources=pubmed
+tool validate_pico_plan sources=semantic_scholar
+tool verify_reference_list
+tool verify_reference_list max_references
+tool verify_reference_list output_format
+tool verify_reference_list output_format=json
+tool verify_reference_list output_format=markdown
+tool verify_reference_list reference_text
+tool verify_reference_list source_name

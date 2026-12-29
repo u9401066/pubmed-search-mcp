@@ -21,7 +21,6 @@ SRC_ROOT = REPO_ROOT / "src" / "pubmed_search"
 PACKAGE = "pubmed_search"
 
 HEAVY_IMPORTS = {
-    "Bio",
     "httpx",
     "mcp",
     "playwright",

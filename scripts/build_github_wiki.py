@@ -89,6 +89,8 @@ PAGES: tuple[WikiPage, ...] = (
         "Quick-Reference", "Quick Reference", REPO_ROOT / "src/pubmed_search/presentation/mcp_server/TOOLS_INDEX.md"
     ),
     WikiPage("Source-Contracts", "Source Contracts", DOCS_ROOT / "architecture/SOURCE_CONTRACTS.md"),
+    WikiPage("External-Services", "External Services", DOCS_ROOT / "providers/EXTERNAL_SERVICES.md"),
+    WikiPage("External-Services.zh-TW", "外部服務清單", DOCS_ROOT / "providers/EXTERNAL_SERVICES.zh-TW.md"),
     WikiPage(
         "Semantic-Scholar-Data-Plane", "Semantic Scholar Data Plane", DOCS_ROOT / "providers/SEMANTIC_SCHOLAR_API.md"
     ),

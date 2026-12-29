@@ -1,0 +1,109 @@
+# What a release took away, since when, and what does the same now.
+#
+# `what` has lines of scripts/public_surface.list; * matches anything, and a line also covers what belongs to it
+# (a tool covers its parameters). `use: null` means that nothing replaces it, and `why` says the reason.
+- what: [tool build_research_timeline, tool analyze_timeline_milestones, tool compare_timelines]
+  since: 0.6.0
+  use: build_research_chronicle, and read_research_chronicle with the actions milestones and compare
+- what: [tool parse_pico]
+  since: 0.7.0
+  use: validate_pico_plan, with the same parameters
+- what: [tool analyze_figure_for_search]
+  since: 0.7.0
+  use: prepare_figure_search, with the image in source
+- what: [tool manage_pipeline]
+  since: 0.7.0
+  use: one tool for each action, save_pipeline, list_pipelines, load_pipeline, delete_pipeline, get_pipeline_history, schedule_pipeline and unschedule_pipeline
+- what: [tool get_session_pmids, tool get_cached_article, tool get_session_summary, tool get_session_log]
+  since: 0.7.0
+  use: read_session with the actions pmids, article, summary and log
+- what:
+    - tool read_session action
+    - tool read_session artifact_*
+    - tool read_session event_limit
+    - tool read_session history_limit
+    - tool read_session include_*
+    - tool read_session max_chars
+    - tool read_session offset
+    - tool read_session pmid
+    - tool read_session query_filter
+    - tool read_session run_*
+    - tool read_session search_index
+    - tool read_session session_id
+  since: 0.7.0
+  use: the same names inside request; an artifact is named by request.locator, its kind and tool by request.kind and request.tool, a run's status by request.status
+- what:
+    - tool build_research_chronicle output=mindmap
+    - tool build_research_chronicle output=timeline_mermaid
+    - tool read_research_chronicle output=mindmap
+    - tool read_research_chronicle output=timeline_mermaid
+  since: 0.7.0
+  use: output=mermaid, which draws the time line and its branches in one diagram; output=tree for the hierarchy as text
+- what:
+    - tool read_research_chronicle action
+    - tool read_research_chronicle chronicle_id
+    - tool read_research_chronicle chronicle_ids
+    - tool read_research_chronicle from_revision
+    - tool read_research_chronicle limit
+    - tool read_research_chronicle mode
+    - tool read_research_chronicle output
+    - tool read_research_chronicle revision
+    - tool read_research_chronicle to_revision
+    - tool read_research_chronicle topic
+    - tool read_research_chronicle topics
+  since: 0.7.0
+  use: the same names inside request; what to compare is in request.selection
+- what:
+    - tool get_fulltext doi
+    - tool get_fulltext identifier
+    - tool get_fulltext pmcid
+    - tool get_fulltext pmid
+    - tool get_article_figures identifier
+    - tool get_article_figures pmcid
+    - tool get_article_figures pmid
+    - tool get_text_mined_terms pmcid
+    - tool get_text_mined_terms pmid
+    - tool diagnose_institutional_access doi
+    - tool diagnose_institutional_access pmid
+    - tool get_institutional_link doi
+    - tool get_institutional_link issue
+    - tool get_institutional_link journal
+    - tool get_institutional_link pages
+    - tool get_institutional_link pmid
+    - tool get_institutional_link title
+    - tool get_institutional_link volume
+    - tool get_institutional_link year
+  since: 0.7.0
+  use: source, an object with the kind of identifier and its value; a citation has journal, year, volume and the rest there
+- what: [tool convert_icd_mesh code, tool convert_icd_mesh mesh_term]
+  since: 0.7.0
+  use: value, with direction
+- what: [tool configure_institutional_access test]
+  since: 0.7.0
+  use: test_institutional_access; the parameter did nothing
+- what: [tool build_citation_tree include_details]
+  since: 0.7.0
+  use: null
+  why: the parameter did nothing; the details are always in the tree
+- what: [tool search_biomedical_images open_access_only, tool search_biomedical_images sources]
+  since: 0.7.0
+  use: null
+  why: Open-i is the only image source and has open-access images only; the parameters did nothing. license_type narrows the licence
+- what: [setting PUBMED_PROFILING, setting PUBMED_STDIO_AUX_HTTP, setting PUBMED_HTTP_API_PORT]
+  since: 0.7.0
+  use: null
+  why: the profiling output and the second HTTP server beside stdio are gone; --transport streamable-http serves MCP over HTTP
+- what: [tool get_text_mined_terms semantic_type=EFO]
+  since: 0.19.1
+  use: semantic_type=GO_TERM for gene ontology terms
+- what: [setting PUBMED_FULLTEXT_INLINE_MAX_CHARS]
+  since: 0.20.0
+  use: null
+  why: one budget holds for every response; sections, find and offsets read the rest
+- what: [tool get_article_references pmid]
+  since: 0.20.0
+  use: pmids, one or several
+- what: [extra scripts]
+  since: 0.26.1
+  use: null
+  why: it installed packages for scripts of this repository only
