@@ -100,6 +100,20 @@ MESH_DEFAULT_FIELDS = (
 )
 MESH_FIELDS = (*MESH_DEFAULT_FIELDS, "all_narrower", "previous_indexing", "mapped_to", "pharmacological_actions")
 
+#: The roles of the service catalog, written out so that the arguments are read without loading a client.
+SERVICE_ROLES = (
+    "search",
+    "fulltext",
+    "figures",
+    "identifiers",
+    "citations",
+    "trials",
+    "structured_data",
+    "vocabulary",
+    "institutional",
+    "ranking",
+)
+
 _DESCRIPTION = """\
 PubMed from the shell: data on stdout, one record per line; one line on stderr
 says how complete it is and what was run.
@@ -111,11 +125,12 @@ says how complete it is and what was run.
   shared ID...        references several papers have in common; --edges: who cites whom, also between two files
   expand              records tied to several papers, in either direction
   fulltext ID...      open-access full text; --toc, --section, --table, --grep
-  trials NCT...       ClinicalTrials.gov, also by --condition: outcomes, dates; --papers; --adverse events by arm
+  trials NCT...       ClinicalTrials.gov, also by --condition; --papers; posted --outcomes and --adverse events by arm
   mesh TERM...        the MeSH heading of a term, its entry terms and neighbours
   check-refs FILE     check a reference list against PubMed
-  check-quotes FILE   check quotes against the titles and abstracts they cite
+  check-quotes FILE   check quotes against the titles and abstracts they cite, or find the source of one
   fields              all columns: online and issue date, what a comment or erratum is about
+  sources             the services asked, on or off here; --role fulltext: in which order
 
 ID is an identifier, a file, or - for stdin; any output with a pmid column can
 be the input of the next command. Every record has its study type, retraction
@@ -188,6 +203,17 @@ def _command(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,
     )
+
+
+class _SupplementAction(argparse.Action):
+    """Keeps which files are wanted; an article after the option would be taken for the name of one."""
+
+    def __call__(
+        self, parser: argparse.ArgumentParser, namespace: argparse.Namespace, values: Any, option_string: Any = None
+    ) -> None:
+        if re.fullmatch(r"PMC\d+|\d{6,9}|10\.\d{4,}/\S+", values or "", re.IGNORECASE):
+            parser.error(f"{values} is an article; it goes before the option: fulltext {values} {option_string}")
+        setattr(namespace, self.dest, values)
 
 
 class _OutAction(argparse.Action):
@@ -498,9 +524,10 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         "  pubmed-search fulltext PMC8860036 PMC9553471 -o texts/ --images   # a file each, and the figures\n"
         "  pubmed-search fulltext PMC8860036 --table all   # or 1,3 or baseline\n"
         "  pubmed-search fulltext PMC8860036 --grep 'sepsis|enterocolitis' --fields +cites   # sentences and rows, "
-        "with the PMIDs they cite",
+        "with the PMIDs they cite\n"
+        "  pubmed-search fulltext PMC8860036 --supplement all --grep sepsis   # in its supplementary files",
         "Abstract, body, tables, figure and supplement legends, back matter and the reference list. Figures are\n"
-        "given as the image address; supplementary files are named with their address, not read. Without readable\n"
+        "given as the image address; supplementary files are named, and read with --supplement. Without readable\n"
         "text: the abstract, marked ABSTRACT ONLY. A table row is | cell | cell |, and |---| stands below the heading\n"
         "rows at the top of a table that the source marks. Row 1 of a table is its first heading row, in --grep and\n"
         "in --table --format tsv. TSV prints the cells of one table; for 1,3 or all, or words that pick several, each\n"
@@ -558,6 +585,16 @@ def build_parser(version: str) -> argparse.ArgumentParser:
         "in a name without extension",
     )
     fulltext.add_argument("--images", action="store_true", help="with -o DIR: also save the figure images")
+    fulltext.add_argument(
+        "--supplement",
+        action=_SupplementAction,
+        nargs="?",
+        const="",
+        metavar="N|NAME|all",
+        help="after the ID: read these supplementary files instead of the article (docx, xlsx, csv, tsv, txt, pdf; only "
+        "of articles in PMC's open-access files), several as 1,3 or 2-4; alone it lists them; with --toc, --table, --section, --grep: in them. "
+        "A cell of a sheet is given as stored, not as rounded for display",
+    )
 
     add_trial_options(commands)
     _mesh_options(commands)
@@ -605,14 +642,20 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     quotes = _command(
         commands,
         "check-quotes",
-        "Check that quotes stand verbatim in the PubMed title or abstract of the record they cite.\n"
-        "One quote per line: PMID, a tab, the quote. It does not find where a quote comes from: without a PMID,\n"
-        "search a few words that stand together in it first: pubmed-search search '\"four words of it\"[tiab:~0]'",
+        "Check that quotes stand verbatim in the PubMed title or abstract of the record they cite, or find that record.\n"
+        "One quote per line: PMID, a tab, the quote; or the quote alone, to find its source through Europe PMC.",
         "OK | FAIL not verbatim there | NOT_FOUND no such record | RETRACTED and other notices about the record\n"
+        "For a quote alone:\n"
+        "FOUND verbatim in the record pmid | SEVERAL in each of these | CLOSE not verbatim in any record compared; pmid\n"
+        "has the most similar text, which can be another study: see detail\n"
+        "LEAD not found in a title or abstract, but detail names an article whose full text has it, or may have it\n"
+        "NO_SOURCE nothing found, which does not mean invented | NOT_CHECKED Europe PMC failed | TOO_SHORT to search\n"
         "Super- and subscripts match in any spelling: CD8+, CD8(+), CD8^+ or Unicode; 10^5, 10(5). A changed number fails,\n"
-        "also 105 for 10^5: the reason names it. Case, spacing and dashes do not count. FAIL shows the closest passage.\n"
+        "also 105 for 10^5: the reason names it. Case, spacing and dashes do not count, and ... stands for left-out words.\n"
         "An erratum that PubMed does not link to the record is not looked for: check-refs does that.\n"
-        "Exit 1 unless every line is OK. The full text is not searched: use fulltext --grep.",
+        "A quote alone takes 1 to 4 s and all rows come at the end, so give more than 25 in parts or in the background.\n"
+        "Exit 1 unless every line is OK or FOUND, 3 when one is NOT_CHECKED. For the full text of a known article use\n"
+        "fulltext --grep.",
     )
     quotes.add_argument("file", metavar="FILE", help="a text file, or - for stdin")
     _output_options(quotes)
@@ -620,6 +663,14 @@ def build_parser(version: str) -> argparse.ArgumentParser:
     fields = _command(commands, "fields", "What each column of --fields means, and which are written by default.")
     fields.add_argument("names", nargs="*", metavar="NAME", help="only these columns")
     _output_options(fields)
+
+    sources = _command(
+        commands, "sources", "Every external service, what it is for, and whether it is on here. Sends no request."
+    )
+    sources.add_argument(
+        "--role", choices=SERVICE_ROLES, help="only services for this; fulltext in the order in which they are asked"
+    )
+    _output_options(sources)
     return parser
 
 
@@ -634,6 +685,7 @@ __all__ = [
     "REFERENCE_DEFAULT_FIELDS",
     "REFERENCE_FIELDS",
     "RELATION_FIELDS",
+    "SERVICE_ROLES",
     "TEXT_FIELDS",
     "build_parser",
 ]

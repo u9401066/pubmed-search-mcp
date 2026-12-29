@@ -100,6 +100,44 @@ EVENT_FIELDS = (
     "other_threshold",
     "reporting_description",
 )
+#: Columns of ``trials --outcomes``: a value in one group, or an analysis of several groups.
+OUTCOME_DEFAULT_FIELDS = (
+    "nct",
+    "outcome",
+    "type",
+    "title",
+    "time_frame",
+    "kind",
+    "group",
+    "group_title",
+    "class",
+    "category",
+    "participants",
+    "units_analyzed",
+    "statistic",
+    "value",
+    "unit",
+    "spread",
+    "lower",
+    "upper",
+    "dispersion",
+    "p_value",
+    "method",
+    "test",
+    "notes",
+)
+OUTCOME_FIELDS = (
+    *OUTCOME_DEFAULT_FIELDS,
+    "description",
+    "population",
+    "group_descriptions",
+    "outcome_participants",
+    "denominator_unit",
+    "ci_percent",
+    "ci_sides",
+    "tested_noninferiority",
+    "anticipated_posting",
+)
 
 _EPILOG = """\
 Columns beside the default ones (--fields +arms,masking adds them, --fields all prints every one):
@@ -163,7 +201,19 @@ stated, which is not 0; at_risk 0 means that nobody was assessed for it. stderr 
   reporting_description   who was assessed and how; vocabulary, assessment: of a term
   notes           the sponsor's, of a term. A few put the event itself there, so one term can have several rows.
                   --event searches the term only, not organ_system; stderr names terms that only the notes match
-Posted outcome results are not read: https://clinicaltrials.gov/api/v2/studies/NCT...?fields=OutcomeMeasuresModule
+
+--outcomes repeats what the sponsor posted and computes nothing. An empty cell is not stated. kind is one of:
+  result          a value of an outcome, class and category in one group, with the participants analyzed there;
+                  units_analyzed is set when eyes, lesions ... were analyzed too. For a count, unit says which it is;
+                  otherwise see the title, and denominator_unit (--fields), the one the registry selects
+  analysis        of the groups named (one, two or more); notes tell analyses of one outcome apart
+  no_data         that group has no value; notes or participants may say why
+  not_posted      the sponsor has not posted this outcome
+  left_out        a table on the screen of more than 60 rows has only the primary outcomes that fit, and one row
+                  for each other outcome, or for all others of a trial; --outcome, jsonl and -o FILE have every row
+dispersion says what spread, lower and upper are; a one-sided interval has one limit. NA is posted for 'not
+available', with the reason in notes. test is SUPERIORITY, NON_INFERIORITY (notes may have the margin) ...
+Without --outcome, -o or --fields (+notes) a table cuts time frames and notes after 150 characters.
 
 The registry takes about 50 requests a minute, so a large set is read at that pace (1,000 trials a request)."""
 
@@ -174,6 +224,7 @@ def add_trial_options(commands: argparse._SubParsersAction[argparse.ArgumentPars
         "trials",
         "Trials registered at ClinicalTrials.gov, by registration number or by search field.\n\n"
         "  pubmed-search trials NCT01206062 --fields nct,primary_outcomes,start_date,submitted_date,org_study_id,secondary_ids\n"
+        "  pubmed-search trials NCT01206062 --outcomes   # posted results by arm and their analyses; --outcome 'death|stroke'\n"
         "  pubmed-search trials NCT01206062 --adverse   # deaths and adverse events by arm; by term: --event 'renal|kidney'\n"
         "  pubmed-search trials nct.txt --papers   # the PubMed papers of each\n"
         "  pubmed-search trials --condition depression --intervention psilocybin --allocation randomized --all",
@@ -224,6 +275,18 @@ def add_trial_options(commands: argparse._SubParsersAction[argparse.ArgumentPars
         "--background", action="store_true", help="with --papers: also references that are only background"
     )
     trials.add_argument(
+        "--outcomes",
+        action="store_true",
+        help="posted outcome results of registration numbers: values by group with denominators, and analyses",
+    )
+    trials.add_argument(
+        "--outcome",
+        action=_OnceAction,
+        metavar="REGEX",
+        help="only the outcomes with these numbers (1,4) or whose title, class or category matches, in any case, in "
+        "full; . for all",
+    )
+    trials.add_argument(
         "--adverse",
         action="store_true",
         help="posted deaths, serious and other adverse events of registration numbers: one row per trial and group",
@@ -241,7 +304,8 @@ def add_trial_options(commands: argparse._SubParsersAction[argparse.ArgumentPars
         help=f"columns: a,b,c; +a,b adds to the default ones ({' '.join(TRIAL_DEFAULT_FIELDS)}); all; the others are "
         f"below. With --papers: those of fetch, always after {' '.join(PAIR_FIELDS)}. With --adverse also "
         f"{' '.join(ADVERSE_FIELDS[len(ADVERSE_DEFAULT_FIELDS) :])}; with --event also "
-        f"{' '.join(EVENT_FIELDS[len(EVENT_DEFAULT_FIELDS) :])}",
+        f"{' '.join(EVENT_FIELDS[len(EVENT_DEFAULT_FIELDS) :])}; with --outcomes also "
+        f"{' '.join(OUTCOME_FIELDS[len(OUTCOME_DEFAULT_FIELDS) :])}",
     )
     _output_options(trials)
 
@@ -251,6 +315,8 @@ __all__ = [
     "ADVERSE_FIELDS",
     "EVENT_DEFAULT_FIELDS",
     "EVENT_FIELDS",
+    "OUTCOME_DEFAULT_FIELDS",
+    "OUTCOME_FIELDS",
     "PAIR_FIELDS",
     "TRIAL_DEFAULT_FIELDS",
     "TRIAL_FIELDS",
